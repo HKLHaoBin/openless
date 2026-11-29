@@ -553,7 +553,17 @@ pub(super) async fn cancel_instruction(
             // of the current instruction or let its cleanup target this one.
             let recording_id = host.dictation_session_id;
             let phase = current_instruction(&mut host, id, instruction_id)?.snapshot().phase;
-            if recording_id.is_none() {
+            if let Some(recording_id) = recording_id {
+                if phase != VoiceEditPhase::DraftReady {
+                    current_instruction(&mut host, id, instruction_id)?
+                        .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
+                }
+                // Invalidate result admission before awaiting recorder cleanup.
+                // Retain the exact owner/recorder pair so a failed cleanup can
+                // be retried only by this cancellation request.
+                host.pending_cancelled_recording = Some((instruction_id, recording_id));
+                host.instruction_id = None;
+            } else {
                 current_instruction(&mut host, id, instruction_id)?
                     .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
                 if phase == VoiceEditPhase::Editing {
@@ -564,9 +574,6 @@ pub(super) async fn cancel_instruction(
                     host.cancelled_instruction_id = Some(instruction_id);
                 }
                 host.instruction_id = None;
-            } else if !(phase == VoiceEditPhase::DraftReady && recording_id.is_some()) {
-                current_instruction(&mut host, id, instruction_id)?
-                    .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
             }
             recording_id
         }
@@ -657,21 +664,23 @@ pub(super) async fn commit_at_revision(
             .target
             .clone()
             .ok_or_else(|| "voiceEditTargetUnavailable".to_string())?;
-        let session = current_session(&mut host, id)?;
-        let ticket = match expected_revision {
-            Some(revision) => session.begin_commit_at_revision(revision),
-            None => session.begin_commit(), // Legacy IPC callers predate preview revisions.
-        }.map_err(|error| match error {
-            openless_core::VoiceEditError::PreviewChanged => "voiceEditPreviewChanged".to_string(),
-            _ => "voiceEditSessionBusy".to_string(),
-        })?;
-        (
-            ticket,
-            target,
-            host.original_text.clone(),
-            host.duration_ms,
-            session.preview_revision().map_err(|_| "voiceEditSessionUnavailable".to_string())?,
-        )
+        let raw = host.original_text.clone();
+        let duration = host.duration_ms;
+        let (ticket, revision) = {
+            let session = current_session(&mut host, id)?;
+            let ticket = match expected_revision {
+                Some(revision) => session.begin_commit_at_revision(revision),
+                None => session.begin_commit(), // Legacy IPC callers predate preview revisions.
+            }.map_err(|error| match error {
+                openless_core::VoiceEditError::PreviewChanged => "voiceEditPreviewChanged".to_string(),
+                _ => "voiceEditSessionBusy".to_string(),
+            })?;
+            let revision = session
+                .preview_revision()
+                .map_err(|_| "voiceEditSessionUnavailable".to_string())?;
+            (ticket, revision)
+        };
+        (ticket, target, raw, duration, revision)
     };
     if let Err(error) = persist_history(&inner.backend, id, &raw, &ticket.text, duration, HistoryInsertStatus::NotRequested) {
         let mut host = inner.voice_edit_host.lock();
