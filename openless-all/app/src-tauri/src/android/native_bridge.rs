@@ -75,8 +75,8 @@ fn android_backend_snapshot_response(backend: Option<&OpenLessBackend>) -> Strin
     serde_json::to_string(&response).expect("Android backend snapshot is serializable")
 }
 
-pub fn register_android_coordinator(coordinator: Arc<Coordinator>) {
-    let _ = COORDINATOR.set(coordinator);
+pub fn register_android_coordinator(coordinator: Arc<Coordinator>) -> bool {
+    COORDINATOR.set(coordinator).is_ok()
 }
 
 fn export_provider_settings_json(include_credentials: bool) -> String {
@@ -371,13 +371,13 @@ fn import_local_migration_bundle_json(
     }
 }
 
-pub fn register_android_backend(backend: Arc<OpenLessBackend>) {
-    let _ = CORE_BACKEND.set(backend);
+pub fn register_android_backend(backend: Arc<OpenLessBackend>) -> bool {
+    CORE_BACKEND.set(backend).is_ok()
 }
 
 #[cfg(target_os = "android")]
-pub fn register_android_app_handle(app: tauri::AppHandle) {
-    let _ = APP_HANDLE.set(app);
+pub fn register_android_app_handle(app: tauri::AppHandle) -> bool {
+    APP_HANDLE.set(app).is_ok()
 }
 
 /// Rebuilds the "main" WebviewWindow for a fresh `OpenLessBackendWarmupActivity`

@@ -1,10 +1,43 @@
 //! Minimal Tauri mobile runtime — single main window, no tray/hotkey/updater.
 
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, RunEvent};
 
 use crate::coordinator::Coordinator;
+
+#[cfg(target_os = "android")]
+static DEBUG_ISSUE_1511_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+// [DEBUG-ISSUE-1511] Session-safe NDJSON probe for Android startup diagnosis.
+#[cfg(target_os = "android")]
+fn debug_issue_1511(probe_id: &str, hypotheses: &[&str], event: &str, outcome: &str, stage: &str) {
+    let event_seq = DEBUG_ISSUE_1511_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    log::info!(
+        target: "debug_issue_1511",
+        "{}",
+        serde_json::json!({
+            "schema": "diagnosing-bugs.v1",
+            "session_id": "s1511-20261129-a7f3",
+            "run_id": format!("startup-{}", std::process::id()),
+            "probe_id": probe_id,
+            "hypothesis_ids": hypotheses,
+            "event": event,
+            "outcome": outcome,
+            "safe": {
+                "stage": stage,
+                "event_seq": event_seq,
+                "operation_id": format!("startup-{}", std::process::id())
+            },
+            "ts_ms": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        })
+    );
+}
 
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -26,6 +59,8 @@ pub fn run() {
             }
 
             crate::init_file_logger();
+            #[cfg(target_os = "android")]
+            debug_issue_1511("P1", &["H1", "H2"], "setup_start", "observed", "setup");
             log::info!("=== OpenLess mobile 启动 ===");
             initialize_android_ndk_context_for_audio();
 
@@ -45,18 +80,58 @@ pub fn run() {
             // stays unbound forever and every restore fails with `sync_documents_unsupported`
             // before it ever inspects a document (NativeLease::preflight()).
             coordinator.bind_restore_runtime_effects()?;
-            let startup = tauri::async_runtime::block_on(core_backend.start())?;
+            #[cfg(target_os = "android")]
+            debug_issue_1511("P1", &["H1", "H2"], "core_start_enter", "waiting", "setup");
+            let startup_result = tauri::async_runtime::block_on(core_backend.start());
+            #[cfg(target_os = "android")]
+            debug_issue_1511(
+                "P1",
+                &["H1", "H2"],
+                "core_start_return",
+                if startup_result.is_ok() {
+                    "success"
+                } else {
+                    "failure"
+                },
+                "setup",
+            );
+            let startup = startup_result?;
             if !startup.backend.running {
                 return Err("OpenLess Core did not reach the running state".into());
             }
             crate::tauri_events::start(app.handle().clone(), Arc::clone(&core_backend));
             #[cfg(target_os = "android")]
             {
-                crate::android::register_android_backend(core_backend);
-                crate::android::register_android_coordinator(coordinator.clone());
-                crate::android::register_android_app_handle(app.handle().clone());
+                let backend_registered = crate::android::register_android_backend(core_backend);
+                debug_issue_1511(
+                    "P5",
+                    &["H2"],
+                    "android_registration",
+                    if backend_registered { "success" } else { "failure" },
+                    "backend",
+                );
+                let coordinator_registered =
+                    crate::android::register_android_coordinator(coordinator.clone());
+                debug_issue_1511(
+                    "P5",
+                    &["H2"],
+                    "android_registration",
+                    if coordinator_registered { "success" } else { "failure" },
+                    "coordinator",
+                );
+                let app_handle_registered =
+                    crate::android::register_android_app_handle(app.handle().clone());
+                debug_issue_1511(
+                    "P5",
+                    &["H2"],
+                    "android_registration",
+                    if app_handle_registered { "success" } else { "failure" },
+                    "app_handle",
+                );
                 coordinator.apply_android_overlay_on_startup();
             }
+            #[cfg(target_os = "android")]
+            debug_issue_1511("P1", &["H1", "H2"], "setup_complete", "success", "setup");
             Ok(())
         })
         .invoke_handler(crate::app_invoke_handler_mobile!())

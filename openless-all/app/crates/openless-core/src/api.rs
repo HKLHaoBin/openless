@@ -48,6 +48,41 @@ use crate::types::{
 use crate::vocabulary::DictionaryStore;
 use crate::{ActivityStore, CorrectionRuleStore, HistoryStore, PreferencesStore, StylePackStore};
 
+static DEBUG_ISSUE_1511_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+// [DEBUG-ISSUE-1511] Session-safe NDJSON probe for Core startup diagnosis.
+fn debug_issue_1511(
+    probe_id: &str,
+    hypotheses: &[&str],
+    event: &str,
+    outcome: &str,
+    stage: &str,
+) {
+    let event_seq = DEBUG_ISSUE_1511_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    log::info!(
+        target: "debug_issue_1511",
+        "{}",
+        serde_json::json!({
+            "schema": "diagnosing-bugs.v1",
+            "session_id": "s1511-20261129-a7f3",
+            "run_id": format!("startup-{}", std::process::id()),
+            "probe_id": probe_id,
+            "hypothesis_ids": hypotheses,
+            "event": event,
+            "outcome": outcome,
+            "safe": {
+                "stage": stage,
+                "event_seq": event_seq,
+                "operation_id": format!("startup-{}", std::process::id())
+            },
+            "ts_ms": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        })
+    );
+}
+
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendSnapshot {
@@ -5617,6 +5652,13 @@ impl OpenLessBackend {
 
     pub async fn start(&self) -> Result<StartupSnapshot, BackendError> {
         let _lifecycle_gate = self.backend_lifecycle_gate.lock().await;
+        debug_issue_1511(
+            "P2",
+            &["H1", "H2", "H3", "H4"],
+            "core_start_enter",
+            "started",
+            "core_start",
+        );
         self.backend_shutdown_requested
             .store(false, Ordering::Release);
         if let Some(error) = &self.startup_error {
@@ -5642,11 +5684,39 @@ impl OpenLessBackend {
             // Keep Settings available even after a denied/failed warm read.
             // The service records its own retryable recovery/storage error;
             // runtime admission remains fenced until recovery is complete.
-            let _ = sync.start(Arc::clone(&self.deps.task_spawner)).await;
+            debug_issue_1511(
+                "P2",
+                &["H1", "H2", "H3", "H4"],
+                "recovery_enter",
+                "waiting",
+                "encrypted_sync",
+            );
+            let recovery = sync.start(Arc::clone(&self.deps.task_spawner)).await;
+            debug_issue_1511(
+                "P2",
+                &["H1", "H2", "H3", "H4"],
+                "recovery_terminal",
+                if recovery.is_ok() { "success" } else { "failure" },
+                "encrypted_sync",
+            );
         } else {
             // Local migration has the same crash journal as cloud sync, but it
             // has no service startup hook when the user is signed out.
-            let _ = self.local_migration_store()?.recover_registered().await;
+            debug_issue_1511(
+                "P2",
+                &["H1", "H2", "H3", "H4"],
+                "recovery_enter",
+                "waiting",
+                "local_migration",
+            );
+            let recovery = self.local_migration_store()?.recover_registered().await;
+            debug_issue_1511(
+                "P2",
+                &["H1", "H2", "H3", "H4"],
+                "recovery_terminal",
+                if recovery.is_ok() { "success" } else { "failure" },
+                "local_migration",
+            );
         }
         let preferences = self.get_preferences();
         let status = match warmed {

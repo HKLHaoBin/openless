@@ -4,7 +4,37 @@
 use super::*;
 use futures_util::future::BoxFuture;
 use openless_core::{BackendError, BackendErrorCode};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Weak;
+
+static DEBUG_ISSUE_1511_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+// [DEBUG-ISSUE-1511] Session-safe NDJSON probe for main-thread recovery ACKs.
+fn debug_issue_1511(probe_id: &str, hypotheses: &[&str], event: &str, outcome: &str, stage: &str) {
+    let event_seq = DEBUG_ISSUE_1511_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    log::info!(
+        target: "debug_issue_1511",
+        "{}",
+        serde_json::json!({
+            "schema": "diagnosing-bugs.v1",
+            "session_id": "s1511-20261129-a7f3",
+            "run_id": format!("startup-{}", std::process::id()),
+            "probe_id": probe_id,
+            "hypothesis_ids": hypotheses,
+            "event": event,
+            "outcome": outcome,
+            "safe": {
+                "stage": stage,
+                "event_seq": event_seq,
+                "operation_id": format!("startup-{}", std::process::id())
+            },
+            "ts_ms": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        })
+    );
+}
 
 struct RestoreHost {
     coordinator: Weak<Inner>,
@@ -96,15 +126,49 @@ impl openless_core::config::RestoreRuntimeEffects for RestoreHost {
             // The presentation cache enqueues a native refresh. A final main
             // thread acknowledgement keeps that refresh inside the fence.
             let (send, receive) = tokio::sync::oneshot::channel();
-            inner
+            #[cfg(target_os = "android")]
+            debug_issue_1511(
+                "P4",
+                &["H1", "H4"],
+                "main_thread_callback_enqueue",
+                "waiting",
+                "android_restore",
+            );
+            let enqueue_result = inner
                 .host
                 .run_on_main_thread(move || {
+                    #[cfg(target_os = "android")]
+                    debug_issue_1511(
+                        "P4",
+                        &["H1", "H4"],
+                        "main_thread_callback_ack",
+                        "success",
+                        "android_restore",
+                    );
                     let _ = send.send(());
-                })
-                .map_err(|_| failure("restore_main_thread_unavailable"))?;
-            receive
-                .await
-                .map_err(|_| failure("restore_main_thread_interrupted"))?;
+                });
+            if enqueue_result.is_err() {
+                #[cfg(target_os = "android")]
+                debug_issue_1511(
+                    "P4",
+                    &["H1", "H4"],
+                    "main_thread_callback_terminal",
+                    "failure",
+                    "enqueue",
+                );
+                return Err(failure("restore_main_thread_unavailable"));
+            }
+            if receive.await.is_err() {
+                #[cfg(target_os = "android")]
+                debug_issue_1511(
+                    "P4",
+                    &["H1", "H4"],
+                    "main_thread_callback_terminal",
+                    "failure",
+                    "ack",
+                );
+                return Err(failure("restore_main_thread_interrupted"));
+            }
             coord.backend().reset_restored_runtime_preferences();
             Ok(())
         })

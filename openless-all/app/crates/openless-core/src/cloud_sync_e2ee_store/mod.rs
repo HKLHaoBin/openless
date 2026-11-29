@@ -9,7 +9,7 @@ mod native;
 mod state;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -27,6 +27,35 @@ use crate::local_migration_bundle::{
     BundleInspection, BundleMergePreview, BundlePassword, RestoreMode,
 };
 use crate::{BackendRepositories, CredentialStore};
+
+static DEBUG_ISSUE_1511_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+// [DEBUG-ISSUE-1511] Session-safe NDJSON probe for owned recovery tasks.
+fn debug_issue_1511(probe_id: &str, hypotheses: &[&str], event: &str, outcome: &str, stage: &str) {
+    let event_seq = DEBUG_ISSUE_1511_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    log::info!(
+        target: "debug_issue_1511",
+        "{}",
+        serde_json::json!({
+            "schema": "diagnosing-bugs.v1",
+            "session_id": "s1511-20261129-a7f3",
+            "run_id": format!("startup-{}", std::process::id()),
+            "probe_id": probe_id,
+            "hypothesis_ids": hypotheses,
+            "event": event,
+            "outcome": outcome,
+            "safe": {
+                "stage": stage,
+                "event_seq": event_seq,
+                "operation_id": format!("startup-{}", std::process::id())
+            },
+            "ts_ms": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        })
+    );
+}
 
 pub use extensions::{DeviceExtensionKey, ProtectedExtensionStore};
 pub use gate::{ChangeOrigin, ExclusivePermit, MutationPermit, SyncChange, SyncWriteGate};
@@ -383,12 +412,43 @@ impl CoreSyncStore {
         F: std::future::Future<Output = DocumentResult<T>> + Send + 'static,
     {
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        debug_issue_1511(
+            "P3",
+            &["H1", "H3", "H4"],
+            "owned_task_dispatch",
+            "started",
+            "spawn_owned",
+        );
         self.inner.tasks.spawn(Box::pin(async move {
-            let _ = sender.send(operation.await);
+            debug_issue_1511(
+                "P3",
+                &["H1", "H3", "H4"],
+                "owned_task_enter",
+                "started",
+                "spawn_owned",
+            );
+            let result = operation.await;
+            debug_issue_1511(
+                "P3",
+                &["H1", "H3", "H4"],
+                "owned_task_terminal",
+                if result.is_ok() { "success" } else { "failure" },
+                "spawn_owned",
+            );
+            let _ = sender.send(result);
         }));
         match receiver.await {
             Ok(outcome) => outcome,
-            Err(_) => Err(DocumentError::RecoveryRequired),
+            Err(_) => {
+                debug_issue_1511(
+                    "P3",
+                    &["H1", "H3", "H4"],
+                    "owned_task_terminal",
+                    "dropped",
+                    "spawn_owned",
+                );
+                Err(DocumentError::RecoveryRequired)
+            }
         }
     }
 
