@@ -126,7 +126,10 @@ test('Android Back dismisses Voice Edit safely and ignores legacy Ask events', a
     await expect(voice).toBeVisible();
     await page.evaluate((result) => (window as any).startupFixture.finishCancel(result), succeed);
     if (!succeed) {
-      await expect(voice.getByRole('alert')).toHaveText('Microphone is still busy');
+      const alert = voice.getByRole('alert');
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveText(/\S+/);
+      await expect(alert).not.toHaveText('Microphone is still busy');
     }
   }
   await expect(voice).toHaveCount(0);

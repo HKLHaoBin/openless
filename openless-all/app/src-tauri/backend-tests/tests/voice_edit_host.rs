@@ -355,6 +355,13 @@ fn fixture_with_model(
     let directory = tempfile::tempdir().unwrap();
     let mut preferences = openless_core::shared_types::UserPreferences::default();
     preferences.voice_edit_enabled = true;
+    // The host tests provide a scripted selection polisher, not cloud ASR/LLM
+    // credentials. Keep the initial recorder on the real dictation path while
+    // selecting the fixture-backed multimodal provider route.
+    if model.is_some() {
+        preferences.multimodal_pipeline_enabled = true;
+        preferences.pipeline_mode = openless_core::shared_types::PipelineMode::Multimodal;
+    }
     // This fixture supplies a fixed history timestamp; retention must not depend on today's date.
     preferences.history_retention_days = 0;
     openless_core::PreferencesStore::open(directory.path().join("preferences.json"))

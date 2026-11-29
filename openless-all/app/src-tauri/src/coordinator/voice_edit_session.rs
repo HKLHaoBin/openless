@@ -21,6 +21,11 @@ pub(crate) struct VoiceEditHostState {
     pub(crate) original_text: String,
     pub(crate) duration_ms: u64,
     instruction_id: Option<SessionId>,
+    /// Cancellation requested while an instruction recorder was still starting.
+    cancelled_instruction_id: Option<SessionId>,
+    /// A late recorder that cancellation could not yet release, fenced by the
+    /// instruction that owns the cancellation intent so it remains retryable.
+    pending_cancelled_recording: Option<(SessionId, SessionId)>,
 }
 
 #[derive(Clone)]
@@ -79,6 +84,8 @@ async fn start_with_recording(
         let mut host = inner.voice_edit_host.lock();
         if host.pending_start_id.is_some()
             || host.dictation_session_id.is_some()
+            || host.cancelled_instruction_id.is_some()
+            || host.pending_cancelled_recording.is_some()
             || host.session.as_ref().is_some_and(|s| {
                 !matches!(
                     s.snapshot().phase,
@@ -115,6 +122,8 @@ async fn start_with_recording(
         host.original_text = original;
         host.duration_ms = 0;
         host.instruction_id = None;
+        host.cancelled_instruction_id = None;
+        host.pending_cancelled_recording = None;
         id
     };
     if let Err(_error) = inner.backend.start().await {
@@ -273,28 +282,44 @@ pub(super) async fn start_instruction_with_options(
         output_target: DictationOutputTarget::VoiceEdit,
         ..DictationStartOptions::default()
     }).await {
-        Ok(id) => id,
+        Ok(recording_id) => recording_id,
         Err(_) => {
             return Err(recover_after_instruction_error(inner, id, instruction_id,
                 "voiceEditInstructionUnavailable"));
         }
     };
-    let snapshot = {
+    let cancellation_requested = {
         let mut host = inner.voice_edit_host.lock();
-        if current_instruction(&mut host, id, instruction_id).is_ok() {
+        if host.cancelled_instruction_id == Some(instruction_id) {
+            // The cancel arrived before the backend returned its recorder ID.
+            // Retain that identity separately from any successor instruction.
+            host.cancelled_instruction_id = None;
+            host.pending_cancelled_recording = Some((instruction_id, recording_id));
+            true
+        } else if current_instruction(&mut host, id, instruction_id).is_ok() {
             host.dictation_session_id = Some(recording_id);
-            host_snapshot(&host)
+            return host_snapshot(&host)
+                .ok_or_else(|| "voiceEditSessionUnavailable".to_string());
         } else {
-            None
+            false
         }
     };
-    match snapshot {
-        Some(snapshot) => Ok(snapshot),
-        None => {
-            let _ = inner.backend.cancel_dictation(Some(recording_id)).await;
-            Err("voiceEditInstructionChanged".into())
+    if cancellation_requested {
+        let cancelled = inner.backend.cancel_dictation(Some(recording_id)).await;
+        let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
+        if !still_owned {
+            let mut host = inner.voice_edit_host.lock();
+            if host.pending_cancelled_recording == Some((instruction_id, recording_id)) {
+                host.pending_cancelled_recording = None;
+            }
         }
+        if still_owned || cancelled.is_err() {
+            return Err("voiceEditInstructionUnavailable".into());
+        }
+        return Err("voiceEditInstructionChanged".into());
     }
+    let _ = inner.backend.cancel_dictation(Some(recording_id)).await;
+    Err("voiceEditInstructionChanged".into())
 }
 
 pub(super) async fn finish_instruction(
@@ -367,7 +392,12 @@ fn begin_instruction(
     expected_revision: Option<u64>,
     applying: bool,
 ) -> Result<openless_core::VoiceEditContext, String> {
-    // A cancelled recorder may still be releasing its own backend handle.
+    // A recorder whose cancellation failed remains host-owned until retried.
+    if host.pending_cancelled_recording.is_some() {
+        return Err("voiceEditSessionBusy".into());
+    }
+    // A cancelled start may still return a recorder; its identity is fenced by
+    // cancelled_instruction_id and must not block a successor typed operation.
     if host.instruction_id.is_some() || host.dictation_session_id.is_some() {
         return Err("voiceEditSessionBusy".into());
     }
@@ -392,6 +422,10 @@ fn recover_after_instruction_error(
     error: &str,
 ) -> String {
     let mut host = inner.voice_edit_host.lock();
+    if host.cancelled_instruction_id == Some(instruction_id) {
+        host.cancelled_instruction_id = None;
+        return error.to_string();
+    }
     match current_instruction(&mut host, id, instruction_id) {
         Ok(session) => {
             let _ = session.recover_instruction();
@@ -411,6 +445,12 @@ fn complete_instruction(
     generated: Result<openless_core::domains::VoiceEditPlanResult, openless_core::BackendError>,
 ) -> Result<VoiceEditSnapshot, String> {
     let mut host = inner.voice_edit_host.lock();
+    if host.cancelled_instruction_id == Some(instruction_id) {
+        // This exact cancelled provider request owns the marker. Clear only
+        // that marker; a successor instruction remains fully fenced and intact.
+        host.cancelled_instruction_id = None;
+        return Err("voiceEditInstructionChanged".into());
+    }
     let session = current_instruction(&mut host, id, instruction_id)?;
     // Build a private candidate, persist it, then install it while holding the
     // same ownership lock. A failed plan/store never mutates live preview history.
@@ -489,17 +529,50 @@ pub(super) async fn cancel_instruction(
 ) -> Result<VoiceEditSnapshot, String> {
     let recording_id = {
         let mut host = inner.voice_edit_host.lock();
-        current_instruction(&mut host, id, instruction_id)?
-            .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
-        host.instruction_id = None;
-        host.dictation_session_id
+        let pending_recording = host.pending_cancelled_recording;
+        if pending_recording.is_some_and(|(owner, _)| owner == instruction_id) {
+            pending_recording.map(|(_, recording_id)| recording_id)
+        } else {
+            // A pending recorder owned by another, already-cancelled instruction
+            // is independent cleanup state. Do not let it reject cancellation
+            // of the current instruction or let its cleanup target this one.
+            let recording_id = host.dictation_session_id;
+            let phase = current_instruction(&mut host, id, instruction_id)?.snapshot().phase;
+            if recording_id.is_none() {
+                current_instruction(&mut host, id, instruction_id)?
+                    .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
+                // Keep the instruction identity as a cancellation intent until
+                // the recorder's late start result is fenced and handled.
+                host.cancelled_instruction_id = Some(instruction_id);
+                host.instruction_id = None;
+            } else if !(phase == VoiceEditPhase::DraftReady && recording_id.is_some()) {
+                current_instruction(&mut host, id, instruction_id)?
+                    .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
+            }
+            recording_id
+        }
     };
     if let Some(recording_id) = recording_id {
-        let cancelled = inner.backend.cancel_dictation(Some(recording_id)).await;
-        if inner.backend.snapshot().dictation.session_id != Some(recording_id) {
-            release_recording(inner, id, recording_id);
+        let _cancelled = inner.backend.cancel_dictation(Some(recording_id)).await;
+        let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
+        if still_owned {
+            return Err("voiceEditInstructionUnavailable".to_string());
         }
-        cancelled.map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
+        let mut host = inner.voice_edit_host.lock();
+        if host.pending_cancelled_recording == Some((instruction_id, recording_id)) {
+            host.pending_cancelled_recording = None;
+        } else if host.session.as_ref().map(VoiceEditSession::session_id) == Some(id)
+            && host.dictation_session_id == Some(recording_id)
+        {
+            host.dictation_session_id = None;
+            host.finishing_initial_dictation = false;
+        }
+        if host.instruction_id == Some(instruction_id) {
+            host.instruction_id = None;
+        }
+        drop(host);
+        // The authoritative snapshot is the cleanup result. An adapter can
+        // report an error after it has already released this exact recorder.
     }
     // Re-read only this session after recorder cleanup, not a replacement session.
     let mut host = inner.voice_edit_host.lock();
@@ -602,11 +675,22 @@ pub(super) async fn cancel(
             }
         }
         host.pending_start_id = None;
+        let instruction_id = host.instruction_id;
+        if host.dictation_session_id.is_none() {
+            // Preserve the exact in-flight instruction so a recorder returned
+            // after this cancel is routed through the same cleanup state
+            // machine as cancel_instruction.
+            host.cancelled_instruction_id = instruction_id;
+        }
         host.instruction_id = None;
         let snapshot = host.session.as_ref().map(VoiceEditSession::snapshot);
         host.target = None;
         inner.host.set_voice_edit_interactive(false);
-        (host.dictation_session_id, snapshot)
+        (
+            host.dictation_session_id
+                .or_else(|| host.pending_cancelled_recording.map(|(_, recording_id)| recording_id)),
+            snapshot,
+        )
     };
     if let Some(recording_id) = recording_id {
         let result = inner.backend.cancel_dictation(Some(recording_id)).await;
@@ -614,9 +698,16 @@ pub(super) async fn cancel(
         // Keep a retry handle only while this exact backend session is still live.
         let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
         let mut host = inner.voice_edit_host.lock();
-        if !still_owned && host.dictation_session_id == Some(recording_id) {
-            host.dictation_session_id = None;
-            host.finishing_initial_dictation = false;
+        if !still_owned {
+            if host.dictation_session_id == Some(recording_id) {
+                host.dictation_session_id = None;
+                host.finishing_initial_dictation = false;
+            }
+            if host.pending_cancelled_recording
+                .is_some_and(|(_, pending_id)| pending_id == recording_id)
+            {
+                host.pending_cancelled_recording = None;
+            }
         }
         result.map_err(|e| e.to_string())?;
     }
@@ -630,6 +721,8 @@ pub(super) fn can_close(inner: &Arc<Inner>, id: Option<SessionId>) -> Result<(),
     }
     if host.pending_start_id.is_some()
         || host.dictation_session_id.is_some()
+        || host.cancelled_instruction_id.is_some()
+        || host.pending_cancelled_recording.is_some()
         || host.session.as_ref().is_some_and(|s| {
             !matches!(
                 s.snapshot().phase,
