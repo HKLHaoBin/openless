@@ -11,6 +11,16 @@ use openless_core::{
 };
 use std::sync::Arc;
 
+#[derive(Clone)]
+struct PendingCommitReconciliation {
+    session_id: SessionId,
+    revision: u64,
+    raw: String,
+    text: String,
+    duration: u64,
+    insert_status: HistoryInsertStatus,
+}
+
 #[derive(Default)]
 pub(crate) struct VoiceEditHostState {
     pub(crate) session: Option<VoiceEditSession>,
@@ -26,6 +36,9 @@ pub(crate) struct VoiceEditHostState {
     /// A late recorder that cancellation could not yet release, fenced by the
     /// instruction that owns the cancellation intent so it remains retryable.
     pending_cancelled_recording: Option<(SessionId, SessionId)>,
+    /// Native replacement succeeded, but terminal history persistence still
+    /// needs reconciliation. Never retry the native replacement blindly.
+    pending_commit_reconciliation: Option<PendingCommitReconciliation>,
 }
 
 #[derive(Clone)]
@@ -86,6 +99,7 @@ async fn start_with_recording(
             || host.dictation_session_id.is_some()
             || host.cancelled_instruction_id.is_some()
             || host.pending_cancelled_recording.is_some()
+            || host.pending_commit_reconciliation.is_some()
             || host.session.as_ref().is_some_and(|s| {
                 !matches!(
                     s.snapshot().phase,
@@ -124,6 +138,7 @@ async fn start_with_recording(
         host.instruction_id = None;
         host.cancelled_instruction_id = None;
         host.pending_cancelled_recording = None;
+        host.pending_commit_reconciliation = None;
         id
     };
     if let Err(_error) = inner.backend.start().await {
@@ -541,9 +556,13 @@ pub(super) async fn cancel_instruction(
             if recording_id.is_none() {
                 current_instruction(&mut host, id, instruction_id)?
                     .recover_instruction().map_err(|_| "voiceEditInstructionUnavailable".to_string())?;
-                // Keep the instruction identity as a cancellation intent until
-                // the recorder's late start result is fenced and handled.
-                host.cancelled_instruction_id = Some(instruction_id);
+                if phase == VoiceEditPhase::Editing {
+                    // Keep the instruction identity as a cancellation intent
+                    // until the recorder's late start result is fenced and
+                    // handled. Applying requests have no recorder start to
+                    // fence, so they must not leave a close barrier behind.
+                    host.cancelled_instruction_id = Some(instruction_id);
+                }
                 host.instruction_id = None;
             } else if !(phase == VoiceEditPhase::DraftReady && recording_id.is_some()) {
                 current_instruction(&mut host, id, instruction_id)?
@@ -603,7 +622,36 @@ pub(super) async fn commit_at_revision(
     id: SessionId,
     expected_revision: Option<u64>,
 ) -> Result<VoiceEditSnapshot, String> {
-    let (ticket, target, raw, duration) = {
+    // A successful native write followed by a history failure leaves the
+    // session in Committing with this ticket. Reconcile only the history row;
+    // never repeat the external replacement on a retry.
+    {
+        let mut host = inner.voice_edit_host.lock();
+        if let Some(pending) = host.pending_commit_reconciliation.clone() {
+            if pending.session_id != id {
+                return Err("voiceEditSessionChanged".into());
+            }
+            if expected_revision.is_some_and(|revision| revision != pending.revision) {
+                return Err("voiceEditPreviewChanged".into());
+            }
+            persist_history(
+                &inner.backend,
+                pending.session_id,
+                &pending.raw,
+                &pending.text,
+                pending.duration,
+                pending.insert_status,
+            )?;
+            let session = current_session(&mut host, id)?;
+            session.complete_commit().map_err(|e| e.to_string())?;
+            let snapshot = session.snapshot();
+            host.pending_commit_reconciliation = None;
+            inner.host.set_voice_edit_interactive(false);
+            return Ok(snapshot);
+        }
+    }
+
+    let (ticket, target, raw, duration, revision) = {
         let mut host = inner.voice_edit_host.lock();
         let target = host
             .target
@@ -622,6 +670,7 @@ pub(super) async fn commit_at_revision(
             target,
             host.original_text.clone(),
             host.duration_ms,
+            session.preview_revision().map_err(|_| "voiceEditSessionUnavailable".to_string())?,
         )
     };
     if let Err(error) = persist_history(&inner.backend, id, &raw, &ticket.text, duration, HistoryInsertStatus::NotRequested) {
@@ -636,10 +685,10 @@ pub(super) async fn commit_at_revision(
         .map_err(|error| format!("voiceEditReplaceFailed:{error}"))
         .and_then(|result| result);
     let mut host = inner.voice_edit_host.lock();
-    let session = current_session(&mut host, id)?;
     let insert_status = match outcome {
         Ok(status) => status,
         Err(error) => {
+            let session = current_session(&mut host, id)?;
             let _ = session.recover_commit();
             #[cfg(target_os = "android")]
             let _ = inner.host.show_voice_edit();
@@ -647,9 +696,20 @@ pub(super) async fn commit_at_revision(
         }
     };
     if let Err(error) = persist_history(&inner.backend, ticket.session_id, &raw, &ticket.text, duration, insert_status) {
-        let _ = session.recover_commit();
+        // The external write has already happened. Preserve that provenance and
+        // leave the commit reserved until the terminal history row is repaired;
+        // recovering here would make a retry repeat native replacement blindly.
+        host.pending_commit_reconciliation = Some(PendingCommitReconciliation {
+            session_id: ticket.session_id,
+            revision,
+            raw,
+            text: ticket.text,
+            duration,
+            insert_status,
+        });
         return Err(error);
     }
+    let session = current_session(&mut host, id)?;
     session.complete_commit().map_err(|e| e.to_string())?;
     let snapshot = session.snapshot();
     inner.host.set_voice_edit_interactive(false);
@@ -666,6 +726,11 @@ pub(super) async fn cancel(
         if let Some(id) = id {
             let _ = current_session(&mut host, id)?;
         }
+        let pending_recorder_start = host.dictation_session_id.is_none()
+            && host.instruction_id.is_some()
+            && host.session.as_ref().is_some_and(|session| {
+                session.snapshot().phase == VoiceEditPhase::Editing
+            });
         if let Some(session) = host.session.as_mut() {
             if !matches!(
                 session.snapshot().phase,
@@ -676,11 +741,14 @@ pub(super) async fn cancel(
         }
         host.pending_start_id = None;
         let instruction_id = host.instruction_id;
-        if host.dictation_session_id.is_none() {
+        if pending_recorder_start {
             // Preserve the exact in-flight instruction so a recorder returned
             // after this cancel is routed through the same cleanup state
-            // machine as cancel_instruction.
+            // machine as cancel_instruction. Applying requests have no
+            // recorder to fence and must not block close or a new session.
             host.cancelled_instruction_id = instruction_id;
+        } else {
+            host.cancelled_instruction_id = None;
         }
         host.instruction_id = None;
         let snapshot = host.session.as_ref().map(VoiceEditSession::snapshot);
@@ -723,6 +791,7 @@ pub(super) fn can_close(inner: &Arc<Inner>, id: Option<SessionId>) -> Result<(),
         || host.dictation_session_id.is_some()
         || host.cancelled_instruction_id.is_some()
         || host.pending_cancelled_recording.is_some()
+        || host.pending_commit_reconciliation.is_some()
         || host.session.as_ref().is_some_and(|s| {
             !matches!(
                 s.snapshot().phase,

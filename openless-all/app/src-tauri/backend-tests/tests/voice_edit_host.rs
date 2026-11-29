@@ -486,7 +486,7 @@ async fn typed_after_undo_and_navigation_have_no_provider_recorder_target_or_his
     WRITES.store(0, Ordering::SeqCst);
     let model = Arc::new(ScriptedPolisher::default());
     for result in ["first", "second", "branch"] { model.rewrite(result, None); }
-    let (directory, inner, engine) = fixture_with_model("", Some(model.clone()));
+    let (directory, inner, engine) = fixture_with_model("initial", Some(model.clone()));
     let id = ready(&inner).await.session_id;
     text_edit(&inner, id, "one").await.unwrap();
     text_edit(&inner, id, "two").await.unwrap();
@@ -516,7 +516,7 @@ async fn no_op_provider_failure_and_rejected_plan_preserve_the_complete_redo_pat
     for result in ["first", "second", "first"] { model.rewrite(result, None); }
     model.fail(None);
     model.push("PRIVATE_INVALID_PLAN", None);
-    let (_directory, inner, _) = fixture_with_model("", Some(model.clone()));
+    let (_directory, inner, _) = fixture_with_model("initial", Some(model.clone()));
     let id = ready(&inner).await.session_id;
     text_edit(&inner, id, "one").await.unwrap();
     text_edit(&inner, id, "two").await.unwrap();
@@ -682,7 +682,7 @@ async fn stale_session_result_and_stale_displayed_revision_cannot_write_or_mutat
     let gate = AsyncGate::new();
     model.rewrite("old response", Some(gate.clone()));
     model.rewrite("new preview", None);
-    let (_directory, inner, _) = fixture_with_model("", Some(model.clone()));
+    let (_directory, inner, _) = fixture_with_model("initial", Some(model.clone()));
     let original = ready(&inner).await;
     let old = tokio::spawn({ let inner = inner.clone(); async move { text_edit(&inner, original.session_id, "old").await }});
     entered(&gate.entered).await;
@@ -729,6 +729,54 @@ async fn invalid_commit_never_writes_and_completed_commit_only_writes_once() {
     );
     assert!(voice_edit_session::commit(&inner, id).await.is_err());
     assert_eq!(WRITES.load(Ordering::SeqCst), 1);
+    inner.backend.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn post_write_history_failure_reconciles_without_repeating_native_replacement() {
+    let _serial = SERIAL.lock().await;
+    WRITES.store(0, Ordering::SeqCst);
+    let (directory, inner, _) = fixture();
+    let id = voice_edit_session::start(&inner).await.unwrap().session_id;
+    voice_edit_session::finish_dictation(&inner, id)
+        .await
+        .unwrap();
+    let before = voice_edit_session::snapshot(&inner).unwrap();
+    let history_path = directory.path().join("history.json");
+    let saved_history = directory.path().join("history.saved");
+    let prepared = Arc::new(Semaphore::new(0));
+    *TARGET_PREPARED.lock().unwrap() = Some(Arc::clone(&prepared));
+    let gate_entered = Arc::new(Semaphore::new(0));
+    let notify = Arc::clone(&gate_entered);
+    let (release, wait) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _gate = clipboard_delivery::lock();
+        notify.add_permits(1);
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    entered(&gate_entered).await;
+    let writer = Arc::clone(&inner);
+    let commit = tokio::spawn(async move { voice_edit_session::commit(&writer, id).await });
+    entered(&prepared).await;
+    std::fs::rename(&history_path, &saved_history).unwrap();
+    std::fs::create_dir(&history_path).unwrap();
+    release.send(()).unwrap();
+    holder.join().unwrap();
+
+    assert_eq!(commit.await.unwrap().unwrap_err(), "voiceEditHistoryUnavailable");
+    assert_eq!(WRITES.load(Ordering::SeqCst), 1);
+    assert_eq!(voice_edit_session::snapshot(&inner).unwrap().phase, VoiceEditPhase::Committing);
+    assert_eq!(inner.backend.list_history().unwrap_err().code, openless_core::BackendErrorCode::Persistence);
+
+    std::fs::remove_dir(&history_path).unwrap();
+    std::fs::rename(&saved_history, &history_path).unwrap();
+    assert_eq!(
+        voice_edit_session::commit(&inner, id).await.unwrap().phase,
+        VoiceEditPhase::Completed
+    );
+    assert_eq!(WRITES.load(Ordering::SeqCst), 1);
+    assert_eq!(inner.backend.list_history().unwrap()[0].insert_status, openless_core::HistoryInsertStatus::PasteSent);
+    assert_ne!(voice_edit_session::snapshot(&inner).unwrap(), before);
     inner.backend.shutdown().await.unwrap();
 }
 

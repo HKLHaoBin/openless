@@ -402,7 +402,7 @@ export function VoiceEditPanel({
                   {t('voiceEdit.finishInstruction')}
                 </button>
               ) : null}
-              {phase === 'draft_ready' || phase === 'preview' ? (
+              {phase === 'draft_ready' || phase === 'preview' || phase === 'committing' ? (
                 <button
                   className="ol-tool-button is-primary"
                   disabled={busy || closing || !context}
