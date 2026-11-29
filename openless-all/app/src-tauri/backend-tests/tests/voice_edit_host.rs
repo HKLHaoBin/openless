@@ -357,10 +357,10 @@ fn fixture_with_model(
     preferences.voice_edit_enabled = true;
     // The host tests provide a scripted selection polisher, not cloud ASR/LLM
     // credentials. Keep the initial recorder on the real dictation path while
-    // selecting the fixture-backed multimodal provider route.
+    // routing selection voice through that fixture-backed LLM seam.
     if model.is_some() {
-        preferences.multimodal_pipeline_enabled = true;
-        preferences.pipeline_mode = openless_core::shared_types::PipelineMode::Multimodal;
+        preferences.multimodal_pipeline_enabled = false;
+        preferences.pipeline_mode = openless_core::shared_types::PipelineMode::Traditional;
     }
     // This fixture supplies a fixed history timestamp; retention must not depend on today's date.
     preferences.history_retention_days = 0;
