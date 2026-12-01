@@ -44,6 +44,8 @@ class ImeTypingPanelInstrumentedTest {
     private val voiceEnds = mutableListOf<Boolean>()
     private val cursorMoves = mutableListOf<Int>()
     private var deleteWordCount = 0
+    private var deleteAllBeforeCursorCount = 0
+    private var undoDeleteCount = 0
     private var clearPreeditCount = 0
     private var commitRawCount = 0
     private var forgotCount = 0
@@ -58,6 +60,8 @@ class ImeTypingPanelInstrumentedTest {
         voiceEnds.clear()
         cursorMoves.clear()
         deleteWordCount = 0
+        deleteAllBeforeCursorCount = 0
+        undoDeleteCount = 0
         clearPreeditCount = 0
         commitRawCount = 0
         forgotCount = 0
@@ -76,6 +80,8 @@ class ImeTypingPanelInstrumentedTest {
             onCommitRawPreedit = { commitRawCount++ },
             onCursorMove = { cursorMoves += it },
             onDeleteWord = { deleteWordCount++ },
+            onDeleteAllBeforeCursor = { deleteAllBeforeCursorCount++ },
+            onUndoDelete = { undoDeleteCount++ },
         )
         renderKeyboard()
     }
@@ -358,6 +364,54 @@ class ImeTypingPanelInstrumentedTest {
         }
         assertTrue("退格左滑不应提交普通退格", actions.isEmpty())
         assertEquals(1, deleteWordCount)
+    }
+
+    @Test
+    fun backspaceSwipeUpTriggersAllBeforeCursorDeleteWithoutPlainBackspace() {
+        onMain {
+            buildPanel()
+            val start = keyCenter("backspace")
+            val up = PointF(start.x, start.y - 160f)
+            dispatch(MotionEvent.ACTION_DOWN, start)
+            dispatch(MotionEvent.ACTION_MOVE, up)
+            dispatch(MotionEvent.ACTION_UP, up)
+        }
+        assertTrue("退格上滑不应提交普通退格", actions.isEmpty())
+        assertEquals(1, deleteAllBeforeCursorCount)
+        assertEquals(0, undoDeleteCount)
+    }
+
+    @Test
+    fun backspaceSwipeIsSuppressedIfProcessingStartsAndStopsBeforeRelease() {
+        onMain {
+            buildPanel()
+            val start = keyCenter("backspace")
+            val up = PointF(start.x, start.y - 160f)
+            dispatch(MotionEvent.ACTION_DOWN, start)
+            dispatch(MotionEvent.ACTION_MOVE, up)
+            panel.renderVoice("Processing", recording = false, busy = true)
+            panel.renderVoice("", recording = false, busy = false)
+            dispatch(MotionEvent.ACTION_UP, up)
+        }
+        assertTrue("锁定期间识别的退格手势释放后不应执行", actions.isEmpty())
+        assertEquals(0, deleteWordCount)
+        assertEquals(0, deleteAllBeforeCursorCount)
+        assertEquals(0, undoDeleteCount)
+    }
+
+    @Test
+    fun backspaceSwipeDownTriggersUndoWithoutPlainBackspace() {
+        onMain {
+            buildPanel()
+            val start = keyCenter("backspace")
+            val down = PointF(start.x, start.y + 160f)
+            dispatch(MotionEvent.ACTION_DOWN, start)
+            dispatch(MotionEvent.ACTION_MOVE, down)
+            dispatch(MotionEvent.ACTION_UP, down)
+        }
+        assertTrue("退格下滑不应提交普通退格", actions.isEmpty())
+        assertEquals(0, deleteAllBeforeCursorCount)
+        assertEquals(1, undoDeleteCount)
     }
 
     @Test
