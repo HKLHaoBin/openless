@@ -523,6 +523,21 @@ struct RegexApplicationBudget {
     exhausted: bool,
 }
 
+impl RegexApplicationBudget {
+    fn reserve_scan(&mut self, bytes: usize) -> bool {
+        let Some(new_scan_bytes) = self.scan_bytes.checked_add(bytes) else {
+            self.exhausted = true;
+            return false;
+        };
+        if new_scan_bytes > MAX_REGEX_SCAN_BYTES {
+            self.exhausted = true;
+            return false;
+        }
+        self.scan_bytes = new_scan_bytes;
+        true
+    }
+}
+
 fn apply_regex_rules_longest_match_wins(
     text: String,
     rules: &[CorrectionRule],
@@ -558,15 +573,9 @@ fn apply_regex_rules_longest_match_wins(
 
     let mut candidates = Vec::new();
     for (prepared_rule, rule) in prepared_rules.iter().enumerate() {
-        let Some(new_scan_bytes) = budget.scan_bytes.checked_add(text.len()) else {
-            budget.exhausted = true;
-            return text;
-        };
-        if new_scan_bytes > MAX_REGEX_SCAN_BYTES {
-            budget.exhausted = true;
+        if !budget.reserve_scan(text.len()) {
             return text;
         }
-        budget.scan_bytes = new_scan_bytes;
 
         let mut rule_aborted = false;
         let mut match_count = 0;
@@ -577,6 +586,10 @@ fn apply_regex_rules_longest_match_wins(
             };
             if whole.start() == whole.end() {
                 continue;
+            }
+            if !budget.reserve_scan(text.len()) {
+                rule_aborted = true;
+                break;
             }
             match_count += 1;
             if match_count > MAX_REGEX_MATCHES_PER_RULE {
@@ -636,7 +649,7 @@ fn apply_regex_rules_longest_match_wins(
             .then_with(|| left.start.cmp(&right.start))
     });
 
-    let mut selected = BTreeMap::new();
+    let mut selected: BTreeMap<usize, RegexMatchCandidate> = BTreeMap::new();
     for candidate in candidates {
         let overlaps_previous = selected
             .range(..=candidate.start)
