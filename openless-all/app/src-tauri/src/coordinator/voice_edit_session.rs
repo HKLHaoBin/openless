@@ -27,6 +27,14 @@ pub(crate) struct VoiceEditHostState {
     pub(crate) pending_start_id: Option<SessionId>,
     pub(crate) dictation_session_id: Option<SessionId>,
     pub(crate) finishing_initial_dictation: bool,
+    /// Initial recorder start currently in flight for this voice-edit session.
+    initial_recording_start_id: Option<SessionId>,
+    /// Existing overlay recorder fenced while the voice-edit backend starts.
+    initial_recording_id: Option<SessionId>,
+    /// Whole-session cancellation won while the initial recorder was starting.
+    cancelled_initial_recording_start: Option<SessionId>,
+    /// A late initial recorder whose cancellation failed, retained for retry.
+    pending_cancelled_initial_recording: Option<(SessionId, SessionId)>,
     pub(crate) target: Option<VoiceEditNativeTarget>,
     pub(crate) original_text: String,
     pub(crate) duration_ms: u64,
@@ -97,6 +105,10 @@ async fn start_with_recording(
         let mut host = inner.voice_edit_host.lock();
         if host.pending_start_id.is_some()
             || host.dictation_session_id.is_some()
+            || host.initial_recording_start_id.is_some()
+            || host.initial_recording_id.is_some()
+            || host.cancelled_initial_recording_start.is_some()
+            || host.pending_cancelled_initial_recording.is_some()
             || host.cancelled_instruction_id.is_some()
             || host.pending_cancelled_recording.is_some()
             || host.pending_commit_reconciliation.is_some()
@@ -133,6 +145,10 @@ async fn start_with_recording(
         host.target = Some(target);
         host.dictation_session_id = None;
         host.finishing_initial_dictation = false;
+        host.initial_recording_start_id = None;
+        host.initial_recording_id = None;
+        host.cancelled_initial_recording_start = None;
+        host.pending_cancelled_initial_recording = None;
         host.original_text = original;
         host.duration_ms = 0;
         host.instruction_id = None;
@@ -141,15 +157,39 @@ async fn start_with_recording(
         host.pending_commit_reconciliation = None;
         id
     };
-    if let Err(_error) = inner.backend.start().await {
-        let _ = cancel(inner, Some(session_id)).await;
-        return Err("voiceEditSessionStartFailed".into());
-    }
-    {
+    if existing_recording.is_some() {
         let mut host = inner.voice_edit_host.lock();
-        if current_session(&mut host, session_id)?.snapshot().phase != VoiceEditPhase::Dictating {
+        if !current_session(&mut host, session_id)
+            .is_ok_and(|session| session.snapshot().phase == VoiceEditPhase::Dictating)
+        {
             return Err("voiceEditSessionChanged".into());
         }
+        // The overlay recorder already exists. Fence its ownership before the
+        // backend handoff so whole-session cancellation can cancel this exact
+        // recorder while start() is still awaiting.
+        host.initial_recording_start_id = Some(session_id);
+        host.initial_recording_id = existing_recording;
+    }
+    if let Err(_error) = inner.backend.start().await {
+        let cancelled = cancel(inner, Some(session_id)).await;
+        if cancelled.is_ok() {
+            let mut host = inner.voice_edit_host.lock();
+            if host.initial_recording_start_id == Some(session_id) {
+                host.initial_recording_start_id = None;
+                host.initial_recording_id = None;
+                host.cancelled_initial_recording_start = None;
+            }
+        }
+        return Err("voiceEditSessionStartFailed".into());
+    }
+    if existing_recording.is_none() {
+        let mut host = inner.voice_edit_host.lock();
+        if !current_session(&mut host, session_id)
+            .is_ok_and(|session| session.snapshot().phase == VoiceEditPhase::Dictating)
+        {
+            return Err("voiceEditSessionChanged".into());
+        }
+        host.initial_recording_start_id = Some(session_id);
     }
     let persisted = {
         let host = inner.voice_edit_host.lock();
@@ -157,21 +197,52 @@ async fn start_with_recording(
     };
     if let Err(error) = persisted {
         let _ = cancel(inner, Some(session_id)).await;
+        // History persistence failed before the recorder-start future was
+        // created, so no late recorder can consume this cancellation marker.
+        // Retire it here without changing the late-start fencing below.
+        let mut host = inner.voice_edit_host.lock();
+        if host.cancelled_initial_recording_start == Some(session_id) {
+            host.cancelled_initial_recording_start = None;
+        }
         return Err(error);
+    }
+    {
+        let mut host = inner.voice_edit_host.lock();
+        if !current_session(&mut host, session_id)
+            .is_ok_and(|session| session.snapshot().phase == VoiceEditPhase::Dictating)
+        {
+            // Cancellation can win after the marker is published but before
+            // the recorder-start future exists. There is no late result to
+            // consume this tombstone on this path, so retire it here; the
+            // actual await path still keeps it until its recorder ID arrives.
+            if host.cancelled_initial_recording_start == Some(session_id) {
+                host.cancelled_initial_recording_start = None;
+            }
+            return Err("voiceEditSessionChanged".into());
+        }
+        host.initial_recording_start_id = Some(session_id);
     }
     let recording = match existing_recording {
         Some(id) => Ok(id),
-        None => {
-            inner
-                .backend
-                .start_dictation_with_options(DictationStartOptions {
-                    insert_text: false,
-                    output_target: DictationOutputTarget::VoiceEdit,
-                    ..DictationStartOptions::default()
-                })
-                .await
-        }
+        None => inner
+            .backend
+            .start_dictation_with_options(DictationStartOptions {
+                insert_text: false,
+                output_target: DictationOutputTarget::VoiceEdit,
+                ..DictationStartOptions::default()
+            })
+            .await,
     };
+    if recording.is_err() {
+        let mut host = inner.voice_edit_host.lock();
+        if host.initial_recording_start_id == Some(session_id) {
+            host.initial_recording_start_id = None;
+            host.initial_recording_id = None;
+        }
+        if host.cancelled_initial_recording_start == Some(session_id) {
+            host.cancelled_initial_recording_start = None;
+        }
+    }
     let recording_id = match recording {
         Ok(id) => id,
         Err(_error) => {
@@ -181,18 +252,51 @@ async fn start_with_recording(
     };
     let snapshot = {
         let mut host = inner.voice_edit_host.lock();
-        match current_session(&mut host, session_id) {
-            Ok(session) if session.snapshot().phase == VoiceEditPhase::Dictating => {
-                let snapshot = session.snapshot();
-                host.dictation_session_id = Some(recording_id);
-                inner.host.set_voice_edit_interactive(true);
-                Some(snapshot)
+        if host.cancelled_initial_recording_start == Some(session_id) {
+            // Whole-session cancellation won before the recorder ID arrived.
+            // Fence this exact late recorder and retain it if teardown fails.
+            host.cancelled_initial_recording_start = None;
+            host.initial_recording_start_id = None;
+            host.initial_recording_id = None;
+            host.pending_cancelled_initial_recording = Some((session_id, recording_id));
+            None
+        } else if host.initial_recording_start_id == Some(session_id)
+            && current_session(&mut host, session_id)
+                .is_ok_and(|session| session.snapshot().phase == VoiceEditPhase::Dictating)
+        {
+            let snapshot = host
+                .session
+                .as_ref()
+                .expect("current session was just checked")
+                .snapshot();
+            host.initial_recording_start_id = None;
+            host.initial_recording_id = None;
+            host.dictation_session_id = Some(recording_id);
+            inner.host.set_voice_edit_interactive(true);
+            Some(snapshot)
+        } else {
+            host.initial_recording_start_id = None;
+            if host.initial_recording_id != Some(recording_id) {
+                host.initial_recording_id = None;
             }
-            _ => None,
+            None
         }
     };
     let Some(snapshot) = snapshot else {
         let _ = inner.backend.cancel_dictation(Some(recording_id)).await;
+        let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
+        if !still_owned {
+            let mut host = inner.voice_edit_host.lock();
+            if host.pending_cancelled_initial_recording == Some((session_id, recording_id)) {
+                host.pending_cancelled_initial_recording = None;
+            }
+            if host.initial_recording_id == Some(recording_id) {
+                host.initial_recording_id = None;
+            }
+        }
+        if still_owned {
+            return Err("voiceEditInstructionUnavailable".into());
+        }
         return Err("voiceEditSessionChanged".into());
     };
     Ok(snapshot)
@@ -320,7 +424,7 @@ pub(super) async fn start_instruction_with_options(
         }
     };
     if cancellation_requested {
-        let cancelled = inner.backend.cancel_dictation(Some(recording_id)).await;
+        let _cancelled = inner.backend.cancel_dictation(Some(recording_id)).await;
         let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
         if !still_owned {
             let mut host = inner.voice_edit_host.lock();
@@ -328,7 +432,7 @@ pub(super) async fn start_instruction_with_options(
                 host.pending_cancelled_recording = None;
             }
         }
-        if still_owned || cancelled.is_err() {
+        if still_owned {
             return Err("voiceEditInstructionUnavailable".into());
         }
         return Err("voiceEditInstructionChanged".into());
@@ -587,6 +691,12 @@ pub(super) async fn cancel_instruction(
         let mut host = inner.voice_edit_host.lock();
         if host.pending_cancelled_recording == Some((instruction_id, recording_id)) {
             host.pending_cancelled_recording = None;
+            if host.session.as_ref().map(VoiceEditSession::session_id) == Some(id)
+                && host.dictation_session_id == Some(recording_id)
+            {
+                host.dictation_session_id = None;
+                host.finishing_initial_dictation = false;
+            }
         } else if host.session.as_ref().map(VoiceEditSession::session_id) == Some(id)
             && host.dictation_session_id == Some(recording_id)
         {
@@ -735,6 +845,8 @@ pub(super) async fn cancel(
         if let Some(id) = id {
             let _ = current_session(&mut host, id)?;
         }
+        let pending_initial_recorder_start = host.initial_recording_start_id.is_some();
+        let existing_overlay_recorder = host.initial_recording_id.is_some();
         let pending_recorder_start = host.dictation_session_id.is_none()
             && host.instruction_id.is_some()
             && host.session.as_ref().is_some_and(|session| {
@@ -750,7 +862,20 @@ pub(super) async fn cancel(
         }
         host.pending_start_id = None;
         let instruction_id = host.instruction_id;
-        if pending_recorder_start {
+        if pending_initial_recorder_start {
+            if !existing_overlay_recorder {
+                // Preserve the exact session so a recorder returned after this
+                // cancel is fenced and routed through initial-recorder cleanup.
+                // Clear the in-flight marker now: the start future may be dropped,
+                // and a dropped future cannot perform the late-result cleanup that
+                // would otherwise make can_close stay busy forever.
+                host.cancelled_initial_recording_start = host.initial_recording_start_id;
+            }
+            // An overlay recorder has an authoritative ID already. Keep that
+            // ownership handle for cleanup, but do not create a late-result
+            // tombstone for a future that does not exist.
+            host.initial_recording_start_id = None;
+        } else if pending_recorder_start {
             // Preserve the exact in-flight instruction so a recorder returned
             // after this cancel is routed through the same cleanup state
             // machine as cancel_instruction. Applying requests have no
@@ -765,28 +890,41 @@ pub(super) async fn cancel(
         inner.host.set_voice_edit_interactive(false);
         (
             host.dictation_session_id
-                .or_else(|| host.pending_cancelled_recording.map(|(_, recording_id)| recording_id)),
+                .or_else(|| host.pending_cancelled_recording.map(|(_, recording_id)| recording_id))
+                .or_else(|| host.initial_recording_id)
+                .or_else(|| {
+                    host.pending_cancelled_initial_recording
+                        .map(|(_, recording_id)| recording_id)
+                }),
             snapshot,
         )
     };
     if let Some(recording_id) = recording_id {
-        let result = inner.backend.cancel_dictation(Some(recording_id)).await;
+        let _result = inner.backend.cancel_dictation(Some(recording_id)).await;
         // Core can release ownership before adapter cleanup reports an error.
         // Keep a retry handle only while this exact backend session is still live.
         let still_owned = inner.backend.snapshot().dictation.session_id == Some(recording_id);
-        let mut host = inner.voice_edit_host.lock();
-        if !still_owned {
-            if host.dictation_session_id == Some(recording_id) {
-                host.dictation_session_id = None;
-                host.finishing_initial_dictation = false;
-            }
-            if host.pending_cancelled_recording
-                .is_some_and(|(_, pending_id)| pending_id == recording_id)
-            {
-                host.pending_cancelled_recording = None;
-            }
+        if still_owned {
+            return Err("voiceEditInstructionUnavailable".into());
         }
-        result.map_err(|e| e.to_string())?;
+        let mut host = inner.voice_edit_host.lock();
+        if host.dictation_session_id == Some(recording_id) {
+            host.dictation_session_id = None;
+            host.finishing_initial_dictation = false;
+        }
+        if host.pending_cancelled_recording
+            .is_some_and(|(_, pending_id)| pending_id == recording_id)
+        {
+            host.pending_cancelled_recording = None;
+        }
+        if host.pending_cancelled_initial_recording
+            .is_some_and(|(_, pending_id)| pending_id == recording_id)
+        {
+            host.pending_cancelled_initial_recording = None;
+        }
+        if host.initial_recording_id == Some(recording_id) {
+            host.initial_recording_id = None;
+        }
     }
     Ok(snapshot)
 }
@@ -798,6 +936,10 @@ pub(super) fn can_close(inner: &Arc<Inner>, id: Option<SessionId>) -> Result<(),
     }
     if host.pending_start_id.is_some()
         || host.dictation_session_id.is_some()
+        || host.initial_recording_start_id.is_some()
+        || host.initial_recording_id.is_some()
+        || host.cancelled_initial_recording_start.is_some()
+        || host.pending_cancelled_initial_recording.is_some()
         || host.cancelled_instruction_id.is_some()
         || host.pending_cancelled_recording.is_some()
         || host.pending_commit_reconciliation.is_some()
