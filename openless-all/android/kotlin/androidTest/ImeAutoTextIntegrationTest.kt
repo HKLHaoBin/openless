@@ -134,7 +134,126 @@ class ImeAutoTextIntegrationTest {
         }
     }
 
-    private fun editor(text: String, reportsPosition: Boolean = true): Pair<OpenLessImeService, EditText> {
+    @Test fun deleteAllBeforeCursorCanBeUndoneAtTheOriginalCaret() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("prefix target suffix")
+        val caret = "prefix target".length
+        edit.setSelection(caret)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals(" suffix", edit.text.toString())
+
+        call(service, "handleTypingUndoDelete")
+        assertEquals("prefix target suffix", edit.text.toString())
+        assertEquals(caret, edit.selectionStart)
+        assertEquals(caret, edit.selectionEnd)
+    }
+
+    @Test fun deleteAllBeforeCursorUsesTheDirectEditableWhenExtractedTextIsUnavailable() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("prefix suffix", reportsPosition = false)
+        val caret = "prefix".length
+        edit.setSelection(caret)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals(" suffix", edit.text.toString())
+
+        call(service, "handleTypingUndoDelete")
+        assertEquals("prefix suffix", edit.text.toString())
+        assertEquals(caret, edit.selectionStart)
+        assertEquals(caret, edit.selectionEnd)
+    }
+
+    @Test fun deleteAllBeforeCursorUsesValidatedExtractedTextWithoutEditableAccess() = instrumentation.runOnMainSync {
+        val service = OpenLessImeService()
+        ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }.invoke(service, instrumentation.targetContext)
+        service.inputMode = OpenLessImeService.InputMode.ENGLISH
+        val edit = EditText(instrumentation.targetContext).apply {
+            setText("prefix suffix")
+            setSelection("prefix".length)
+        }
+        val connection = object : android.view.inputmethod.InputConnectionWrapper(
+            object : android.view.inputmethod.BaseInputConnection(edit, true) {
+                override fun getEditable(): Editable = edit.text
+            }, false,
+        ) {
+            override fun getExtractedText(
+                request: android.view.inputmethod.ExtractedTextRequest?,
+                flags: Int,
+            ) = ExtractedText().apply {
+                text = edit.text.toString()
+                startOffset = 0
+                partialStartOffset = -1
+                partialEndOffset = -1
+                selectionStart = edit.selectionStart
+                selectionEnd = edit.selectionEnd
+            }
+        }
+        setField(service, "draftEdit", edit)
+        setField(service, "draftConnection", connection)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals(" suffix", edit.text.toString())
+    }
+
+    @Test fun unavailableExtractedTextStillHonorsARealSelection() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abcdef", reportsPosition = false, reportsSelection = false)
+        edit.setSelection(2, 5)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals("abf", edit.text.toString())
+    }
+
+    @Test fun ordinaryBackspaceUsesARealSelectionWhenSelectedTextIsUnavailable() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abcdef", reportsPosition = false, reportsSelection = false)
+        edit.setSelection(2, 5)
+        call(service, "deleteBackward")
+        assertEquals("abf", edit.text.toString())
+    }
+
+    @Test fun wordSwipeUsesARealSelectionWhenSelectedTextIsUnavailable() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abcdef", reportsPosition = false, reportsSelection = false)
+        edit.setSelection(2, 5)
+        call(service, "handleTypingDeleteWord")
+        assertEquals("abf", edit.text.toString())
+    }
+
+    @Test fun unknownSelectionFailsClosedForDeleteAllBeforeCursor() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abcdef", reportsPosition = false, reportsSelection = false)
+        setField(service, "draftConnection", object : InputConnectionWrapper(
+            connection(edit, reportsPosition = false, reportsSelection = false), false,
+        ) {})
+        edit.setSelection(2, 5)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals("abcdef", edit.text.toString())
+    }
+
+    @Test fun deleteUndoIsInvalidatedByAnExternalCaretMove() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        edit.setSelection(3)
+        call(service, "deleteBackward")
+        assertEquals("ab", edit.text.toString())
+
+        edit.setSelection(1)
+        service.onUpdateSelection(2, 2, 1, 1, -1, -1)
+        call(service, "handleTypingUndoDelete")
+        assertEquals("ab", edit.text.toString())
+        assertEquals(1, edit.selectionStart)
+        assertEquals(1, edit.selectionEnd)
+    }
+
+    @Test fun selectedDeleteUndoRestoresTheOriginalSelection() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abcdef")
+        edit.setSelection(2, 5)
+        call(service, "deleteBackward")
+        assertEquals("abf", edit.text.toString())
+
+        call(service, "handleTypingUndoDelete")
+        assertEquals("abcdef", edit.text.toString())
+        assertEquals(2, edit.selectionStart)
+        assertEquals(5, edit.selectionEnd)
+    }
+
+    private fun editor(
+        text: String,
+        reportsPosition: Boolean = true,
+        reportsSelection: Boolean = true,
+    ): Pair<OpenLessImeService, EditText> {
         val service = OpenLessImeService()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
             .apply { isAccessible = true }.invoke(service, instrumentation.targetContext)
@@ -144,20 +263,30 @@ class ImeAutoTextIntegrationTest {
             setSelection(length())
         }
         setField(service, "draftEdit", edit)
-        setField(service, "draftConnection", connection(edit, reportsPosition))
+        setField(service, "draftConnection", connection(edit, reportsPosition, reportsSelection))
         return service to edit
     }
 
-    private fun connection(edit: EditText, reportsPosition: Boolean): InputConnection = object : BaseInputConnection(edit, true) {
+    private fun connection(
+        edit: EditText,
+        reportsPosition: Boolean,
+        reportsSelection: Boolean = true,
+    ): InputConnection = object : BaseInputConnection(edit, true) {
         override fun getEditable(): Editable = edit.text
         override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
             if (!reportsPosition) return null
             return ExtractedText().apply {
                 text = edit.text.toString()
                 startOffset = 0
+                partialStartOffset = -1
+                partialEndOffset = -1
                 selectionStart = edit.selectionStart
                 selectionEnd = edit.selectionEnd
             }
+        }
+        override fun getSelectedText(flags: Int): CharSequence? {
+            if (!reportsSelection) return null
+            return super.getSelectedText(flags)
         }
     }
 

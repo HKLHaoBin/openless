@@ -35,6 +35,8 @@ internal class ImeTypingPanel(
     private val onCommitRawPreedit: () -> Unit = {},
     private val onCursorMove: (Int) -> Unit = {},
     private val onDeleteWord: () -> Unit = {},
+    private val onDeleteAllBeforeCursor: () -> Unit = {},
+    private val onUndoDelete: () -> Unit = {},
 ) : LinearLayout(context) {
     internal data class Candidate(
         val label: String,
@@ -210,6 +212,7 @@ internal class ImeTypingPanel(
     fun renderVoice(message: String, recording: Boolean, busy: Boolean, level: Float? = null, cancellable: Boolean = recording || busy) {
         listening = recording
         processing = busy
+        if (recording || busy) grid.suppressBackspaceGestureForLock()
         voiceCancel.isEnabled = cancellable
         voiceCancel.alpha = if (cancellable) 1f else 0.4f
         voiceCancel.text = if (english) "Cancel" else "取消"
@@ -548,6 +551,11 @@ internal class ImeTypingPanel(
     private inner class KeyGrid(context: Context) : ViewGroup(context) {
         private val handler = Handler(Looper.getMainLooper())
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        private val backspaceSwipeThreshold = dpf(38f)
+        private val backspaceGesture = ImeGestureSession(
+            backspaceSwipeThreshold,
+            axisDominance = 1.3f,
+        )
         private var rows = emptyList<List<ImeKeySpec>>()
         private val keys = linkedMapOf<KeyCapView, ImeKeySpec>()
         private fun specOf(view: KeyCapView?): ImeKeySpec? = if (view == null) null else keys[view]
@@ -560,6 +568,7 @@ internal class ImeTypingPanel(
         private var cursorSliding = false
         private var cursorAnchorX = 0f
         private var backspaceSwiping = false
+        private var backspaceGestureBlocked = false
         private var repeating = false
         private var pointerActive = false
         private var voiceRejected = false
@@ -689,7 +698,11 @@ internal class ImeTypingPanel(
                     beginPointer(event.getPointerId(0), event.x, event.y)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (listening || processing || holdingVoice) return true
+                    if (listening || processing || holdingVoice) {
+                        cancelTouch()
+                        return true
+                    }
+                    // Multi-touch rollover: commit the held text key immediately and track the new finger.
                     val newIndex = event.actionIndex
                     val newPointerId = event.getPointerId(newIndex)
                     val newX = event.getX(newIndex)
@@ -706,7 +719,7 @@ internal class ImeTypingPanel(
                             onAction(prevSpec.action)
                         }
                         beginPointer(newPointerId, newX, newY)
-                    } else if (!cursorSliding && !backspaceSwiping) {
+                    } else {
                         cancelTouch()
                     }
                 }
@@ -744,9 +757,9 @@ internal class ImeTypingPanel(
                             }
                         }
                     } else if (spec?.action == ImeKeyAction.Backspace) {
-                        val dx = x - downX
-                        val dy = y - downY
-                        if (!repeating && !backspaceSwiping && -dx > dpf(38f) && abs(dx) > abs(dy) * 1.3f) {
+                        if (!repeating && !backspaceSwiping &&
+                            backspaceGesture.move(x, y) != ImeGestureSession.Axis.NONE
+                        ) {
                             handler.removeCallbacks(repeat)
                             backspaceSwiping = true
                             onFeedback()
@@ -807,13 +820,17 @@ internal class ImeTypingPanel(
             pointerActive = true
             downX = x
             downY = y
+            backspaceGestureBlocked = false
             pressed = hit(x, y)
             pressed?.isPressed = true
             showPreview(pressed)
             parent?.requestDisallowInterceptTouchEvent(true)
             onFeedback()
             when (specOf(pressed)?.action) {
-                ImeKeyAction.Backspace -> handler.postDelayed(repeat, ViewConfiguration.getLongPressTimeout().toLong())
+                ImeKeyAction.Backspace -> {
+                    backspaceGesture.begin(x, y, horizontal = true, up = true, down = true)
+                    handler.postDelayed(repeat, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 ImeKeyAction.Space -> handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                 is ImeKeyAction.Text -> if (specOf(pressed)?.secondary != null) {
                     handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
@@ -831,6 +848,18 @@ internal class ImeTypingPanel(
             val wasSwipeSecondary = swipeUpSecondary
             val wasCursorSlide = cursorSliding
             val wasBackspaceSwipe = backspaceSwiping
+            val wasBackspaceGestureBlocked = backspaceGestureBlocked
+            val editingLocked = listening || processing
+            val backspaceDirection = if (wasBackspaceSwipe) {
+                backspaceGesture.release(
+                    x,
+                    y,
+                    horizontalThreshold = backspaceSwipeThreshold,
+                    verticalThreshold = backspaceSwipeThreshold,
+                )
+            } else {
+                null
+            }
             val rejected = voiceRejected
             val terminal = hit(x, y)
             val hadTarget = terminal == pressed && pressed != null
@@ -838,7 +867,15 @@ internal class ImeTypingPanel(
             when {
                 wasVoice -> onVoiceEnd(cancelled)
                 wasCursorSlide -> Unit
-                wasBackspaceSwipe -> onDeleteWord()
+                wasBackspaceSwipe -> if (!editingLocked && !wasBackspaceGestureBlocked) {
+                    when (backspaceDirection) {
+                        ImeGestureSession.Direction.LEFT -> onDeleteWord()
+                        ImeGestureSession.Direction.UP -> onDeleteAllBeforeCursor()
+                        ImeGestureSession.Direction.DOWN -> onUndoDelete()
+                        else -> Unit
+                    }
+                }
+                wasBackspaceGestureBlocked -> Unit
                 wasSwipeSecondary && spec?.secondary != null -> onAction(ImeKeyAction.Text(spec.secondary))
                 !rejected && hadTarget && spec != null && !didRepeat -> {
                     if (wasLongPress && spec.secondary != null) onAction(ImeKeyAction.Text(spec.secondary))
@@ -884,10 +921,19 @@ internal class ImeTypingPanel(
             swipeUpSecondary = false
             cursorSliding = false
             backspaceSwiping = false
+            backspaceGestureBlocked = false
+            backspaceGesture.cancel()
             repeating = false
             holdingVoice = false
             voiceCancelled = false
             voiceRejected = false
+        }
+
+        fun suppressBackspaceGestureForLock() {
+            if (!pointerActive || holdingVoice || specOf(pressed)?.action != ImeKeyAction.Backspace) return
+            backspaceGestureBlocked = true
+            handler.removeCallbacks(repeat)
+            backspaceGesture.cancel()
         }
 
         fun cancelTouch() {
