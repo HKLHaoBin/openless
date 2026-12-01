@@ -2,6 +2,21 @@
 
 use crate::types::InsertStatus;
 
+#[cfg(not(test))]
+macro_rules! issue1524_probe {
+    ($($args:tt)*) => {{
+        #[cfg(target_os = "windows")]
+        {
+            crate::issue1524_debug::emit($($args)*);
+        }
+    }};
+}
+
+#[cfg(test)]
+macro_rules! issue1524_probe {
+    ($($args:tt)*) => {};
+}
+
 // Lock order: delivery gate, then any clipboard/target metadata. Native target validation
 // must not acquire this gate again; it reads AX/UIA without simulated copy.
 static CLIPBOARD_DELIVERY: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
@@ -107,12 +122,34 @@ pub(crate) fn insert_with(
     expected: Option<u64>,
     mut still_current: impl FnMut() -> bool,
 ) -> InsertStatus {
-    insert_with_confirmation(
+    insert_with_policy(
         clipboard,
         text,
         restore_after_paste,
         expected,
         &mut still_current,
+        false,
+        None::<fn() -> bool>,
+    )
+}
+
+/// Ordinary Windows paste may continue when an external clipboard owner has
+/// republished the exact inserted text but removed OpenLess's receipt marker.
+/// Selection/target-bound delivery keeps the strict ownership policy above.
+pub(crate) fn insert_with_same_text_tolerance(
+    clipboard: &mut impl ClipboardDelivery,
+    text: &str,
+    restore_after_paste: bool,
+    expected: Option<u64>,
+    mut still_current: impl FnMut() -> bool,
+) -> InsertStatus {
+    insert_with_policy(
+        clipboard,
+        text,
+        restore_after_paste,
+        expected,
+        &mut still_current,
+        true,
         None::<fn() -> bool>,
     )
 }
@@ -125,32 +162,93 @@ pub(crate) fn insert_with_confirmation(
     mut still_current: impl FnMut() -> bool,
     confirm: Option<impl FnOnce() -> bool>,
 ) -> InsertStatus {
+    insert_with_policy(
+        clipboard,
+        text,
+        restore_after_paste,
+        expected,
+        &mut still_current,
+        false,
+        confirm,
+    )
+}
+
+fn insert_with_policy(
+    clipboard: &mut impl ClipboardDelivery,
+    text: &str,
+    restore_after_paste: bool,
+    expected: Option<u64>,
+    mut still_current: impl FnMut() -> bool,
+    allow_unowned_same_text: bool,
+    confirm: Option<impl FnOnce() -> bool>,
+) -> InsertStatus {
     if text.is_empty() {
         return InsertStatus::CopiedFallback;
     }
     let _delivery = lock();
+    issue1524_probe!(
+        "P1",
+        &["H1", "H2", "H3", "H4"],
+        "paste_preflight",
+        "started",
+        serde_json::json!({
+            "allow_unowned_same_text": allow_unowned_same_text,
+            "expected_present": expected.is_some(),
+            "restore_after_paste": restore_after_paste,
+            "text_chars": crate::issue1524_debug::bounded_char_count(text, 4096),
+        }),
+    );
     // A workflow cancelled or moved while waiting must not even borrow the clipboard.
     if !still_current() {
+        issue1524_probe!(
+            "P2", &["H2", "H3"], "paste_preflight", "rejected_not_current",
+            serde_json::json!({"receipt_owned": false, "same_text": null}),
+        );
         return InsertStatus::NotRequested;
     }
     if expected.is_some() && !revision_matches(expected, clipboard.sequence()) {
+        issue1524_probe!(
+            "P2", &["H2", "H3"], "paste_preflight", "rejected_revision",
+            serde_json::json!({"receipt_owned": false, "same_text": null}),
+        );
         return InsertStatus::NotRequested;
     }
     let previous_text = match clipboard.text() {
         Ok(previous) => previous,
         Err(error) => {
             log::warn!("[insertion] clipboard backup failed: {error}");
+            issue1524_probe!(
+                "P2", &["H1", "H2"], "paste_preflight", "backup_failed",
+                serde_json::json!({"receipt_owned": false, "same_text": null}),
+            );
             return InsertStatus::Failed;
         }
     };
     // Reading the backup may take time. Do not borrow a newer external copy.
     if expected.is_some() && !revision_matches(expected, clipboard.sequence()) {
+        issue1524_probe!(
+            "P2", &["H1", "H2"], "paste_preflight", "rejected_revision",
+            serde_json::json!({"receipt_owned": false, "same_text": null}),
+        );
         return InsertStatus::NotRequested;
     }
     match clipboard.set_text_if_revision(text, expected) {
         Ok(true) => {}
-        Ok(false) => return InsertStatus::NotRequested,
-        Err(error) => { log::warn!("[insertion] clipboard write failed: {error}"); return InsertStatus::Failed; }
+        Ok(false) => {
+            issue1524_probe!(
+                "P2", &["H1", "H2"], "paste_preflight", "write_rejected",
+                serde_json::json!({"receipt_owned": false, "same_text": null}),
+            );
+            return InsertStatus::NotRequested;
+        }
+        Err(error) => {
+            log::warn!("[insertion] clipboard write failed: {error}");
+            issue1524_probe!(
+                "P2", &["H1", "H2"], "paste_preflight", "write_failed",
+                serde_json::json!({"receipt_owned": false, "same_text": null}),
+            );
+            return InsertStatus::Failed;
+        }
     }
     let plan = ClipboardRestorePlan {
         inserted_text: text.to_string(),
@@ -159,18 +257,71 @@ pub(crate) fn insert_with_confirmation(
     };
     if !still_current() {
         if owns(clipboard, &plan) {
+            issue1524_probe!(
+                "P2", &["H2", "H3"], "paste_preflight", "rejected_not_current_with_receipt",
+                serde_json::json!({"receipt_owned": true, "same_text": true}),
+            );
             return InsertStatus::CopiedFallback;
         }
+        issue1524_probe!(
+            "P2", &["H2", "H3"], "paste_preflight", "rejected_not_current",
+            serde_json::json!({"receipt_owned": false, "same_text": null}),
+        );
         return InsertStatus::NotRequested;
     }
-    // AX/UIA validation can cross a newer external copy. Never dispatch that content.
-    if !owns(clipboard, &plan) {
+    // AX/UIA validation can cross a newer external copy. Strict selection/target-bound
+    // delivery never dispatches unowned content. Ordinary Windows paste may continue
+    // when the external owner left the exact final text in place.
+    let receipt_owned = owns(clipboard, &plan);
+    let same_text = clipboard.text().ok().flatten().as_deref() == Some(text);
+    issue1524_probe!(
+        "P2",
+        &["H1", "H2", "H3", "H4"],
+        "paste_ownership",
+        if receipt_owned || (allow_unowned_same_text && same_text) {
+            "accepted"
+        } else {
+            "rejected"
+        },
+        serde_json::json!({
+            "receipt_owned": receipt_owned,
+            "same_text": same_text,
+            "allow_unowned_same_text": allow_unowned_same_text,
+            "receipt_sequence_present": plan.sequence.is_some(),
+        }),
+    );
+    if !receipt_owned && (!allow_unowned_same_text || !same_text) {
         return InsertStatus::NotRequested;
+    }
+    if !receipt_owned {
+        log::warn!(
+            "[insertion] clipboard receipt changed but exact text remains; dispatching without restore"
+        );
     }
     let status = match clipboard.paste() {
-        Ok(()) | Err(DispatchError::OutcomeUnknown) => InsertStatus::PasteSent,
+        Ok(()) => {
+            issue1524_probe!(
+                "P3", &["H1", "H4"], "paste_dispatch", "sent",
+                serde_json::json!({"receipt_owned": receipt_owned, "same_text": same_text}),
+            );
+            InsertStatus::PasteSent
+        }
+        Err(DispatchError::OutcomeUnknown) => {
+            issue1524_probe!(
+                "P3", &["H4"], "paste_dispatch", "unknown",
+                serde_json::json!({"receipt_owned": receipt_owned, "same_text": same_text}),
+            );
+            InsertStatus::PasteSent
+        }
         Err(DispatchError::NotSent) => {
-            return if owns(clipboard, &plan) {
+            issue1524_probe!(
+                "P3", &["H4"], "paste_dispatch", "not_sent",
+                serde_json::json!({"receipt_owned": receipt_owned, "same_text": same_text}),
+            );
+            let receipt_owned = owns(clipboard, &plan);
+            let same_text = allow_unowned_same_text
+                && clipboard.text().ok().flatten().as_deref() == Some(text);
+            return if receipt_owned || same_text {
                 InsertStatus::CopiedFallback
             } else {
                 InsertStatus::NotRequested

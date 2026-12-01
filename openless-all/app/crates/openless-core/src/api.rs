@@ -2322,7 +2322,7 @@ impl ActiveTextInsertion {
                 let complete = matches!(written, Ok(result) if result.written_chars >= expected);
                 if complete {
                     if self.save_streamed_text_to_clipboard {
-                        if let Err(error) = self.platform.copy(final_text).await {
+                        if let Err(error) = self.platform.copy_streamed_text(final_text).await {
                             log::warn!("failed to preserve streamed text on clipboard: {error}");
                         }
                     }
@@ -2333,7 +2333,7 @@ impl ActiveTextInsertion {
             }
             FinalReconciliation::Complete => {
                 if self.save_streamed_text_to_clipboard {
-                    if let Err(error) = self.platform.copy(final_text).await {
+                    if let Err(error) = self.platform.copy_streamed_text(final_text).await {
                         log::warn!("failed to preserve streamed text on clipboard: {error}");
                     }
                 }

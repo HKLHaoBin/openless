@@ -75,6 +75,7 @@ mod hotkey;
 mod insertion;
 mod dictation_references;
 mod issue1266_debug;
+mod issue1524_debug;
 mod llm_gemini;
 #[cfg(target_os = "macos")]
 mod macos_capsule_input;

@@ -21,6 +21,21 @@ use openless_core::{
 use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(not(test))]
+macro_rules! issue1524_probe {
+    ($($args:tt)*) => {{
+        #[cfg(target_os = "windows")]
+        {
+            crate::issue1524_debug::emit($($args)*);
+        }
+    }};
+}
+
+#[cfg(test)]
+macro_rules! issue1524_probe {
+    ($($args:tt)*) => {};
+}
+
 use crate::recorder::{
     warm_capture_hub, AudioConsumer as LegacyAudioConsumer, AudioConsumerFanout, Recorder,
     RecorderError, StagedRecorder, WarmActiveCapture, WarmCaptureHub, WarmStagedRecorder,
@@ -5435,7 +5450,7 @@ impl TauriTextInsertionSession {
                     let observe = self.context.insertion.observe_edits;
                     let restore = self.context.insertion.restore_clipboard_after_paste;
                     let shortcut = self.context.insertion.paste_shortcut;
-                    tauri::async_runtime::spawn_blocking(move || {
+                    let status = tauri::async_runtime::spawn_blocking(move || {
                         crate::host_document::insert_with_delivery_check(
                             &text,
                             || {
@@ -5452,14 +5467,28 @@ impl TauriTextInsertionSession {
                             },
                             || {
                                 let inserter = crate::insertion::TextInserter::new();
-                                inserter.insert_guarded(&text, restore, shortcut, None, || true)
+                                inserter.insert_guarded_for_ordinary_paste(
+                                    &text,
+                                    restore,
+                                    shortcut,
+                                    None,
+                                    || true,
+                                )
                             },
                         )
                     })
                     .await
                     .map_err(|error| {
                         BackendError::new(BackendErrorCode::Internal, error.to_string())
-                    })?
+                    })?;
+                    issue1524_probe!(
+                        "P4",
+                        &["H1", "H3", "H4"],
+                        "paste_outcome",
+                        "terminal",
+                        serde_json::json!({"status": insert_status_name(&status)}),
+                    );
+                    status
                 }
             };
             return map_insert_status(status);
@@ -5709,6 +5738,32 @@ impl TextInsertionSession for TauriTextInsertionSession {
     fn copy(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
         let session = self.clone();
         Box::pin(async move { session.copy_fallback(text).await.map(|_| ()) })
+    }
+
+    fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
+        let session = self.clone();
+        Box::pin(async move {
+            #[cfg(target_os = "windows")]
+            let text_chars = crate::issue1524_debug::bounded_char_count(&text, 4096);
+            let result = session.copy_fallback(text).await.map(|_| ());
+            issue1524_probe!(
+                "P5",
+                &["H5"],
+                "stream_clipboard_preserve",
+                if result.is_ok() { "succeeded" } else { "failed" },
+                serde_json::json!({
+                    "stream_save_requested": true,
+                    "text_present": text_chars > 0,
+                    "text_chars": text_chars,
+                    "error_code": result
+                        .as_ref()
+                        .err()
+                        .map(|error| format!("{:?}", error.code))
+                        .unwrap_or_else(|| "none".to_string()),
+                }),
+            );
+            result
+        })
     }
 
     fn finish(
@@ -6085,6 +6140,16 @@ fn windows_unicode_fallback(context: &DictationContext, text: &str) -> crate::ty
         status
     } else {
         inserter.copy_fallback(text)
+    }
+}
+
+fn insert_status_name(status: &crate::types::InsertStatus) -> &'static str {
+    match status {
+        crate::types::InsertStatus::Inserted => "inserted",
+        crate::types::InsertStatus::PasteSent => "paste_sent",
+        crate::types::InsertStatus::CopiedFallback => "copied_fallback",
+        crate::types::InsertStatus::Failed => "failed",
+        crate::types::InsertStatus::NotRequested => "not_requested",
     }
 }
 

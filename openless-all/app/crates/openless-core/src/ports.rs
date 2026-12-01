@@ -927,6 +927,11 @@ pub trait TextInsertionSession: Send + Sync {
         })
     }
     fn copy(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>>;
+    /// Copy the final text for the optional streaming-clipboard preservation path.
+    /// Adapters may observe this separately from a recovery copy.
+    fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
+        self.copy(text)
+    }
     fn finish(&self, final_text: String)
         -> BoxFuture<'static, Result<InsertOutcome, BackendError>>;
     fn cancel(&self) -> BoxFuture<'static, Result<(), BackendError>>;
