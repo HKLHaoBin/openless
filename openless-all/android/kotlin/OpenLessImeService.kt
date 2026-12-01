@@ -458,6 +458,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         val text: String?,
         val textLength: Int?,
         val textFingerprint: String?,
+        val selectionText: String?,
         val beforeContext: String,
         val afterContext: String,
         val selectionKnown: Boolean,
@@ -470,7 +471,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     private data class TypingDeleteUndo(
         val connection: android.view.inputmethod.InputConnection,
-        val sessionEpoch: Long,
         val deletedText: String,
         val selectionBeforeStart: Int,
         val selectionBeforeEnd: Int,
@@ -1344,7 +1344,25 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun captureDeleteEditorSnapshot(
         connection: android.view.inputmethod.InputConnection,
     ): DeleteEditorSnapshot? {
-        if (isSensitiveField(currentInputEditorInfo)) return null
+        if (isSensitiveField(currentInputEditorInfo)) {
+            val editable = editableForConnection(connection) ?: return null
+            val selectionStart = android.text.Selection.getSelectionStart(editable)
+            val selectionEnd = android.text.Selection.getSelectionEnd(editable)
+            if (!isValidEditorOffset(editable, selectionStart) || !isValidEditorOffset(editable, selectionEnd)) return null
+            return DeleteEditorSnapshot(
+                connection = connection,
+                selectionStart = selectionStart,
+                selectionEnd = selectionEnd,
+                startOffset = 0,
+                text = null,
+                textLength = null,
+                textFingerprint = null,
+                selectionText = null,
+                beforeContext = "",
+                afterContext = "",
+                selectionKnown = true,
+            )
+        }
         if (editableForConnection(connection) != null) return captureDeleteEditableSnapshot(connection)
         val extracted = connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
         if (extracted != null && extracted.partialStartOffset == -1 && extracted.partialEndOffset == -1) {
@@ -1389,6 +1407,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                             text = storedText,
                             textLength = fullText?.length,
                             textFingerprint = fullText?.let(::deleteEditorTextFingerprint),
+                            selectionText = if (selectionEnd - selectionStart in -DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS..DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS) {
+                                extractedText.subSequence(
+                                    minOf(selectionStart, selectionEnd), maxOf(selectionStart, selectionEnd),
+                                ).toString()
+                            } else null,
                             beforeContext = beforeContext,
                             afterContext = afterContext,
                             selectionKnown = true,
@@ -1422,6 +1445,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             text = if (textLength <= DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS) editable.toString() else null,
             textLength = textLength,
             textFingerprint = deleteEditorTextFingerprint(editable),
+            selectionText = if (kotlin.math.abs(selectionEnd - selectionStart) <= DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS) {
+                editable.subSequence(minOf(selectionStart, selectionEnd), maxOf(selectionStart, selectionEnd)).toString()
+            } else null,
             beforeContext = before,
             afterContext = after,
             selectionKnown = true,
@@ -1431,7 +1457,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun editableForConnection(
         connection: android.view.inputmethod.InputConnection,
     ): android.text.Editable? = when (connection) {
-        is DraftConnection -> connection.edit.text
+        is DraftConnection -> connection.editableForIme()
         is android.view.inputmethod.BaseInputConnection -> {
             val getEditable = runCatching {
                 connection.javaClass.getMethod("getEditable")
@@ -1471,7 +1497,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun invalidateTypingDeleteUndoSelection(start: Int, end: Int) {
         val record = typingDeleteUndo ?: return
         val connection = currentInputConnection
-        if (record.sessionEpoch != sessionEpoch || connection !== record.connection || start < 0 || end < 0) {
+        if (connection !== record.connection || start < 0 || end < 0) {
             invalidateTypingDeleteUndo()
             return
         }
@@ -1530,7 +1556,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (quickChipIsUndoDelete) dismissQuickChip()
         typingDeleteUndo = TypingDeleteUndo(
             connection = connection,
-            sessionEpoch = sessionEpoch,
             deletedText = deleted,
             selectionBeforeStart = before.absoluteSelectionStart,
             selectionBeforeEnd = before.absoluteSelectionEnd,
@@ -1599,7 +1624,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             if (!isValidEditorOffset(editable, currentStart)) return null
             return DeleteBeforeCursor(
                 length = currentStart,
-                text = if (currentStart <= DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS) {
+                text = if (!isSensitiveField(currentInputEditorInfo) &&
+                    currentStart <= DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS
+                ) {
                     editable.subSequence(0, currentStart).toString()
                 } else null,
             )
@@ -1625,7 +1652,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     private fun selectedTextFromSnapshot(snapshot: DeleteEditorSnapshot?): String? {
-        if (snapshot == null || !snapshot.selectionKnown || snapshot.startOffset != 0) return null
+        if (snapshot == null || !snapshot.selectionKnown) return null
+        snapshot.selectionText?.let { return it }
+        if (snapshot.startOffset != 0) return null
         val text = snapshot.text ?: return null
         val start = minOf(snapshot.selectionStart, snapshot.selectionEnd)
         val end = maxOf(snapshot.selectionStart, snapshot.selectionEnd)
@@ -1641,7 +1670,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             invalidateTypingDeleteUndo()
             return
         }
-        if (record.sessionEpoch != sessionEpoch || connection !== record.connection) {
+        if (connection !== record.connection) {
             invalidateTypingDeleteUndo()
             return
         }
@@ -1799,12 +1828,13 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         finalizeEnglishComposingWord()
         val connection = currentInputConnection ?: return
         val beforeSnapshot = captureDeleteEditorSnapshot(connection)
-        val selected = connection.getSelectedText(0)
+        val selected = if (isSensitiveField(currentInputEditorInfo)) null else connection.getSelectedText(0)
         val hasKnownSelection = beforeSnapshot?.selectionKnown == true &&
             beforeSnapshot.selectionStart != beforeSnapshot.selectionEnd
         val hasSelectedText = !selected.isNullOrEmpty()
         if (hasSelectedText || hasKnownSelection) {
             if (connection.commitText("", 1)) {
+                rimePinyinController.resetAssociationContext()
                 val payload = if (hasSelectedText) {
                     selected?.takeIf { it.length <= DELETE_UNDO_FULL_SNAPSHOT_MAX_CHARS }?.toString()
                 } else selectedTextFromSnapshot(beforeSnapshot)
@@ -1814,6 +1844,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 } else {
                     invalidateTypingDeleteUndo()
                 }
+            }
+            return
+        }
+        if (isSensitiveField(currentInputEditorInfo)) {
+            val editable = editableForConnection(connection) ?: return
+            val cursor = android.text.Selection.getSelectionStart(editable)
+            if (!isValidEditorOffset(editable, cursor)) return
+            var deleteStart = cursor - computeWordDeleteLength(editable, cursor)
+            while (deleteStart > 0 && !isValidEditorOffset(editable, deleteStart)) deleteStart--
+            val deleteLength = cursor - deleteStart
+            if (deleteLength > 0 && connection.deleteSurroundingText(deleteLength, 0)) {
+                rimePinyinController.resetAssociationContext()
+                invalidateTypingDeleteUndo()
             }
             return
         }
@@ -1839,7 +1882,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         finalizeEnglishComposingWord()
         val connection = currentInputConnection ?: return
         val beforeSnapshot = captureDeleteEditorSnapshot(connection)
-        val selected = connection.getSelectedText(0)
+        val selected = if (isSensitiveField(currentInputEditorInfo)) null else connection.getSelectedText(0)
         val hasKnownSelection = beforeSnapshot?.selectionKnown == true &&
             beforeSnapshot.selectionStart != beforeSnapshot.selectionEnd
         val hasSelectedText = !selected.isNullOrEmpty()
@@ -1876,10 +1919,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         }
     }
 
-    private fun computeWordDeleteLength(before: String): Int {
-        var idx = before.length
+    private fun computeWordDeleteLength(before: CharSequence, end: Int = before.length): Int {
+        var idx = end
         while (idx > 0 && before[idx - 1].isWhitespace()) idx--
-        if (idx == 0) return before.length
+        if (idx == 0) return end
         val last = before[idx - 1]
         if (last.isLetterOrDigit() && last.code < 128) {
             while (idx > 0 && (before[idx - 1].isLetterOrDigit() && before[idx - 1].code < 128 || before[idx - 1] == '\'')) idx--
@@ -1892,7 +1935,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         } else {
             idx--
         }
-        return (before.length - idx).coerceAtLeast(1)
+        return (end - idx).coerceAtLeast(1)
     }
 
     private fun offerUndoDeleteChip(deleted: String) {
@@ -1957,6 +2000,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 } else {
                     val connection = currentInputConnection
                     if (connection != null && connection.commitText(payload, 1)) {
+                        invalidateTypingDeleteUndo()
                         performKeyHaptic()
                         dismissQuickChip()
                     }
@@ -2276,6 +2320,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun selectEnglishCandidate(word: String) {
         if (!personalizedLearningAllowed()) return
         val connection = currentInputConnection ?: return
+        invalidateTypingDeleteUndo()
         val typed = englishComposingWord.toString()
         var typedPrefix = ""
         for (length in typed.length downTo 1) {
@@ -2382,8 +2427,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         val connection = currentInputConnection ?: return
         val sensitive = isSensitiveField(currentInputEditorInfo)
         if (sensitive) {
-            val selected = connection.getSelectedText(0)
-            if (!selected.isNullOrEmpty()) {
+            val snapshot = captureDeleteEditorSnapshot(connection)
+            val hasKnownSelection = snapshot?.selectionKnown == true &&
+                snapshot.selectionStart != snapshot.selectionEnd
+            if (hasKnownSelection) {
                 connection.commitText("", 1)
             } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
                 connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
@@ -2393,7 +2440,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             return
         }
         val beforeSnapshot = captureDeleteEditorSnapshot(connection)
-        val selected = connection.getSelectedText(0)
+        val selected = if (isSensitiveField(currentInputEditorInfo)) null else connection.getSelectedText(0)
         if (beforeSnapshot?.selectionKnown == true &&
             beforeSnapshot.selectionStart != beforeSnapshot.selectionEnd && selected.isNullOrEmpty()
         ) {
@@ -2654,8 +2701,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        invalidateTypingDeleteUndoSelection(newSelStart, newSelEnd)
-        if (draftEdit == null) invalidateEnglishAutoTextSelection(newSelStart, newSelEnd)
+        if (draftEdit == null) {
+            invalidateTypingDeleteUndoSelection(newSelStart, newSelEnd)
+            invalidateEnglishAutoTextSelection(newSelStart, newSelEnd)
+        }
         // Selecting another span must not discard the user's pending undo/redo.
         if (newSelStart < 0 || newSelStart != newSelEnd) return
         invalidateDictationResultIfTextChanged()
@@ -3346,6 +3395,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             override fun onSelectionChanged(selStart: Int, selEnd: Int) {
                 super.onSelectionChanged(selStart, selEnd)
                 invalidateEnglishAutoTextSelection(selStart, selEnd)
+                invalidateTypingDeleteUndoSelection(selStart, selEnd)
             }
         }.apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -3610,6 +3660,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             setState("error", "输入连接已失效")
             return
         }
+        invalidateTypingDeleteUndo()
         recording = false
         processing = false
         lastDictationText = text
@@ -3919,6 +3970,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         target: android.view.inputmethod.InputConnection,
         private val edit: android.widget.EditText,
     ) : android.view.inputmethod.InputConnectionWrapper(target, true) {
+        fun editableForIme(): android.text.Editable = edit.text
+
         override fun sendKeyEvent(event: android.view.KeyEvent): Boolean {
             if (event.action != android.view.KeyEvent.ACTION_DOWN) return true
             val text = edit.text
