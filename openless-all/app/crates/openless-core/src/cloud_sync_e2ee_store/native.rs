@@ -72,7 +72,12 @@ pub(super) fn canonicalize_native_documents(
             _ => continue,
         }
         .map_err(|_| DocumentError::InvalidDocument)?;
-        crate::persistence::ensure_lossless_value(&original, &canonical, &["sortIndex"])
+        let aliases: &[&str] = if doc.kind == DocumentKind::Corrections {
+            &["sortIndex", "mode"]
+        } else {
+            &["sortIndex"]
+        };
+        crate::persistence::ensure_lossless_value(&original, &canonical, aliases)
             .map_err(|_| DocumentError::Unsupported)?;
         if let Some(index) = original.get("sortIndex") {
             canonical

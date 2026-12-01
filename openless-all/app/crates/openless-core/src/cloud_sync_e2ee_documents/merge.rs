@@ -490,6 +490,9 @@ fn same_content(left: &LogicalDocument, right: &LogicalDocument) -> bool {
             for field in fields {
                 object.remove(*field);
             }
+            if doc.kind == DocumentKind::Corrections && !object.contains_key("mode") {
+                object.insert("mode".into(), Value::String("literal".into()));
+            }
         }
         value
     };

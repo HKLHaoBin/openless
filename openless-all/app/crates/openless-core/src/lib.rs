@@ -214,7 +214,8 @@ pub mod contract {
         require_backend_contract_version, ActivityDay, AudioConsumer, AudioRecorder, BackendConfig,
         BackendDependencies, BackendError, BackendErrorCode, BackendEvent, BackendEventKind,
         BackendSnapshot, CapturedTextTarget, CliDispatchOutcome, CliIntent, Clock, CorrectionRule,
-        CredentialKey, CredentialMetadata, CredentialNamespace, CredentialStore, CredentialsStatus,
+        CorrectionRuleMode, CredentialKey, CredentialMetadata, CredentialNamespace,
+        CredentialStore, CredentialsStatus,
         DictationContext, DictationEngine, DictationHotkeyDispatchOptions, DictationHotkeyEdge,
         DictationInsertStatus, DictationOutputTarget, DictationPhase, DictationResult,
         DictationSession, DictationStartOptions, DictationStateSnapshot, DictionaryEntry,
@@ -402,7 +403,8 @@ pub use style_pack_store::{
 pub use style_packs::*;
 pub use types::InsertStatus as DictationInsertStatus;
 pub use types::{
-    CorrectionRule, DictationPhase, DictationResult, DictationSession, DictationStateSnapshot,
+    CorrectionRule, CorrectionRuleMode, DictationPhase, DictationResult, DictationSession,
+    DictationStateSnapshot,
     DictionaryEntry, DownloadProgress, HistoryChange, HistoryInsertStatus, HistoryReference,
     HistoryReferenceKind, HistorySource,
     InsertFallbackPayload, NotificationLevel, NotificationPayload, PermissionSnapshot,

@@ -8,12 +8,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Utc;
+use regex::RegexBuilder;
 
 use crate::errors::{BackendError, BackendErrorCode};
 use crate::persistence::{atomic_write, persistence_error};
-use crate::types::{CorrectionRule, RuleSource};
+use crate::types::{CorrectionRule, CorrectionRuleMode, RuleSource};
 
 const NUM_TOKEN: &str = "{num}";
+const MAX_REGEX_SIZE: usize = 1 << 20;
+const MAX_REGEX_PATTERN_BYTES: usize = 4 * 1024;
+const MAX_REGEX_REPLACEMENT_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_REGEX_RULES_PER_SYNC: usize = 64;
+pub(crate) const MAX_REGEX_COMPILE_INPUT_BYTES_PER_SYNC: usize = 2 * 1024 * 1024;
 
 /// Persistent correction-rule repository with framework-independent paths.
 pub struct CorrectionRuleStore {
@@ -44,7 +50,7 @@ impl CorrectionRuleStore {
     ) -> Result<Vec<CorrectionRule>, BackendError> {
         crate::cloud_sync_e2ee_store::gate::require_exclusive(&self.path, permit)?;
         let _guard = self.lock_store()?;
-        crate::persistence::read_lossless_rows(&self.path, &[])
+        crate::persistence::read_lossless_rows(&self.path, &["mode"])
     }
 
     pub(crate) fn sync_replace_all(
@@ -99,6 +105,7 @@ impl CorrectionRuleStore {
                     enabled: true,
                     created_at: Utc::now().to_rfc3339(),
                     source,
+                    mode: CorrectionRuleMode::Literal,
                 };
                 rules.insert(0, rule.clone());
                 self.write_locked(&rules)?;
@@ -157,7 +164,7 @@ impl CorrectionRuleStore {
     }
 
     fn read_locked(&self) -> Result<Vec<CorrectionRule>, BackendError> {
-        crate::persistence::read_lossless_rows(&self.path, &[])
+        crate::persistence::read_lossless_rows(&self.path, &["mode"])
     }
 
     fn write_locked(&self, rules: &[CorrectionRule]) -> Result<(), BackendError> {
@@ -171,26 +178,60 @@ pub fn validate_correction_rule_syntax(
     pattern: &str,
     replacement: &str,
 ) -> Result<(), BackendError> {
+    validate_correction_rule_syntax_with_mode(&CorrectionRuleMode::Literal, pattern, replacement)
+}
+
+pub fn validate_correction_rule_syntax_with_mode(
+    mode: &CorrectionRuleMode,
+    pattern: &str,
+    replacement: &str,
+) -> Result<(), BackendError> {
     if pattern.is_empty() {
         return Err(BackendError::new(
             BackendErrorCode::InvalidArgument,
             "correction rule pattern is empty",
         ));
     }
-    let pattern_token_count = pattern.matches(NUM_TOKEN).count();
-    let invalid = pattern_token_count > 1
-        || (replacement.contains(NUM_TOKEN) && pattern_token_count == 0)
-        || (pattern_token_count == 1
-            && pattern
-                .split_once(NUM_TOKEN)
-                .is_none_or(|(prefix, suffix)| prefix.is_empty() && suffix.is_empty()));
-    if invalid {
-        return Err(BackendError::new(
-            BackendErrorCode::InvalidArgument,
-            "unsupported correction rule syntax",
-        ));
+    match mode {
+        CorrectionRuleMode::Literal => {
+            let pattern_token_count = pattern.matches(NUM_TOKEN).count();
+            let invalid = pattern_token_count > 1
+                || (replacement.contains(NUM_TOKEN) && pattern_token_count == 0)
+                || (pattern_token_count == 1
+                    && pattern
+                        .split_once(NUM_TOKEN)
+                        .is_none_or(|(prefix, suffix)| prefix.is_empty() && suffix.is_empty()));
+            if invalid {
+                return Err(BackendError::new(
+                    BackendErrorCode::InvalidArgument,
+                    "unsupported correction rule syntax",
+                ));
+            }
+            Ok(())
+        }
+        CorrectionRuleMode::Regex => {
+            if pattern.len() > MAX_REGEX_PATTERN_BYTES
+                || replacement.len() > MAX_REGEX_REPLACEMENT_BYTES
+                || pattern.contains('\0')
+                || replacement.contains('\0')
+            {
+                return Err(BackendError::new(
+                    BackendErrorCode::InvalidArgument,
+                    "regex correction rule exceeds the supported size",
+                ));
+            }
+            RegexBuilder::new(pattern)
+                .size_limit(MAX_REGEX_SIZE)
+                .build()
+                .map_err(|_| {
+                    BackendError::new(
+                        BackendErrorCode::InvalidArgument,
+                        "invalid regex correction rule",
+                    )
+                })?;
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// Apply enabled correction rules sequentially.
@@ -198,6 +239,11 @@ pub fn apply_correction_rules(text: &str, rules: &[CorrectionRule]) -> String {
     let mut current = text.to_string();
     for rule in rules {
         if !rule.enabled {
+            continue;
+        }
+        // A beta build that predates regex execution must preserve newer
+        // regex rules without applying them as if they were literal text.
+        if !matches!(rule.mode, CorrectionRuleMode::Literal) {
             continue;
         }
         let pattern = rule.pattern.trim();
@@ -331,7 +377,7 @@ fn next_char_boundary(text: &str, start: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::RuleSource;
+    use crate::types::{CorrectionRuleMode, RuleSource};
 
     fn rule(pattern: &str, replacement: &str) -> CorrectionRule {
         CorrectionRule {
@@ -341,7 +387,14 @@ mod tests {
             enabled: true,
             created_at: String::new(),
             source: RuleSource::Manual,
+            mode: CorrectionRuleMode::Literal,
         }
+    }
+
+    fn regex_rule(pattern: &str, replacement: &str) -> CorrectionRule {
+        let mut rule = rule(pattern, replacement);
+        rule.mode = CorrectionRuleMode::Regex;
+        rule
     }
 
     #[test]
@@ -376,6 +429,62 @@ mod tests {
         let mut disabled = rule("{num}粒", "{num}例");
         disabled.enabled = false;
         assert_eq!(apply_correction_rules("10粒样品", &[disabled]), "10粒样品");
+    }
+
+    #[test]
+    fn regex_rules_are_preserved_but_inert_in_legacy_engine() {
+        let rule = regex_rule(r"([0-9]+)粒", "$1例");
+        let encoded = serde_json::to_string(&rule).unwrap();
+        assert!(encoded.contains("\"mode\":\"regex\""));
+        let decoded: CorrectionRule = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.mode, CorrectionRuleMode::Regex);
+        assert_eq!(apply_correction_rules("10粒", &[decoded]), "10粒");
+    }
+
+    #[test]
+    fn store_loads_regex_rules_without_rejecting_the_whole_store() {
+        let path = std::env::temp_dir().join(format!(
+            "openless-core-regex-compat-{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let json = serde_json::json!([{
+            "id": "regex",
+            "pattern": "([0-9]+)粒",
+            "replacement": "$1例",
+            "enabled": true,
+            "createdAt": "",
+            "source": "manual",
+            "mode": "regex"
+        }])
+        .to_string();
+        std::fs::write(&path, json).unwrap();
+        let rules = CorrectionRuleStore::at_path(path.clone()).list().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].mode, CorrectionRuleMode::Regex);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn store_loads_explicit_literal_mode_without_rejecting_the_whole_store() {
+        let path = std::env::temp_dir().join(format!(
+            "openless-core-literal-compat-{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let json = serde_json::json!([{
+            "id": "literal",
+            "pattern": "几粒",
+            "replacement": "几例",
+            "enabled": true,
+            "createdAt": "",
+            "source": "manual",
+            "mode": "literal"
+        }])
+        .to_string();
+        std::fs::write(&path, json).unwrap();
+        let rules = CorrectionRuleStore::at_path(path.clone()).list().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].mode, CorrectionRuleMode::Literal);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

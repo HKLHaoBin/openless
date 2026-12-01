@@ -11,7 +11,10 @@ use crate::shared_types::{
     SelectionPolishOutputMode, ThemeMode as SyncThemeMode, UpdateChannel,
 };
 use crate::style_packs::{CustomStylePrompts, StyleSystemPrompts};
-use crate::types::{SelectionVoiceIntentMode, SelectionVoiceManualIntent};
+use crate::types::{
+    CorrectionRuleMode as SyncCorrectionRuleMode, SelectionVoiceIntentMode,
+    SelectionVoiceManualIntent,
+};
 use crate::PolishMode;
 use crate::{
     CapsuleStyle as SyncCapsuleStyle, RuleSource as SyncRuleSource,
@@ -69,6 +72,10 @@ pub struct SyncDictionaryEntry {
     pub created_at: String,
 }
 
+fn is_literal_sync_correction_rule_mode(mode: &SyncCorrectionRuleMode) -> bool {
+    matches!(mode, SyncCorrectionRuleMode::Literal)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncCorrectionRule {
@@ -78,6 +85,10 @@ pub struct SyncCorrectionRule {
     pub enabled: bool,
     pub created_at: String,
     pub source: SyncRuleSource,
+    /// Newer clients may sync regex rules. Older clients preserve them and
+    /// leave their execution to a regex-capable build.
+    #[serde(default, skip_serializing_if = "is_literal_sync_correction_rule_mode")]
+    pub mode: SyncCorrectionRuleMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -256,4 +267,26 @@ pub enum SyncFontScale {
     Small,
     Medium,
     Large,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_correction_rule_accepts_regex_mode_without_dropping_it() {
+        let rule: SyncCorrectionRule = serde_json::from_value(serde_json::json!({
+            "id": "regex",
+            "pattern": "([0-9]+)粒",
+            "replacement": "$1例",
+            "enabled": true,
+            "createdAt": "",
+            "source": "manual",
+            "mode": "regex"
+        }))
+        .unwrap();
+        assert_eq!(rule.mode, SyncCorrectionRuleMode::Regex);
+        let encoded = serde_json::to_value(rule).unwrap();
+        assert_eq!(encoded["mode"].as_str(), Some("regex"));
+    }
 }

@@ -291,6 +291,7 @@ impl CloudSyncService {
                     enabled: rule.enabled,
                     created_at: rule.created_at,
                     source: rule.source,
+                    mode: rule.mode,
                 })
                 .collect(),
             style_packs,
@@ -345,11 +346,30 @@ impl CloudSyncService {
                 enabled: rule.enabled,
                 created_at: rule.created_at.clone(),
                 source: rule.source,
+                mode: rule.mode,
             })
             .collect();
+        let mut regex_rules = 0usize;
+        let mut regex_input_bytes = 0usize;
         for rule in &corrections {
-            crate::correction::validate_correction_rule_syntax(&rule.pattern, &rule.replacement)
-                .map_err(|_| invalid_remote())?;
+            if rule.mode == crate::types::CorrectionRuleMode::Regex {
+                regex_rules = regex_rules.saturating_add(1);
+                regex_input_bytes = regex_input_bytes
+                    .saturating_add(rule.pattern.len())
+                    .saturating_add(rule.replacement.len());
+                if regex_rules > crate::correction::MAX_REGEX_RULES_PER_SYNC
+                    || regex_input_bytes
+                        > crate::correction::MAX_REGEX_COMPILE_INPUT_BYTES_PER_SYNC
+                {
+                    return Err(invalid_remote());
+                }
+            }
+            crate::correction::validate_correction_rule_syntax_with_mode(
+                &rule.mode,
+                &rule.pattern,
+                &rule.replacement,
+            )
+            .map_err(|_| invalid_remote())?;
         }
         let _settings = self
             .settings_gate

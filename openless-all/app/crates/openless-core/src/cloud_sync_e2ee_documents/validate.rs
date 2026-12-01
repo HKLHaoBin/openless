@@ -17,6 +17,15 @@ use super::registry::{
     PreferenceClass,
 };
 use super::types::*;
+use crate::correction::{
+    MAX_REGEX_COMPILE_INPUT_BYTES_PER_SYNC, MAX_REGEX_RULES_PER_SYNC,
+};
+
+#[derive(Default)]
+struct RegexValidationBudget {
+    rules: usize,
+    input_bytes: usize,
+}
 
 /// Input must come from the protocol's duplicate-key/UTF-8/depth checked AEAD decoder.
 pub fn validate_sync_documents(
@@ -37,13 +46,14 @@ pub fn validate_sync_documents(
     timestamp(&set.exported_at)?;
     source_device(&set.source_device)?;
     let mut seen = BTreeSet::new();
+    let mut regex_budget = RegexValidationBudget::default();
     for doc in &set.documents {
         identifier(&doc.id)?;
         if !seen.insert((doc.kind, doc.id.clone())) {
             return Err(DocumentError::DuplicateId);
         }
         value_depth(&doc.value)?;
-        validate_document(doc)?;
+        validate_document(doc, &mut regex_budget)?;
     }
     for tombstone in &set.tombstones {
         identifier(&tombstone.id)?;
@@ -253,7 +263,10 @@ fn choice(value: &str, choices: &[&str]) -> DocumentResult<()> {
     }
 }
 
-fn validate_document(doc: &LogicalDocument) -> DocumentResult<()> {
+fn validate_document(
+    doc: &LogicalDocument,
+    regex_budget: &mut RegexValidationBudget,
+) -> DocumentResult<()> {
     match doc.kind {
         DocumentKind::Preferences => {
             if let Some(field) = preference_field(&doc.id) {
@@ -345,6 +358,7 @@ fn validate_document(doc: &LogicalDocument) -> DocumentResult<()> {
                     "enabled",
                     "createdAt",
                     "source",
+                    "mode",
                     "sortIndex",
                 ],
             )?;
@@ -361,6 +375,31 @@ fn validate_document(doc: &LogicalDocument) -> DocumentResult<()> {
                     &["manual", "learned"],
                 )?;
             }
+            if let Some(value) = row.get("mode") {
+                choice(
+                    value.as_str().ok_or(DocumentError::InvalidDocument)?,
+                    &["literal", "regex"],
+                )?;
+            }
+            let rule: crate::types::CorrectionRule = deserialize(&doc.value)?;
+            if rule.mode == crate::types::CorrectionRuleMode::Regex {
+                regex_budget.rules = regex_budget.rules.saturating_add(1);
+                regex_budget.input_bytes = regex_budget
+                    .input_bytes
+                    .saturating_add(rule.pattern.len())
+                    .saturating_add(rule.replacement.len());
+                if regex_budget.rules > MAX_REGEX_RULES_PER_SYNC
+                    || regex_budget.input_bytes > MAX_REGEX_COMPILE_INPUT_BYTES_PER_SYNC
+                {
+                    return Err(DocumentError::PayloadTooLarge);
+                }
+            }
+            crate::correction::validate_correction_rule_syntax_with_mode(
+                &rule.mode,
+                &rule.pattern,
+                &rule.replacement,
+            )
+            .map_err(|_| DocumentError::InvalidDocument)?;
         }
         DocumentKind::StylePacks => validate_style(doc)?,
         DocumentKind::History => validate_history(doc)?,
