@@ -966,12 +966,15 @@ async fn late_recorder_start_is_cancelled_without_attaching_to_a_newer_session()
     voice_edit_session::cancel(&inner, Some(original))
         .await
         .unwrap();
-    assert!(voice_edit_session::start(&inner).await.is_err());
-    let newer = voice_edit_session::snapshot(&inner).unwrap();
-    assert_ne!(newer.session_id, original);
+    assert_eq!(
+        voice_edit_session::start(&inner).await.unwrap_err(),
+        "voiceEditSessionBusy"
+    );
+    let cancelled = voice_edit_session::snapshot(&inner).unwrap();
+    assert_eq!(cancelled.session_id, original);
     gate.release();
     assert!(first.await.unwrap().is_err());
-    assert_eq!(voice_edit_session::snapshot(&inner).unwrap(), newer);
+    assert_eq!(voice_edit_session::snapshot(&inner).unwrap(), cancelled);
     assert!(inner.voice_edit_host.lock().dictation_session_id.is_none());
     assert!(engine
         .fixture
@@ -983,6 +986,7 @@ async fn late_recorder_start_is_cancelled_without_attaching_to_a_newer_session()
         DictationPhase::Idle
     );
     let next = voice_edit_session::start(&inner).await.unwrap();
+    assert_ne!(next.session_id, original);
     voice_edit_session::cancel(&inner, Some(next.session_id))
         .await
         .unwrap();
