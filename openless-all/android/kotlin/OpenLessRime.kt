@@ -22,12 +22,24 @@ internal object OpenLessRime {
     fun preloadAsync(context: Context) {
         if (isReady) return
         val appContext = context.applicationContext
-        RimeTaskQueue.executor.execute {
-            runCatching { initialize(appContext) }
-                .onFailure { error ->
-                    lastInitError = error.message ?: error.javaClass.simpleName
-                    android.util.Log.e("OpenLessRime", "preload failed: ${error.message}", error)
+        OpenLessIssue1527Diagnostics.configure(appContext)
+        RimeTaskQueue.execute("rime_preload") {
+            try {
+                initialize(appContext)
+            } catch (error: Throwable) {
+                lastInitError = error.message ?: error.javaClass.simpleName
+                android.util.Log.e("OpenLessRime", "preload failed: ${error.message}", error)
+                if (OpenLessIssue1527Diagnostics.isEnabled()) {
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = null,
+                        probeId = "P2",
+                        hypothesisIds = listOf("H1", "H2"),
+                        event = "rime_preload_failure",
+                        outcome = "failed",
+                        safe = mapOf("operation" to "rime_preload", "error_code" to "exception"),
+                    )
                 }
+            }
         }
     }
 
@@ -138,8 +150,29 @@ internal object OpenLessRime {
         nextDictionaryCheck = now + java.util.concurrent.TimeUnit.DAYS.toMillis(1)
         val base = File(context.filesDir, "rime-shared-1.17.0-ice-da1fbe60-v1").absolutePath
         dictionaryWorker.execute {
-            runCatching { OpenLessNative.nativePublicDictionary(base, "update") }
-                .onFailure { android.util.Log.w("OpenLessRime", "public dictionary refresh unavailable; using local data") }
+            val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            val result = runCatching { OpenLessNative.nativePublicDictionary(base, "update") }
+            if (diagnosticsEnabled) {
+                OpenLessIssue1527Diagnostics.emit(
+                operationId = null,
+                probeId = "P2",
+                hypothesisIds = listOf("H2"),
+                event = "rime_queue_task",
+                outcome = if (result.isSuccess) "completed" else "failed",
+                safe = mapOf(
+                    "operation" to "public_dictionary_update",
+                    "queue_wait_ms" to 0L,
+                    "run_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    "queue_depth" to 0,
+                    "nested" to false,
+                    "error_code" to if (result.isSuccess) null else "exception",
+                ),
+            )
+            }
+            result.onFailure {
+                android.util.Log.w("OpenLessRime", "public dictionary refresh unavailable; using local data")
+            }
         }
     }
     fun request(operation: String, session: String = "", argument: String = ""): JSONObject {
@@ -155,42 +188,52 @@ internal object OpenLessRime {
      * fresh handle between `create` and the generation they record for it —
      * that stale stamp used to keep a dead handle "current" until restart.
      */
-    fun createSession(schema: String): Pair<String, Long> = RimeTaskQueue.run {
-        val generation = sessionGeneration
-        val created = request("create", "", schema).getString("session")
-        created to generation
-    }
+    fun createSession(schema: String, diagnosticOperationId: String? = null): Pair<String, Long> =
+        RimeTaskQueue.run("rime_session_create", diagnosticOperationId) {
+            val generation = sessionGeneration
+            val created = request("create", "", schema).getString("session")
+            created to generation
+        }
 
     private fun closingSessions(operation: String, argument: String): JSONObject =
         try { request(operation, "", argument) } finally { sessionGeneration++ }
 
     /** Writes the pinyin user dictionary snapshot to [target]; false when nothing has been learned yet. Off the main thread. */
-    fun exportUserDictionary(context: Context, target: File): Boolean = RimeTaskQueue.run {
-        initialize(context)
-        closingSessions("user_dict_export", target.absolutePath).optBoolean("exported")
+    fun exportUserDictionary(context: Context, target: File): Boolean {
+        OpenLessIssue1527Diagnostics.configure(context)
+        return RimeTaskQueue.run("dictionary_export") {
+            initialize(context)
+            closingSessions("user_dict_export", target.absolutePath).optBoolean("exported")
+        }
     }
 
     /** Validates and merges learned entries only; imported deletion markers cannot remove local words. Off the main thread. */
-    fun importUserDictionary(context: Context, source: File) = RimeTaskQueue.run {
-        val snapshot = RimeUserDictionaryFile.forImport(source.readText())
-        val normalized = File.createTempFile("pinyin-import-", ".userdb.txt", context.cacheDir)
-        try {
-            normalized.writeText(snapshot)
-            initialize(context)
-            closingSessions("user_dict_import", normalized.absolutePath)
-            Unit
-        } finally { normalized.delete() }
+    fun importUserDictionary(context: Context, source: File) {
+        OpenLessIssue1527Diagnostics.configure(context)
+        RimeTaskQueue.run("dictionary_import") {
+            val snapshot = RimeUserDictionaryFile.forImport(source.readText())
+            val normalized = File.createTempFile("pinyin-import-", ".userdb.txt", context.cacheDir)
+            try {
+                normalized.writeText(snapshot)
+                initialize(context)
+                closingSessions("user_dict_import", normalized.absolutePath)
+                Unit
+            } finally { normalized.delete() }
+        }
     }
 
     /** Rewrites both pinyin schemas' patches for [groups] and redeploys them. Off the main thread. */
-    fun applyFuzzyPinyin(context: Context, groups: Set<String>) = RimeTaskQueue.run {
-        initialize(context)
-        val patch = RimeFuzzyPinyin.customYaml(groups)
-        for (schema in listOf("openless_pinyin_learning", "openless_pinyin_private")) {
-            val file = File(context.filesDir, "rime-user/$schema.custom.yaml")
-            if (patch == null) file.delete() else file.writeText(patch)
+    fun applyFuzzyPinyin(context: Context, groups: Set<String>) {
+        OpenLessIssue1527Diagnostics.configure(context)
+        RimeTaskQueue.run("rime_redeploy") {
+            initialize(context)
+            val patch = RimeFuzzyPinyin.customYaml(groups)
+            for (schema in listOf("openless_pinyin_learning", "openless_pinyin_private")) {
+                val file = File(context.filesDir, "rime-user/$schema.custom.yaml")
+                if (patch == null) file.delete() else file.writeText(patch)
+            }
+            closingSessions("redeploy", "")
+            Unit
         }
-        closingSessions("redeploy", "")
-        Unit
     }
 }

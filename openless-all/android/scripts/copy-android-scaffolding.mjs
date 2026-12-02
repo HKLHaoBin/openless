@@ -93,6 +93,7 @@ const KOTLIN_FILES = [
   'StrokeInputController.kt',
   'StrokeInput.kt',
   'OpenLessRime.kt',
+  'OpenLessIssue1527Diagnostics.kt',
   'RimeTaskQueue.kt',
   'RimePinyinController.kt',
   'RimeFuzzyPinyin.kt',

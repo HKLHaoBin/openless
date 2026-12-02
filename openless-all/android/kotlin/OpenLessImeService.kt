@@ -1333,19 +1333,31 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     /** Backspace on the English keyboard: same field edit as everywhere else, plus keeping englishComposingWord (and therefore the candidate bar) in sync. In Pinyin mode, deletes from the (never-committed) encoding instead — falls back to the normal field edit only once the encoding is already empty (plan 3.3: "编码为空时 Backspace 恢复现有普通删除"). */
     private fun englishDeleteBackward() {
+        val operationId = OpenLessIssue1527Diagnostics.begin(
+            mode = if (latinInputMode == LatinInputMode.PINYIN) "pinyin" else "english",
+            path = "typing_panel",
+        )
         if (latinInputMode == LatinInputMode.PINYIN) {
-            rimePinyinController.backspace({ renderPinyinCandidates(it) }, {
-                rimePinyinController.resetAssociationContext()
-                deleteBackward()
-            })
+            rimePinyinController.backspace(
+                update = { renderPinyinCandidates(it, operationId) },
+                deleteFromEditor = {
+                    rimePinyinController.resetAssociationContext()
+                    deleteBackward(operationId)
+                },
+                diagnosticOperationId = operationId,
+                uncorrelatedUpdate = { renderPinyinPostTerminalCandidates(it) },
+                postTerminalDiagnosticsOwned = true,
+            )
             return
         }
         clearEnglishAutoText()
-        deleteBackward()
+        deleteBackward(operationId)
         if (englishComposingWord.isNotEmpty()) {
             englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
         }
-        updateEnglishCandidates()
+        updateEnglishCandidates(
+            if (OpenLessIssue1527Diagnostics.isOperationOpen(operationId)) operationId else null,
+        )
     }
 
     private class LatinCandidate(val label: String, val longPress: (() -> Unit)?, val action: () -> Unit)
@@ -1368,18 +1380,54 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         }, leadingLabel, statusHint)
     }
 
-    private fun syncPinyinComposingText(preedit: String?) {
+    private fun syncPinyinComposingText(preedit: String?, diagnosticOperationId: String? = null) {
         val connection = currentInputConnection
         val allowed = connection != null &&
             inputMode == InputMode.ENGLISH &&
             latinInputMode == LatinInputMode.PINYIN &&
             !ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)
         if (allowed && !preedit.isNullOrEmpty()) {
-            connection.setComposingText(preedit, 1)
+            val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            try {
+                val accepted = connection.setComposingText(preedit, 1)
+                if (diagnosticsEnabled) {
+                    OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, accepted)
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = diagnosticOperationId,
+                        probeId = "P3",
+                        hypothesisIds = listOf("H3", "H5"),
+                        event = "editor_write",
+                        outcome = if (accepted) "accepted" else "rejected",
+                        safe = mapOf(
+                            "route" to "pinyin_composing",
+                            "accepted" to accepted,
+                            "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                if (diagnosticsEnabled) {
+                    OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, false)
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = diagnosticOperationId,
+                        probeId = "P3",
+                        hypothesisIds = listOf("H3", "H5"),
+                        event = "editor_write",
+                        outcome = "error",
+                        safe = mapOf(
+                            "route" to "pinyin_composing",
+                            "error_code" to "exception",
+                            "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                        ),
+                    )
+                }
+                throw error
+            }
             pinyinComposingActive = true
             pinyinComposingConnection = connection
         } else {
-            clearPinyinComposingInEditor()
+            clearPinyinComposingInEditor(diagnosticOperationId)
         }
     }
 
@@ -1390,13 +1438,49 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * span into the new connection: that is what used to delete the host
      * field's selected text when a pinyin draft was closed (PR1508 P1).
      */
-    private fun clearPinyinComposingInEditor() {
+    private fun clearPinyinComposingInEditor(diagnosticOperationId: String? = null) {
         if (!pinyinComposingActive) return
         val owner = pinyinComposingConnection
         dropPinyinComposingState()
         if (owner == null || owner !== currentInputConnection) return
-        owner.setComposingText("", 1)
-        owner.finishComposingText()
+        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+        val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+        try {
+            val accepted = owner.setComposingText("", 1)
+            if (diagnosticsEnabled) {
+                OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, accepted)
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = diagnosticOperationId,
+                    probeId = "P3",
+                    hypothesisIds = listOf("H3", "H5"),
+                    event = "editor_write",
+                    outcome = if (accepted) "accepted" else "rejected",
+                    safe = mapOf(
+                        "route" to "pinyin_composing_clear",
+                        "accepted" to accepted,
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    ),
+                )
+            }
+            owner.finishComposingText()
+        } catch (error: Throwable) {
+            if (diagnosticsEnabled) {
+                OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, false)
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = diagnosticOperationId,
+                    probeId = "P3",
+                    hypothesisIds = listOf("H3", "H5"),
+                    event = "editor_write",
+                    outcome = "error",
+                    safe = mapOf(
+                        "route" to "pinyin_composing_clear",
+                        "error_code" to "exception",
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    ),
+                )
+            }
+            throw error
+        }
     }
 
     /** Forgets the composition without touching any editor (e.g. after commitText already resolved it). */
@@ -1806,21 +1890,55 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * englishCandidateQueryEpoch discards a stale async result that comes
      * back after a faster subsequent keystroke already moved the prefix on.
      */
-    private fun updateEnglishCandidates() {
+    private fun updateEnglishCandidates(diagnosticOperationId: String? = null) {
         val epoch = ++englishCandidateQueryEpoch
-        if (typingPanel == null) return
+        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+        val operationId = if (diagnosticsEnabled) {
+            diagnosticOperationId ?: OpenLessIssue1527Diagnostics.newOperationId()
+        } else null
+        fun finishSkippedRefresh(reason: String) {
+            if (!diagnosticsEnabled) return
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P4",
+                hypothesisIds = listOf("H1", "H4"),
+                event = "candidate_refresh",
+                outcome = "skipped",
+                safe = mapOf(
+                    "mode" to "english",
+                    "reason" to reason,
+                    "candidate_count" to 0,
+                ),
+            )
+            OpenLessIssue1527Diagnostics.finishOperation(operationId)
+        }
+        if (typingPanel == null) {
+            finishSkippedRefresh("no_panel")
+            return
+        }
         if (!personalizedLearningAllowed() || !englishSuggestionsEnabled()) {
             renderEnglishCandidates(emptyList())
+            finishSkippedRefresh("disabled")
             return
         }
         val prefix = englishComposingWord.toString()
         if (prefix.isEmpty()) {
             renderEnglishCandidates(emptyList())
+            finishSkippedRefresh("empty_prefix")
             return
         }
-        englishCandidateProvider.queryTopN(prefix, ENGLISH_CANDIDATE_QUERY_LIMIT) { results ->
-            if (epoch == englishCandidateQueryEpoch) renderEnglishCandidates(results)
-        }
+        englishCandidateProvider.queryTopN(
+            prefix,
+            ENGLISH_CANDIDATE_QUERY_LIMIT,
+            {
+                results ->
+                if (epoch == englishCandidateQueryEpoch) {
+                    renderEnglishCandidates(results)
+                    true
+                } else false
+            },
+            operationId,
+        )
     }
 
     private fun renderEnglishCandidates(words: List<String>) {
@@ -1904,9 +2022,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         }
     }
 
-    private fun renderPinyinCandidates(candidates: List<String>) {
+    private fun renderPinyinCandidates(candidates: List<String>, diagnosticOperationId: String? = null) {
         val preedit = rimePinyinController.currentPreedit().takeIf { it.isNotEmpty() }
-        syncPinyinComposingText(preedit)
+        syncPinyinComposingText(preedit, diagnosticOperationId)
         val allowForget = personalizedLearningAllowed() && preedit != null
         populateLatinCandidateRow(
             candidates.map { char ->
@@ -1918,6 +2036,78 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             leadingLabel = preedit,
             statusHint = rimePinyinController.statusHint(),
         )
+    }
+
+    private fun renderPinyinPostTerminalCandidates(candidates: List<String>) {
+        val callbackOperationId = OpenLessIssue1527Diagnostics.newOperationId()
+        val startedAt = if (callbackOperationId != null) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+        try {
+            renderPinyinCandidates(candidates, callbackOperationId)
+            if (callbackOperationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = callbackOperationId,
+                    probeId = "P4",
+                    hypothesisIds = listOf("H1", "H4"),
+                    event = "candidate_refresh",
+                    outcome = "applied",
+                    safe = mapOf(
+                        "mode" to "pinyin",
+                        "callback_source" to "post_terminal",
+                        "correlation" to "unavailable",
+                        "candidate_count" to candidates.size.coerceIn(0, 64),
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = callbackOperationId,
+                    probeId = "P5",
+                    hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                    event = "backspace_terminal",
+                    outcome = "candidate_rendered_post_terminal",
+                    safe = mapOf(
+                        "path" to "pinyin",
+                        "callback_source" to "post_terminal",
+                        "correlation" to "unavailable",
+                        "candidate_rendered" to true,
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
+            }
+        } catch (error: Throwable) {
+            if (callbackOperationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = callbackOperationId,
+                    probeId = "P4",
+                    hypothesisIds = listOf("H1", "H4"),
+                    event = "candidate_refresh",
+                    outcome = "callback_error",
+                    safe = mapOf(
+                        "mode" to "pinyin",
+                        "callback_source" to "post_terminal",
+                        "correlation" to "unavailable",
+                        "error_code" to "exception",
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = callbackOperationId,
+                    probeId = "P5",
+                    hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                    event = "backspace_terminal",
+                    outcome = "callback_error",
+                    safe = mapOf(
+                        "path" to "pinyin",
+                        "callback_source" to "post_terminal",
+                        "correlation" to "unavailable",
+                        "candidate_rendered" to false,
+                        "error_code" to "exception",
+                    ),
+                )
+            }
+            OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
+            throw error
+        }
     }
 
     private fun forgetPinyinCandidate(word: String) {
@@ -1943,16 +2133,123 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * when there's a real OS-level selection this commits an empty string instead,
      * which every InputConnection implementation replaces the selection with.
      */
-    internal fun deleteBackward() {
-        val connection = currentInputConnection ?: return
-        val selected = connection.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
-            connection.commitText("", 1)
-        } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
-            // Editors without the codepoint API can interpret DEL themselves;
-            // deleting one UTF-16 unit could leave half of an emoji behind.
-            connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
-            connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+    internal fun deleteBackward(diagnosticOperationId: String? = null) {
+        if (!OpenLessIssue1527Diagnostics.isEnabled()) {
+            OpenLessIssue1527Diagnostics.finishOperation(diagnosticOperationId)
+            val connection = currentInputConnection ?: return
+            val selected = connection.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                connection.commitText("", 1)
+            } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
+                connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+                connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+            }
+            return
+        }
+        val operationId = diagnosticOperationId ?: OpenLessIssue1527Diagnostics.begin(
+            mode = if (inputMode == InputMode.ENGLISH) latinInputMode.name.lowercase() else inputMode.name.lowercase(),
+            path = "editor_direct",
+        )
+        val startedAt = OpenLessIssue1527Diagnostics.nowNanos()
+        val connection = currentInputConnection
+        if (connection == null) {
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P3",
+                hypothesisIds = listOf("H3", "H5"),
+                event = "editor_delete_call",
+                outcome = "no_connection",
+                safe = mapOf("route" to "input_connection"),
+            )
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = "no_connection",
+                safe = mapOf(
+                    "path" to "editor_direct",
+                    "operation_continues" to false,
+                    "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                ),
+            )
+            return
+        }
+        var method = "unknown"
+        var accepted = false
+        var keyEventFallback = false
+        try {
+            val selected = connection.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                method = "selection_commit"
+                accepted = connection.commitText("", 1)
+            } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
+                // Editors without the codepoint API can interpret DEL themselves;
+                // deleting one UTF-16 unit could leave half of an emoji behind.
+                method = "key_event_fallback"
+                keyEventFallback = true
+                val down = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+                val up = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+                accepted = down && up
+            } else {
+                method = "codepoint_delete"
+                accepted = true
+            }
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P3",
+                hypothesisIds = listOf("H3", "H5"),
+                event = "editor_delete_call",
+                outcome = if (accepted) "accepted" else "rejected",
+                safe = mapOf(
+                    "route" to "input_connection",
+                    "method" to method,
+                    "accepted" to accepted,
+                    "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                ),
+            )
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = when {
+                    keyEventFallback && accepted -> "key_event_dispatched"
+                    accepted -> "accepted"
+                    else -> "rejected"
+                },
+                safe = mapOf(
+                    "path" to "editor_direct",
+                    "method" to method,
+                    "accepted" to accepted,
+                    "observable" to false,
+                    "mutation_observed" to !keyEventFallback,
+                    "operation_continues" to (diagnosticOperationId != null && accepted && !keyEventFallback),
+                    "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                ),
+            )
+        } catch (error: Throwable) {
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P3",
+                hypothesisIds = listOf("H3", "H5"),
+                event = "editor_delete_call",
+                outcome = "error",
+                safe = mapOf("route" to "input_connection", "error_code" to "exception"),
+            )
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = "error",
+                safe = mapOf(
+                    "path" to "editor_direct",
+                    "operation_continues" to false,
+                    "error_code" to "exception",
+                ),
+            )
+            throw error
         }
     }
 
@@ -1984,6 +2281,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        OpenLessIssue1527Diagnostics.configure(this)
         cancelImeSession()
         revokeProducerTarget()
         closeDraft()

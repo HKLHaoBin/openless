@@ -33,17 +33,32 @@ internal class EnglishCandidateProvider(context: Context) {
     /** Long-pressed away via forgetCustomWord(); never suggested again. */
     private val excludedWords = HashSet<String>()
 
+    init {
+        OpenLessIssue1527Diagnostics.configure(appContext)
+    }
+
     /** Off the caller's thread; posts [callback] back to the main looper. */
-    fun queryTopN(prefix: String, limit: Int = 3, callback: (List<String>) -> Unit) {
+    fun queryTopN(
+        prefix: String,
+        limit: Int = 3,
+        callback: (List<String>) -> Boolean,
+        diagnosticOperationId: String? = null,
+    ) {
         val normalized = prefix.trim().lowercase()
         if (normalized.isEmpty()) {
             callback(emptyList())
             return
         }
+        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+        val operationId = if (diagnosticsEnabled) {
+            diagnosticOperationId ?: OpenLessIssue1527Diagnostics.newOperationId()
+        } else null
         executor.execute {
+            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            var failed = false
             val result = runCatching {
                 ensureLoaded()
-                val fromRime = queryRime(normalized)
+                val fromRime = queryRime(normalized, operationId)
                 val fromCustom = customWords.filter { it.startsWith(normalized) }
                 (fromCustom + fromRime)
                     .filter { it !in excludedWords }
@@ -51,13 +66,81 @@ internal class EnglishCandidateProvider(context: Context) {
                     .sortedByDescending { userFrequency.score(it) }
                     .take(limit)
             }.getOrElse { failure ->
+                failed = true
+                if (diagnosticsEnabled) {
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = operationId,
+                        probeId = "P4",
+                        hypothesisIds = listOf("H1", "H4"),
+                        event = "candidate_refresh",
+                        outcome = "failed",
+                        safe = mapOf(
+                            "mode" to "english",
+                            "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                            "error_code" to "exception",
+                        ),
+                    )
+                }
                 android.util.Log.w(
                     "OpenLessEnglish",
                     "rime english query failed: ${failure.javaClass.simpleName}",
                 )
                 emptyList()
             }
-            main.post { callback(result) }
+            val posted = main.post {
+                try {
+                    val applied = callback(result)
+                    if (operationId != null) {
+                        OpenLessIssue1527Diagnostics.emit(
+                            operationId = operationId,
+                            probeId = "P4",
+                            hypothesisIds = listOf("H1", "H4"),
+                            event = "candidate_refresh",
+                            outcome = if (applied) "applied" else "superseded",
+                            safe = mapOf(
+                                "mode" to "english",
+                                "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                                "candidate_count" to result.size.coerceIn(0, 64),
+                                "query_failed" to failed,
+                                "error_code" to if (failed) "exception" else null,
+                            ),
+                        )
+                        OpenLessIssue1527Diagnostics.finishOperation(operationId)
+                    }
+                } catch (error: Throwable) {
+                    if (diagnosticsEnabled) {
+                        OpenLessIssue1527Diagnostics.emit(
+                            operationId = operationId,
+                            probeId = "P4",
+                            hypothesisIds = listOf("H1", "H4"),
+                            event = "candidate_refresh",
+                            outcome = "callback_error",
+                            safe = mapOf(
+                                "mode" to "english",
+                                "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                                "error_code" to "exception",
+                            ),
+                        )
+                    }
+                    OpenLessIssue1527Diagnostics.finishOperation(operationId)
+                    throw error
+                }
+            }
+            if (!posted && operationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = operationId,
+                    probeId = "P4",
+                    hypothesisIds = listOf("H1", "H4"),
+                    event = "candidate_refresh",
+                    outcome = "main_post_rejected",
+                    safe = mapOf(
+                        "mode" to "english",
+                        "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                        "candidate_count" to result.size.coerceIn(0, 64),
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.finishOperation(operationId)
+            }
         }
     }
 
@@ -117,40 +200,49 @@ internal class EnglishCandidateProvider(context: Context) {
         }
     }
 
-    private fun ensureSession() {
+    private fun ensureSession(diagnosticOperationId: String? = null) {
         if (session.isNotEmpty() && sessionGeneration == OpenLessRime.sessionGeneration) return
         OpenLessRime.initialize(appContext)
         // Same reasoning as StrokeInputRepository: creation and the generation
         // stamp must be one step on the maintenance queue, otherwise a redeploy
         // that closes sessions in between leaves a dead handle marked current
         // and this provider answers nothing until the service restarts.
-        val created = OpenLessRime.createSession("english")
+        val created = OpenLessRime.createSession("english", diagnosticOperationId)
         session = created.first
         sessionGeneration = created.second
     }
 
     /** Types [word] into the English session and returns its candidates in Rime's order. */
-    private fun queryRime(word: String): List<String> = RimeTaskQueue.run {
-        ensureSession()
-        OpenLessRime.request("clear", session)
-        for (letter in word) {
-            if (letter !in 'a'..'z') return@run emptyList()
-            OpenLessRime.request("key", session, letter.code.toString())
-        }
-        var state = OpenLessRime.request("candidates", session)
-        val rows = mutableListOf<String>()
-        rows += strings(state)
-        val revision = state.optLong("revision")
-        if (state.optBoolean("candidateHasNext")) {
-            state = OpenLessRime.request("candidates", session, "8@$revision")
+    private fun queryRime(
+        word: String,
+        diagnosticOperationId: String? = null,
+        createDiagnosticOperation: Boolean = true,
+    ): List<String> {
+        val operationId = diagnosticOperationId ?: if (createDiagnosticOperation) {
+            OpenLessIssue1527Diagnostics.newOperationId()
+        } else null
+        return RimeTaskQueue.run("english_candidate_query", operationId) {
+            ensureSession(operationId)
+            OpenLessRime.request("clear", session)
+            for (letter in word) {
+                if (letter !in 'a'..'z') return@run emptyList()
+                OpenLessRime.request("key", session, letter.code.toString())
+            }
+            var state = OpenLessRime.request("candidates", session)
+            val rows = mutableListOf<String>()
             rows += strings(state)
+            val revision = state.optLong("revision")
+            if (state.optBoolean("candidateHasNext")) {
+                state = OpenLessRime.request("candidates", session, "8@$revision")
+                rows += strings(state)
+            }
+            rows
         }
-        rows
     }
 
     /** True when Rime itself offers [word] for its own prefix (i.e. it is in a dictionary). */
     private fun rimeKnows(word: String): Boolean =
-        runCatching { queryRime(word).any { it.equals(word, ignoreCase = true) } }.getOrDefault(false)
+        runCatching { queryRime(word, createDiagnosticOperation = false).any { it.equals(word, ignoreCase = true) } }.getOrDefault(false)
 
     private fun strings(state: org.json.JSONObject): List<String> {
         val rows = state.optJSONArray("candidates") ?: return emptyList()
