@@ -1,4 +1,5 @@
 use super::*;
+use openless_core::MarketplaceApi;
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +23,35 @@ impl From<openless_core::OAuthDeviceFlow> for GithubDeviceStartResponse {
     }
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCurrentDeviceFlowResponse {
+    pub flow_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<u64>,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub interval: u64,
+    pub expires_in: u64,
+    pub completed: bool,
+    pub authorized: bool,
+}
+
+impl From<openless_core::OAuthCurrentDeviceFlow> for GithubCurrentDeviceFlowResponse {
+    fn from(flow: openless_core::OAuthCurrentDeviceFlow) -> Self {
+        Self {
+            flow_id: flow.flow_id,
+            attempt_id: flow.attempt_id,
+            user_code: flow.user_code,
+            verification_uri: flow.verification_uri,
+            interval: flow.interval_secs,
+            expires_in: flow.expires_in_secs,
+            completed: flow.completed,
+            authorized: flow.authorized,
+        }
+    }
+}
+
 fn command_error(error: openless_core::BackendError) -> String {
     error.to_string()
 }
@@ -29,12 +59,28 @@ fn command_error(error: openless_core::BackendError) -> String {
 #[tauri::command]
 pub async fn github_device_flow_start(
     core: CoreState<'_>,
+    owner: Option<String>,
+    attempt_id: Option<u64>,
 ) -> Result<GithubDeviceStartResponse, String> {
     core.services()
         .marketplace
-        .start_device_flow()
+        .start_device_flow(owner, attempt_id)
         .await
         .map(GithubDeviceStartResponse::from)
+        .map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn github_device_flow_current(
+    core: CoreState<'_>,
+    owner: Option<String>,
+    attempt_id: Option<u64>,
+) -> Result<Option<GithubCurrentDeviceFlowResponse>, String> {
+    core.services()
+        .marketplace
+        .current_device_flow(owner, attempt_id)
+        .await
+        .map(|flow| flow.map(GithubCurrentDeviceFlowResponse::from))
         .map_err(command_error)
 }
 
@@ -75,7 +121,13 @@ pub async fn marketplace_auth_status(
 
 #[tauri::command]
 pub async fn marketplace_logout(core: CoreState<'_>) -> Result<(), String> {
-    core.sign_out_account().await.map_err(command_error)
+    core.services()
+        .marketplace
+        .logout()
+        .await
+        .map_err(command_error)?;
+    let _ = core.cloud_sync_e2ee_invalidate_marketplace_oauth().await;
+    Ok(())
 }
 
 #[cfg(test)]

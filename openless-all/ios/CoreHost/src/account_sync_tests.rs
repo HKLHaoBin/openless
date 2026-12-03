@@ -287,13 +287,17 @@ fn account_sync_cancellation_old_session_cannot_poll_or_cancel_new_flow() {
             .await
             .unwrap()["authorizationSessionID"]
             .clone();
+        bridge.execute(cancel(&old)).await.unwrap();
         let new = bridge
             .execute(json!({"command":"beginSignIn"}))
             .await
             .unwrap()["authorizationSessionID"]
             .clone();
         assert_ne!(old, new);
-        bridge.execute(cancel(&old)).await.unwrap();
+        assert_eq!(
+            bridge.execute(cancel(&old)).await.unwrap_err().message,
+            "account_auth_session_stale"
+        );
         assert_eq!(
             bridge.execute(poll(&old)).await.unwrap_err().message,
             "account_auth_session_stale"

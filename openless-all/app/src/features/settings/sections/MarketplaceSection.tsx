@@ -17,13 +17,29 @@ import { EmptyState } from '../../../ui/feedback/EmptyState';
 import { Card } from '../../../ui/layout/Card';
 import { SettingsRowsSkeleton } from '../../../ui/feedback/LoadingSkeleton';
 import { SectionTitle } from '../../../ui/layout/SectionTitle';
-import { marketplaceAuthStatus, marketplaceLogout } from '../../../api/marketplace';
+import {
+  marketplaceAuthStatus,
+  marketplaceLogout,
+  restoreGithubPendingDeviceFlow,
+} from '../../../api/marketplace';
 
 export function MarketplaceSection() {
   const { t } = useTranslation();
   const { prefs, updatePrefs: savePrefs } = useHotkeySettings();
   const [showLogin, setShowLogin] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void restoreGithubPendingDeviceFlow('settings-marketplace')
+      .then((restored) => {
+        if (!cancelled && restored) setShowLogin(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,6 +155,7 @@ export function MarketplaceSection() {
         render={(closing) => (
           <GithubLoginModal
             closing={closing}
+            restoreOwner="settings-marketplace"
             onClose={() => setShowLogin(false)}
             onSuccess={(nextLogin) => {
               setSignedIn(true);

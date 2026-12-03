@@ -48,6 +48,8 @@ struct AccountAuthorization: Decodable {
   let verificationURL: String
   let expiresIn: Int
   let interval: Int
+  let completed: Bool?
+  let authorized: Bool?
 
   func validate() throws {
     guard let id = UUID(uuidString: authorizationSessionID),
@@ -57,7 +59,9 @@ struct AccountAuthorization: Decodable {
           verificationURL == Self.trustedVerificationURL,
           !userCode.isEmpty, userCode.utf8.count <= 64,
           userCode.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
-          (1...3600).contains(expiresIn), (1...expiresIn).contains(interval)
+          (1...3600).contains(expiresIn),
+          (1...3600).contains(interval),
+          interval <= expiresIn
     else { throw AccountResponseError.invalid }
   }
 }

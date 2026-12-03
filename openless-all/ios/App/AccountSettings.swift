@@ -111,10 +111,13 @@ final class AccountSettings: ObservableObject {
       let response = try JSONDecoder().decode(AccountAuthorization.self, from: await call("beginSignIn", id: id))
       try response.validate()
       let time = now()
+      let completed = response.completed == true || response.authorized == true
+      let interval = completed ? 1 : min(response.interval, max(1, response.expiresIn))
+      let pollImmediately = completed || response.expiresIn <= response.interval
       flow = Flow(id: response.authorizationSessionID, code: response.userCode,
-                  expiresAt: time + Double(response.expiresIn), interval: response.interval,
-                  nextPollAt: time + Double(response.interval))
-      pollingInterval = response.interval; secondsRemaining = response.expiresIn
+                  expiresAt: time + Double(response.expiresIn), interval: interval,
+                  nextPollAt: pollImmediately ? time : time + Double(interval))
+      pollingInterval = interval; secondsRemaining = response.expiresIn
       userCode = cancelRequested || signOutRequested ? nil : response.userCode
       pollFailed = false
     } catch { failure("无法开始登录或 Core 返回了不受信任的登录信息。请刷新后重试。", id: id) }
@@ -135,14 +138,15 @@ final class AccountSettings: ObservableObject {
         // RFC 8628 slow_down increases this and every subsequent interval by 5s.
         var next = flow
         if slowDown { next.interval = min(3600, next.interval + 5) }
-        next.nextPollAt = now() + Double(next.interval)
+        let nextTime = now()
+        next.nextPollAt = nextTime + (next.expiresAt <= nextTime + Double(next.interval) ? 0 : Double(next.interval))
         self.flow = next; pollingInterval = next.interval
       case "signed_in":
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let object = root?["state"] as? [String: Any] else { throw AccountResponseError.invalid }
         let state = try decodeStatus(JSONSerialization.data(withJSONObject: object))
         guard case .verifiedLogin = state.authentication else { throw AccountResponseError.invalid }
-        status = state; clearFlow()
+        status = state; cancelRequested = false; clearFlow()
         notice = "已登录 GitHub"
       case "expired": clearFlow(); notice = "登录代码已过期，请重新登录。"
       default: throw AccountResponseError.invalid
@@ -158,8 +162,13 @@ final class AccountSettings: ObservableObject {
   func retryPolling() {
     guard !blocked, let flow else { return }
     pollFailed = false; error = nil; userCode = flow.code
-    // Never shorten the server interval, even after an error or lifecycle pause.
-    var next = flow; next.nextPollAt = max(next.nextPollAt, now() + Double(next.interval)); self.flow = next
+    // Keep the server interval unless waiting would pass the native expiry deadline.
+    let retryTime = now()
+    var next = flow
+    next.nextPollAt = flow.expiresAt <= retryTime + Double(flow.interval)
+      ? retryTime
+      : max(flow.nextPollAt, retryTime + Double(flow.interval))
+    self.flow = next
   }
   func cancelSignIn() async {
     guard canCancel else { return }
@@ -191,11 +200,10 @@ final class AccountSettings: ObservableObject {
       guard connectionID == id else { return }
       signOutRequested = false; operation = nil
     } else if cancelRequested {
-      guard let flow else { cancelRequested = false; return }
       operation = .cancelling
       do {
         let result = try JSONDecoder().decode(AccountCancelResponse.self,
-          from: await call("cancelSignIn", id: id, session: flow.id))
+          from: await call("cancelSignIn", id: id, session: flow?.id))
         guard result.cancelled else { throw AccountResponseError.invalid }
         clearFlow(); notice = "已取消登录检查"
       } catch {

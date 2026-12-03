@@ -23,7 +23,10 @@ class Hooks {
   }
   state(initial: unknown) {
     const index = this.cursor++;
-    this.slots[index] ??= { value: initial };
+    if (!this.slots[index]) {
+      const value = typeof initial === 'function' ? (initial as () => unknown)() : initial;
+      this.slots[index] = { value };
+    }
     return [
       this.slots[index].value,
       (value: any) => {
@@ -213,11 +216,20 @@ const dependencies: Record<string, any> = {
   Toggle: 'toggle',
   getCloudSyncPreviewScenario: () => undefined,
   isTauriHost: () => true,
+  clearGithubPendingDeviceFlow: () => undefined,
+  githubDeviceFlowCancel: async () => undefined,
+  githubDeviceFlowCurrent: async () => null,
+  readGithubPendingDeviceFlowId: () => null,
+  restoreGithubPendingDeviceFlow: async () => false,
+  isAndroid: () => false,
+  readGithubPendingDeviceFlow: () => null,
   listenEncryptedSyncStateChanges: (callback) => listen('cloud-sync-e2ee:state', callback),
   listenEncryptedSyncConflicts: (callback) => listen('cloud-sync-e2ee:conflict', callback),
   listenEncryptedSyncRestores: (callback) => listen('cloud-sync-e2ee:restored', callback),
   matchesRestorePreview,
-  marketplaceAuthStatus: async () => ({ signedIn: mockMarketplaceSignedIn }),
+  marketplaceAuthStatus: async () => ({
+    signedIn: mockMarketplaceSignedIn,
+  }),
   cloudSyncE2eeStatus: async () => deferredStatus ?? { ...server },
   mirrorEncryptedSyncUiPreferences: async () => {
     calls.push(['mirror']);

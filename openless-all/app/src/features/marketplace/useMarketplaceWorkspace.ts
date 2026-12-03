@@ -13,6 +13,7 @@ import {
   marketplaceAuthStatus,
   marketplaceMyLikes,
   marketplaceMyPacks,
+  restoreGithubPendingDeviceFlow,
   readMarketplaceDetailCache,
   readMarketplaceListCache,
   uploadMarketplacePack,
@@ -95,6 +96,17 @@ export function useMarketplaceWorkspace() {
   const [myPacksError, setMyPacksError] = useState<string | null>(null);
   // GitHub login dialog toggle — the login flow is handled by the shared <GithubLoginModal />.
   const [showLogin, setShowLogin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void restoreGithubPendingDeviceFlow('marketplace')
+      .then((restored) => {
+        if (!cancelled && restored) setShowLogin(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Set of pack ids the user has liked — drives heart rendering + the "liked" filter.
   // Fetched once on entering the marketplace; mutated locally after starring.
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());

@@ -1512,6 +1512,20 @@ pub struct OAuthDeviceFlow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthCurrentDeviceFlow {
+    pub flow_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<u64>,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in_secs: u64,
+    pub interval_secs: u64,
+    pub completed: bool,
+    pub authorized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OAuthPollResult {
     Authorized { login: String },
@@ -1547,7 +1561,16 @@ pub trait MarketplaceApi: Send + Sync {
     fn my_likes(&self) -> BoxFuture<'static, Result<Vec<String>, BackendError>>;
     fn my_packs(&self) -> BoxFuture<'static, Result<Vec<MarketplaceMyPackItem>, BackendError>>;
     fn auth_status(&self) -> BoxFuture<'static, Result<MarketplaceAuthStatus, BackendError>>;
-    fn start_device_flow(&self) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>>;
+    fn current_device_flow(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<Option<OAuthCurrentDeviceFlow>, BackendError>>;
+    fn start_device_flow(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>>;
     fn poll_device_flow(
         &self,
         flow_id: String,
@@ -2093,7 +2116,18 @@ impl MarketplaceApi for UnsupportedDomainServices {
     fn auth_status(&self) -> BoxFuture<'static, Result<MarketplaceAuthStatus, BackendError>> {
         unsupported("marketplace")
     }
-    fn start_device_flow(&self) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>> {
+    fn current_device_flow(
+        &self,
+        _owner: Option<String>,
+        _attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<Option<OAuthCurrentDeviceFlow>, BackendError>> {
+        unsupported("marketplace")
+    }
+    fn start_device_flow(
+        &self,
+        _owner: Option<String>,
+        _attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>> {
         unsupported("marketplace")
     }
     fn poll_device_flow(

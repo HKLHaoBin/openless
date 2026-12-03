@@ -96,7 +96,7 @@ async fn marketplace_follows_live_proxy_policy_and_bypasses_each_loopback_endpoi
             oauth
                 .services()
                 .marketplace
-                .start_device_flow()
+                .start_device_flow(None, None)
                 .await
                 .unwrap()
                 .user_code,
@@ -940,7 +940,7 @@ async fn github_device_flow_keeps_secrets_inside_core_and_consumes_once() {
     let flow = backend
         .services()
         .marketplace
-        .start_device_flow()
+        .start_device_flow(None, None)
         .await
         .unwrap();
     assert_eq!(flow.user_code, "ABCD-EFGH");
@@ -975,15 +975,17 @@ async fn github_device_flow_keeps_secrets_inside_core_and_consumes_once() {
         .unwrap()
         .unwrap();
     assert_eq!(saved.expose_secret(), "gho_oauth_secret");
-    assert!(matches!(
+    assert_eq!(
         backend
             .services()
             .marketplace
             .poll_device_flow(flow.flow_id)
             .await
             .unwrap(),
-        OAuthPollResult::Error { .. }
-    ));
+        OAuthPollResult::Authorized {
+            login: "octocat".into()
+        }
+    );
 
     let requests = server.await.unwrap();
     assert!(requests[0].starts_with("POST /device HTTP/1.1"));
@@ -1330,7 +1332,7 @@ async fn cancelling_an_in_flight_oauth_verification_prevents_token_persistence()
     let flow = backend
         .services()
         .marketplace
-        .start_device_flow()
+        .start_device_flow(None, None)
         .await
         .unwrap();
     let poll_backend = backend.clone();
@@ -1423,7 +1425,7 @@ async fn oauth_polling_enforces_interval_slow_down_cancellation_and_expiry() {
     let first = backend
         .services()
         .marketplace
-        .start_device_flow()
+        .start_device_flow(None, None)
         .await
         .unwrap();
     assert_eq!(
@@ -1484,7 +1486,7 @@ async fn oauth_polling_enforces_interval_slow_down_cancellation_and_expiry() {
     let expiring = backend
         .services()
         .marketplace
-        .start_device_flow()
+        .start_device_flow(None, None)
         .await
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;

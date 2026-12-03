@@ -1024,6 +1024,7 @@ export function Marketplace() {
         render={(closing) => (
           <GithubLoginModal
             closing={closing}
+            restoreOwner="marketplace"
             onClose={() => setShowLogin(false)}
             onSuccess={onLoginSuccess}
           />

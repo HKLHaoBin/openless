@@ -1,7 +1,7 @@
 {
   "scope": "Static shared IPC and runtime adapter command coverage; excludes event subscriptions and dynamic command names.",
-  "total": 206,
-  "wired": 108,
+  "total": 207,
+  "wired": 109,
   "missing": 98,
   "commands": [
     {
@@ -657,6 +657,13 @@
     },
     {
       "name": "github_device_flow_cancel",
+      "calledFrom": [
+        "src/lib/ipc/github-oauth.ts"
+      ],
+      "implementation": "rust"
+    },
+    {
+      "name": "github_device_flow_current",
       "calledFrom": [
         "src/lib/ipc/github-oauth.ts"
       ],

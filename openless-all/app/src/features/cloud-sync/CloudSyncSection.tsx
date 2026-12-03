@@ -26,7 +26,14 @@ import { Card } from '../../ui/layout/Card';
 import { useModalActive } from '../../ui/layout/AppViewport';
 import { Toggle } from '../../ui/controls/SettingRow';
 import { useHotkeySettings } from '../../data/preferences';
-import { marketplaceAuthStatus } from '../../api/marketplace';
+import {
+  clearGithubPendingDeviceFlow,
+  githubDeviceFlowCancel,
+  githubDeviceFlowCurrent,
+  marketplaceAuthStatus,
+  readGithubPendingDeviceFlow,
+  restoreGithubPendingDeviceFlow,
+} from '../../api/marketplace';
 import { readCredential } from '../../api/providers';
 import { isTauriHost } from '../../runtime/environment';
 import { getCloudSyncPreviewScenario } from '../../preview/cloud-sync';
@@ -338,6 +345,23 @@ export function CloudSyncSection() {
   const currentDialog = useRef(dialog);
   currentDialog.current = dialog;
   const [showLogin, setShowLogin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (!prefs) return;
+      const customOrigin = prefs?.syncCustomServerOrigin?.trim() ?? '';
+      if (customOrigin.length > 0) {
+        setShowLogin(false);
+        return;
+      }
+      if (cancelled) return;
+      const restored = await restoreGithubPendingDeviceFlow('cloud-sync');
+      if (!cancelled && restored) setShowLogin(true);
+    })().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [prefs?.syncCustomServerOrigin]);
   const [preparingStep, setPreparingStep] = useState(false);
   const [setupReached, setSetupReached] = useState<'password' | 'unlock' | null>(null);
   const current = useRef<EncryptedSyncStatus | null>(null);
@@ -706,7 +730,35 @@ export function CloudSyncSection() {
     syncing = false,
   ) => {
     void perform(async (valid) => {
-      const returned = await request();
+      const oauthPending = signOut ? readGithubPendingDeviceFlow('cloud-sync') : null;
+      let oauthFlowCancelled = false;
+
+      const tryCancelOauthFlow = async () => {
+        if (!oauthPending) return;
+        try {
+          await githubDeviceFlowCancel(oauthPending.flowId);
+          const exactCurrent = await githubDeviceFlowCurrent(
+            'cloud-sync',
+            oauthPending.attemptId,
+          );
+          if (exactCurrent) return;
+          const ownerCurrent = await githubDeviceFlowCurrent('cloud-sync');
+          oauthFlowCancelled =
+            !ownerCurrent || (ownerCurrent.completed && !ownerCurrent.authorized);
+        } catch {
+          // Preserve the marker so a later mount can retry exact cancellation.
+        }
+      };
+      await tryCancelOauthFlow();
+      let returned: EncryptedSyncStatus;
+      try {
+        returned = await request();
+      } finally {
+        if (oauthPending && !oauthFlowCancelled) await tryCancelOauthFlow();
+        if (oauthPending && oauthFlowCancelled) {
+          clearGithubPendingDeviceFlow(oauthPending.flowId, oauthPending.owner);
+        }
+      }
       if (!valid()) return;
       acceptStatus(returned);
       const next = current.current;
@@ -1225,6 +1277,7 @@ export function CloudSyncSection() {
         render={(closing) => (
           <GithubLoginModal
             closing={closing}
+            restoreOwner="cloud-sync"
             onClose={() => setShowLogin(false)}
             onSuccess={(login) => {
               setShowLogin(false);

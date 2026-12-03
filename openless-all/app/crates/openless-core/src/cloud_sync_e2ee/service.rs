@@ -160,7 +160,11 @@ struct Shared {
     credential_store: Arc<dyn CredentialStore>,
     events: BackendEventPublisher,
     runtime: tokio::sync::Mutex<Runtime>,
+    legacy_oauth_operation_lock: tokio::sync::Mutex<()>,
+    legacy_oauth_attempt_id: Mutex<Option<u64>>,
+    legacy_oauth_session_id: Mutex<Option<String>>,
     status: Mutex<EncryptedSyncStatus>,
+    oauth_connection_active: AtomicBool,
     cancelled: Arc<AtomicBool>,
     auto_started: AtomicBool,
     shutdown: AtomicBool,
@@ -206,7 +210,11 @@ impl EncryptedSyncService {
                 preview: None,
                 retry_at: None,
             }),
+            legacy_oauth_operation_lock: tokio::sync::Mutex::new(()),
+            legacy_oauth_attempt_id: Mutex::new(None),
+            legacy_oauth_session_id: Mutex::new(None),
             status: Mutex::new(status),
+            oauth_connection_active: AtomicBool::new(false),
             cancelled: Arc::new(AtomicBool::new(false)),
             auto_started: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
@@ -243,6 +251,13 @@ impl EncryptedSyncService {
             .clone();
         value.sequence = self.0.sequence.load(Ordering::Acquire).to_string();
         value.service_origin = self.remote_origin();
+        if self.0.marketplace.auth_tombstoned()
+            && self.0.oauth_connection_active.load(Ordering::Acquire)
+        {
+            value.auth_state = AuthState::SignedOut;
+            value.account = None;
+            value.sync_state = SyncState::SignInRequired;
+        }
         match self.0.data.generation() {
             Ok(generation) => value.local_generation = generation.as_str().into(),
             Err(_) => {
@@ -251,6 +266,40 @@ impl EncryptedSyncService {
             }
         }
         value
+    }
+
+    pub(crate) async fn invalidate_marketplace_oauth(&self) -> SyncResult<()> {
+        let custom_token = self.read_custom_token().await;
+        let mut runtime = self.0.runtime.lock().await;
+        let runtime_custom = matches!(
+            runtime.connection.as_ref().map(|connection| &connection.credential),
+            Some(ConnectionCredential::CustomToken(_))
+        );
+        let custom_session = matches!(&custom_token, Ok(Some(_)))
+            || self.0.data.custom_server_origin().is_some()
+            || runtime_custom;
+        if custom_session {
+            return Ok(());
+        }
+        if custom_token.is_err()
+            && !matches!(
+                runtime.connection.as_ref().map(|connection| &connection.credential),
+                Some(ConnectionCredential::Github(_))
+            )
+        {
+            return Ok(());
+        }
+        self.0.cancelled.store(true, Ordering::Release);
+        self.0.auto_suspended.store(true, Ordering::Release);
+        self.0.oauth_connection_active.store(false, Ordering::Release);
+        runtime.connection = None;
+        self.update(|status| {
+            status.auth_state = AuthState::SignedOut;
+            status.account = None;
+            status.sync_state = SyncState::SignInRequired;
+            status.last_error = None;
+        });
+        Ok(())
     }
 
     fn update(&self, update: impl FnOnce(&mut EncryptedSyncStatus)) {
@@ -668,6 +717,7 @@ impl EncryptedSyncService {
         let mut runtime = self.0.runtime.lock().await;
         let result = async {
             self.initialize(&mut runtime).await?;
+            self.0.oauth_connection_active.store(false, Ordering::Release);
             runtime.connection = None;
             runtime.metadata = None;
             runtime.snapshot = None;
@@ -915,12 +965,16 @@ impl EncryptedSyncService {
         runtime.settings.service_origin = Some(origin);
         self.save_settings(runtime).await?;
         let expires_at = Instant::now() + Duration::from_secs(u64::from(session.expires_in()));
+        let oauth_connection = matches!(&credential, ConnectionCredential::Github(_));
         runtime.connection = Some(Connection {
             transport,
             session,
             credential,
             expires_at,
         });
+        self.0
+            .oauth_connection_active
+            .store(oauth_connection, Ordering::Release);
         let storage_owner = self.storage_owner(runtime)?;
         runtime.baseline = self.0.local.read(&storage_owner, "baseline").await?;
         let pending: Option<Pending> = self.0.local.read(&storage_owner, "pending").await?;
@@ -2459,6 +2513,7 @@ impl EncryptedSyncService {
 
     pub(crate) async fn sign_out(&self) -> SyncResult<EncryptedSyncStatus> {
         use crate::domains::MarketplaceApi;
+        let _legacy_oauth_guard = self.0.legacy_oauth_operation_lock.lock().await;
         self.0.auto_suspended.store(true, Ordering::Release);
         self.0.cancelled.store(true, Ordering::Release);
         let mut runtime = self.0.runtime.lock().await;
@@ -2475,6 +2530,7 @@ impl EncryptedSyncService {
             Some(ConnectionCredential::CustomToken(_))
         ) || self.0.data.custom_server_origin().is_some();
         let configured_token = self.read_custom_token().await;
+        let should_clear_legacy_oauth = !was_custom_token && matches!(&configured_token, Ok(None));
         let logout_result: SyncResult<()> =
             if was_custom_token || matches!(&configured_token, Ok(Some(_))) {
                 async {
@@ -2491,10 +2547,8 @@ impl EncryptedSyncService {
             } else {
                 // OAuth logout is independent of encrypted journal/key cleanup. Always
                 // attempt it; denied sync-key deletion cannot keep GitHub authorized.
-                // Tombstone the Marketplace session only for an OAuth-backed sync
-                // session. A custom-token sign-out must leave the unrelated GitHub
-                // Marketplace session usable.
-                self.0.marketplace.invalidate_authentication();
+                // Marketplace logout owns the tombstone and flow cancellation
+                // atomically. A custom-token sign-out never reaches this branch.
                 self.0
                     .marketplace
                     .logout()
@@ -2543,6 +2597,18 @@ impl EncryptedSyncService {
             s.pending_operation_id = None;
         });
         let result = cleanup_result.and(logout_result);
+        if result.is_ok() && should_clear_legacy_oauth {
+            let _ = self
+                .0
+                .legacy_oauth_session_id
+                .lock()
+                .map(|mut session| *session = None);
+            let _ = self
+                .0
+                .legacy_oauth_attempt_id
+                .lock()
+                .map(|mut attempt| *attempt = None);
+        }
         self.finish(&mut runtime, &result);
         result.map(|()| self.status())
     }
@@ -2569,27 +2635,124 @@ impl EncryptedSyncService {
 
     pub(crate) async fn begin_sign_in(&self) -> SyncResult<EncryptedSyncSignIn> {
         use crate::domains::MarketplaceApi;
-        let flow = self
+        let _legacy_oauth_guard = self.0.legacy_oauth_operation_lock.lock().await;
+        let make_response = |flow_id: String,
+                             user_code: String,
+                             verification_uri: String,
+                             expires_in_secs: u64,
+                             interval_secs: u64|
+         -> SyncResult<EncryptedSyncSignIn> {
+            let expires = chrono::Utc::now()
+                .checked_add_signed(chrono::Duration::seconds(
+                    i64::try_from(expires_in_secs).map_err(|_| error("invalid_response"))?,
+                ))
+                .ok_or_else(|| error("invalid_response"))?;
+            Ok(EncryptedSyncSignIn {
+                authorization_session_id: flow_id,
+                user_code,
+                verification_uri,
+                expires_at: expires.to_rfc3339(),
+                interval_seconds: interval_secs,
+            })
+        };
+        let previous_attempt = self
+            .0
+            .legacy_oauth_attempt_id
+            .lock()
+            .ok()
+            .and_then(|attempt| *attempt);
+        if let Some(attempt_id) = previous_attempt {
+            if let Some(current) = self
+                .0
+                .marketplace
+                .current_device_flow(Some("cloud-sync".into()), Some(attempt_id))
+                .await
+                .map_err(|_| error("sign_in_required"))?
+            {
+                if current.verification_uri != "https://github.com/login/device" {
+                    let _ = self
+                        .0
+                        .marketplace
+                        .cancel_device_flow(Some(current.flow_id))
+                        .await;
+                    let _ = self
+                        .0
+                        .legacy_oauth_attempt_id
+                        .lock()
+                        .map(|mut attempt| *attempt = None);
+                    return Err(error("invalid_response"));
+                }
+                let _ = self
+                    .0
+                    .legacy_oauth_session_id
+                    .lock()
+                    .map(|mut session| *session = Some(current.flow_id.clone()));
+                return make_response(
+                    current.flow_id,
+                    current.user_code,
+                    current.verification_uri,
+                    current.expires_in_secs,
+                    current.interval_secs,
+                );
+            }
+            let _ = self
+                .0
+                .legacy_oauth_attempt_id
+                .lock()
+                .map(|mut attempt| *attempt = None);
+        }
+        let attempt_id = loop {
+            let value = (uuid::Uuid::new_v4().as_u128() as u64) & ((1u64 << 53) - 1);
+            if value != 0 {
+                break value;
+            }
+        };
+        let _ = self
+            .0
+            .legacy_oauth_attempt_id
+            .lock()
+            .map(|mut attempt| *attempt = Some(attempt_id));
+        let flow = match self
             .0
             .marketplace
-            .start_device_flow()
+            .start_device_flow(Some("cloud-sync".into()), Some(attempt_id))
             .await
-            .map_err(|_| error("sign_in_required"))?;
+        {
+            Ok(flow) => flow,
+            Err(_) => {
+                let _ = self
+                    .0
+                    .legacy_oauth_attempt_id
+                    .lock()
+                    .map(|mut attempt| *attempt = None);
+                return Err(error("sign_in_required"));
+            }
+        };
         if flow.verification_uri != "https://github.com/login/device" {
+            let _ = self
+                .0
+                .marketplace
+                .cancel_device_flow(Some(flow.flow_id.clone()))
+                .await;
+            let _ = self
+                .0
+                .legacy_oauth_attempt_id
+                .lock()
+                .map(|mut attempt| *attempt = None);
             return Err(error("invalid_response"));
         }
-        let expires = chrono::Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(
-                i64::try_from(flow.expires_in_secs).map_err(|_| error("invalid_response"))?,
-            ))
-            .ok_or_else(|| error("invalid_response"))?;
-        Ok(EncryptedSyncSignIn {
-            authorization_session_id: flow.flow_id,
-            user_code: flow.user_code,
-            verification_uri: flow.verification_uri,
-            expires_at: expires.to_rfc3339(),
-            interval_seconds: flow.interval_secs,
-        })
+        let _ = self
+            .0
+            .legacy_oauth_session_id
+            .lock()
+            .map(|mut session| *session = Some(flow.flow_id.clone()));
+        make_response(
+            flow.flow_id,
+            flow.user_code,
+            flow.verification_uri,
+            flow.expires_in_secs,
+            flow.interval_secs,
+        )
     }
 
     async fn forget_unlock_material(&self, runtime: &Runtime) -> SyncResult<()> {
@@ -2619,13 +2782,34 @@ impl EncryptedSyncService {
     ) -> SyncResult<EncryptedSyncSignInResult> {
         use crate::domains::MarketplaceApi;
         use crate::domains::OAuthPollResult;
-        match self
-            .0
-            .marketplace
-            .poll_device_flow(session)
-            .await
-            .map_err(|_| error("sign_in_required"))?
-        {
+        let _legacy_oauth_guard = self.0.legacy_oauth_operation_lock.lock().await;
+        let session_id = session.clone();
+        let clear_legacy = || {
+            let matches = self
+                .0
+                .legacy_oauth_session_id
+                .lock()
+                .ok()
+                .and_then(|current| current.as_deref())
+                .is_some_and(|current| current == session_id.as_str());
+            if matches {
+                let _ = self
+                    .0
+                    .legacy_oauth_session_id
+                    .lock()
+                    .map(|mut current| *current = None);
+                let _ = self
+                    .0
+                    .legacy_oauth_attempt_id
+                    .lock()
+                    .map(|mut current| *current = None);
+            }
+        };
+        let poll = match self.0.marketplace.poll_device_flow(session).await {
+            Ok(poll) => poll,
+            Err(_) => return Err(error("sign_in_required")),
+        };
+        match poll {
             OAuthPollResult::Authorized { .. } => {
                 let (_, account) = self
                     .0
@@ -2645,11 +2829,13 @@ impl EncryptedSyncService {
             OAuthPollResult::Error { message }
                 if message == "OAuth 设备码已过期，请重新发起登录" =>
             {
+                clear_legacy();
                 Ok(EncryptedSyncSignInResult::Expired)
             }
             OAuthPollResult::Error { message }
                 if message.contains("拒绝") || message.contains("取消") =>
             {
+                clear_legacy();
                 Ok(EncryptedSyncSignInResult::Denied)
             }
             OAuthPollResult::Error { .. } => Err(error("sign_in_required")),
@@ -2658,7 +2844,33 @@ impl EncryptedSyncService {
 
     pub(crate) async fn cancel_sign_in(&self, session: String) -> SyncResult<()> {
         use crate::domains::MarketplaceApi;
-        self.0.marketplace.cancel_device_flow(Some(session)).await
+        let _legacy_oauth_guard = self.0.legacy_oauth_operation_lock.lock().await;
+        let result = self
+            .0
+            .marketplace
+            .cancel_device_flow(Some(session.clone()))
+            .await;
+        if result.is_ok()
+            && self
+                .0
+                .legacy_oauth_session_id
+                .lock()
+                .ok()
+                .and_then(|current| current.as_deref().map(|current| current == session))
+                .unwrap_or(false)
+        {
+            let _ = self
+                .0
+                .legacy_oauth_session_id
+                .lock()
+                .map(|mut current| *current = None);
+            let _ = self
+                .0
+                .legacy_oauth_attempt_id
+                .lock()
+                .map(|mut current| *current = None);
+        }
+        result
     }
 
     pub(crate) async fn start(&self, spawner: Arc<dyn crate::TaskSpawner>) -> SyncResult<()> {
@@ -2771,6 +2983,7 @@ impl EncryptedSyncService {
         let mut runtime = self.0.runtime.lock().await;
         runtime.key = None;
         runtime.preview = None;
+        self.0.oauth_connection_active.store(false, Ordering::Release);
         runtime.connection = None;
     }
 

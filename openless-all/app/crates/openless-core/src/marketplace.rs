@@ -1,5 +1,6 @@
 //! Shared Marketplace and GitHub device-flow orchestration.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use crate::credentials::{CredentialKey, CredentialNamespace, CredentialStore, Se
 use crate::domains::{
     MarketplaceApi, MarketplaceAuthStatus, MarketplaceDetail, MarketplaceLikeResult,
     MarketplaceListItem, MarketplaceMyPackItem, MarketplaceQuery, MarketplaceUploadResult,
-    OAuthDeviceFlow, OAuthPollResult,
+    OAuthCurrentDeviceFlow, OAuthDeviceFlow, OAuthPollResult,
 };
 use crate::errors::{BackendError, BackendErrorCode};
 use crate::events::{BackendEventKind, BackendEventPublisher};
@@ -106,11 +107,17 @@ impl std::fmt::Debug for SecretDeviceCode {
 #[derive(Clone)]
 struct ActiveDeviceFlow {
     flow_id: String,
+    owner: Option<String>,
+    attempt_id: Option<u64>,
+    user_code: String,
+    verification_uri: String,
     generation: u64,
     device_code: SecretDeviceCode,
     expires_at: Instant,
     interval: Duration,
     last_poll_at: Option<Instant>,
+    near_expiry_poll_used: bool,
+    poll_id: u64,
 }
 
 #[derive(Clone)]
@@ -118,10 +125,27 @@ struct DevicePollLease {
     flow_id: String,
     generation: u64,
     device_code: SecretDeviceCode,
+    expires_at: Instant,
+    poll_id: u64,
+}
+
+#[derive(Clone)]
+struct CompletedDeviceFlow {
+    flow_id: String,
+    owner: Option<String>,
+    attempt_id: Option<u64>,
+    user_code: String,
+    verification_uri: String,
+    access_token: SecretValue,
+    login: Option<String>,
+    expires_at: Instant,
+    interval: Duration,
+    persisted: bool,
 }
 
 enum PollPermit {
     Ready(DevicePollLease),
+    Completed(CompletedDeviceFlow),
     TooSoon,
     Invalid(&'static str),
 }
@@ -130,22 +154,56 @@ enum PollPermit {
 struct DeviceFlowRegistry {
     generation: u64,
     active: Option<ActiveDeviceFlow>,
+    completed: Option<CompletedDeviceFlow>,
+    next_poll_id: u64,
+    in_flight_polls: HashSet<u64>,
 }
 
 const OAUTH_FLOW_CANCELLED: &str = "OAuth 登录已取消，请重新发起登录";
 const OAUTH_FLOW_EXPIRED: &str = "OAuth 设备码已过期，请重新发起登录";
+const OAUTH_FLOW_IN_PROGRESS: &str = "OAuth 登录已在其他入口进行中，请继续当前登录";
 
 impl DeviceFlowRegistry {
-    fn begin_start(&mut self) -> u64 {
+    fn begin_start(&mut self, now: Instant) -> Result<u64, BackendError> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| now >= active.expires_at)
+        {
+            self.generation = self.generation.wrapping_add(1);
+            self.active = None;
+            self.in_flight_polls.clear();
+        }
+        if self
+            .completed
+            .as_ref()
+            .is_some_and(|completed| now >= completed.expires_at)
+        {
+            self.completed = None;
+            self.in_flight_polls.clear();
+        }
+        if self.completed.as_ref().is_some_and(|completed| completed.persisted) {
+            self.completed = None;
+            self.in_flight_polls.clear();
+        }
+        if self.active.is_some() || self.completed.is_some() {
+            return Err(BackendError::new(
+                BackendErrorCode::Busy,
+                OAUTH_FLOW_IN_PROGRESS,
+            ));
+        }
         self.generation = self.generation.wrapping_add(1);
-        self.active = None;
-        self.generation
+        Ok(self.generation)
     }
 
     fn activate(
         &mut self,
         generation: u64,
         flow_id: String,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+        user_code: String,
+        verification_uri: String,
         device_code: SecretDeviceCode,
         expires_at: Instant,
         interval: Duration,
@@ -158,35 +216,172 @@ impl DeviceFlowRegistry {
         }
         self.active = Some(ActiveDeviceFlow {
             flow_id,
+            owner,
+            attempt_id,
+            user_code,
+            verification_uri,
             generation,
             device_code,
             expires_at,
             interval,
             last_poll_at: None,
+            near_expiry_poll_used: false,
+            poll_id: 0,
         });
         Ok(())
+    }
+
+    fn current(
+        &mut self,
+        now: Instant,
+        owner: Option<&str>,
+        attempt_id: Option<u64>,
+    ) -> Option<OAuthCurrentDeviceFlow> {
+        if let Some(active) = self.active.as_ref() {
+            if now >= active.expires_at {
+                self.generation = self.generation.wrapping_add(1);
+                self.active = None;
+                self.in_flight_polls.clear();
+                return None;
+            }
+            if owner.is_some() && active.owner.as_deref() != owner {
+                return None;
+            }
+            if attempt_id.is_some() && active.attempt_id != attempt_id {
+                return None;
+            }
+            let expires_in_secs = active
+                .expires_at
+                .saturating_duration_since(now)
+                .as_secs()
+                .max(1);
+            return Some(OAuthCurrentDeviceFlow {
+                flow_id: active.flow_id.clone(),
+                attempt_id: active.attempt_id,
+                user_code: active.user_code.clone(),
+                verification_uri: active.verification_uri.clone(),
+                expires_in_secs,
+                interval_secs: active.interval.as_secs().max(1).min(expires_in_secs),
+                completed: false,
+                authorized: false,
+            });
+        }
+        let completed = self.completed.as_ref()?;
+        if owner.is_some() && completed.owner.as_deref() != owner {
+            return None;
+        }
+        if attempt_id.is_some() && completed.attempt_id != attempt_id {
+            return None;
+        }
+        if now >= completed.expires_at {
+            self.completed = None;
+            self.in_flight_polls.clear();
+            return None;
+        }
+        let expires_in_secs = completed
+            .expires_at
+            .saturating_duration_since(now)
+            .as_secs()
+            .max(1);
+        Some(OAuthCurrentDeviceFlow {
+            flow_id: completed.flow_id.clone(),
+            attempt_id: completed.attempt_id,
+            user_code: completed.user_code.clone(),
+            verification_uri: completed.verification_uri.clone(),
+            expires_in_secs,
+            interval_secs: completed.interval.as_secs().max(1).min(expires_in_secs),
+            completed: true,
+            authorized: completed.persisted,
+        })
     }
 
     fn invalidate_generation(&mut self, generation: u64) {
         if self.generation == generation {
             self.generation = self.generation.wrapping_add(1);
             self.active = None;
+            self.completed = None;
+            self.in_flight_polls.clear();
         }
     }
 
-    fn cancel(&mut self, flow_id: Option<&str>) {
-        let matches = match (flow_id, self.active.as_ref()) {
+    fn cancel(&mut self, flow_id: Option<&str>) -> Result<(), BackendError> {
+        let matches_active = match (flow_id, self.active.as_ref()) {
             (Some(expected), Some(active)) => active.flow_id == expected,
             (Some(_), None) => false,
             (None, _) => true,
         };
-        if matches {
+        let matches_completed = match (flow_id, self.completed.as_ref()) {
+            (Some(expected), Some(completed)) => {
+                if completed.flow_id == expected && completed.persisted {
+                    return Err(BackendError::new(
+                        BackendErrorCode::InvalidState,
+                        "OAuth authorization has already completed",
+                    ));
+                }
+                completed.flow_id == expected
+            }
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if matches_active || matches_completed {
             self.generation = self.generation.wrapping_add(1);
             self.active = None;
+            self.completed = None;
+            self.in_flight_polls.clear();
+        }
+        Ok(())
+    }
+
+    fn release_lease(&mut self, lease: &DevicePollLease) -> bool {
+        self.in_flight_polls.remove(&lease.poll_id)
+    }
+
+    fn cancel_lease_if_last(&mut self, lease: &DevicePollLease) -> bool {
+        let removed = self.in_flight_polls.remove(&lease.poll_id);
+        let matches = self.active.as_ref().is_some_and(|active| {
+            active.flow_id == lease.flow_id
+                && active.generation == lease.generation
+        });
+        if removed && matches && self.in_flight_polls.is_empty() {
+            self.generation = self.generation.wrapping_add(1);
+            self.active = None;
+            self.completed = None;
+        }
+        matches
+    }
+
+    fn clear_completed_for_token(&mut self, token: &SecretValue) {
+        if self.completed.as_ref().is_some_and(|completed| {
+            completed.access_token.expose_secret() == token.expose_secret()
+        }) {
+            self.completed = None;
         }
     }
 
+    fn completed_flow(&mut self, flow_id: &str, now: Instant) -> Option<CompletedDeviceFlow> {
+        let completed = self.completed.as_ref()?;
+        if completed.flow_id != flow_id {
+            return None;
+        }
+        if now >= completed.expires_at {
+            self.completed = None;
+            self.in_flight_polls.clear();
+            return None;
+        }
+        Some(completed.clone())
+    }
+
     fn poll_permit(&mut self, flow_id: &str, now: Instant) -> PollPermit {
+        if let Some(completed) = self.completed.as_ref() {
+            if completed.flow_id == flow_id {
+                if now < completed.expires_at {
+                    return PollPermit::Completed(completed.clone());
+                }
+                self.completed = None;
+                self.in_flight_polls.clear();
+                return PollPermit::Invalid(OAUTH_FLOW_EXPIRED);
+            }
+        }
         let Some(active) = self.active.as_mut() else {
             return PollPermit::Invalid(OAUTH_FLOW_CANCELLED);
         };
@@ -196,50 +391,128 @@ impl DeviceFlowRegistry {
         if now >= active.expires_at {
             self.generation = self.generation.wrapping_add(1);
             self.active = None;
+            self.in_flight_polls.clear();
             return PollPermit::Invalid(OAUTH_FLOW_EXPIRED);
         }
-        if active
-            .last_poll_at
-            .is_some_and(|last| now.saturating_duration_since(last) < active.interval)
-        {
-            return PollPermit::TooSoon;
+        if let Some(last) = active.last_poll_at {
+            let elapsed = now.saturating_duration_since(last);
+            if elapsed < active.interval {
+                let next_allowed = now
+                    .checked_add(active.interval.saturating_sub(elapsed))
+                    .unwrap_or(active.expires_at);
+                if next_allowed < active.expires_at {
+                    return PollPermit::TooSoon;
+                }
+                if active.near_expiry_poll_used {
+                    return PollPermit::TooSoon;
+                }
+                active.near_expiry_poll_used = true;
+            }
         }
-        active.last_poll_at = Some(now);
-        PollPermit::Ready(DevicePollLease {
-            flow_id: active.flow_id.clone(),
-            generation: active.generation,
-            device_code: active.device_code.clone(),
+        self.next_poll_id = self.next_poll_id.wrapping_add(1);
+        let poll_id = self.next_poll_id;
+        let lease = {
+            active.last_poll_at = Some(now);
+            active.poll_id = poll_id;
+            DevicePollLease {
+                flow_id: active.flow_id.clone(),
+                generation: active.generation,
+                device_code: active.device_code.clone(),
+                expires_at: active.expires_at,
+                poll_id,
+            }
+        };
+        self.in_flight_polls.insert(poll_id);
+        PollPermit::Ready(lease)
+    }
+
+    fn promote_token(
+        &mut self,
+        lease: &DevicePollLease,
+        access_token: SecretValue,
+    ) -> Option<CompletedDeviceFlow> {
+        self.release_lease(lease);
+        let expired = self.active.as_ref().is_some_and(|active| {
+            active.flow_id == lease.flow_id
+                && active.generation == lease.generation
+                && Instant::now() >= active.expires_at
+        });
+        if expired {
+            self.generation = self.generation.wrapping_add(1);
+            self.active = None;
+            self.in_flight_polls.clear();
+            return None;
+        }
+        let matches = self.active.as_ref().is_some_and(|active| {
+            active.flow_id == lease.flow_id
+                && active.generation == lease.generation
+                && Instant::now() < active.expires_at
+        });
+        if !matches {
+            return None;
+        }
+        let (owner, attempt_id, user_code, verification_uri, interval) = {
+            let active = self.active.as_ref().expect("matched active flow");
+            (
+                active.owner.clone(),
+                active.attempt_id,
+                active.user_code.clone(),
+                active.verification_uri.clone(),
+                active.interval,
+            )
+        };
+        self.generation = self.generation.wrapping_add(1);
+        self.active = None;
+        let completed = CompletedDeviceFlow {
+            flow_id: lease.flow_id.clone(),
+            owner,
+            attempt_id,
+            user_code,
+            verification_uri,
+            access_token,
+            login: None,
+            expires_at: lease.expires_at,
+            interval,
+            persisted: false,
+        };
+        self.completed = Some(completed.clone());
+        self.in_flight_polls.clear();
+        Some(completed)
+    }
+
+    fn flow_is_active(&mut self, lease: &DevicePollLease, now: Instant) -> bool {
+        let expired = self.active.as_ref().is_some_and(|active| {
+            active.flow_id == lease.flow_id
+                && active.generation == lease.generation
+                && now >= active.expires_at
+        });
+        if expired {
+            self.generation = self.generation.wrapping_add(1);
+            self.active = None;
+            self.in_flight_polls.clear();
+            return false;
+        }
+        self.active.as_ref().is_some_and(|active| {
+            active.flow_id == lease.flow_id
+                && active.generation == lease.generation
+                && now < active.expires_at
         })
     }
 
-    fn lease_is_active(&mut self, lease: &DevicePollLease, now: Instant) -> bool {
+    fn apply_slow_down_for_flow(&mut self, lease: &DevicePollLease, now: Instant) -> bool {
         let Some(active) = self.active.as_ref() else {
             return false;
         };
-        if now >= active.expires_at {
-            self.generation = self.generation.wrapping_add(1);
-            self.active = None;
-            return false;
-        }
-        active.generation == lease.generation && active.flow_id == lease.flow_id
-    }
-
-    fn apply_slow_down(&mut self, lease: &DevicePollLease, now: Instant) -> bool {
-        if !self.lease_is_active(lease, now) {
+        if now >= active.expires_at
+            || active.flow_id != lease.flow_id
+            || active.generation != lease.generation
+        {
             return false;
         }
         if let Some(active) = self.active.as_mut() {
             active.interval = active.interval.saturating_add(Duration::from_secs(5));
         }
         true
-    }
-
-    fn consume(&mut self, lease: &DevicePollLease) {
-        debug_assert!(self.active.as_ref().is_some_and(|active| {
-            active.flow_id == lease.flow_id && active.generation == lease.generation
-        }));
-        self.generation = self.generation.wrapping_add(1);
-        self.active = None;
     }
 }
 
@@ -260,6 +533,7 @@ pub(crate) struct MarketplaceService {
     auth_tombstoned: Arc<AtomicBool>,
     #[allow(dead_code)]
     install_lock: Arc<tokio::sync::Mutex<()>>,
+    auth_mutation_lock: Arc<tokio::sync::Mutex<()>>,
     device_flows: Arc<tokio::sync::Mutex<DeviceFlowRegistry>>,
 }
 
@@ -281,6 +555,7 @@ impl MarketplaceService {
             style_pack_revision,
             auth_tombstoned: Arc::new(AtomicBool::new(false)),
             install_lock: Arc::new(tokio::sync::Mutex::new(())),
+            auth_mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
             device_flows: Arc::new(tokio::sync::Mutex::new(DeviceFlowRegistry::default())),
         })
     }
@@ -460,6 +735,10 @@ impl MarketplaceService {
             .ok_or_else(Self::authentication_required)
     }
 
+    pub(crate) fn auth_tombstoned(&self) -> bool {
+        self.auth_tombstoned.load(Ordering::Acquire)
+    }
+
     /// Establish the numeric identity used to bind encrypted snapshots. The
     /// stored display login is never an authorization or account-isolation key.
     pub(crate) async fn sync_identity(
@@ -513,8 +792,7 @@ impl MarketplaceService {
         ))
     }
 
-    async fn clear_authentication(&self) -> Result<(), BackendError> {
-        self.auth_tombstoned.store(true, Ordering::Release);
+    async fn remove_stored_authentication(&self) -> Result<(), BackendError> {
         let remove_result = self.credential_store.remove(Self::token_key()?).await;
         let preferences_result = self.preferences.update(|preferences| {
             preferences.marketplace_dev_login.clear();
@@ -522,9 +800,15 @@ impl MarketplaceService {
         remove_result.and(preferences_result)
     }
 
-    pub(crate) fn invalidate_authentication(&self) {
+    async fn clear_authentication(&self) -> Result<(), BackendError> {
+        let _auth_guard = self.auth_mutation_lock.lock().await;
         self.auth_tombstoned.store(true, Ordering::Release);
+        let _ = self.device_flows.lock().await.cancel(None);
+        let result = self.remove_stored_authentication().await;
+        let _ = self.device_flows.lock().await.cancel(None);
+        result
     }
+
 
     async fn authenticated_response(
         &self,
@@ -542,12 +826,13 @@ impl MarketplaceService {
                     .timeout(timeout)
             })
             .await?;
-        self.validate_authenticated_response(response).await
+        self.validate_authenticated_response(response, &token).await
     }
 
     async fn validate_authenticated_response(
         &self,
         response: reqwest::Response,
+        request_token: &SecretValue,
     ) -> Result<reqwest::Response, BackendError> {
         let status = response.status();
         if status.is_redirection() {
@@ -557,7 +842,18 @@ impl MarketplaceService {
             ));
         }
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            let _ = self.clear_authentication().await;
+            let _auth_guard = self.auth_mutation_lock.lock().await;
+            let mut flows = self.device_flows.lock().await;
+            let same_token = self
+                .read_access_token()
+                .await
+                .map(|current| current.expose_secret() == request_token.expose_secret())
+                .unwrap_or(false);
+            if same_token {
+                self.auth_tombstoned.store(true, Ordering::Release);
+                flows.clear_completed_for_token(request_token);
+                let _ = self.remove_stored_authentication().await;
+            }
             return Err(Self::authentication_required());
         }
         if !status.is_success() {
@@ -613,7 +909,9 @@ impl MarketplaceService {
                     .multipart(form)
             })
             .await?;
-        let response = self.validate_authenticated_response(response).await?;
+        let response = self
+            .validate_authenticated_response(response, &token)
+            .await?;
         let result: MarketplaceUploadResult = response.json().await.map_err(|_| {
             BackendError::new(
                 BackendErrorCode::Provider,
@@ -643,8 +941,29 @@ impl MarketplaceService {
         Ok(result)
     }
 
-    async fn start_device_flow_impl(&self) -> Result<OAuthDeviceFlow, BackendError> {
-        let generation = self.device_flows.lock().await.begin_start();
+    async fn current_device_flow_impl(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> Option<OAuthCurrentDeviceFlow> {
+        let _auth_guard = self.auth_mutation_lock.lock().await;
+        self.device_flows
+            .lock()
+            .await
+            .current(Instant::now(), owner.as_deref(), attempt_id)
+    }
+
+    async fn start_device_flow_impl(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> Result<OAuthDeviceFlow, BackendError> {
+        let _auth_guard = self.auth_mutation_lock.lock().await;
+        let generation = self
+            .device_flows
+            .lock()
+            .await
+            .begin_start(Instant::now())?;
         let result = async {
             let response = self
                 .send_with_retry(|| {
@@ -693,6 +1012,12 @@ impl MarketplaceService {
             let device_code = SecretDeviceCode(required("device_code")?);
             let user_code = required("user_code")?;
             let verification_uri = required("verification_uri")?;
+            if verification_uri != "https://github.com/login/device" {
+                return Err(BackendError::new(
+                    BackendErrorCode::Provider,
+                    "GitHub device flow returned an untrusted verification URI",
+                ));
+            }
             let verification_url = reqwest::Url::parse(&verification_uri).map_err(|_| {
                 BackendError::new(
                     BackendErrorCode::Provider,
@@ -708,7 +1033,7 @@ impl MarketplaceService {
             let interval_secs = body["interval"].as_u64().unwrap_or(5);
             let expires_in_secs = body["expires_in"]
                 .as_u64()
-                .filter(|value| *value > 0)
+                .filter(|value| (1..=3600).contains(value))
                 .ok_or_else(|| {
                     BackendError::new(
                         BackendErrorCode::Provider,
@@ -721,10 +1046,20 @@ impl MarketplaceService {
                     "GitHub device flow returned an invalid poll interval",
                 ));
             }
+            if interval_secs > expires_in_secs {
+                return Err(BackendError::new(
+                    BackendErrorCode::Provider,
+                    "GitHub device flow returned an interval longer than its expiry",
+                ));
+            }
             let flow_id = uuid::Uuid::new_v4().to_string();
             self.device_flows.lock().await.activate(
                 generation,
                 flow_id.clone(),
+                owner,
+                attempt_id,
+                user_code.clone(),
+                verification_uri.clone(),
                 device_code,
                 Instant::now() + Duration::from_secs(expires_in_secs),
                 Duration::from_secs(interval_secs),
@@ -747,6 +1082,149 @@ impl MarketplaceService {
         result
     }
 
+    async fn cancel_poll_lease(&self, lease: &DevicePollLease) -> Option<OAuthPollResult> {
+        let mut flows = self.device_flows.lock().await;
+        if let Some(flow) = flows.completed_flow(&lease.flow_id, Instant::now()) {
+            drop(flows);
+            return Some(self.finalize_completed_device_flow_result(flow).await);
+        }
+        flows.cancel_lease_if_last(lease);
+        if flows.flow_is_active(lease, Instant::now()) {
+            return Some(OAuthPollResult::Pending);
+        }
+        None
+    }
+
+    async fn release_poll_lease_preserving_flow(
+        &self,
+        lease: &DevicePollLease,
+    ) -> Option<OAuthPollResult> {
+        let mut flows = self.device_flows.lock().await;
+        flows.release_lease(lease);
+        if let Some(flow) = flows.completed_flow(&lease.flow_id, Instant::now()) {
+            drop(flows);
+            return Some(self.finalize_completed_device_flow_result(flow).await);
+        }
+        None
+    }
+
+    async fn completed_poll_result(&self, flow_id: &str) -> Option<OAuthPollResult> {
+        let completed = self
+            .device_flows
+            .lock()
+            .await
+            .completed_flow(flow_id, Instant::now());
+        match completed {
+            Some(flow) => Some(self.finalize_completed_device_flow_result(flow).await),
+            None => None,
+        }
+    }
+
+    async fn release_poll_lease(&self, lease: &DevicePollLease) {
+        self.device_flows.lock().await.release_lease(lease);
+    }
+
+    async fn fetch_github_login(&self, access_token: &SecretValue) -> Result<String, BackendError> {
+        let response = self
+            .send_with_retry(|| {
+                crate::net::credential_http_for_url(self.config.github_user_url.as_str())
+                    .get(self.config.github_user_url.clone())
+                    .header("Accept", "application/vnd.github+json")
+                    .timeout(Duration::from_secs(15))
+                    .bearer_auth(access_token.expose_secret())
+            })
+            .await?;
+        if response.status().is_redirection() {
+            return Err(BackendError::new(
+                BackendErrorCode::Provider,
+                "GitHub user verification rejected redirect",
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(BackendError::new(
+                BackendErrorCode::Provider,
+                format!("GitHub user verification HTTP {}", response.status()),
+            ));
+        }
+        let body: serde_json::Value = response.json().await.map_err(|_| {
+            BackendError::new(
+                BackendErrorCode::Provider,
+                "GitHub user verification returned a malformed response",
+            )
+        })?;
+        body["login"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                BackendError::new(
+                    BackendErrorCode::Provider,
+                    "GitHub user verification returned no login",
+                )
+            })
+    }
+
+    async fn finalize_completed_device_flow(
+        &self,
+        flow: CompletedDeviceFlow,
+    ) -> Result<OAuthPollResult, BackendError> {
+        let login = match flow.login.clone() {
+            Some(login) => login,
+            None => self.fetch_github_login(&flow.access_token).await?,
+        };
+        let _auth_guard = self.auth_mutation_lock.lock().await;
+        let mut flows = self.device_flows.lock().await;
+        let Some(completed) = flows.completed.as_mut() else {
+            return Ok(OAuthPollResult::Error {
+                message: OAUTH_FLOW_CANCELLED.into(),
+            });
+        };
+        if completed.flow_id != flow.flow_id {
+            return Ok(OAuthPollResult::Error {
+                message: OAUTH_FLOW_CANCELLED.into(),
+            });
+        }
+        if completed.persisted {
+            return Ok(OAuthPollResult::Authorized {
+                login: completed.login.clone().unwrap_or(login),
+            });
+        }
+        completed.login = Some(login.clone());
+        if self
+            .credential_store
+            .write(Self::token_key()?, flow.access_token.clone())
+            .await
+            .is_err()
+        {
+            return Ok(OAuthPollResult::Error {
+                message: "save Marketplace credential failed".into(),
+            });
+        }
+        self.auth_tombstoned.store(false, Ordering::Release);
+        let _ = self.preferences.update(|preferences| {
+            preferences.marketplace_dev_login = login.clone();
+        });
+        flows.active = None;
+        if let Some(completed) = flows.completed.as_mut() {
+            completed.persisted = true;
+            completed.login = Some(login.clone());
+        }
+        Ok(OAuthPollResult::Authorized { login })
+    }
+
+    async fn finalize_completed_device_flow_result(
+        &self,
+        flow: CompletedDeviceFlow,
+    ) -> OAuthPollResult {
+        match self.finalize_completed_device_flow(flow).await {
+            Ok(result) => result,
+            Err(_) => OAuthPollResult::Error {
+                message: "save Marketplace credential failed".into(),
+            },
+        }
+    }
+
     async fn poll_device_flow_impl(
         &self,
         flow_id: String,
@@ -758,6 +1236,9 @@ impl MarketplaceService {
             .poll_permit(&flow_id, Instant::now())
         {
             PollPermit::Ready(lease) => lease,
+            PollPermit::Completed(flow) => {
+                return Ok(self.finalize_completed_device_flow_result(flow).await)
+            }
             PollPermit::TooSoon => return Ok(OAuthPollResult::Pending),
             PollPermit::Invalid(message) => {
                 return Ok(OAuthPollResult::Error {
@@ -765,7 +1246,7 @@ impl MarketplaceService {
                 })
             }
         };
-        let token_response = self
+        let token_response = match self
             .send_with_retry(|| {
                 crate::net::credential_http_for_url(self.config.github_access_token_url.as_str())
                     .post(self.config.github_access_token_url.clone())
@@ -777,35 +1258,57 @@ impl MarketplaceService {
                         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                     ])
             })
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                if let Some(result) = self.release_poll_lease_preserving_flow(&lease).await {
+                    return Ok(result);
+                }
+                return Err(error);
+            }
+        };
         let token_status = token_response.status();
         if token_status.is_redirection() {
-            self.device_flows.lock().await.cancel(Some(&flow_id));
-            return Ok(OAuthPollResult::Error {
-                message: "GitHub token exchange rejected redirect".into(),
-            });
+            if let Some(result) = self.release_poll_lease_preserving_flow(&lease).await {
+                return Ok(result);
+            }
+            return Err(BackendError::new(
+                BackendErrorCode::Provider,
+                "GitHub token exchange rejected redirect",
+            ));
         }
         if !token_status.is_success() {
-            self.device_flows.lock().await.cancel(Some(&flow_id));
-            return Ok(OAuthPollResult::Error {
-                message: format!("GitHub token exchange HTTP {token_status}"),
-            });
+            if let Some(result) = self.release_poll_lease_preserving_flow(&lease).await {
+                return Ok(result);
+            }
+            return Err(BackendError::new(
+                BackendErrorCode::Provider,
+                format!("GitHub token exchange HTTP {token_status}"),
+            ));
         }
         let body: serde_json::Value = match token_response.json().await {
             Ok(body) => body,
             Err(_) => {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
-                return Ok(OAuthPollResult::Error {
-                    message: "GitHub token exchange returned a malformed response".into(),
-                });
+                if let Some(result) = self.release_poll_lease_preserving_flow(&lease).await {
+                    return Ok(result);
+                }
+                return Err(BackendError::new(
+                    BackendErrorCode::Provider,
+                    "GitHub token exchange returned a malformed response",
+                ));
             }
         };
-        if !self
+        let flow_active = self
             .device_flows
             .lock()
             .await
-            .lease_is_active(&lease, Instant::now())
-        {
+            .flow_is_active(&lease, Instant::now());
+        if !flow_active {
+            self.release_poll_lease(&lease).await;
+            if let Some(result) = self.completed_poll_result(&flow_id).await {
+                return Ok(result);
+            }
             return Ok(OAuthPollResult::Error {
                 message: OAUTH_FLOW_CANCELLED.into(),
             });
@@ -817,83 +1320,36 @@ impl MarketplaceService {
             .filter(|value| !value.is_empty())
         {
             let access_token = SecretValue::new(token);
-            let user_response = self
-                .send_with_retry(|| {
-                    crate::net::credential_http_for_url(self.config.github_user_url.as_str())
-                        .get(self.config.github_user_url.clone())
-                        .header("Accept", "application/vnd.github+json")
-                        .timeout(Duration::from_secs(15))
-                        .bearer_auth(access_token.expose_secret())
-                })
-                .await?;
-            let user_status = user_response.status();
-            if user_status.is_redirection() {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
-                return Ok(OAuthPollResult::Error {
-                    message: "GitHub user verification rejected redirect".into(),
-                });
-            }
-            if !user_status.is_success() {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
-                return Ok(OAuthPollResult::Error {
-                    message: format!("GitHub user verification HTTP {user_status}"),
-                });
-            }
-            let user_body: serde_json::Value = match user_response.json().await {
-                Ok(body) => body,
-                Err(_) => {
-                    self.device_flows.lock().await.cancel(Some(&flow_id));
-                    return Ok(OAuthPollResult::Error {
-                        message: "GitHub user verification returned a malformed response".into(),
-                    });
-                }
-            };
-            let login = user_body["login"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
-            let Some(login) = login else {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
-                return Ok(OAuthPollResult::Error {
-                    message: "GitHub user verification returned no login".into(),
-                });
-            };
-
             let mut flows = self.device_flows.lock().await;
-            if !flows.lease_is_active(&lease, Instant::now()) {
+            let Some(completed) = flows.promote_token(&lease, access_token) else {
+                drop(flows);
+                if let Some(result) = self.completed_poll_result(&flow_id).await {
+                    return Ok(result);
+                }
                 return Ok(OAuthPollResult::Error {
                     message: OAUTH_FLOW_CANCELLED.into(),
                 });
-            }
-            if self
-                .credential_store
-                .write(Self::token_key()?, access_token)
-                .await
-                .is_err()
-            {
-                return Ok(OAuthPollResult::Error {
-                    message: "save Marketplace credential failed".into(),
-                });
-            }
-            self.auth_tombstoned.store(false, Ordering::Release);
-            let _ = self.preferences.update(|preferences| {
-                preferences.marketplace_dev_login = login.clone();
-            });
-            flows.consume(&lease);
-            return Ok(OAuthPollResult::Authorized { login });
+            };
+            drop(flows);
+            return Ok(self.finalize_completed_device_flow_result(completed).await);
         }
 
         match body["error"].as_str().unwrap_or("") {
-            "authorization_pending" => Ok(OAuthPollResult::Pending),
+            "authorization_pending" => {
+                self.release_poll_lease(&lease).await;
+                Ok(OAuthPollResult::Pending)
+            }
             "slow_down" => {
+                self.release_poll_lease(&lease).await;
                 if self
                     .device_flows
                     .lock()
                     .await
-                    .apply_slow_down(&lease, Instant::now())
+                    .apply_slow_down_for_flow(&lease, Instant::now())
                 {
                     Ok(OAuthPollResult::SlowDown)
+                } else if let Some(result) = self.completed_poll_result(&lease.flow_id).await {
+                    Ok(result)
                 } else {
                     Ok(OAuthPollResult::Error {
                         message: OAUTH_FLOW_CANCELLED.into(),
@@ -901,22 +1357,29 @@ impl MarketplaceService {
                 }
             }
             "expired_token" => {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
+                if let Some(result) = self.cancel_poll_lease(&lease).await {
+                    return Ok(result);
+                }
                 Ok(OAuthPollResult::Error {
                     message: OAUTH_FLOW_EXPIRED.into(),
                 })
             }
             "access_denied" => {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
+                if let Some(result) = self.cancel_poll_lease(&lease).await {
+                    return Ok(result);
+                }
                 Ok(OAuthPollResult::Error {
                     message: "GitHub authorization was denied".into(),
                 })
             }
             _ => {
-                self.device_flows.lock().await.cancel(Some(&flow_id));
-                Ok(OAuthPollResult::Error {
-                    message: "GitHub token exchange returned a malformed response".into(),
-                })
+                if let Some(result) = self.release_poll_lease_preserving_flow(&lease).await {
+                    return Ok(result);
+                }
+                Err(BackendError::new(
+                    BackendErrorCode::Provider,
+                    "GitHub token exchange returned a malformed response",
+                ))
             }
         }
     }
@@ -1141,9 +1604,22 @@ impl MarketplaceApi for MarketplaceService {
         })
     }
 
-    fn start_device_flow(&self) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>> {
+    fn current_device_flow(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<Option<OAuthCurrentDeviceFlow>, BackendError>> {
         let this = self.clone();
-        Box::pin(async move { this.start_device_flow_impl().await })
+        Box::pin(async move { Ok(this.current_device_flow_impl(owner, attempt_id).await) })
+    }
+
+    fn start_device_flow(
+        &self,
+        owner: Option<String>,
+        attempt_id: Option<u64>,
+    ) -> BoxFuture<'static, Result<OAuthDeviceFlow, BackendError>> {
+        let this = self.clone();
+        Box::pin(async move { this.start_device_flow_impl(owner, attempt_id).await })
     }
 
     fn poll_device_flow(
@@ -1160,7 +1636,8 @@ impl MarketplaceApi for MarketplaceService {
     ) -> BoxFuture<'static, Result<(), BackendError>> {
         let this = self.clone();
         Box::pin(async move {
-            this.device_flows.lock().await.cancel(flow_id.as_deref());
+            let _auth_guard = this.auth_mutation_lock.lock().await;
+            this.device_flows.lock().await.cancel(flow_id.as_deref())?;
             Ok(())
         })
     }
@@ -1168,5 +1645,124 @@ impl MarketplaceApi for MarketplaceService {
     fn logout(&self) -> BoxFuture<'static, Result<(), BackendError>> {
         let this = self.clone();
         Box::pin(async move { this.clear_authentication().await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completed_device_flow_can_be_polled_again_after_the_first_result_is_lost() {
+        let now = Instant::now();
+        let mut registry = DeviceFlowRegistry::default();
+        let generation = registry.begin_start(now).unwrap();
+        registry
+            .activate(
+                generation,
+                "flow-id".into(),
+                Some("marketplace".into()),
+                Some(1),
+                "ABCD-EFGH".into(),
+                "https://github.com/login/device".into(),
+                SecretDeviceCode("redacted-device-code".into()),
+                now + Duration::from_secs(60),
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        let lease = match registry.poll_permit("flow-id", now) {
+            PollPermit::Ready(lease) => lease,
+            _ => panic!("expected an active device-flow lease"),
+        };
+
+        assert!(registry
+            .promote_token(&lease, SecretValue::new("oauth-token"))
+            .is_some());
+        registry.completed.as_mut().unwrap().login = Some("github-login".into());
+        let current = registry
+            .current(now, None, None)
+            .expect("completed flow remains recoverable");
+        assert!(registry.current(now, Some("cloud-sync"), None).is_none());
+        assert!(registry.current(now, Some("marketplace"), Some(1)).is_some());
+        assert_eq!(current.flow_id, "flow-id");
+        assert_eq!(current.user_code, "ABCD-EFGH");
+        assert_eq!(current.verification_uri, "https://github.com/login/device");
+        assert!(current.completed);
+        assert!(!current.authorized);
+        registry.completed.as_mut().unwrap().persisted = true;
+        assert!(registry.current(now, None, None).unwrap().authorized);
+
+        assert!(matches!(
+            registry.poll_permit("flow-id", now),
+            PollPermit::Completed(flow) if flow.login.as_deref() == Some("github-login")
+        ));
+    }
+
+    #[test]
+    fn superseded_poll_can_promote_a_valid_token_for_the_same_flow() {
+        let now = Instant::now();
+        let mut registry = DeviceFlowRegistry::default();
+        let generation = registry.begin_start(now).unwrap();
+        registry
+            .activate(
+                generation,
+                "flow-id".into(),
+                None,
+                None,
+                "ABCD-EFGH".into(),
+                "https://github.com/login/device".into(),
+                SecretDeviceCode("redacted-device-code".into()),
+                now + Duration::from_secs(60),
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        let first = match registry.poll_permit("flow-id", now) {
+            PollPermit::Ready(lease) => lease,
+            _ => panic!("expected the first device-flow lease"),
+        };
+        let second = match registry.poll_permit("flow-id", now + Duration::from_secs(2)) {
+            PollPermit::Ready(lease) => lease,
+            _ => panic!("expected the superseding device-flow lease"),
+        };
+        assert_ne!(first.poll_id, second.poll_id);
+        assert!(registry
+            .promote_token(&first, SecretValue::new("oauth-token"))
+            .is_some());
+        assert!(matches!(
+            registry.poll_permit("flow-id", now + Duration::from_secs(3)),
+            PollPermit::Completed(flow) if flow.access_token.expose_secret() == "oauth-token"
+        ));
+    }
+
+    #[test]
+    fn near_expiry_flow_allows_a_recovery_poll_before_the_interval() {
+        let now = Instant::now();
+        let mut registry = DeviceFlowRegistry::default();
+        let generation = registry.begin_start(now).unwrap();
+        registry
+            .activate(
+                generation,
+                "flow-id".into(),
+                None,
+                None,
+                "ABCD-EFGH".into(),
+                "https://github.com/login/device".into(),
+                SecretDeviceCode("redacted-device-code".into()),
+                now + Duration::from_secs(2),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        assert!(matches!(
+            registry.poll_permit("flow-id", now),
+            PollPermit::Ready(_)
+        ));
+        assert!(matches!(
+            registry.poll_permit("flow-id", now + Duration::from_secs(1)),
+            PollPermit::Ready(_)
+        ));
+        assert!(matches!(
+            registry.poll_permit("flow-id", now + Duration::from_secs(1)),
+            PollPermit::TooSoon
+        ));
     }
 }

@@ -32,7 +32,7 @@ mod linux_app {
     use eframe::egui;
     use openless_core::{
         BackendConfig, BackendError, BackendEvent, BackendEventKind, BackendSnapshot,
-        DictationPhase, HostAction, QaStateEvent, QaStateKind,
+        DictationPhase, HostAction, MarketplaceApi, QaStateEvent, QaStateKind,
         SelectionPhase, SelectionSnapshot, TranscriptAccumulator, UserPreferences,
     };
     use openless_linux_egui::{
@@ -146,7 +146,15 @@ mod linux_app {
         },
         MarketplaceLikes(Result<Vec<String>, String>),
         MarketplaceAuth(Result<bool, String>),
-        MarketplaceOAuthStarted(Result<openless_core::OAuthDeviceFlow, String>),
+        MarketplaceOAuthStarted {
+            generation: u64,
+            result: Result<openless_core::OAuthCurrentDeviceFlow, String>,
+        },
+        MarketplaceOAuthCancelled {
+            generation: u64,
+            flow_id: Option<String>,
+            result: Result<(), String>,
+        },
         MarketplaceOAuthPoll {
             flow_id: String,
             result: Result<openless_core::OAuthPollResult, String>,
@@ -713,6 +721,15 @@ mod linux_app {
         /// character (and every IME composition update) was its own request.
         marketplace_search_deadline: Option<std::time::Instant>,
         marketplace_oauth_poll_deadline: Option<std::time::Instant>,
+        marketplace_oauth_expires_at: Option<std::time::Instant>,
+        marketplace_oauth_poll_in_flight: Option<String>,
+        marketplace_oauth_urgent_poll_used: bool,
+        marketplace_oauth_cancel_in_flight: bool,
+        marketplace_oauth_start_after_cancel: bool,
+        marketplace_oauth_start_generation: u64,
+        marketplace_oauth_cancel_generation: u64,
+        marketplace_oauth_start_in_flight: Option<u64>,
+        marketplace_oauth_restart_after_start: bool,
         marketplace_oauth_interval_secs: u64,
         /// Likes are fetched once per session (Tauri refreshes them when the
         /// sign-in state changes), not on every search.
@@ -921,6 +938,15 @@ mod linux_app {
                         marketplace_seq: 0,
                         marketplace_search_deadline: None,
                         marketplace_oauth_poll_deadline: None,
+                        marketplace_oauth_expires_at: None,
+                        marketplace_oauth_poll_in_flight: None,
+                        marketplace_oauth_urgent_poll_used: false,
+                        marketplace_oauth_cancel_in_flight: false,
+                        marketplace_oauth_start_after_cancel: false,
+                        marketplace_oauth_start_generation: 0,
+                        marketplace_oauth_cancel_generation: 0,
+                        marketplace_oauth_start_in_flight: None,
+                        marketplace_oauth_restart_after_start: false,
                         marketplace_oauth_interval_secs: 5,
                         marketplace_likes_loaded: false,
                         style_editor: None,
@@ -1036,6 +1062,15 @@ mod linux_app {
                     marketplace_seq: 0,
                     marketplace_search_deadline: None,
                     marketplace_oauth_poll_deadline: None,
+                    marketplace_oauth_expires_at: None,
+                    marketplace_oauth_poll_in_flight: None,
+                    marketplace_oauth_urgent_poll_used: false,
+                    marketplace_oauth_cancel_in_flight: false,
+                    marketplace_oauth_start_after_cancel: false,
+                    marketplace_oauth_start_generation: 0,
+                    marketplace_oauth_cancel_generation: 0,
+                    marketplace_oauth_start_in_flight: None,
+                    marketplace_oauth_restart_after_start: false,
                     marketplace_oauth_interval_secs: 5,
                     marketplace_likes_loaded: false,
                     style_editor: None,
@@ -2911,20 +2946,56 @@ mod linux_app {
         }
 
         fn start_marketplace_oauth(&mut self) {
+            if self.marketplace_oauth_cancel_in_flight {
+                self.marketplace_oauth_start_after_cancel = true;
+                return;
+            }
+            if self.marketplace_oauth_start_in_flight.is_some() {
+                self.marketplace_oauth_restart_after_start = true;
+                return;
+            }
+            self.marketplace_oauth_start_generation =
+                self.marketplace_oauth_start_generation.wrapping_add(1);
+            let generation = self.marketplace_oauth_start_generation;
             let Some(backend) = self.backend() else {
                 return;
             };
+            self.marketplace_oauth_start_in_flight = Some(generation);
             self.frontend_vm.marketplace_oauth_loading = true;
             self.frontend_vm.marketplace_oauth_error = None;
             let tx = self.tx.clone();
+            let existing_flow_id = self.frontend_vm.marketplace_oauth_flow_id.clone();
             self.tokio.spawn(async move {
-                let result = backend
+                let result = match backend
                     .services()
                     .marketplace
-                    .start_device_flow()
+                    .current_device_flow(Some("linux-marketplace".into()), None)
                     .await
-                    .map_err(|error| error.to_string());
-                let _ = tx.send(UiResult::MarketplaceOAuthStarted(result));
+                {
+                    Ok(Some(current))
+                        if existing_flow_id.is_none()
+                            || existing_flow_id.as_deref() == Some(current.flow_id.as_str()) =>
+                    {
+                        Ok(current)
+                    }
+                    Ok(_) | Err(_) => backend
+                        .services()
+                        .marketplace
+                        .start_device_flow(Some("linux-marketplace".into()), Some(generation))
+                        .await
+                        .map(|flow| openless_core::OAuthCurrentDeviceFlow {
+                            flow_id: flow.flow_id,
+                            attempt_id: Some(generation),
+                            user_code: flow.user_code,
+                            verification_uri: flow.verification_uri,
+                            expires_in_secs: flow.expires_in_secs,
+                            interval_secs: flow.interval_secs,
+                            completed: false,
+                            authorized: false,
+                        })
+                        .map_err(|error| error.to_string()),
+                };
+                let _ = tx.send(UiResult::MarketplaceOAuthStarted { generation, result });
             });
         }
 
@@ -2932,6 +3003,9 @@ mod linux_app {
             let Some(deadline) = self.marketplace_oauth_poll_deadline else {
                 return;
             };
+            if self.marketplace_oauth_poll_in_flight.is_some() {
+                return;
+            }
             if std::time::Instant::now() < deadline {
                 return;
             }
@@ -2942,6 +3016,7 @@ mod linux_app {
             let Some(backend) = self.backend() else {
                 return;
             };
+            self.marketplace_oauth_poll_in_flight = Some(flow_id.clone());
             let tx = self.tx.clone();
             self.tokio.spawn(async move {
                 let result = backend
@@ -2952,6 +3027,27 @@ mod linux_app {
                     .map_err(|error| error.to_string());
                 let _ = tx.send(UiResult::MarketplaceOAuthPoll { flow_id, result });
             });
+        }
+
+        fn schedule_marketplace_oauth_poll(&mut self, immediate: bool) {
+            let now = std::time::Instant::now();
+            let remaining_secs = self
+                .marketplace_oauth_expires_at
+                .map(|deadline| deadline.saturating_duration_since(now).as_secs())
+                .unwrap_or(self.marketplace_oauth_interval_secs);
+            let urgent = !immediate && remaining_secs <= 1;
+            let delay_secs = if immediate {
+                0
+            } else if urgent && self.marketplace_oauth_urgent_poll_used {
+                1
+            } else if urgent {
+                self.marketplace_oauth_urgent_poll_used = true;
+                0
+            } else {
+                self.marketplace_oauth_interval_secs
+                    .min(remaining_secs.saturating_sub(1))
+            };
+            self.marketplace_oauth_poll_deadline = Some(now + Duration::from_secs(delay_secs));
         }
 
         fn load_marketplace_mine(&self) {
@@ -4956,27 +5052,103 @@ mod linux_app {
                             self.frontend_vm.marketplace_login.clear();
                         }
                     }
-                    UiResult::MarketplaceOAuthStarted(result) => match result {
+                    UiResult::MarketplaceOAuthStarted { generation, result } => {
+                        if self.marketplace_oauth_start_in_flight == Some(generation) {
+                            self.marketplace_oauth_start_in_flight = None;
+                        }
+                        if generation != self.marketplace_oauth_start_generation {
+                            if let Ok(flow) = result {
+                                if let Some(backend) = self.backend() {
+                                    self.marketplace_oauth_cancel_generation =
+                                        self.marketplace_oauth_cancel_generation.wrapping_add(1);
+                                    let cancel_generation = self.marketplace_oauth_cancel_generation;
+                                    self.marketplace_oauth_cancel_in_flight = true;
+                                    let restart = self.marketplace_oauth_restart_after_start;
+                                    self.marketplace_oauth_start_after_cancel = restart;
+                                    self.marketplace_oauth_restart_after_start = false;
+                                    let tx = self.tx.clone();
+                                    let cancel_flow_id = flow.flow_id.clone();
+                                    self.tokio.spawn(async move {
+                                        let result = backend
+                                            .services()
+                                            .marketplace
+                                            .cancel_device_flow(Some(cancel_flow_id))
+                                            .await
+                                            .map_err(|error| error.to_string());
+                                        let _ = tx.send(UiResult::MarketplaceOAuthCancelled {
+                                            generation: cancel_generation,
+                                            flow_id: Some(flow.flow_id),
+                                            result,
+                                        });
+                                    });
+                                } else {
+                                    self.marketplace_oauth_restart_after_start = false;
+                                }
+                            } else if self.marketplace_oauth_restart_after_start {
+                                self.marketplace_oauth_restart_after_start = false;
+                                self.start_marketplace_oauth();
+                            }
+                            continue;
+                        }
+                        self.marketplace_oauth_restart_after_start = false;
+                        match result {
                         Ok(flow) => {
+                            self.marketplace_oauth_poll_in_flight = None;
+                            self.marketplace_oauth_urgent_poll_used = false;
                             self.frontend_vm.marketplace_oauth_loading = false;
                             self.frontend_vm.marketplace_oauth_open = true;
                             self.frontend_vm.marketplace_oauth_flow_id = Some(flow.flow_id);
                             self.frontend_vm.marketplace_oauth_user_code = flow.user_code;
                             self.frontend_vm.marketplace_oauth_uri = flow.verification_uri;
                             self.frontend_vm.marketplace_oauth_error = None;
-                            self.marketplace_oauth_interval_secs = flow.interval_secs.max(1);
-                            self.marketplace_oauth_poll_deadline = Some(
+                            self.marketplace_oauth_interval_secs = flow
+                                .interval_secs
+                                .max(1)
+                                .min(flow.expires_in_secs.max(1));
+                            self.marketplace_oauth_expires_at = Some(
                                 std::time::Instant::now()
-                                    + Duration::from_secs(self.marketplace_oauth_interval_secs),
+                                    + Duration::from_secs(flow.expires_in_secs.max(1)),
                             );
+                            let poll_immediately = flow.completed
+                                || flow.authorized
+                                || flow.expires_in_secs <= flow.interval_secs;
+                            self.schedule_marketplace_oauth_poll(poll_immediately);
                         }
                         Err(error) => {
+                            self.marketplace_oauth_poll_in_flight = None;
                             self.frontend_vm.marketplace_oauth_loading = false;
                             self.frontend_vm.marketplace_oauth_open = true;
+
                             self.frontend_vm.marketplace_oauth_error = Some(error);
                         }
-                    },
+                    }
+                    }
+                    UiResult::MarketplaceOAuthCancelled { generation, flow_id, result } => {
+                        if generation != self.marketplace_oauth_cancel_generation {
+                            continue;
+                        }
+                        self.marketplace_oauth_cancel_in_flight = false;
+                        let cancelled = result.is_ok();
+                        if let Err(error) = result {
+                            self.marketplace_oauth_start_after_cancel = false;
+                            self.frontend_vm.marketplace_oauth_flow_id = flow_id;
+                            self.frontend_vm.marketplace_oauth_open = true;
+                            self.frontend_vm.marketplace_oauth_loading = false;
+                            self.frontend_vm.marketplace_oauth_error = Some(error);
+                        }
+                        if cancelled && self.marketplace_oauth_start_after_cancel {
+                            self.marketplace_oauth_start_after_cancel = false;
+                            self.frontend_vm.marketplace_oauth_open = true;
+                            self.frontend_vm.marketplace_oauth_loading = true;
+                            self.start_marketplace_oauth();
+                        }
+                    }
                     UiResult::MarketplaceOAuthPoll { flow_id, result } => {
+                        if self.marketplace_oauth_poll_in_flight.as_deref()
+                            == Some(flow_id.as_str())
+                        {
+                            self.marketplace_oauth_poll_in_flight = None;
+                        }
                         if self.frontend_vm.marketplace_oauth_flow_id.as_deref()
                             != Some(flow_id.as_str())
                         {
@@ -4990,27 +5162,37 @@ mod linux_app {
                                 self.frontend_vm.marketplace_oauth_flow_id = None;
                                 self.frontend_vm.marketplace_oauth_error = None;
                                 self.marketplace_oauth_poll_deadline = None;
+                                self.marketplace_oauth_expires_at = None;
+                                self.marketplace_oauth_urgent_poll_used = false;
+
                                 self.frontend_vm.marketplace_mine_loading = true;
                                 self.load_marketplace_mine();
                             }
                             Ok(openless_core::OAuthPollResult::Pending) => {
-                                self.marketplace_oauth_poll_deadline = Some(
-                                    std::time::Instant::now()
-                                        + Duration::from_secs(self.marketplace_oauth_interval_secs),
-                                );
+                                self.frontend_vm.marketplace_oauth_error = None;
+                                self.schedule_marketplace_oauth_poll(false);
                             }
                             Ok(openless_core::OAuthPollResult::SlowDown) => {
-                                self.marketplace_oauth_poll_deadline =
-                                    Some(std::time::Instant::now() + Duration::from_secs(5));
+                                self.frontend_vm.marketplace_oauth_error = None;
+                                self.marketplace_oauth_interval_secs = self
+                                    .marketplace_oauth_interval_secs
+                                    .saturating_add(5);
+                                self.schedule_marketplace_oauth_poll(false);
                             }
                             Ok(openless_core::OAuthPollResult::Error { message }) => {
-                                self.marketplace_oauth_poll_deadline = None;
-                                self.frontend_vm.marketplace_oauth_flow_id = None;
+                                if message == "save Marketplace credential failed" {
+                                    self.schedule_marketplace_oauth_poll(false);
+                                } else {
+                                    self.marketplace_oauth_poll_deadline = None;
+                                    self.marketplace_oauth_expires_at = None;
+                                    self.marketplace_oauth_urgent_poll_used = false;
+
+                                    self.frontend_vm.marketplace_oauth_flow_id = None;
+                                }
                                 self.frontend_vm.marketplace_oauth_error = Some(message);
                             }
                             Err(error) => {
-                                self.marketplace_oauth_poll_deadline = None;
-                                self.frontend_vm.marketplace_oauth_flow_id = None;
+                                self.schedule_marketplace_oauth_poll(false);
                                 self.frontend_vm.marketplace_oauth_error = Some(error);
                             }
                         }
@@ -6346,6 +6528,7 @@ mod linux_app {
                         self.frontend_vm.marketplace_oauth_open = true;
                         self.frontend_vm.marketplace_oauth_loading = true;
                         self.frontend_vm.marketplace_oauth_error = None;
+                        self.marketplace_oauth_urgent_poll_used = false;
                         self.start_marketplace_oauth();
                     }
                     frontend::view_model::FrontendAction::MarketplaceAuthOpenBrowser => {
@@ -6367,18 +6550,36 @@ mod linux_app {
                         }
                     }
                     frontend::view_model::FrontendAction::MarketplaceAuthCancel => {
+                        self.marketplace_oauth_start_generation =
+                            self.marketplace_oauth_start_generation.wrapping_add(1);
                         self.marketplace_oauth_poll_deadline = None;
+                        self.marketplace_oauth_expires_at = None;
+                        self.marketplace_oauth_poll_in_flight = None;
+                        self.marketplace_oauth_urgent_poll_used = false;
+                        self.marketplace_oauth_start_after_cancel = false;
                         self.marketplace_oauth_interval_secs = 5;
                         let flow_id = self.frontend_vm.marketplace_oauth_flow_id.take();
                         self.frontend_vm.marketplace_oauth_open = false;
                         self.frontend_vm.marketplace_oauth_loading = false;
-                        if let Some(backend) = self.backend() {
+                        if let (Some(backend), Some(flow_id)) = (self.backend(), flow_id) {
+                            self.marketplace_oauth_cancel_generation =
+                                self.marketplace_oauth_cancel_generation.wrapping_add(1);
+                            let generation = self.marketplace_oauth_cancel_generation;
+                            self.marketplace_oauth_cancel_in_flight = true;
+                            let tx = self.tx.clone();
+                            let cancel_flow_id = flow_id.clone();
                             self.tokio.spawn(async move {
-                                let _ = backend
+                                let result = backend
                                     .services()
                                     .marketplace
-                                    .cancel_device_flow(flow_id)
-                                    .await;
+                                    .cancel_device_flow(Some(cancel_flow_id))
+                                    .await
+                                    .map_err(|error| error.to_string());
+                                let _ = tx.send(UiResult::MarketplaceOAuthCancelled {
+                                    generation,
+                                    flow_id: Some(flow_id),
+                                    result,
+                                });
                             });
                         }
                     }

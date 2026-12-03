@@ -668,10 +668,29 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
         "github_device_flow_start" => {
             let flow = host
                 .runtime
-                .block_on(b.services().marketplace.start_device_flow())
+                .block_on(
+                    b.services()
+                        .marketplace
+                        .start_device_flow(
+                            args["owner"].as_str().map(str::to_owned),
+                            args["attemptId"].as_u64(),
+                        ),
+                )
                 .map_err(|e| e.to_string())?;
             json!({"flowId":flow.flow_id,"userCode":flow.user_code,"verificationUri":flow.verification_uri,"interval":flow.interval_secs,"expiresIn":flow.expires_in_secs})
         }
+        "github_device_flow_current" => json!(host
+            .runtime
+            .block_on(
+                b.services()
+                    .marketplace
+                    .current_device_flow(
+                        args["owner"].as_str().map(str::to_owned),
+                        args["attemptId"].as_u64(),
+                    ),
+            )
+            .map_err(|e| e.to_string())?
+            .map(|flow| json!({"flowId":flow.flow_id,"attemptId":flow.attempt_id,"userCode":flow.user_code,"verificationUri":flow.verification_uri,"interval":flow.interval_secs,"expiresIn":flow.expires_in_secs,"completed":flow.completed,"authorized":flow.authorized}))),
         "github_device_flow_poll" => json!(host
             .runtime
             .block_on(
@@ -696,8 +715,11 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())?),
         "marketplace_logout" => {
             host.runtime
-                .block_on(b.sign_out_account())
+                .block_on(b.services().marketplace.logout())
                 .map_err(|e| e.to_string())?;
+            let _ = host
+                .runtime
+                .block_on(b.cloud_sync_e2ee_invalidate_marketplace_oauth());
             Value::Null
         }
         "marketplace_upload" => json!(host

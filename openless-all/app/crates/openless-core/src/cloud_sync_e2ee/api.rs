@@ -91,6 +91,21 @@ impl OpenLessBackend {
         Ok(self.encrypted_sync_service()?.status())
     }
 
+    pub async fn cloud_sync_e2ee_invalidate_marketplace_oauth(
+        &self,
+    ) -> Result<(), BackendError> {
+        if let Some(service) = &self.encrypted_sync {
+            service.invalidate_marketplace_oauth().await.map_err(|_| {
+                BackendError::new(
+                    crate::BackendErrorCode::InvalidState,
+                    "cloud_sync_oauth_invalidation_failed",
+                )
+            })
+        } else {
+            Ok(())
+        }
+    }
+
     pub async fn cloud_sync_e2ee_claim_setup_prompt(&self) -> Result<bool, BackendError> {
         let Some(service) = self.encrypted_sync.as_ref() else {
             return Ok(false);

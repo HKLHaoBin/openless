@@ -229,18 +229,32 @@ export {
 // github-oauth
 export type {
   GithubDeviceStartResponse,
+  GithubCurrentDeviceFlowResponse,
   GithubDevicePollResult,
+  GithubPendingDeviceFlowOwner,
   MarketplaceAuthStatus,
 } from './github-oauth';
 export {
   githubDeviceFlowStart,
+  githubDeviceFlowCurrent,
   githubDeviceFlowPoll,
   githubDeviceFlowCancel,
   githubPollIntervalMs,
   githubSlowDownIntervalMs,
+  beginGithubDeviceFlowStart,
   githubFlowExpiresAt,
+  isLatestGithubDeviceFlow,
+  isLatestGithubDeviceFlowStart,
+  markGithubDeviceFlowStarted,
   marketplaceAuthStatus,
   marketplaceLogout,
+  restoreGithubPendingDeviceFlow,
+  readGithubPendingDeviceFlowForRecovery,
+  readGithubPendingDeviceFlowAny,
+  readGithubPendingDeviceFlowId,
+  writeGithubPendingDeviceFlowForRecovery,
+  writeGithubPendingDeviceFlowIfCurrent,
+  writeGithubPendingDeviceFlowIfEmpty,
 } from './github-oauth';
 
 // marketplace-cache

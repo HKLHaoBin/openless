@@ -11,30 +11,34 @@ import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../ui/feedback/EmptyState';
 import { toUserFacingError } from '../../lib/userFacingError';
 import {
+  clearGithubPendingDeviceFlow,
+  beginGithubDeviceFlowStart,
   githubDeviceFlowCancel,
+  githubDeviceFlowCurrent,
   githubDeviceFlowPoll,
   githubDeviceFlowStart,
-  githubFlowExpiresAt,
-  githubPollIntervalMs,
+  githubPendingDeviceFlowFromStart,
   githubSlowDownIntervalMs,
+  markGithubDeviceFlowStarted,
+  readGithubPendingDeviceFlowForRecovery,
+  readGithubPendingDeviceFlowAny,
+  type GithubPendingDeviceFlow,
+  type GithubPendingDeviceFlowOwner,
+  writeGithubPendingDeviceFlow,
+  writeGithubPendingDeviceFlowForRecovery,
+  writeGithubPendingDeviceFlowIfCurrent,
 } from '../../api/marketplace';
 import { copyTextToClipboard, openExternal } from '../../api/files';
 import { isHarmonyHost, invokeHarmony } from '../../lib/harmonyBridge';
-import { isMobile } from '../../runtime/platform';
+import { isAndroid, isMobile } from '../../runtime/platform';
+import { isTauriHost } from '../../runtime/environment';
 import { Button as Btn } from '../../ui/controls/Button';
 import { Modal } from '../../ui/overlays/Modal';
 import './github-login-modal.css';
 
 type Phase =
   | { kind: 'starting' }
-  | {
-      kind: 'pending';
-      userCode: string;
-      verificationUri: string;
-      flowId: string;
-      intervalMs: number;
-      expiresAt: number;
-    }
+  | ({ kind: 'pending' } & GithubPendingDeviceFlow)
   | { kind: 'success'; login: string }
   | { kind: 'error'; message: string };
 
@@ -45,6 +49,7 @@ interface GithubLoginModalProps {
   /** Exit animation driven by the caller's useExitMount. */
   closing?: boolean;
   overlayClassName?: string;
+  restoreOwner: GithubPendingDeviceFlowOwner;
 }
 
 export function GithubLoginModal({
@@ -52,14 +57,21 @@ export function GithubLoginModal({
   onSuccess,
   closing = false,
   overlayClassName,
+  restoreOwner,
 }: GithubLoginModalProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const recoverableHost = isAndroid() || isHarmonyHost || isTauriHost();
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [copied, setCopied] = useState(false);
   const cancelledRef = useRef(false);
+  const explicitCloseRef = useRef(false);
+
   const beginGenerationRef = useRef(0);
+  const startAttemptRef = useRef<number | undefined>(undefined);
   const activeFlowIdRef = useRef<string | undefined>(undefined);
+  const pendingFlowRef = useRef<GithubPendingDeviceFlow | null>(null);
+  const clipboardCopyQueueRef = useRef<Promise<void>>(Promise.resolve());
   // Hold callbacks in refs so the poll effect depends only on phase and doesn't
   // restart on parent re-renders.
   const onSuccessRef = useRef(onSuccess);
@@ -69,58 +81,435 @@ export function GithubLoginModal({
     onCloseRef.current = onClose;
   });
 
-  const cancelActiveFlow = useCallback(async () => {
-    const flowId = activeFlowIdRef.current;
-    activeFlowIdRef.current = undefined;
+  const cancelActiveFlow = useCallback(async (flowId = activeFlowIdRef.current): Promise<boolean> => {
+    if (!flowId) return true;
     try {
       await githubDeviceFlowCancel(flowId);
+      if (recoverableHost) {
+        const pending = pendingFlowRef.current;
+        const attemptId = pending?.flowId === flowId ? pending.attemptId : undefined;
+        const current = await githubDeviceFlowCurrent(restoreOwner, attemptId);
+        if (current?.flowId === flowId) return false;
+      }
+      if (activeFlowIdRef.current === flowId) activeFlowIdRef.current = undefined;
+      return true;
     } catch {
       /* best effort */
+      return false;
     }
+  }, [recoverableHost, restoreOwner]);
+
+
+  const markCopied = useCallback(() => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   }, []);
 
+  const copyCodeValue = useCallback(async (value: string) => {
+    if (isHarmonyHost) await invokeHarmony<void>('copy_text_to_clipboard', { text: value });
+    else if (isAndroid()) await copyTextToClipboard(value);
+    else if (isMobile()) await navigator.clipboard.writeText(value);
+    else await copyTextToClipboard(value);
+  }, []);
+
+  const copyPendingCode = useCallback(
+    async (flow: GithubPendingDeviceFlow, showFeedback: boolean, generation: number) => {
+      const queued: Promise<void> = clipboardCopyQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          if (
+            cancelledRef.current ||
+            beginGenerationRef.current !== generation ||
+            activeFlowIdRef.current !== flow.flowId
+          )
+            return;
+          try {
+            await copyCodeValue(flow.userCode);
+            if (
+              showFeedback &&
+              !cancelledRef.current &&
+              beginGenerationRef.current === generation &&
+              activeFlowIdRef.current === flow.flowId
+            ) {
+              markCopied();
+            }
+          } catch {
+            // The visible copy button remains available when automatic copy is unavailable.
+          }
+        });
+      clipboardCopyQueueRef.current = queued;
+      await queued;
+    },
+    [copyCodeValue, markCopied],
+  );
+
+  const recoverCurrentFlow = useCallback(
+    async (
+      replayAuthorized = false,
+      expectedAttemptId?: number,
+    ): Promise<'recovered' | 'none' | 'missing' | 'authorized' | 'unavailable'> => {
+    if (!recoverableHost) return 'none';
+    try {
+      const ownedPending = readGithubPendingDeviceFlowForRecovery(restoreOwner);
+      let current = await githubDeviceFlowCurrent(
+        restoreOwner,
+        expectedAttemptId ?? ownedPending?.attemptId,
+      );
+      if (!current) return 'missing';
+      if (explicitCloseRef.current) {
+        const attemptId = current.attemptId;
+        if (attemptId == null) return 'unavailable';
+        const pending = githubPendingDeviceFlowFromStart(
+          current,
+          Date.now(),
+          restoreOwner,
+          attemptId,
+        );
+        activeFlowIdRef.current = current.flowId;
+        pendingFlowRef.current = pending;
+        writeGithubPendingDeviceFlow(pending);
+        const cancelled = await cancelActiveFlow(current.flowId);
+        if (cancelled) {
+          clearGithubPendingDeviceFlow(current.flowId, restoreOwner);
+          onCloseRef.current();
+        } else {
+          setPhase({
+            kind: 'error',
+            message: 'GitHub authorization is still active. Try closing again shortly.',
+          });
+        }
+        return 'unavailable';
+      }
+      if (cancelledRef.current) return 'unavailable';
+      const exactPendingMatch =
+        (expectedAttemptId != null && current.attemptId === expectedAttemptId) ||
+        (ownedPending?.flowId === current.flowId &&
+          ownedPending.attemptId === current.attemptId);
+      const canOwnCurrent = exactPendingMatch;
+      if (current.authorized) {
+        if (!replayAuthorized || !canOwnCurrent) return 'authorized';
+        const recoveryGeneration = beginGenerationRef.current;
+        activeFlowIdRef.current = current.flowId;
+        const result = await githubDeviceFlowPoll(current.flowId);
+        if (
+          cancelledRef.current ||
+          beginGenerationRef.current !== recoveryGeneration ||
+          activeFlowIdRef.current !== current.flowId
+        )
+          return 'unavailable';
+        if (result.kind !== 'authorized') return 'unavailable';
+        activeFlowIdRef.current = undefined;
+        pendingFlowRef.current = null;
+        clearGithubPendingDeviceFlow(current.flowId);
+
+        setPhase({ kind: 'success', login: result.login });
+        onSuccessRef.current(result.login);
+        window.setTimeout(() => {
+          if (!cancelledRef.current) onCloseRef.current();
+        }, 1200);
+        return 'recovered';
+      }
+      if (current.completed) {
+        if (!canOwnCurrent) return 'none';
+        const recoveryGeneration = beginGenerationRef.current;
+        activeFlowIdRef.current = current.flowId;
+        const result = await githubDeviceFlowPoll(current.flowId);
+        if (
+          cancelledRef.current ||
+          beginGenerationRef.current !== recoveryGeneration ||
+          activeFlowIdRef.current !== current.flowId
+        )
+          return 'unavailable';
+        if (result.kind === 'authorized') {
+          activeFlowIdRef.current = undefined;
+          pendingFlowRef.current = null;
+          clearGithubPendingDeviceFlow(current.flowId);
+
+          setPhase({ kind: 'success', login: result.login });
+          onSuccessRef.current(result.login);
+          window.setTimeout(() => {
+            if (!cancelledRef.current) onCloseRef.current();
+          }, 1200);
+          return 'recovered';
+        }
+      }
+      if (!canOwnCurrent) return 'none';
+      const attemptId = current.attemptId;
+      if (attemptId == null) return 'none';
+      const pending = githubPendingDeviceFlowFromStart(
+        current,
+        Date.now(),
+        restoreOwner,
+        attemptId,
+      );
+      // Native owner/attempt matching is the ownership proof. The storage marker
+      // is only a recovery hint and may be overwritten after that proof succeeds.
+      writeGithubPendingDeviceFlow(pending);
+      activeFlowIdRef.current = pending.flowId;
+      pendingFlowRef.current = pending;
+      cancelledRef.current = false;
+      setPhase({ kind: 'pending', ...pending });
+      void copyPendingCode(pending, true, beginGenerationRef.current);
+      return 'recovered';
+    } catch {
+      return 'unavailable';
+    }
+    },
+    [copyPendingCode, recoverableHost, restoreOwner],
+  );
+
   const begin = useCallback(async () => {
+    if (explicitCloseRef.current || cancelledRef.current) return;
     const generation = ++beginGenerationRef.current;
     cancelledRef.current = false;
+    explicitCloseRef.current = false;
+    startAttemptRef.current = undefined;
+    pendingFlowRef.current = null;
     setPhase({ kind: 'starting' });
-    try {
-      await cancelActiveFlow();
-      if (cancelledRef.current || generation !== beginGenerationRef.current) return;
-      const start = await githubDeviceFlowStart();
-      if (cancelledRef.current || generation !== beginGenerationRef.current) {
-        await githubDeviceFlowCancel(start.flowId).catch(() => undefined);
+    const existingPending = recoverableHost ? readGithubPendingDeviceFlowAny() : null;
+    if (existingPending && existingPending.owner !== restoreOwner) {
+      const ownerCurrent = await githubDeviceFlowCurrent(restoreOwner).catch(() => null);
+      if (ownerCurrent && !ownerCurrent.authorized) {
+        const recovered = await recoverCurrentFlow(true);
+        if (recovered === 'recovered') return;
+      }
+      const current = await githubDeviceFlowCurrent().catch(() => null);
+      if (current && current.flowId !== ownerCurrent?.flowId) {
+        setPhase({
+          kind: 'error',
+          message: 'GitHub authorization is already in progress elsewhere.',
+        });
         return;
       }
-      activeFlowIdRef.current = start.flowId;
-      setPhase({
-        kind: 'pending',
-        userCode: start.userCode,
-        verificationUri: start.verificationUri,
-        flowId: start.flowId,
-        intervalMs: githubPollIntervalMs(start.interval),
-        expiresAt: githubFlowExpiresAt(Date.now(), start.expiresIn),
-      });
+      clearGithubPendingDeviceFlow(existingPending.flowId, existingPending.owner);
+    }
+    const recoveryPending = recoverableHost
+      ? readGithubPendingDeviceFlowForRecovery(restoreOwner)
+      : null;
+    if (recoveryPending && !existingPending) {
+      const recovered = await recoverCurrentFlow(true);
+      if (recovered === 'recovered') return;
+      if (recovered === 'unavailable') {
+        setPhase({ kind: 'error', message: 'GitHub authorization recovery is unavailable.' });
+        return;
+      }
+      clearGithubPendingDeviceFlow(recoveryPending.flowId, restoreOwner);
+    }
+
+    const previousFlowId = activeFlowIdRef.current;
+    let startAttempt: number | undefined;
+    try {
+      const previousCancelled = await cancelActiveFlow(previousFlowId);
+      if (previousCancelled && previousFlowId) {
+        clearGithubPendingDeviceFlow(previousFlowId);
+      }
+      if (previousFlowId && !previousCancelled) {
+        setPhase({
+          kind: 'error',
+          message: 'GitHub authorization is still closing. Try again.',
+        });
+        return;
+      }
+      if (cancelledRef.current || generation !== beginGenerationRef.current) return;
+      const generatedAttempt = beginGithubDeviceFlowStart();
+      if (generatedAttempt == null) {
+        setPhase({
+          kind: 'error',
+          message: 'GitHub authorization cannot start safely in this WebView.',
+        });
+        return;
+      }
+      startAttempt = generatedAttempt;
+      startAttemptRef.current = generatedAttempt;
+      const start = await githubDeviceFlowStart(restoreOwner, generatedAttempt);
+      const pending = githubPendingDeviceFlowFromStart(
+        start,
+        Date.now(),
+        restoreOwner,
+        generatedAttempt,
+      );
+      if (cancelledRef.current || generation !== beginGenerationRef.current) {
+        if (!recoverableHost || explicitCloseRef.current) {
+          activeFlowIdRef.current = pending.flowId;
+          pendingFlowRef.current = pending;
+          if (recoverableHost) writeGithubPendingDeviceFlow(pending);
+          const cancelled = await cancelActiveFlow(pending.flowId);
+          if (cancelled) {
+            activeFlowIdRef.current = undefined;
+            clearGithubPendingDeviceFlow(pending.flowId, restoreOwner);
+            if (explicitCloseRef.current) onCloseRef.current();
+          } else if (explicitCloseRef.current) {
+            setPhase({
+              kind: 'error',
+              message: 'GitHub authorization is still closing. Try again shortly.',
+            });
+          }
+        } else {
+          const current = await githubDeviceFlowCurrent(
+            restoreOwner,
+            generatedAttempt,
+          ).catch(() => null);
+          const existing = readGithubPendingDeviceFlowAny();
+          if (
+            current?.flowId === pending.flowId &&
+            (!existing ||
+              (existing.owner === restoreOwner &&
+                existing.attemptId === generatedAttempt &&
+                existing.flowId === pending.flowId))
+          ) {
+            writeGithubPendingDeviceFlowForRecovery(pending);
+          }
+        }
+        return;
+      }
+      markGithubDeviceFlowStarted(pending.flowId, generatedAttempt);
+
+      activeFlowIdRef.current = pending.flowId;
+      pendingFlowRef.current = pending;
+      if (recoverableHost) writeGithubPendingDeviceFlow(pending);
+      setPhase({ kind: 'pending', ...pending });
+      if (recoverableHost) {
+        await copyPendingCode(pending, true, generation);
+        if (cancelledRef.current || generation !== beginGenerationRef.current) return;
+        // Give the WebView a frame to commit the visible code before Android backgrounds it.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+      }
+      if (cancelledRef.current || generation !== beginGenerationRef.current) return;
       // Open the browser automatically; failure is non-fatal, the user can copy manually.
       try {
-        await openExternal(start.verificationUri);
+        await openExternal(pending.verificationUri);
       } catch {
         /* manual fallback */
       }
     } catch (err) {
+      if (explicitCloseRef.current) {
+        if (startAttempt != null) {
+          const current = await githubDeviceFlowCurrent(restoreOwner, startAttempt).catch(() => null);
+          if (!current) {
+            onCloseRef.current();
+            return;
+          }
+          const pending = githubPendingDeviceFlowFromStart(
+            current,
+            Date.now(),
+            restoreOwner,
+            startAttempt,
+          );
+          activeFlowIdRef.current = current.flowId;
+          pendingFlowRef.current = pending;
+          if (recoverableHost) writeGithubPendingDeviceFlow(pending);
+          const cancelled = await cancelActiveFlow(current.flowId);
+          if (cancelled) {
+            activeFlowIdRef.current = undefined;
+            clearGithubPendingDeviceFlow(current.flowId, restoreOwner);
+            onCloseRef.current();
+          } else {
+            setPhase({
+              kind: 'error',
+              message: 'GitHub authorization is still closing. Try again shortly.',
+            });
+          }
+        }
+        return;
+      }
       if (cancelledRef.current) return;
-      setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      const lower = message.toLowerCase();
+      if (lower.includes('busy') || lower.includes('in progress') || message.includes('进行中')) {
+        if ((await recoverCurrentFlow(true, startAttempt)) === 'recovered') return;
+        setPhase({ kind: 'error', message });
+        return;
+      }
+      if ((await recoverCurrentFlow(true, startAttempt)) === 'recovered') return;
+      setPhase({ kind: 'error', message });
     }
-  }, [cancelActiveFlow]);
+  }, [
+    cancelActiveFlow,
+    copyPendingCode,
 
-  // Start the login immediately on open.
+    explicitCloseRef,
+    recoverCurrentFlow,
+    recoverableHost,
+    restoreOwner,
+  ]);
+
+  // Start the login immediately on open, or restore the pending code after Android
+  // recreates the WebView while the browser is in the foreground.
   useEffect(() => {
-    void begin();
+    let disposed = false;
+    const showPending = (pending: GithubPendingDeviceFlow) => {
+      if (disposed) return;
+      cancelledRef.current = false;
+      activeFlowIdRef.current = pending.flowId;
+      pendingFlowRef.current = pending;
+      setPhase({ kind: 'pending', ...pending });
+      if (recoverableHost) void copyPendingCode(pending, true, beginGenerationRef.current);
+    };
+    const restore = async () => {
+      const canRecover = recoverableHost;
+      const restored = canRecover ? readGithubPendingDeviceFlowForRecovery(restoreOwner) : null;
+      const otherPending = canRecover ? readGithubPendingDeviceFlowAny() : null;
+      if (restored) {
+        const recovery = canRecover ? await recoverCurrentFlow(true) : 'none';
+        if (disposed || recovery === 'recovered') return;
+        if (explicitCloseRef.current) {
+          if (recovery === 'missing' || recovery === 'none') onCloseRef.current();
+          return;
+        }
+        if (cancelledRef.current) return;
+        if (recovery === 'none' || recovery === 'missing') {
+          clearGithubPendingDeviceFlow(restored.flowId, restoreOwner);
+          if (!disposed && !cancelledRef.current && !explicitCloseRef.current) void begin();
+          return;
+        }
+        showPending(restored);
+        return;
+      }
+      if (otherPending) {
+        setPhase({
+          kind: 'error',
+          message: 'GitHub authorization is already in progress elsewhere.',
+        });
+        return;
+      }
+      const recovery = canRecover ? await recoverCurrentFlow() : 'none';
+      if (disposed || recovery === 'recovered') return;
+      if (explicitCloseRef.current) {
+        if (recovery === 'missing' || recovery === 'none') onCloseRef.current();
+        return;
+      }
+      if (cancelledRef.current) return;
+      if (recovery === 'authorized') {
+        void begin();
+        return;
+      }
+      if (!disposed && !cancelledRef.current && !explicitCloseRef.current) void begin();
+    };
+    void restore();
     return () => {
+      disposed = true;
       cancelledRef.current = true;
       beginGenerationRef.current += 1;
-      void cancelActiveFlow();
+      // Android may destroy the WebView merely because the external browser is
+      // foregrounded. Keep the pending flow in storage so the next WebView can
+      // show the same code and continue polling. Explicit close() still cancels it.
+      if (!recoverableHost || explicitCloseRef.current) {
+        const flowId = activeFlowIdRef.current;
+        void cancelActiveFlow(flowId).then((cancelled) => {
+          if (cancelled && flowId) clearGithubPendingDeviceFlow(flowId);
+        });
+      }
     };
-  }, [begin, cancelActiveFlow]);
+  }, [
+    begin,
+    cancelActiveFlow,
+    copyPendingCode,
+
+    explicitCloseRef,
+    recoverCurrentFlow,
+    recoverableHost,
+    restoreOwner,
+  ]);
 
   // Poll the backend during the pending phase.
   useEffect(() => {
@@ -129,70 +518,209 @@ export function GithubLoginModal({
     let timer: number | null = null;
     let interval = phase.intervalMs;
     const { flowId, expiresAt } = phase;
+    const generation = beginGenerationRef.current;
+    const useNativeExpiry = recoverableHost;
+    let pollAttempt = 0;
+    const isCurrentFlow = () =>
+      !cancelled &&
+      beginGenerationRef.current === generation &&
+      activeFlowIdRef.current === flowId;
+    const isCurrentFlowIdentity = () =>
+      beginGenerationRef.current === generation && activeFlowIdRef.current === flowId;
+    const nextPollDelay = () => {
+      const remainingMs = expiresAt - Date.now();
+      if (remainingMs <= 0) return useNativeExpiry ? 250 : 0;
+      const safetyMs = useNativeExpiry ? 250 : 0;
+      return Math.min(interval, Math.max(1, remainingMs - safetyMs));
+    };
     const tick = async () => {
-      if (cancelled) return;
-      if (Date.now() >= expiresAt) {
-        await githubDeviceFlowCancel(flowId).catch(() => undefined);
-        activeFlowIdRef.current = undefined;
-        if (!cancelled) {
-          setPhase({
-            kind: 'error',
-            message: t('marketplace.oauth.expiredError', {
-              defaultValue: 'GitHub authorization expired. Start again.',
-            }),
-          });
+      const attempt = ++pollAttempt;
+      const isCurrent = () => isCurrentFlow() && attempt === pollAttempt;
+      if (!isCurrent()) return;
+      if (!useNativeExpiry && Date.now() >= expiresAt) {
+        let cancelledNative = false;
+        try {
+          await githubDeviceFlowCancel(flowId);
+          cancelledNative = true;
+        } catch {
+          // Keep the ID so explicit close/retry can attempt cancellation again.
         }
+        if (!isCurrent()) return;
+        if (cancelledNative) {
+          activeFlowIdRef.current = undefined;
+          clearGithubPendingDeviceFlow(flowId);
+        }
+        setPhase({
+          kind: 'error',
+          message: t('marketplace.oauth.expiredError', {
+            defaultValue: 'GitHub authorization expired. Start again.',
+          }),
+        });
         return;
       }
       try {
         const res = await githubDeviceFlowPoll(flowId);
-        if (cancelled) return;
+        if (!isCurrent()) {
+          if (res.kind === 'slowDown' && isCurrentFlowIdentity()) {
+            interval = githubSlowDownIntervalMs(interval);
+            const updatedPending = { ...phase, intervalMs: interval };
+            pendingFlowRef.current = updatedPending;
+            if (recoverableHost) writeGithubPendingDeviceFlowIfCurrent(updatedPending);
+          }
+          return;
+        }
         if (res.kind === 'authorized') {
           activeFlowIdRef.current = undefined;
           setPhase({ kind: 'success', login: res.login });
           onSuccessRef.current(res.login);
+          clearGithubPendingDeviceFlow(flowId);
           window.setTimeout(() => {
             if (!cancelled) onCloseRef.current();
           }, 1200);
         } else if (res.kind === 'slowDown') {
           interval = githubSlowDownIntervalMs(interval);
-          timer = window.setTimeout(tick, Math.min(interval, Math.max(0, expiresAt - Date.now())));
+          const updatedPending = { ...phase, intervalMs: interval };
+          pendingFlowRef.current = updatedPending;
+          if (recoverableHost) {
+            writeGithubPendingDeviceFlowIfCurrent(updatedPending);
+          }
+          timer = window.setTimeout(
+            tick,
+            nextPollDelay(),
+          );
         } else if (res.kind === 'pending') {
-          timer = window.setTimeout(tick, Math.min(interval, Math.max(0, expiresAt - Date.now())));
+          timer = window.setTimeout(
+            tick,
+            nextPollDelay(),
+          );
         } else {
-          activeFlowIdRef.current = undefined;
+          if (res.message !== 'save Marketplace credential failed') {
+            clearGithubPendingDeviceFlow(flowId);
+            activeFlowIdRef.current = undefined;
+            pendingFlowRef.current = null;
+          }
           setPhase({ kind: 'error', message: res.message });
         }
       } catch (err) {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
       }
     };
-    timer = window.setTimeout(tick, interval);
+    timer = window.setTimeout(tick, nextPollDelay());
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !isCurrentFlow()) return;
+      if (timer != null) window.clearTimeout(timer);
+      timer = window.setTimeout(tick, 0);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
+      pollAttempt += 1;
       if (timer != null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [phase, t]);
 
   const close = () => {
+    explicitCloseRef.current = true;
     cancelledRef.current = true;
     beginGenerationRef.current += 1;
-    void cancelActiveFlow().finally(onClose);
+
+    const flowId = activeFlowIdRef.current;
+    if (!flowId && phase.kind === 'starting') {
+      const attemptId = startAttemptRef.current;
+      if (recoverableHost && attemptId != null) {
+        void githubDeviceFlowCurrent(restoreOwner, attemptId)
+          .then(async (current) => {
+            if (!current) {
+              onCloseRef.current();
+              return;
+            }
+            activeFlowIdRef.current = current.flowId;
+            pendingFlowRef.current = githubPendingDeviceFlowFromStart(
+              current,
+              Date.now(),
+              restoreOwner,
+              attemptId,
+            );
+            const pending = pendingFlowRef.current;
+            if (pending) writeGithubPendingDeviceFlow(pending);
+            const cancelled = await cancelActiveFlow(current.flowId);
+            if (cancelled) {
+              clearGithubPendingDeviceFlow(current.flowId, restoreOwner);
+              onClose();
+            } else {
+              setPhase({
+                kind: 'error',
+                message: 'GitHub authorization is still active. Try closing again shortly.',
+              });
+            }
+          })
+          .catch(() => {
+            setPhase({
+              kind: 'error',
+              message: 'GitHub authorization is still starting. Try closing again shortly.',
+            });
+          });
+      } else {
+        const pending = recoverableHost
+          ? readGithubPendingDeviceFlowForRecovery(restoreOwner)
+          : null;
+        if (pending) {
+          activeFlowIdRef.current = pending.flowId;
+          pendingFlowRef.current = pending;
+          void cancelActiveFlow(pending.flowId).then((cancelled: boolean) => {
+            if (cancelled) {
+              clearGithubPendingDeviceFlow(pending.flowId, restoreOwner);
+              onClose();
+            } else {
+              setPhase({
+                kind: 'error',
+                message: 'GitHub authorization is still active. Try closing again shortly.',
+              });
+            }
+          });
+        } else if (!recoverableHost) {
+          onCloseRef.current();
+        } else {
+          onCloseRef.current();
+        }
+      }
+      return;
+    }
+    void cancelActiveFlow(flowId).then((cancelled: boolean) => {
+      if (cancelled) {
+        if (flowId) clearGithubPendingDeviceFlow(flowId);
+        onClose();
+        return;
+      }
+      setPhase({
+        kind: 'error',
+        message: 'GitHub authorization is still active. Try closing again shortly.',
+      });
+    });
+  };
+
+  const retry = () => {
+    explicitCloseRef.current = false;
+    cancelledRef.current = false;
+    const pending = pendingFlowRef.current;
+    if (
+      phase.kind === 'error' &&
+      pending &&
+      activeFlowIdRef.current === pending.flowId
+    ) {
+      cancelledRef.current = false;
+      setPhase({ kind: 'pending', ...pending });
+      return;
+    }
+    void begin();
   };
 
   const copyCode = async () => {
     if (phase.kind !== 'pending') return;
     try {
-      if (isHarmonyHost) {
-        await invokeHarmony<void>('copy_text', { text: phase.userCode });
-      } else if (isMobile()) {
-        await navigator.clipboard.writeText(phase.userCode);
-      } else {
-        await copyTextToClipboard(phase.userCode);
-      }
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await copyPendingCode(phase, true, beginGenerationRef.current);
     } catch {
       /* clipboard unavailable */
     }
@@ -308,7 +836,7 @@ export function GithubLoginModal({
                 <Btn variant="ghost" size="sm" onClick={close}>
                   {t('marketplace.oauth.closeBtn')}
                 </Btn>
-                <Btn variant="primary" size="sm" onClick={() => void begin()}>
+                <Btn variant="primary" size="sm" onClick={retry}>
                   {t('marketplace.oauth.retryBtn')}
                 </Btn>
               </div>
