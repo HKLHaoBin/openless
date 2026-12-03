@@ -24,6 +24,13 @@ internal class EnglishCandidateProvider(context: Context) {
         Thread(task, "openless-english-candidate").apply { isDaemon = true }
     }
     private val main = Handler(Looper.getMainLooper())
+    private val callbackLock = Any()
+    private data class PendingCallbackOwners(
+        val operationId: String?,
+        val terminalOperationId: String?,
+    )
+    private val pendingMainCallbacks = LinkedHashMap<Runnable, PendingCallbackOwners>()
+    @Volatile private var shutdownRequested = false
 
     private var session = ""
     private var sessionGeneration = -1L
@@ -43,6 +50,7 @@ internal class EnglishCandidateProvider(context: Context) {
         limit: Int = 3,
         callback: (List<String>) -> Boolean,
         diagnosticOperationId: String? = null,
+        terminalOperationId: String? = null,
     ) {
         val normalized = prefix.trim().lowercase()
         if (normalized.isEmpty()) {
@@ -53,12 +61,28 @@ internal class EnglishCandidateProvider(context: Context) {
         val operationId = if (diagnosticsEnabled) {
             diagnosticOperationId ?: OpenLessIssue1527Diagnostics.newOperationId()
         } else null
+        fun finishDiagnostic(terminalOutcome: String, terminalSafe: Map<String, Any?> = emptyMap()) {
+            if (terminalOperationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = terminalOperationId,
+                    probeId = "P5",
+                    hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                    event = "backspace_terminal",
+                    outcome = terminalOutcome,
+                    safe = mapOf("path" to "english", "operation_continues" to false) + terminalSafe,
+                )
+                OpenLessIssue1527Diagnostics.finishOperation(terminalOperationId)
+            }
+            if (operationId != null && operationId != terminalOperationId) {
+                OpenLessIssue1527Diagnostics.finishOperation(operationId)
+            }
+        }
         executor.execute {
             val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
             var failed = false
             val result = runCatching {
                 ensureLoaded()
-                val fromRime = queryRime(normalized, operationId)
+                val fromRime = queryRime(normalized, operationId, createDiagnosticOperation = operationId != null)
                 val fromCustom = customWords.filter { it.startsWith(normalized) }
                 (fromCustom + fromRime)
                     .filter { it !in excludedWords }
@@ -87,7 +111,34 @@ internal class EnglishCandidateProvider(context: Context) {
                 )
                 emptyList()
             }
-            val posted = main.post {
+            lateinit var delivery: Runnable
+            delivery = Runnable {
+                val deliveryState = synchronized(callbackLock) {
+                    val wasPending = pendingMainCallbacks.containsKey(delivery)
+                    pendingMainCallbacks.remove(delivery)
+                    wasPending to (wasPending && !shutdownRequested)
+                }
+                val wasPending = deliveryState.first
+                if (!deliveryState.second) {
+                    if (wasPending && operationId != null && diagnosticsEnabled) {
+                        OpenLessIssue1527Diagnostics.emit(
+                            operationId = operationId,
+                            probeId = "P4",
+                            hypothesisIds = listOf("H1", "H4"),
+                            event = "candidate_refresh",
+                            outcome = "superseded",
+                            safe = mapOf(
+                                "mode" to "english",
+                                "reason" to "provider_shutdown",
+                                "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                                "candidate_count" to result.size.coerceIn(0, 64),
+                                "query_failed" to failed,
+                            ),
+                        )
+                        finishDiagnostic("superseded", mapOf("reason" to "provider_shutdown"))
+                    }
+                    return@Runnable
+                }
                 try {
                     val applied = callback(result)
                     if (operationId != null) {
@@ -105,7 +156,17 @@ internal class EnglishCandidateProvider(context: Context) {
                                 "error_code" to if (failed) "exception" else null,
                             ),
                         )
-                        OpenLessIssue1527Diagnostics.finishOperation(operationId)
+                        finishDiagnostic(
+                            terminalOutcome = when {
+                                !applied -> "superseded"
+                                failed -> "error"
+                                else -> "completed"
+                            },
+                            terminalSafe = mapOf(
+                                "candidate_count" to result.size.coerceIn(0, 64),
+                                "query_failed" to failed,
+                            ),
+                        )
                     }
                 } catch (error: Throwable) {
                     if (diagnosticsEnabled) {
@@ -122,24 +183,42 @@ internal class EnglishCandidateProvider(context: Context) {
                             ),
                         )
                     }
-                    OpenLessIssue1527Diagnostics.finishOperation(operationId)
+                    finishDiagnostic("error", mapOf("error_code" to "exception"))
                     throw error
                 }
             }
+            val posted = synchronized(callbackLock) {
+                if (shutdownRequested) {
+                    false
+                } else {
+                    pendingMainCallbacks[delivery] = PendingCallbackOwners(operationId, terminalOperationId)
+                    val accepted = main.post(delivery)
+                    if (!accepted) pendingMainCallbacks.remove(delivery)
+                    accepted
+                }
+            }
             if (!posted && operationId != null) {
+                val teardown = synchronized(callbackLock) { shutdownRequested }
                 OpenLessIssue1527Diagnostics.emit(
                     operationId = operationId,
                     probeId = "P4",
                     hypothesisIds = listOf("H1", "H4"),
                     event = "candidate_refresh",
-                    outcome = "main_post_rejected",
+                    outcome = if (teardown) "superseded" else "main_post_rejected",
                     safe = mapOf(
                         "mode" to "english",
+                        "reason" to if (teardown) "provider_shutdown" else "handler_rejected",
                         "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                         "candidate_count" to result.size.coerceIn(0, 64),
                     ),
                 )
-                OpenLessIssue1527Diagnostics.finishOperation(operationId)
+                finishDiagnostic(
+                    terminalOutcome = if (teardown) "superseded" else "main_post_rejected",
+                    terminalSafe = mapOf(
+                        "reason" to if (teardown) "provider_shutdown" else "handler_rejected",
+                        "candidate_count" to result.size.coerceIn(0, 64),
+                    ),
+                )
             }
         }
     }
@@ -181,6 +260,42 @@ internal class EnglishCandidateProvider(context: Context) {
     }
 
     fun shutdown() {
+        val cancelled = synchronized(callbackLock) {
+            shutdownRequested = true
+            pendingMainCallbacks.map { (runnable, owners) -> runnable to owners }
+                .also { pendingMainCallbacks.clear() }
+        }
+        cancelled.forEach { (runnable, owners) ->
+            main.removeCallbacks(runnable)
+            if (owners.operationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = owners.operationId,
+                    probeId = "P4",
+                    hypothesisIds = listOf("H1", "H4"),
+                    event = "candidate_refresh",
+                    outcome = "superseded",
+                    safe = mapOf("mode" to "english", "reason" to "provider_shutdown"),
+                )
+            }
+            if (owners.terminalOperationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = owners.terminalOperationId,
+                    probeId = "P5",
+                    hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                    event = "backspace_terminal",
+                    outcome = "superseded",
+                    safe = mapOf(
+                        "path" to "english",
+                        "reason" to "provider_shutdown",
+                        "operation_continues" to false,
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.finishOperation(owners.terminalOperationId)
+            }
+            if (owners.operationId != null && owners.operationId != owners.terminalOperationId) {
+                OpenLessIssue1527Diagnostics.finishOperation(owners.operationId)
+            }
+        }
         executor.execute {
             if (session.isNotEmpty()) {
                 runCatching { RimeTaskQueue.run { OpenLessRime.request("destroy", session) } }

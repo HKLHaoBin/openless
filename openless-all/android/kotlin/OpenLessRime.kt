@@ -23,10 +23,9 @@ internal object OpenLessRime {
         if (isReady) return
         val appContext = context.applicationContext
         OpenLessIssue1527Diagnostics.configure(appContext)
-        RimeTaskQueue.execute("rime_preload") {
-            try {
-                initialize(appContext)
-            } catch (error: Throwable) {
+        RimeTaskQueue.executeBestEffort(
+            operation = "rime_preload",
+            onFailure = { error ->
                 lastInitError = error.message ?: error.javaClass.simpleName
                 android.util.Log.e("OpenLessRime", "preload failed: ${error.message}", error)
                 if (OpenLessIssue1527Diagnostics.isEnabled()) {
@@ -39,7 +38,9 @@ internal object OpenLessRime {
                         safe = mapOf("operation" to "rime_preload", "error_code" to "exception"),
                     )
                 }
-            }
+            },
+        ) {
+            initialize(appContext)
         }
     }
 
@@ -150,25 +151,28 @@ internal object OpenLessRime {
         nextDictionaryCheck = now + java.util.concurrent.TimeUnit.DAYS.toMillis(1)
         val base = File(context.filesDir, "rime-shared-1.17.0-ice-da1fbe60-v1").absolutePath
         dictionaryWorker.execute {
-            val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
-            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
-            val result = runCatching { OpenLessNative.nativePublicDictionary(base, "update") }
-            if (diagnosticsEnabled) {
+            val startedAt = OpenLessIssue1527Diagnostics.withEnabled {
+                OpenLessIssue1527Diagnostics.nowNanos()
+            }
+            val result = runCatching {
+                JSONObject(OpenLessNative.nativePublicDictionary(base, "update")).also { response ->
+                    check(!response.has("error")) { "public dictionary update failed" }
+                }
+            }
+            if (startedAt != null) {
                 OpenLessIssue1527Diagnostics.emit(
-                operationId = null,
-                probeId = "P2",
-                hypothesisIds = listOf("H2"),
-                event = "rime_queue_task",
-                outcome = if (result.isSuccess) "completed" else "failed",
-                safe = mapOf(
-                    "operation" to "public_dictionary_update",
-                    "queue_wait_ms" to 0L,
-                    "run_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
-                    "queue_depth" to 0,
-                    "nested" to false,
-                    "error_code" to if (result.isSuccess) null else "exception",
-                ),
-            )
+                    operationId = null,
+                    probeId = "P2",
+                    hypothesisIds = listOf("H2"),
+                    event = "rime_dictionary_task",
+                    outcome = if (result.isSuccess) "completed" else "failed",
+                    safe = mapOf(
+                        "operation" to "public_dictionary_update",
+                        "worker" to "dictionary",
+                        "run_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
+                        "error_code" to if (result.isSuccess) null else "exception",
+                    ),
+                )
             }
             result.onFailure {
                 android.util.Log.w("OpenLessRime", "public dictionary refresh unavailable; using local data")

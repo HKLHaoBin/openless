@@ -51,9 +51,17 @@ internal class RimePinyinController(context: Context) {
             val ready = CountDownLatch(1)
             val delivery = AtomicInteger(0)
             var accepted = false
+            var actionError = false
             if (!main.post {
                 if (!delivery.compareAndSet(0, 1)) { ready.countDown(); return@post }
-                try { if (epoch == generation) accepted = runCatching(action).getOrDefault(false) }
+                try {
+                    if (epoch == generation) {
+                        accepted = try { action() } catch (_: Throwable) {
+                            actionError = true
+                            false
+                        }
+                    }
+                }
                 finally { delivery.set(2); ready.countDown() }
             }) return false
             if (!ready.await(5, TimeUnit.SECONDS)) {
@@ -66,9 +74,17 @@ internal class RimePinyinController(context: Context) {
         val ready = CountDownLatch(1)
         val delivery = AtomicInteger(0) // waiting, executing, complete, cancelled
         var accepted = false
+        var actionError = false
         if (!main.post {
             if (!delivery.compareAndSet(0, 1)) { ready.countDown(); return@post }
-            try { if (epoch == generation) accepted = runCatching(action).getOrDefault(false) }
+            try {
+                if (epoch == generation) {
+                    accepted = try { action() } catch (_: Throwable) {
+                        actionError = true
+                        false
+                    }
+                }
+            }
             finally { delivery.set(2); ready.countDown() }
         }) {
             OpenLessIssue1527Diagnostics.ifEnabled {
@@ -106,11 +122,16 @@ internal class RimePinyinController(context: Context) {
                 probeId = "P3",
                 hypothesisIds = listOf("H3", "H5"),
                 event = "editor_write",
-                outcome = if (accepted && epoch == generation) "accepted" else "rejected",
+                outcome = when {
+                    actionError -> "error"
+                    accepted && epoch == generation -> "accepted"
+                    else -> "rejected"
+                },
                 safe = mapOf(
                     "route" to route,
                     "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                     "accepted" to accepted,
+                    "error_code" to if (actionError) "exception" else null,
                 ),
             )
         }
@@ -186,7 +207,7 @@ internal class RimePinyinController(context: Context) {
         OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
     }
 
-    private fun emitUncorrelatedRefreshError(source: String) {
+    private fun emitUncorrelatedRefreshError(source: String, operation: String) {
         if (!OpenLessIssue1527Diagnostics.isEnabled()) return
         val operationId = OpenLessIssue1527Diagnostics.newOperationId()
         OpenLessIssue1527Diagnostics.emit(
@@ -202,6 +223,24 @@ internal class RimePinyinController(context: Context) {
                 "error_code" to "exception",
             ),
         )
+        if (operation == "backspace") {
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = "callback_error",
+                safe = mapOf(
+                    "path" to "pinyin",
+                    "callback_source" to source,
+                    "correlation" to "unavailable",
+                    "candidate_rendered" to false,
+                    "operation_continues" to true,
+                    "terminal_scope" to "initialization_placeholder",
+                    "error_code" to "exception",
+                ),
+            )
+        }
         OpenLessIssue1527Diagnostics.finishOperation(operationId)
     }
 
@@ -265,11 +304,18 @@ internal class RimePinyinController(context: Context) {
         return OpenLessIssue1527Diagnostics.newOperationId()
     }
 
+    private fun rotatePendingRetryOwners(previousId: String?, currentId: String?) {
+        pendingOperationId = nextPendingRetryOperationId(previousId, currentId)
+        if (pendingLiteral.isNotEmpty() && pendingLiteralOperationId == previousId) {
+            pendingLiteralOperationId = nextPendingRetryOperationId(previousId, currentId)
+        }
+    }
+
     private fun submit(
         operation: String,
         argument: String,
         update: (List<String>) -> Unit,
-        emptyAction: (() -> Unit)? = null,
+        emptyAction: (() -> Boolean)? = null,
         diagnosticOperationId: String? = null,
         uncorrelatedUpdate: ((List<String>) -> Unit)? = null,
         postTerminalDiagnosticsOwned: Boolean = false,
@@ -288,11 +334,11 @@ internal class RimePinyinController(context: Context) {
                         emitUncorrelatedRefreshSuperseded("initialization_stale")
                     }
                 } catch (error: Throwable) {
-                    emitUncorrelatedRefreshError("initialization_placeholder")
+                    emitUncorrelatedRefreshError("initialization_placeholder", operation)
                     throw error
                 }
             }
-            if (!posted) emitUncorrelatedRefreshError("initialization_post_rejected")
+            if (!posted) emitUncorrelatedRefreshError("initialization_post_rejected", operation)
         }
         RimeTaskQueue.execute(if (operation == "backspace") "rime_backspace" else "rime_input", diagnosticOperationId) {
             val taskStartedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
@@ -330,7 +376,7 @@ internal class RimePinyinController(context: Context) {
                 if (pending.isNotEmpty()) {
                     val pendingId = pendingOperationId
                     if (!deliver(pending, epoch, pendingId)) {
-                        pendingOperationId = nextPendingRetryOperationId(pendingId, diagnosticOperationId)
+                        rotatePendingRetryOwners(pendingId, diagnosticOperationId)
                         error("Editor write failed")
                     }
                     try {
@@ -341,7 +387,7 @@ internal class RimePinyinController(context: Context) {
                             OpenLessIssue1527Diagnostics.finishOperation(pendingId)
                         }
                     } catch (error: Throwable) {
-                        pendingOperationId = nextPendingRetryOperationId(pendingId, diagnosticOperationId)
+                        rotatePendingRetryOwners(pendingId, diagnosticOperationId)
                         throw error
                     }
                 }
@@ -380,7 +426,9 @@ internal class RimePinyinController(context: Context) {
                     if (operation == "space") {
                         check(deliver(" ", epoch, diagnosticOperationId)) { "Editor write failed" }
                     } else {
-                        check(onEditor(epoch, diagnosticOperationId, "editor_delete_fallback") { emptyAction?.invoke(); true }) { "Editor unavailable" }
+                        check(onEditor(epoch, diagnosticOperationId, "editor_delete_fallback") {
+                            emptyAction?.invoke() ?: false
+                        }) { "Editor unavailable" }
                         if (
                             operation == "backspace" &&
                             usedEditorFallback &&
@@ -407,7 +455,7 @@ internal class RimePinyinController(context: Context) {
                 if (pending.isNotEmpty()) {
                     val pendingId = pendingOperationId
                     if (!deliver(pending, epoch, pendingId)) {
-                        pendingOperationId = nextPendingRetryOperationId(pendingId, diagnosticOperationId)
+                        rotatePendingRetryOwners(pendingId, diagnosticOperationId)
                         error("Editor write failed")
                     }
                     try {
@@ -418,7 +466,7 @@ internal class RimePinyinController(context: Context) {
                             OpenLessIssue1527Diagnostics.finishOperation(pendingId)
                         }
                     } catch (error: Throwable) {
-                        pendingOperationId = nextPendingRetryOperationId(pendingId, diagnosticOperationId)
+                        rotatePendingRetryOwners(pendingId, diagnosticOperationId)
                         throw error
                     }
                 }
@@ -636,31 +684,32 @@ internal class RimePinyinController(context: Context) {
                     )
                 }
             } catch (error: Throwable) {
+                val invalidated = epoch != generation || revision != requestId
                 if (diagnosticsEnabled && !usePostTerminalUpdate && candidateRefreshStartedAt != 0L) {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P4",
                         hypothesisIds = listOf("H1", "H4"),
                         event = "candidate_refresh",
-                        outcome = "failed",
+                        outcome = if (invalidated) "superseded" else "failed",
                         safe = mapOf(
                             "mode" to "pinyin",
                             "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(candidateRefreshStartedAt),
-                            "error_code" to "exception",
+                            "error_code" to if (invalidated) "superseded" else "exception",
                         ),
                     )
                 }
                 if (diagnosticsEnabled && !usePostTerminalUpdate && operation == "backspace") {
-                                        OpenLessIssue1527Diagnostics.emit(
-                                            operationId = candidateOperationId,
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = candidateOperationId,
                         probeId = "P5",
                         hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
                         event = "backspace_terminal",
-                        outcome = "error",
+                        outcome = if (invalidated) "superseded" else "error",
                         safe = mapOf(
                             "path" to "pinyin",
                             "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(taskStartedAt),
-                            "error_code" to "exception",
+                            "error_code" to if (invalidated) "superseded" else "exception",
                         ),
                     )
                 }
@@ -719,11 +768,16 @@ internal class RimePinyinController(context: Context) {
     fun backspace(
         update: (List<String>) -> Unit,
         deleteFromEditor: () -> Unit,
+        deleteFromEditorResult: (() -> Boolean)? = null,
         diagnosticOperationId: String? = null,
         uncorrelatedUpdate: ((List<String>) -> Unit)? = null,
         postTerminalDiagnosticsOwned: Boolean = false,
     ) {
-        submit("backspace", "", update, deleteFromEditor, diagnosticOperationId, uncorrelatedUpdate, postTerminalDiagnosticsOwned)
+        val editorAction: () -> Boolean = deleteFromEditorResult ?: {
+            deleteFromEditor()
+            true
+        }
+        submit("backspace", "", update, editorAction, diagnosticOperationId, uncorrelatedUpdate, postTerminalDiagnosticsOwned)
     }
     fun selectCandidate(text: String, update: (List<String>) -> Unit) {
         if (cloudChoices.contains(text)) {
@@ -764,10 +818,10 @@ internal class RimePinyinController(context: Context) {
     }
     fun space(update: (List<String>) -> Unit) { submit("space", "", update) }
     fun confirmFirst(update: (List<String>) -> Unit, emptyAction: () -> Unit) {
-        submit("confirmFirst", "", update, emptyAction)
+        submit("confirmFirst", "", update, { emptyAction(); true })
     }
     fun commitRawInput(update: (List<String>) -> Unit, emptyAction: () -> Unit) {
-        submit("commitRaw", "", update, emptyAction)
+        submit("commitRaw", "", update, { emptyAction(); true })
     }
     fun insertLiteral(text: String, update: (List<String>) -> Unit) { submit("literal", text, update) }
     fun clear() {

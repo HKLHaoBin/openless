@@ -42,9 +42,7 @@ internal object OpenLessIssue1527Diagnostics {
     private var configuredPreferences: SharedPreferences? = null
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-        if (key == null || key == ENABLED_KEY) {
-            if (preferences.getBoolean(ENABLED_KEY, false)) enabled = true else disable()
-        }
+        if (key == null || key == ENABLED_KEY) refreshGate(preferences)
     }
 
     @Synchronized
@@ -55,21 +53,37 @@ internal object OpenLessIssue1527Diagnostics {
             preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
             configuredPreferences = preferences
         }
-        if (preferences.getBoolean(ENABLED_KEY, false)) enabled = true else disable()
+        refreshGate(preferences)
     }
 
-    private fun disable() {
+    private fun refreshGate(preferences: SharedPreferences) {
         synchronized(terminalFenceLock) {
-            enabled = false
-            if (!diagnosticStateInitialized) return
-            operationGeneration.incrementAndGet()
-            activeOperations.clear()
-            finishedOperations.clear()
-            editorWriteOutcomes.clear()
+            if (preferences.getBoolean(ENABLED_KEY, false)) {
+                enabled = true
+            } else {
+                disableLocked()
+            }
         }
     }
 
+    private fun disableLocked() {
+        enabled = false
+        if (!diagnosticStateInitialized) return
+        operationGeneration.incrementAndGet()
+        activeOperations.clear()
+        finishedOperations.clear()
+        editorWriteOutcomes.clear()
+    }
+
     fun isEnabled(): Boolean = enabled
+
+    fun <T> withEnabled(block: () -> T): T? {
+        if (!enabled) return null
+        synchronized(terminalFenceLock) {
+            if (!enabled) return null
+            return block()
+        }
+    }
 
     internal inline fun ifEnabled(block: () -> Unit) {
         if (isEnabled()) block()
@@ -179,15 +193,19 @@ internal object OpenLessIssue1527Diagnostics {
             return
         }
         synchronized(terminalFenceLock) {
-            if (operationId != null && probeId != "P2" && !isCurrentOperationLocked(operationId)) return
-            if (operationId != null && probeId != "P2" && finishedOperations.contains(operationId)) return
+            if (!enabled) return
+            val recordOperationId = if (
+                probeId == "P2" && operationId != null && !isCurrentOperationLocked(operationId)
+            ) null else operationId
+            if (recordOperationId != null && probeId != "P2" && !isCurrentOperationLocked(recordOperationId)) return
+            if (recordOperationId != null && probeId != "P2" && finishedOperations.contains(recordOperationId)) return
             val record = JSONObject().apply {
                 put("schema", "diagnosing-bugs.v1")
                 put("session_id", sessionId)
                 put("run_id", RUN_ID)
                 put("probe_id", probeId)
                 put("hypothesis_ids", JSONArray(hypothesisIds))
-                if (operationId != null) put("operation_id", operationId)
+                if (recordOperationId != null) put("operation_id", recordOperationId)
                 put("event", event)
                 put("outcome", outcome)
                 put("safe", JSONObject().apply {

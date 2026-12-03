@@ -789,6 +789,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     override fun onDestroy() {
+        englishCandidateQueryEpoch++
         draftBar?.cancelInteractions()
         cancelImeSession()
         revokeProducerTarget()
@@ -1340,7 +1341,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (latinInputMode == LatinInputMode.PINYIN) {
             rimePinyinController.backspace(
                 update = { renderPinyinCandidates(it, operationId) },
-                deleteFromEditor = {
+                deleteFromEditor = {},
+                deleteFromEditorResult = {
                     rimePinyinController.resetAssociationContext()
                     deleteBackward(operationId)
                 },
@@ -1438,7 +1440,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * span into the new connection: that is what used to delete the host
      * field's selected text when a pinyin draft was closed (PR1508 P1).
      */
-    private fun clearPinyinComposingInEditor(diagnosticOperationId: String? = null) {
+    private fun clearPinyinComposingInEditor() {
+        clearPinyinComposingInEditor(null)
+    }
+
+    private fun clearPinyinComposingInEditor(diagnosticOperationId: String?) {
         if (!pinyinComposingActive) return
         val owner = pinyinComposingConnection
         dropPinyinComposingState()
@@ -1910,7 +1916,24 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "candidate_count" to 0,
                 ),
             )
-            OpenLessIssue1527Diagnostics.finishOperation(operationId)
+            if (diagnosticOperationId != null) {
+                OpenLessIssue1527Diagnostics.emit(
+                    operationId = diagnosticOperationId,
+                    probeId = "P5",
+                    hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                    event = "backspace_terminal",
+                    outcome = "skipped",
+                    safe = mapOf(
+                        "path" to "english",
+                        "reason" to reason,
+                        "operation_continues" to false,
+                    ),
+                )
+                OpenLessIssue1527Diagnostics.finishOperation(diagnosticOperationId)
+            }
+            if (operationId != null && operationId != diagnosticOperationId) {
+                OpenLessIssue1527Diagnostics.finishOperation(operationId)
+            }
         }
         if (typingPanel == null) {
             finishSkippedRefresh("no_panel")
@@ -1938,6 +1961,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 } else false
             },
             operationId,
+            terminalOperationId = diagnosticOperationId,
         )
     }
 
@@ -2133,18 +2157,20 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * when there's a real OS-level selection this commits an empty string instead,
      * which every InputConnection implementation replaces the selection with.
      */
-    internal fun deleteBackward(diagnosticOperationId: String? = null) {
+    internal fun deleteBackward(diagnosticOperationId: String? = null): Boolean {
         if (!OpenLessIssue1527Diagnostics.isEnabled()) {
             OpenLessIssue1527Diagnostics.finishOperation(diagnosticOperationId)
-            val connection = currentInputConnection ?: return
+            val connection = currentInputConnection ?: return false
             val selected = connection.getSelectedText(0)
-            if (!selected.isNullOrEmpty()) {
+            return if (!selected.isNullOrEmpty()) {
                 connection.commitText("", 1)
             } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
-                connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
-                connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+                val down = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+                val up = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+                down && up
+            } else {
+                true
             }
-            return
         }
         val operationId = diagnosticOperationId ?: OpenLessIssue1527Diagnostics.begin(
             mode = if (inputMode == InputMode.ENGLISH) latinInputMode.name.lowercase() else inputMode.name.lowercase(),
@@ -2173,7 +2199,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                 ),
             )
-            return
+            return false
         }
         var method = "unknown"
         var accepted = false
@@ -2223,11 +2249,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "method" to method,
                     "accepted" to accepted,
                     "observable" to false,
-                    "mutation_observed" to !keyEventFallback,
+                    "mutation_observed" to false,
                     "operation_continues" to (diagnosticOperationId != null && accepted && !keyEventFallback),
                     "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                 ),
             )
+            return accepted
         } catch (error: Throwable) {
             OpenLessIssue1527Diagnostics.emit(
                 operationId = operationId,
