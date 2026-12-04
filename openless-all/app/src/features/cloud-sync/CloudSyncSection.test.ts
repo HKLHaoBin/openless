@@ -169,6 +169,8 @@ let savedOrigin: string | null = null;
 let savedToken: string | null = null;
 let failOriginWrite = false;
 let credentialReads = 0;
+let oauthCurrent: any = null;
+let oauthCancelCalls = 0;
 const update = (value: Partial<EncryptedSyncStatus>) => {
   server = { ...server, ...value, sequence: (BigInt(server.sequence) + 1n).toString() };
   return { ...server };
@@ -217,8 +219,12 @@ const dependencies: Record<string, any> = {
   getCloudSyncPreviewScenario: () => undefined,
   isTauriHost: () => true,
   clearGithubPendingDeviceFlow: () => undefined,
-  githubDeviceFlowCancel: async () => undefined,
-  githubDeviceFlowCurrent: async () => null,
+  githubDeviceFlowCancel: async (flowId: string) => {
+    oauthCancelCalls += 1;
+    calls.push(['cancelOauth', flowId]);
+    oauthCurrent = null;
+  },
+  githubDeviceFlowCurrent: async (owner: string) => (owner === 'cloud-sync' ? oauthCurrent : null),
   readGithubPendingDeviceFlowId: () => null,
   restoreGithubPendingDeviceFlow: async () => false,
   isAndroid: () => false,
@@ -670,12 +676,25 @@ try {
   configured();
   await settle();
   tree = configured();
+  oauthCurrent = {
+    flowId: 'native-cloud-sync-flow',
+    attemptId: 7,
+    userCode: 'ABCD-EFGH',
+    verificationUri: 'https://github.com/login/device',
+    expiresInSecs: 600,
+    intervalSecs: 5,
+    completed: false,
+    authorized: false,
+  };
+  oauthCancelCalls = 0;
   assert(
     !nodes(tree).some((node) => node.props.children === 'cloudSyncE2ee.customServerSave'),
     'normal sync flow must not render advanced configuration',
   );
   find(tree, (node) => node.props.children === 'cloudSyncE2ee.signOut').props.onClick();
   await settle();
+  assert.equal(oauthCancelCalls, 1, 'custom-token sign-out cancels native OAuth without a local marker');
+  assert.equal(oauthCurrent, null);
   tree = configured();
   assert.equal(
     find(tree, (node) => node.type === 'toggle').props.disabled,

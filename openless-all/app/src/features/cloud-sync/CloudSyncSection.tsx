@@ -731,20 +731,49 @@ export function CloudSyncSection() {
   ) => {
     void perform(async (valid) => {
       const oauthPending = signOut ? readGithubPendingDeviceFlow('cloud-sync') : null;
+      let oauthFlowId = oauthPending?.flowId ?? null;
+      let oauthAttemptId = oauthPending?.attemptId;
+      let oauthFlowKnown = oauthFlowId !== null;
       let oauthFlowCancelled = false;
 
       const tryCancelOauthFlow = async () => {
-        if (!oauthPending) return;
+        if (!signOut || oauthFlowCancelled) return;
         try {
-          await githubDeviceFlowCancel(oauthPending.flowId);
-          const exactCurrent = await githubDeviceFlowCurrent(
-            'cloud-sync',
-            oauthPending.attemptId,
-          );
-          if (exactCurrent) return;
-          const ownerCurrent = await githubDeviceFlowCurrent('cloud-sync');
+          if (!oauthFlowKnown) {
+            const ownerCurrent = await githubDeviceFlowCurrent('cloud-sync');
+            oauthFlowKnown = true;
+            if (!ownerCurrent) {
+              oauthFlowCancelled = true;
+              return;
+            }
+            oauthFlowId = ownerCurrent.flowId;
+            oauthAttemptId = ownerCurrent.attemptId;
+          }
+          if (!oauthFlowId) {
+            oauthFlowCancelled = true;
+            return;
+          }
+          const exactCurrent = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
+          if (
+            !exactCurrent ||
+            exactCurrent.flowId !== oauthFlowId ||
+            (oauthAttemptId != null && exactCurrent.attemptId !== oauthAttemptId)
+          ) {
+            oauthFlowCancelled = true;
+            return;
+          }
+          if (exactCurrent.completed && exactCurrent.authorized) {
+            // The credential is already persisted; custom-token sign-out must
+            // not log out the unrelated Marketplace identity.
+            oauthFlowCancelled = true;
+            return;
+          }
+          await githubDeviceFlowCancel(oauthFlowId);
+          const remaining = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
           oauthFlowCancelled =
-            !ownerCurrent || (ownerCurrent.completed && !ownerCurrent.authorized);
+            !remaining ||
+            remaining.flowId !== oauthFlowId ||
+            (oauthAttemptId != null && remaining.attemptId !== oauthAttemptId);
         } catch {
           // Preserve the marker so a later mount can retry exact cancellation.
         }
@@ -754,9 +783,12 @@ export function CloudSyncSection() {
       try {
         returned = await request();
       } finally {
-        if (oauthPending && !oauthFlowCancelled) await tryCancelOauthFlow();
-        if (oauthPending && oauthFlowCancelled) {
-          clearGithubPendingDeviceFlow(oauthPending.flowId, oauthPending.owner);
+        if (signOut && !oauthFlowCancelled) await tryCancelOauthFlow();
+        if (oauthFlowCancelled) {
+          if (oauthPending) clearGithubPendingDeviceFlow(oauthPending.flowId, oauthPending.owner);
+          if (oauthFlowId && oauthFlowId !== oauthPending?.flowId) {
+            clearGithubPendingDeviceFlow(oauthFlowId, 'cloud-sync');
+          }
         }
       }
       if (!valid()) return;

@@ -83,17 +83,36 @@ export function GithubLoginModal({
 
   const cancelActiveFlow = useCallback(async (flowId = activeFlowIdRef.current): Promise<boolean> => {
     if (!flowId) return true;
+    const pending = pendingFlowRef.current;
+    const attemptId = pending?.flowId === flowId ? pending.attemptId : undefined;
+    const completedAuthorization = async () => {
+      if (!recoverableHost) return false;
+      const current = await githubDeviceFlowCurrent(restoreOwner, attemptId).catch(() => null);
+      return current?.flowId === flowId && current.completed && current.authorized;
+    };
+    if (await completedAuthorization()) {
+      if (activeFlowIdRef.current === flowId) activeFlowIdRef.current = undefined;
+      return true;
+    }
     try {
       await githubDeviceFlowCancel(flowId);
       if (recoverableHost) {
-        const pending = pendingFlowRef.current;
-        const attemptId = pending?.flowId === flowId ? pending.attemptId : undefined;
         const current = await githubDeviceFlowCurrent(restoreOwner, attemptId);
-        if (current?.flowId === flowId) return false;
+        if (current?.flowId === flowId) {
+          if (current.completed && current.authorized) {
+            if (activeFlowIdRef.current === flowId) activeFlowIdRef.current = undefined;
+            return true;
+          }
+          return false;
+        }
       }
       if (activeFlowIdRef.current === flowId) activeFlowIdRef.current = undefined;
       return true;
     } catch {
+      if (await completedAuthorization()) {
+        if (activeFlowIdRef.current === flowId) activeFlowIdRef.current = undefined;
+        return true;
+      }
       /* best effort */
       return false;
     }

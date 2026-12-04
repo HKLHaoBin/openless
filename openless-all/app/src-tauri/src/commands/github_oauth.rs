@@ -121,12 +121,18 @@ pub async fn marketplace_auth_status(
 
 #[tauri::command]
 pub async fn marketplace_logout(core: CoreState<'_>) -> Result<(), String> {
-    core.services()
+    let logout_result = core
+        .services()
         .marketplace
         .logout()
         .await
-        .map_err(command_error)?;
-    let _ = core.cloud_sync_e2ee_invalidate_marketplace_oauth().await;
+        .map_err(command_error);
+    let invalidate_result = core
+        .cloud_sync_e2ee_invalidate_marketplace_oauth()
+        .await
+        .map_err(command_error);
+    logout_result?;
+    invalidate_result?;
     Ok(())
 }
 

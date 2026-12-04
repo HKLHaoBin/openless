@@ -714,12 +714,16 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             .block_on(b.services().marketplace.auth_status())
             .map_err(|e| e.to_string())?),
         "marketplace_logout" => {
-            host.runtime
-                .block_on(b.services().marketplace.logout())
-                .map_err(|e| e.to_string())?;
-            let _ = host
+            let logout_result = host
                 .runtime
-                .block_on(b.cloud_sync_e2ee_invalidate_marketplace_oauth());
+                .block_on(b.services().marketplace.logout())
+                .map_err(|e| e.to_string());
+            let invalidate_result = host
+                .runtime
+                .block_on(b.cloud_sync_e2ee_invalidate_marketplace_oauth())
+                .map_err(|e| e.to_string());
+            logout_result?;
+            invalidate_result?;
             Value::Null
         }
         "marketplace_upload" => json!(host

@@ -2790,8 +2790,7 @@ impl EncryptedSyncService {
                 .legacy_oauth_session_id
                 .lock()
                 .ok()
-                .and_then(|current| current.as_deref())
-                .is_some_and(|current| current == session_id.as_str());
+                .is_some_and(|current| current.as_deref() == Some(session_id.as_str()));
             if matches {
                 let _ = self
                     .0
