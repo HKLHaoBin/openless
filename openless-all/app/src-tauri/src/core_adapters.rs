@@ -2967,6 +2967,13 @@ impl TauriStagedCapture {
     fn is_cold(&self) -> bool {
         matches!(self, Self::Cold(_))
     }
+
+    fn capture_id(&self) -> u64 {
+        match self {
+            Self::Cold(staged) => staged.capture_id(),
+            Self::Warm(staged) => staged.capture_id(),
+        }
+    }
 }
 
 fn release_cold_capture_and_resume(warm_hub: &WarmCaptureHub) {
@@ -3160,6 +3167,7 @@ impl PendingAudioCapture for TauriPendingAudioCapture {
                 ))
             });
         };
+        let capture_id = staged.capture_id();
         let cold_capture = staged.is_cold();
         let has_cold_capture_reservation = cold_capture_reservation.is_some();
         Box::pin(async move {
@@ -3373,11 +3381,12 @@ impl PendingAudioCapture for TauriPendingAudioCapture {
                         return;
                     };
                     let error = map_recorder_error(runtime_error);
-                    crate::issue1460_debug::record(
+                    crate::issue1460_debug::record_capture(
                         "P3",
                         &["H1", "H2", "H3"],
                         "runtime_error_received",
                         "error",
+                        capture_id,
                         serde_json::json!({ "error_class": "recorder_runtime" }),
                     );
                     let _ =

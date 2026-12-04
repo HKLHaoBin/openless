@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 const SESSION_ID: &str = "issue-1460-windows-voice-crash";
-const ATTEMPT_ID: &str = "A1-instrumented-audio-lifecycle";
-const CHANGE_ID: &str = "C1-voice-crash-probes";
+const ATTEMPT_ID: &str = "A2-windows-stop-teardown";
+const CHANGE_ID: &str = "C2-windows-pause-gate-and-teardown-probes";
 static EVENT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static RUN_ID: OnceLock<String> = OnceLock::new();
 
@@ -60,6 +60,22 @@ pub(crate) fn record(
     let _ = (probe_id, hypotheses, event, outcome, safe);
 }
 
+pub(crate) fn record_capture(
+    probe_id: &'static str,
+    hypotheses: &'static [&'static str],
+    event: &'static str,
+    outcome: &'static str,
+    capture_id: u64,
+    mut safe: Value,
+) {
+    if let Value::Object(fields) = &mut safe {
+        fields.insert("capture_id".into(), Value::from(capture_id));
+    } else {
+        safe = serde_json::json!({ "capture_id": capture_id, "value": safe });
+    }
+    record(probe_id, hypotheses, event, outcome, safe);
+}
+
 pub(crate) const fn enabled() -> bool {
     cfg!(all(target_os = "windows", feature = "issue-1460-diagnostics"))
 }
@@ -95,7 +111,7 @@ mod tests {
     #[test]
     fn diagnostic_constants_are_issue_scoped() {
         assert_eq!(SESSION_ID, "issue-1460-windows-voice-crash");
-        assert_eq!(ATTEMPT_ID, "A1-instrumented-audio-lifecycle");
-        assert_eq!(CHANGE_ID, "C1-voice-crash-probes");
+        assert_eq!(ATTEMPT_ID, "A2-windows-stop-teardown");
+        assert_eq!(CHANGE_ID, "C2-windows-pause-gate-and-teardown-probes");
     }
 }

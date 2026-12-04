@@ -264,11 +264,12 @@ fn handle_microphone_stream_error(
         cpal::StreamError::BackendSpecific { .. } => "backend_error",
     };
     if error_count == 1 {
-        crate::issue1460_debug::record(
+        crate::issue1460_debug::record_capture(
             "P3",
             &["H1", "H2"],
             "microphone_stream_error",
             "error",
+            state.capture_id,
             serde_json::json!({ "error_kind": kind, "error_count": error_count }),
         );
     }
@@ -1148,6 +1149,10 @@ pub(crate) struct WarmActiveCapture {
 }
 
 impl WarmStagedRecorder {
+    pub(crate) fn capture_id(&self) -> u64 {
+        self.press_id
+    }
+
     pub(crate) fn capture_hub(&self) -> Arc<WarmCaptureHub> {
         Arc::clone(&self.hub)
     }
@@ -1943,11 +1948,12 @@ impl Recorder {
             });
         let write_processed = archives.write_processed;
         let archive_active = archive_writer.is_some();
-        crate::issue1460_debug::record(
+        crate::issue1460_debug::record_capture(
             "P1",
             &["H1", "H2", "H3", "H4"],
             "capture_start_requested",
             "observed",
+            state.capture_id,
             serde_json::json!({
                 "archive_active": archive_active,
                 "write_processed": write_processed,
@@ -1987,11 +1993,12 @@ impl Recorder {
             }) {
             Ok(handle) => handle,
             Err(error) => {
-                crate::issue1460_debug::record(
+                crate::issue1460_debug::record_capture(
                     "P1",
                     &["H1", "H2"],
                     "capture_thread_spawn",
                     "error",
+                    state.capture_id,
                     serde_json::json!({ "error_class": "thread_spawn" }),
                 );
                 if let Some(archive) = archive_writer.as_ref() {
@@ -2008,11 +2015,12 @@ impl Recorder {
         let startup_result = match startup_rx.recv() {
             Ok(result) => result,
             Err(error) => {
-                crate::issue1460_debug::record(
+                crate::issue1460_debug::record_capture(
                     "P1",
                     &["H1", "H2", "H3"],
                     "capture_start_result",
                     "error",
+                    state.capture_id,
                     serde_json::json!({ "error_class": "startup_channel_closed" }),
                 );
                 if let Some(archive) = archive_writer.as_ref() {
@@ -2024,11 +2032,12 @@ impl Recorder {
             }
         };
         if let Err(error) = startup_result {
-            crate::issue1460_debug::record(
+            crate::issue1460_debug::record_capture(
                 "P1",
                 &["H1", "H2", "H3"],
                 "capture_start_result",
                 "error",
+                state.capture_id,
                 serde_json::json!({ "error_class": "startup_error" }),
             );
             let _ = join_handle.join();
@@ -2037,11 +2046,12 @@ impl Recorder {
             }
             return Err(error);
         }
-        crate::issue1460_debug::record(
+        crate::issue1460_debug::record_capture(
             "P1",
             &["H1", "H2", "H3"],
             "capture_start_result",
             "ok",
+            state.capture_id,
             serde_json::json!({ "archive_active": archive_active }),
         );
 
@@ -2072,11 +2082,12 @@ impl Recorder {
     ///
     /// Takes `self` (consuming), matching the Swift API semantics — a one-shot resource.
     pub fn stop(self) {
-        crate::issue1460_debug::record(
+        crate::issue1460_debug::record_capture(
             "P4",
             &["H4"],
             "recorder_stop_requested",
             "observed",
+            self.state.capture_id,
             serde_json::json!({}),
         );
         let operation = DebugOperation::new(DebugProbe::P5);
@@ -2094,15 +2105,32 @@ impl Recorder {
         operation.mark(DebugEvent::ProcessorReleased);
         stop_flag.store(true, Ordering::SeqCst);
         operation.mark(DebugEvent::StopSignalled);
+        crate::issue1460_debug::record_capture(
+            "P4",
+            &["H4"],
+            "recorder_stop_signalled",
+            "observed",
+            state.capture_id,
+            serde_json::json!({}),
+        );
         operation.mark(DebugEvent::JoinLock);
         if let Some(handle) = join_handle.lock().take() {
             operation.mark(DebugEvent::JoinEntered);
+            crate::issue1460_debug::record_capture(
+                "P4",
+                &["H4"],
+                "recorder_join_entered",
+                "observed",
+                state.capture_id,
+                serde_json::json!({}),
+            );
             let result = handle.join();
-            crate::issue1460_debug::record(
+            crate::issue1460_debug::record_capture(
                 "P4",
                 &["H4"],
                 "recorder_join",
                 if result.is_ok() { "ok" } else { "error" },
+                state.capture_id,
                 serde_json::json!({
                     "thread_result": if result.is_ok() { "returned" } else { "panicked" },
                 }),
@@ -2406,11 +2434,12 @@ fn run_audio_thread(
     ) {
         Ok(worker) => worker,
         Err(error) => {
-            crate::issue1460_debug::record(
+            crate::issue1460_debug::record_capture(
                 "P3",
                 &["H2", "H3"],
                 "audio_processing_worker_start",
                 "error",
+                state.capture_id,
                 serde_json::json!({ "error_class": "processor_start" }),
             );
             let _ = startup_tx.send(Err(error));
@@ -2428,11 +2457,12 @@ fn run_audio_thread(
     ) {
         Ok(s) => s,
         Err(err) => {
-            crate::issue1460_debug::record(
+            crate::issue1460_debug::record_capture(
                 "P2",
                 &["H1", "H2"],
                 "native_stream_start",
                 "error",
+                state.capture_id,
                 serde_json::json!({ "error_class": "native_stream_start" }),
             );
             *state.processor_sender.lock() = None;
@@ -2446,11 +2476,12 @@ fn run_audio_thread(
 
     // build_input_stream returns only after native playback starts successfully.
     // Playback taps stay after this signal: they must not keep the microphone closed.
-    crate::issue1460_debug::record(
+    crate::issue1460_debug::record_capture(
         "P2",
         &["H1", "H2", "H3"],
         "native_stream_start",
         "ok",
+        state.capture_id,
         serde_json::json!({ "aec_requested": processing.echo_cancellation_enabled }),
     );
     let _ = startup_tx.send(Ok(()));
@@ -2576,11 +2607,12 @@ fn run_audio_thread(
                         // First callback received; check for it stopping
                         let elapsed = last_time.elapsed();
                         if elapsed.as_secs() > CALLBACK_TIMEOUT_SECS {
-                            crate::issue1460_debug::record(
+                            crate::issue1460_debug::record_capture(
                                 "P3",
                                 &["H1", "H2"],
                                 "watchdog_fault",
                                 "error",
+                                state_for_watchdog.capture_id,
                                 serde_json::json!({ "error_class": "callback_silent", "elapsed_secs": elapsed.as_secs() }),
                             );
                             log::error!(
@@ -2599,11 +2631,12 @@ fn run_audio_thread(
                         // First callback not yet received; check the deadline
                         let elapsed = watchdog_start_time.elapsed();
                         if elapsed.as_secs() > FIRST_CALLBACK_DEADLINE_SECS {
-                            crate::issue1460_debug::record(
+                            crate::issue1460_debug::record_capture(
                                 "P3",
                                 &["H1", "H2"],
                                 "watchdog_fault",
                                 "error",
+                                state_for_watchdog.capture_id,
                                 serde_json::json!({ "error_class": "first_callback_timeout", "elapsed_secs": elapsed.as_secs() }),
                             );
                             log::error!(
@@ -2631,42 +2664,148 @@ fn run_audio_thread(
     // Stop accepting callback frames before pausing the native stream. This prevents a
     // callback racing with shutdown from adding work after the worker drain begins.
     state.accepting_audio.store(false, Ordering::Release);
-    // Pause explicitly before drop.
-    // On macOS coreaudio, cpal 0.15's plain drop(Stream) does not synchronously call
-    // AudioOutputUnitStop, so the AudioUnit render callback keeps firing and process_callback
-    // still logs cb# lines at ~5ms/frame, making macOS think the mic is still in use (the
-    // orange dot never turns off). pause() goes through StreamTrait::pause — on the coreaudio
-    // backend it calls AudioOutputUnitStop directly, terminating the callback synchronously.
-    // The subsequent drop handles dispose / resource release. If pause fails, warn only and
-    // do not block the drop.
-    if let Some(cpal_stream) = &stream._cpal {
-        if let Err(err) = cpal_stream.pause() {
-            log::warn!("[recorder] cpal Stream pause before drop failed: {err}");
+    // The explicit pause is required for macOS CoreAudio, where plain drop does not
+    // synchronously stop an AudioUnit callback. On Windows, WASAPI/CPAL teardown owns
+    // stream shutdown; calling pause immediately before drop is a separate native
+    // transition at the crash boundary observed in Issue #1460, so keep that transition
+    // out of the Windows stop path.
+    #[cfg(target_os = "macos")]
+    {
+        crate::issue1460_debug::record_capture(
+            "P6",
+            &["H1", "H2", "H4"],
+            "native_stream_pause",
+            "requested",
+            state.capture_id,
+            serde_json::json!({ "platform": "macos" }),
+        );
+        if let Some(cpal_stream) = &stream._cpal {
+            if let Err(err) = cpal_stream.pause() {
+                crate::issue1460_debug::record_capture(
+                    "P6",
+                    &["H1", "H2"],
+                    "native_stream_pause",
+                    "error",
+                    state.capture_id,
+                    serde_json::json!({ "error_class": "pause_failed" }),
+                );
+                log::warn!("[recorder] cpal Stream pause before drop failed: {err}");
+            } else {
+                crate::issue1460_debug::record_capture(
+                    "P6",
+                    &["H1", "H2", "H4"],
+                    "native_stream_pause",
+                    "returned",
+                    state.capture_id,
+                    serde_json::json!({ "platform": "macos" }),
+                );
+            }
         }
     }
+    #[cfg(target_os = "windows")]
+    crate::issue1460_debug::record_capture(
+        "P6",
+        &["H1", "H2", "H4"],
+        "native_stream_pause",
+        "skipped_windows",
+        state.capture_id,
+        serde_json::json!({ "platform": "windows" }),
+    );
+    crate::issue1460_debug::record_capture(
+        "P6",
+        &["H1", "H2", "H4"],
+        "native_stream_drop",
+        "requested",
+        state.capture_id,
+        serde_json::json!({}),
+    );
     drop(stream);
-    drop(speaker_reference);
+    crate::issue1460_debug::record_capture(
+        "P6",
+        &["H1", "H2", "H4"],
+        "native_stream_drop",
+        "microphone_returned",
+        state.capture_id,
+        serde_json::json!({}),
+    );
+    match speaker_reference {
+        Some(stream) => {
+            crate::issue1460_debug::record_capture(
+                "P6",
+                &["H1", "H2", "H4"],
+                "native_stream_drop",
+                "speaker_reference_requested",
+                state.capture_id,
+                serde_json::json!({}),
+            );
+            drop(stream);
+            crate::issue1460_debug::record_capture(
+                "P6",
+                &["H1", "H2", "H4"],
+                "native_stream_drop",
+                "speaker_reference_returned",
+                state.capture_id,
+                serde_json::json!({}),
+            );
+        }
+        None => {
+            crate::issue1460_debug::record_capture(
+                "P6",
+                &["H1", "H2", "H4"],
+                "native_stream_drop",
+                "speaker_reference_absent",
+                state.capture_id,
+                serde_json::json!({}),
+            );
+        }
+    }
     log::info!("[recorder] cpal Stream dropped (mic released)");
     *state.processor_sender.lock() = None;
     drop(frame_tx);
+    crate::issue1460_debug::record_capture(
+        "P7",
+        &["H2", "H4"],
+        "processor_shutdown",
+        "requested",
+        state.capture_id,
+        serde_json::json!({}),
+    );
     processor.finish();
+    crate::issue1460_debug::record_capture(
+        "P7",
+        &["H2", "H4"],
+        "processor_shutdown",
+        "returned",
+        state.capture_id,
+        serde_json::json!({}),
+    );
     log::info!("[recorder] audio processor stopped (accepted frames drained)");
-    crate::issue1460_debug::record(
+
+    // Wait for the watchdog thread to exit
+    let watchdog_joined = watchdog_handle.is_some_and(|handle| {
+        let joined = handle.join().is_ok();
+        if !joined {
+            log::warn!("[recorder] watchdog thread join failed");
+        }
+        joined
+    });
+    // Detach the playback tap. Joining it would hold Recorder::stop for Core
+    // Audio teardown, the same reconfiguration that used to delay the microphone.
+    // The tap thread owns its stream and exits on stop_flag.
+    let playback_reference_detached = playback_reference.is_some();
+    drop(playback_reference);
+    crate::issue1460_debug::record_capture(
         "P4",
         &["H4"],
         "audio_thread_exit",
         "ok",
-        serde_json::json!({ "stop_requested": true }),
+        state.capture_id,
+        serde_json::json!({
+            "stop_requested": true,
+            "watchdog_joined": watchdog_joined,
+            "playback_reference_detached": playback_reference_detached,
+        }),
     );
-
-    // Wait for the watchdog thread to exit
-    if let Some(handle) = watchdog_handle {
-        let _ = handle.join();
-    }
-    // Detach the playback tap. Joining it would hold Recorder::stop for Core
-    // Audio teardown, the same reconfiguration that used to delay the microphone.
-    // The tap thread owns its stream and exits on stop_flag.
-    drop(playback_reference);
 }
 
 /// Try the selected microphone's native format before other advertised formats/devices.
@@ -3038,11 +3177,12 @@ fn build_stream_for_format(
                         })) {
                             Ok(()) => {}
                             Err(TrySendError::Disconnected(_)) => {
-                                crate::issue1460_debug::record(
+                                crate::issue1460_debug::record_capture(
                                     "P3",
                                     &["H2", "H3"],
                                     "audio_processing_delivery",
                                     "error",
+                                    state.capture_id,
                                     serde_json::json!({ "error_class": "worker_disconnected" }),
                                 );
                                 if state.accepting_audio.swap(false, Ordering::AcqRel) {
@@ -3053,11 +3193,12 @@ fn build_stream_for_format(
                                 stop_flag.store(true, Ordering::Release);
                             }
                             Err(TrySendError::Full(_)) => {
-                                crate::issue1460_debug::record(
+                                crate::issue1460_debug::record_capture(
                                     "P3",
                                     &["H2", "H3"],
                                     "audio_processing_delivery",
                                     "error",
+                                    state.capture_id,
                                     serde_json::json!({ "error_class": "queue_full" }),
                                 );
                                 state.diagnostics.event("P4", "[\"H4\"]", "processing_backpressure", "queue_full", "{}");
