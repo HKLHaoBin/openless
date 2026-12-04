@@ -1341,7 +1341,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (latinInputMode == LatinInputMode.PINYIN) {
             rimePinyinController.backspace(
                 update = { renderPinyinCandidates(it, operationId) },
-                deleteFromEditor = {},
+                initializationUpdate = { renderPinyinCandidates(it) },
+                deleteFromEditor = {
+                    rimePinyinController.resetAssociationContext()
+                    deleteBackward(operationId)
+                    Unit
+                },
                 deleteFromEditorResult = {
                     rimePinyinController.resetAssociationContext()
                     deleteBackward(operationId)
@@ -1389,11 +1394,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             latinInputMode == LatinInputMode.PINYIN &&
             !ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)
         if (allowed && !preedit.isNullOrEmpty()) {
-            val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
-            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
+            val startedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
             try {
                 val accepted = connection.setComposingText(preedit, 1)
-                if (diagnosticsEnabled) {
+                if (isDiagnosticsEnabled()) {
                     OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, accepted)
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = diagnosticOperationId,
@@ -1409,7 +1414,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     )
                 }
             } catch (error: Throwable) {
-                if (diagnosticsEnabled) {
+                if (isDiagnosticsEnabled()) {
                     OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, false)
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = diagnosticOperationId,
@@ -1426,8 +1431,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 }
                 throw error
             }
-            pinyinComposingActive = true
-            pinyinComposingConnection = connection
+            if (accepted) {
+                pinyinComposingActive = true
+                pinyinComposingConnection = connection
+            }
         } else {
             clearPinyinComposingInEditor(diagnosticOperationId)
         }
@@ -1449,11 +1456,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         val owner = pinyinComposingConnection
         dropPinyinComposingState()
         if (owner == null || owner !== currentInputConnection) return
-        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
-        val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+        fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
+        val startedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
         try {
             val accepted = owner.setComposingText("", 1)
-            if (diagnosticsEnabled) {
+            if (isDiagnosticsEnabled()) {
                 OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, accepted)
                 OpenLessIssue1527Diagnostics.emit(
                     operationId = diagnosticOperationId,
@@ -1470,7 +1477,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             }
             owner.finishComposingText()
         } catch (error: Throwable) {
-            if (diagnosticsEnabled) {
+            if (isDiagnosticsEnabled()) {
                 OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, false)
                 OpenLessIssue1527Diagnostics.emit(
                     operationId = diagnosticOperationId,
@@ -1898,12 +1905,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      */
     private fun updateEnglishCandidates(diagnosticOperationId: String? = null) {
         val epoch = ++englishCandidateQueryEpoch
-        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
-        val operationId = if (diagnosticsEnabled) {
+        fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
+        val operationId = if (isDiagnosticsEnabled()) {
             diagnosticOperationId ?: OpenLessIssue1527Diagnostics.newOperationId()
         } else null
         fun finishSkippedRefresh(reason: String) {
-            if (!diagnosticsEnabled) return
+            if (!isDiagnosticsEnabled()) return
             OpenLessIssue1527Diagnostics.emit(
                 operationId = operationId,
                 probeId = "P4",
@@ -2250,7 +2257,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "accepted" to accepted,
                     "observable" to false,
                     "mutation_observed" to false,
-                    "operation_continues" to (diagnosticOperationId != null && accepted && !keyEventFallback),
+                    "operation_continues" to false,
                     "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                 ),
             )
@@ -2308,11 +2315,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        OpenLessIssue1527Diagnostics.configure(this)
         cancelImeSession()
         revokeProducerTarget()
         closeDraft()
         super.onStartInput(attribute, restarting)
+        OpenLessIssue1527Diagnostics.configure(this)
         keyboardHeader?.cancelInteractions()
         typingPanel?.closeTransientUi()
         clipboardPanel?.cancelInteractions()

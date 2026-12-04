@@ -57,8 +57,8 @@ internal class EnglishCandidateProvider(context: Context) {
             callback(emptyList())
             return
         }
-        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
-        val operationId = if (diagnosticsEnabled) {
+        fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
+        val operationId = if (isDiagnosticsEnabled()) {
             diagnosticOperationId ?: OpenLessIssue1527Diagnostics.newOperationId()
         } else null
         fun finishDiagnostic(terminalOutcome: String, terminalSafe: Map<String, Any?> = emptyMap()) {
@@ -77,9 +77,10 @@ internal class EnglishCandidateProvider(context: Context) {
                 OpenLessIssue1527Diagnostics.finishOperation(operationId)
             }
         }
-        executor.execute {
-            val startedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
-            var failed = false
+        try {
+            executor.execute {
+                val startedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+                var failed = false
             val result = runCatching {
                 ensureLoaded()
                 val fromRime = queryRime(normalized, operationId, createDiagnosticOperation = operationId != null)
@@ -91,7 +92,7 @@ internal class EnglishCandidateProvider(context: Context) {
                     .take(limit)
             }.getOrElse { failure ->
                 failed = true
-                if (diagnosticsEnabled) {
+                if (isDiagnosticsEnabled()) {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = operationId,
                         probeId = "P4",
@@ -120,7 +121,7 @@ internal class EnglishCandidateProvider(context: Context) {
                 }
                 val wasPending = deliveryState.first
                 if (!deliveryState.second) {
-                    if (wasPending && operationId != null && diagnosticsEnabled) {
+                    if (wasPending && operationId != null && isDiagnosticsEnabled()) {
                         OpenLessIssue1527Diagnostics.emit(
                             operationId = operationId,
                             probeId = "P4",
@@ -169,7 +170,7 @@ internal class EnglishCandidateProvider(context: Context) {
                         )
                     }
                 } catch (error: Throwable) {
-                    if (diagnosticsEnabled) {
+                    if (isDiagnosticsEnabled()) {
                         OpenLessIssue1527Diagnostics.emit(
                             operationId = operationId,
                             probeId = "P4",
@@ -219,6 +220,20 @@ internal class EnglishCandidateProvider(context: Context) {
                         "candidate_count" to result.size.coerceIn(0, 64),
                     ),
                 )
+            }
+        } catch (error: Throwable) {
+            if (operationId != null || terminalOperationId != null) {
+                if (operationId != null) {
+                    OpenLessIssue1527Diagnostics.emit(
+                        operationId = operationId,
+                        probeId = "P4",
+                        hypothesisIds = listOf("H1", "H4"),
+                        event = "candidate_refresh",
+                        outcome = "executor_rejected",
+                        safe = mapOf("mode" to "english", "reason" to "provider_shutdown"),
+                    )
+                }
+                finishDiagnostic("executor_rejected", mapOf("reason" to "provider_shutdown"))
             }
         }
     }

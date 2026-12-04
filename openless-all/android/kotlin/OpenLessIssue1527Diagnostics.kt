@@ -85,8 +85,8 @@ internal object OpenLessIssue1527Diagnostics {
         }
     }
 
-    internal inline fun ifEnabled(block: () -> Unit) {
-        if (isEnabled()) block()
+    fun ifEnabled(block: () -> Unit) {
+        withEnabled { block() }
     }
 
     fun nowNanos(): Long = if (enabled) SystemClock.elapsedRealtimeNanos() else 0L

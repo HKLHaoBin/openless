@@ -67,7 +67,8 @@ internal object RimeTaskQueue {
             return
         }
         val (queuedAt, queueDepth) = observation
-        executor.execute {
+        try {
+            executor.execute {
             val startedAt = OpenLessIssue1527Diagnostics.nowNanos()
             var outcome = "completed"
             try {
@@ -87,6 +88,10 @@ internal object RimeTaskQueue {
                     nested = false,
                 )
             }
+            }
+        } catch (error: Throwable) {
+            pendingTasks.decrementAndGet()
+            throw error
         }
     }
 
@@ -164,6 +169,9 @@ internal object RimeTaskQueue {
             throw error
         } catch (error: ExecutionException) {
             throw error.cause ?: error
+        } catch (error: Throwable) {
+            pendingTasks.decrementAndGet()
+            throw error
         }
     }
 

@@ -45,9 +45,10 @@ internal class RimePinyinController(context: Context) {
         epoch: Long,
         operationId: String?,
         route: String,
+        observe: Boolean = true,
         action: () -> Boolean,
     ): Boolean {
-        if (!OpenLessIssue1527Diagnostics.isEnabled()) {
+        if (!observe || !OpenLessIssue1527Diagnostics.isEnabled()) {
             val ready = CountDownLatch(1)
             val delivery = AtomicInteger(0)
             var accepted = false
@@ -68,7 +69,8 @@ internal class RimePinyinController(context: Context) {
                 if (delivery.compareAndSet(0, 3)) return false
                 ready.await()
             }
-            return accepted && epoch == generation
+            val effectiveAccepted = accepted || (route == "editor_delete_fallback" && !actionError)
+            return effectiveAccepted && epoch == generation
         }
         val startedAt = OpenLessIssue1527Diagnostics.nowNanos()
         val ready = CountDownLatch(1)
@@ -135,7 +137,8 @@ internal class RimePinyinController(context: Context) {
                 ),
             )
         }
-        return accepted && epoch == generation
+        val effectiveAccepted = accepted || (route == "editor_delete_fallback" && !actionError)
+        return effectiveAccepted && epoch == generation
     }
     private fun emitUncorrelatedCallbackError(source: String, operation: String) {
         if (!OpenLessIssue1527Diagnostics.isEnabled()) return
@@ -263,7 +266,42 @@ internal class RimePinyinController(context: Context) {
         OpenLessIssue1527Diagnostics.finishOperation(operationId)
     }
 
-    private fun emitUncorrelatedCandidateFailure(source: String) {
+    private fun emitUncorrelatedRefreshApplied(source: String, operation: String) {
+        if (!OpenLessIssue1527Diagnostics.isEnabled()) return
+        val operationId = OpenLessIssue1527Diagnostics.newOperationId()
+        OpenLessIssue1527Diagnostics.emit(
+            operationId = operationId,
+            probeId = "P4",
+            hypothesisIds = listOf("H1", "H4"),
+            event = "candidate_refresh",
+            outcome = "applied",
+            safe = mapOf(
+                "mode" to "pinyin",
+                "callback_source" to source,
+                "correlation" to "unavailable",
+                "candidate_count" to 0,
+            ),
+        )
+        if (operation == "backspace") {
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = operationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = "placeholder",
+                safe = mapOf(
+                    "path" to "pinyin",
+                    "callback_source" to source,
+                    "candidate_rendered" to true,
+                    "operation_continues" to false,
+                    "terminal_scope" to "initialization_placeholder",
+                ),
+            )
+        }
+        OpenLessIssue1527Diagnostics.finishOperation(operationId)
+    }
+
+    private fun emitUncorrelatedCandidateFailure(source: String, operation: String) {
         if (!OpenLessIssue1527Diagnostics.isEnabled()) return
         val callbackOperationId = OpenLessIssue1527Diagnostics.newOperationId()
         OpenLessIssue1527Diagnostics.emit(
@@ -279,6 +317,22 @@ internal class RimePinyinController(context: Context) {
                 "error_code" to "exception",
             ),
         )
+        if (operation == "backspace" && !source.startsWith("cloud_")) {
+            OpenLessIssue1527Diagnostics.emit(
+                operationId = callbackOperationId,
+                probeId = "P5",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "backspace_terminal",
+                outcome = "error",
+                safe = mapOf(
+                    "path" to "pinyin",
+                    "callback_source" to source,
+                    "candidate_rendered" to false,
+                    "operation_continues" to false,
+                    "error_code" to "exception",
+                ),
+            )
+        }
         OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
     }
 
@@ -319,9 +373,11 @@ internal class RimePinyinController(context: Context) {
         diagnosticOperationId: String? = null,
         uncorrelatedUpdate: ((List<String>) -> Unit)? = null,
         postTerminalDiagnosticsOwned: Boolean = false,
+        initializationUpdate: ((List<String>) -> Unit)? = null,
     ) {
         val postTerminalUpdate = uncorrelatedUpdate ?: update
-        val diagnosticsEnabled = OpenLessIssue1527Diagnostics.isEnabled()
+        val initializationRender = initializationUpdate ?: update
+        fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
         val epoch = generation
         val revision = ++requestId
         if (!OpenLessRime.isReady && operation != "state") {
@@ -329,7 +385,8 @@ internal class RimePinyinController(context: Context) {
             val posted = main.post {
                 try {
                     if (epoch == generation && revision == requestId && !OpenLessRime.isReady) {
-                        update(candidates)
+                        initializationRender(candidates)
+                        emitUncorrelatedRefreshApplied("initialization_placeholder", operation)
                     } else {
                         emitUncorrelatedRefreshSuperseded("initialization_stale")
                     }
@@ -341,7 +398,7 @@ internal class RimePinyinController(context: Context) {
             if (!posted) emitUncorrelatedRefreshError("initialization_post_rejected", operation)
         }
         RimeTaskQueue.execute(if (operation == "backspace") "rime_backspace" else "rime_input", diagnosticOperationId) {
-            val taskStartedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            val taskStartedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
             var beforeInputChars = 0
             var afterInputChars = 0
             var usedEditorFallback = false
@@ -350,7 +407,7 @@ internal class RimePinyinController(context: Context) {
             var candidateRefreshStartedAt = 0L
             try {
                 if (epoch != generation) {
-                    if (diagnosticsEnabled && operation == "backspace") {
+                    if (isDiagnosticsEnabled() && operation == "backspace") {
                                             OpenLessIssue1527Diagnostics.emit(
                                                 operationId = candidateOperationId,
                             probeId = "P5",
@@ -405,7 +462,7 @@ internal class RimePinyinController(context: Context) {
                 // Inspect the native composition on the worker, after all earlier keys.
                 // UI snapshots may lag behind fast typing or an in-flight commit.
                 var state = OpenLessRime.request("state", session)
-                beforeInputChars = if (diagnosticsEnabled) state.optString("input").length else 0
+                beforeInputChars = if (isDiagnosticsEnabled()) state.optString("input").length else 0
                 val composing = state.optString("input").isNotEmpty()
                 usedEditorFallback = operation == "backspace" && !composing
                 val nativeOperation = when (operation) {
@@ -426,9 +483,17 @@ internal class RimePinyinController(context: Context) {
                     if (operation == "space") {
                         check(deliver(" ", epoch, diagnosticOperationId)) { "Editor write failed" }
                     } else {
-                        check(onEditor(epoch, diagnosticOperationId, "editor_delete_fallback") {
+                        val editorAccepted = onEditor(
+                            epoch,
+                            diagnosticOperationId,
+                            if (operation == "backspace") "editor_delete_fallback" else "editor_action_fallback",
+                            observe = operation == "backspace",
+                        ) {
                             emptyAction?.invoke() ?: false
-                        }) { "Editor unavailable" }
+                        }
+                        if (!editorAccepted) {
+                            error("Editor unavailable")
+                        }
                         if (
                             operation == "backspace" &&
                             usedEditorFallback &&
@@ -441,7 +506,7 @@ internal class RimePinyinController(context: Context) {
                 } else {
                     state = OpenLessRime.request(nativeOperation, session, nativeArgument)
                 }
-                afterInputChars = if (diagnosticsEnabled) state.optString("input").length else 0
+                afterInputChars = if (isDiagnosticsEnabled()) state.optString("input").length else 0
                 if (operation == "literal" && nativeOperation == "confirm") {
                     pendingLiteral = argument
                     pendingLiteralOperationId = diagnosticOperationId
@@ -482,7 +547,7 @@ internal class RimePinyinController(context: Context) {
                     }
                 }
                 if (epoch != generation || revision != requestId) {
-                    if (diagnosticsEnabled && operation == "backspace") {
+                    if (isDiagnosticsEnabled() && operation == "backspace") {
                         OpenLessIssue1527Diagnostics.emit(
                             operationId = candidateOperationId,
                             probeId = "P5",
@@ -494,7 +559,7 @@ internal class RimePinyinController(context: Context) {
                     }
                     return@execute
                 }
-                candidateRefreshStartedAt = if (diagnosticsEnabled) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+                candidateRefreshStartedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
                 state = OpenLessRime.request("candidates", session)
                 val input = state.optString("input")
                 val preedit = state.optString("preedit").ifEmpty { input }
@@ -505,7 +570,7 @@ internal class RimePinyinController(context: Context) {
                     OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
                     RimePrediction.rank(result, contextForPrediction)
                 } else result
-                if (diagnosticsEnabled && operation == "backspace" && !usedEditorFallback) {
+                if (isDiagnosticsEnabled() && operation == "backspace" && !usedEditorFallback) {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P5",
@@ -527,7 +592,7 @@ internal class RimePinyinController(context: Context) {
                     if (epoch != generation || revision != requestId) {
                         if (usePostTerminalUpdate) {
                             emitUncorrelatedCallbackSuperseded("post_terminal_stale", operation)
-                        } else if (diagnosticsEnabled) {
+                        } else if (isDiagnosticsEnabled()) {
                             OpenLessIssue1527Diagnostics.emit(
                             operationId = candidateOperationId,
                             probeId = "P4",
@@ -540,7 +605,7 @@ internal class RimePinyinController(context: Context) {
                                 "candidate_count" to result.size.coerceIn(0, 64),
                             ),
                         )
-                        if (diagnosticsEnabled && operation == "backspace") {
+                        if (isDiagnosticsEnabled() && operation == "backspace") {
                                                 OpenLessIssue1527Diagnostics.emit(
                                                     operationId = candidateOperationId,
                                 probeId = "P5",
@@ -560,7 +625,7 @@ internal class RimePinyinController(context: Context) {
                     candidateRevision = state.optLong("revision")
                     val renderUpdate = if (usePostTerminalUpdate) postTerminalUpdate else update
                     renderUpdate(displayed)
-                    if (diagnosticsEnabled && operation == "backspace" && usedEditorFallback && !usePostTerminalUpdate) {
+                    if (isDiagnosticsEnabled() && operation == "backspace" && usedEditorFallback && !usePostTerminalUpdate) {
                         OpenLessIssue1527Diagnostics.takeEditorWriteOutcome(diagnosticOperationId)
                     }
                     if (!usePostTerminalUpdate) OpenLessIssue1527Diagnostics.ifEnabled {
@@ -577,7 +642,7 @@ internal class RimePinyinController(context: Context) {
                             ),
                         )
                     }
-                    if (diagnosticsEnabled && operation == "backspace" && usedEditorFallback && !usePostTerminalUpdate) {
+                    if (isDiagnosticsEnabled() && operation == "backspace" && usedEditorFallback && !usePostTerminalUpdate) {
                         OpenLessIssue1527Diagnostics.emit(
                             operationId = candidateOperationId,
                             probeId = "P5",
@@ -592,7 +657,7 @@ internal class RimePinyinController(context: Context) {
                             ),
                         )
                     }
-                    if (diagnosticsEnabled && operation == "backspace" && !usedEditorFallback) {
+                    if (isDiagnosticsEnabled() && operation == "backspace" && !usedEditorFallback) {
                         val editorWriteAccepted = OpenLessIssue1527Diagnostics.takeEditorWriteOutcome(diagnosticOperationId)
                         val terminalOutcome = when {
                             editorWriteAccepted == false -> "candidate_rendered_editor_rejected"
@@ -620,7 +685,7 @@ internal class RimePinyinController(context: Context) {
                     }
                     scheduleCloud(input, displayed, epoch, revision, postTerminalUpdate, operation, postTerminalDiagnosticsOwned)
                     } catch (error: Throwable) {
-                        if (diagnosticsEnabled && !usePostTerminalUpdate) {
+                        if (isDiagnosticsEnabled() && !usePostTerminalUpdate) {
                             OpenLessIssue1527Diagnostics.emit(
                             operationId = candidateOperationId,
                             probeId = "P4",
@@ -633,7 +698,7 @@ internal class RimePinyinController(context: Context) {
                                 "error_code" to "exception",
                             ),
                         )
-                        if (diagnosticsEnabled && !usePostTerminalUpdate && operation == "backspace") {
+                        if (isDiagnosticsEnabled() && !usePostTerminalUpdate && operation == "backspace") {
                                                 OpenLessIssue1527Diagnostics.emit(
                                                     operationId = candidateOperationId,
                                 probeId = "P5",
@@ -652,7 +717,7 @@ internal class RimePinyinController(context: Context) {
                         throw error
                     }
                 }
-                if (diagnosticsEnabled && !usePostTerminalUpdate && !posted) {
+                if (isDiagnosticsEnabled() && !usePostTerminalUpdate && !posted) {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P4",
@@ -666,10 +731,10 @@ internal class RimePinyinController(context: Context) {
                         ),
                     )
                 }
-                if (diagnosticsEnabled && usePostTerminalUpdate && !posted) {
+                if (isDiagnosticsEnabled() && usePostTerminalUpdate && !posted) {
                     emitUncorrelatedCallbackError("post_terminal_main_post_rejected", operation)
                 }
-                if (diagnosticsEnabled && !usePostTerminalUpdate && !posted && operation == "backspace") {
+                if (isDiagnosticsEnabled() && !usePostTerminalUpdate && !posted && operation == "backspace") {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P5",
@@ -685,7 +750,7 @@ internal class RimePinyinController(context: Context) {
                 }
             } catch (error: Throwable) {
                 val invalidated = epoch != generation || revision != requestId
-                if (diagnosticsEnabled && !usePostTerminalUpdate && candidateRefreshStartedAt != 0L) {
+                if (isDiagnosticsEnabled() && !usePostTerminalUpdate && candidateRefreshStartedAt != 0L) {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P4",
@@ -699,7 +764,7 @@ internal class RimePinyinController(context: Context) {
                         ),
                     )
                 }
-                if (diagnosticsEnabled && !usePostTerminalUpdate && operation == "backspace") {
+                if (isDiagnosticsEnabled() && !usePostTerminalUpdate && operation == "backspace") {
                     OpenLessIssue1527Diagnostics.emit(
                         operationId = candidateOperationId,
                         probeId = "P5",
@@ -769,15 +834,20 @@ internal class RimePinyinController(context: Context) {
         update: (List<String>) -> Unit,
         deleteFromEditor: () -> Unit,
         deleteFromEditorResult: (() -> Boolean)? = null,
+        initializationUpdate: ((List<String>) -> Unit)? = null,
         diagnosticOperationId: String? = null,
         uncorrelatedUpdate: ((List<String>) -> Unit)? = null,
         postTerminalDiagnosticsOwned: Boolean = false,
     ) {
-        val editorAction: () -> Boolean = deleteFromEditorResult ?: {
-            deleteFromEditor()
-            true
+        val editorAction: () -> Boolean = {
+            if (OpenLessIssue1527Diagnostics.isEnabled() && deleteFromEditorResult != null) {
+                deleteFromEditorResult()
+            } else {
+                deleteFromEditor()
+                true
+            }
         }
-        submit("backspace", "", update, editorAction, diagnosticOperationId, uncorrelatedUpdate, postTerminalDiagnosticsOwned)
+        submit("backspace", "", update, editorAction, diagnosticOperationId, uncorrelatedUpdate, postTerminalDiagnosticsOwned, initializationUpdate)
     }
     fun selectCandidate(text: String, update: (List<String>) -> Unit) {
         if (cloudChoices.contains(text)) {
@@ -870,7 +940,7 @@ internal class RimePinyinController(context: Context) {
                         (0 until json.length()).map { json.getString(it) }.filterNot(local::contains)
                     }
                     if (cloudResult.isFailure) {
-                        emitUncorrelatedCandidateFailure("cloud_lookup")
+                        emitUncorrelatedCandidateFailure("cloud_response_invalid", operation)
                         return@execute
                     }
                     val rows = cloudResult.getOrDefault(emptyList())
