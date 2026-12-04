@@ -46,6 +46,7 @@ internal class RimePinyinController(context: Context) {
         operationId: String?,
         route: String,
         observe: Boolean = true,
+        observationOnlyResult: Boolean = false,
         action: () -> Boolean,
     ): Boolean {
         if (!observe || !OpenLessIssue1527Diagnostics.isEnabled()) {
@@ -69,8 +70,8 @@ internal class RimePinyinController(context: Context) {
                 if (delivery.compareAndSet(0, 3)) return false
                 ready.await()
             }
-            val effectiveAccepted = accepted || (route == "editor_delete_fallback" && !actionError)
-            return effectiveAccepted && epoch == generation
+            val controlAccepted = if (observationOnlyResult && !actionError) true else accepted
+            return controlAccepted && epoch == generation
         }
         val startedAt = OpenLessIssue1527Diagnostics.nowNanos()
         val ready = CountDownLatch(1)
@@ -137,8 +138,8 @@ internal class RimePinyinController(context: Context) {
                 ),
             )
         }
-        val effectiveAccepted = accepted || (route == "editor_delete_fallback" && !actionError)
-        return effectiveAccepted && epoch == generation
+        val controlAccepted = if (observationOnlyResult && !actionError) true else accepted
+        return controlAccepted && epoch == generation
     }
     private fun emitUncorrelatedCallbackError(source: String, operation: String) {
         if (!OpenLessIssue1527Diagnostics.isEnabled()) return
@@ -156,7 +157,7 @@ internal class RimePinyinController(context: Context) {
                 "error_code" to "exception",
             ),
         )
-        if (operation == "backspace") {
+        if (operation == "backspace" && !source.startsWith("cloud_")) {
             OpenLessIssue1527Diagnostics.emit(
                 operationId = callbackOperationId,
                 probeId = "P5",
@@ -171,9 +172,8 @@ internal class RimePinyinController(context: Context) {
                     "error_code" to "exception",
                 ),
             )
-        } else {
-            OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
         }
+        OpenLessIssue1527Diagnostics.finishOperation(callbackOperationId)
     }
 
     private fun emitUncorrelatedCallbackSuperseded(source: String, operation: String) {
@@ -192,7 +192,7 @@ internal class RimePinyinController(context: Context) {
                 "error_code" to "superseded",
             ),
         )
-        if (operation == "backspace") {
+        if (operation == "backspace" && !source.startsWith("cloud_")) {
             OpenLessIssue1527Diagnostics.emit(
                 operationId = callbackOperationId,
                 probeId = "P5",
@@ -488,6 +488,7 @@ internal class RimePinyinController(context: Context) {
                             diagnosticOperationId,
                             if (operation == "backspace") "editor_delete_fallback" else "editor_action_fallback",
                             observe = operation == "backspace",
+                            observationOnlyResult = operation == "backspace" && isDiagnosticsEnabled(),
                         ) {
                             emptyAction?.invoke() ?: false
                         }

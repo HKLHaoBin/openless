@@ -221,6 +221,7 @@ internal class EnglishCandidateProvider(context: Context) {
                     ),
                 )
             }
+            }
         } catch (error: Throwable) {
             if (operationId != null || terminalOperationId != null) {
                 if (operationId != null) {

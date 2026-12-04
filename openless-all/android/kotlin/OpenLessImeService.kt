@@ -1396,8 +1396,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (allowed && !preedit.isNullOrEmpty()) {
             fun isDiagnosticsEnabled() = OpenLessIssue1527Diagnostics.isEnabled()
             val startedAt = if (isDiagnosticsEnabled()) OpenLessIssue1527Diagnostics.nowNanos() else 0L
+            var accepted = false
             try {
-                val accepted = connection.setComposingText(preedit, 1)
+                accepted = connection.setComposingText(preedit, 1)
                 if (isDiagnosticsEnabled()) {
                     OpenLessIssue1527Diagnostics.recordEditorWriteOutcome(diagnosticOperationId, accepted)
                     OpenLessIssue1527Diagnostics.emit(
