@@ -2158,6 +2158,92 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         rimePinyinController.selectCandidate(char) { renderPinyinCandidates(it) }
     }
 
+    private data class EditorDeleteResult(
+        val accepted: Boolean,
+        val method: String,
+        val keyEventFallback: Boolean,
+        val preflightKnown: Boolean,
+        val previousCodepointSupplementary: Boolean,
+        val composingSpanObserved: Boolean,
+    )
+
+    private fun hasComposingSpan(text: CharSequence?): Boolean {
+        val spanned = text as? android.text.Spanned ?: return false
+        return spanned.getSpans(0, spanned.length, Any::class.java).any { span ->
+            spanned.getSpanFlags(span) and android.text.Spanned.SPAN_COMPOSING != 0
+        }
+    }
+
+    /**
+     * Deletes one editor unit without using the slow codepoint API for ordinary
+     * BMP text. Some host InputConnection implementations take about two
+     * seconds to return from deleteSurroundingTextInCodePoints(), which blocks
+     * the shared Rime queue and makes rapid Backspace presses pile up. The
+     * UTF-16 path is safe when the preceding codepoint is known not to be a
+     * surrogate pair; supplementary codepoints retain the codepoint API.
+     */
+    private fun deleteOneEditorUnit(connection: android.view.inputmethod.InputConnection): EditorDeleteResult {
+        val selected = connection.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            return EditorDeleteResult(
+                accepted = connection.commitText("", 1),
+                method = "selection_commit",
+                keyEventFallback = false,
+                preflightKnown = true,
+                previousCodepointSupplementary = false,
+                composingSpanObserved = false,
+            )
+        }
+
+        val beforeText = connection.getTextBeforeCursor(
+            2,
+            android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
+        )
+        val before = beforeText?.toString()
+        val composingSpanObserved = hasComposingSpan(beforeText)
+        val preflightKnown = before != null && !composingSpanObserved
+        val previousCodepointSupplementary = before?.lastOrNull()?.let(Character::isSurrogate) == true
+
+        // InputConnection has no atomic compare-and-delete operation. Do not
+        // perform a second mutating verification call after deletion: a target
+        // app may have advanced the caret, and that extra call could delete a
+        // newly inserted character. The preflight classification is the only
+        // decision point for the fast path.
+        if (composingSpanObserved) {
+            if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
+                return EditorDeleteResult(true, "codepoint_delete_composing", false, false, previousCodepointSupplementary, true)
+            }
+        } else if (previousCodepointSupplementary) {
+            if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
+                return EditorDeleteResult(true, "codepoint_delete", false, true, true, false)
+            }
+        } else if (preflightKnown) {
+            if (connection.deleteSurroundingText(1, 0)) {
+                return EditorDeleteResult(true, "utf16_delete", false, true, false, false)
+            }
+            if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
+                return EditorDeleteResult(true, "codepoint_delete_after_utf16_rejected", false, true, false, false)
+            }
+        } else if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
+            return EditorDeleteResult(true, "codepoint_delete_unknown_preflight", false, false, false, false)
+        }
+
+        val down = connection.sendKeyEvent(
+            android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL),
+        )
+        val up = connection.sendKeyEvent(
+            android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL),
+        )
+        return EditorDeleteResult(
+            accepted = down && up,
+            method = "key_event_fallback",
+            keyEventFallback = true,
+            preflightKnown = preflightKnown,
+            previousCodepointSupplementary = previousCodepointSupplementary,
+            composingSpanObserved = composingSpanObserved,
+        )
+    }
+
     /**
      * Backspace, everywhere it's wired up in this service. deleteSurroundingText()
      * alone only ever removes characters relative to the cursor position — it does
@@ -2169,16 +2255,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (!OpenLessIssue1527Diagnostics.isEnabled()) {
             OpenLessIssue1527Diagnostics.finishOperation(diagnosticOperationId)
             val connection = currentInputConnection ?: return false
-            val selected = connection.getSelectedText(0)
-            return if (!selected.isNullOrEmpty()) {
-                connection.commitText("", 1)
-            } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
-                val down = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
-                val up = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
-                down && up
-            } else {
-                true
-            }
+            return deleteOneEditorUnit(connection).accepted
         }
         val operationId = diagnosticOperationId ?: OpenLessIssue1527Diagnostics.begin(
             mode = if (inputMode == InputMode.ENGLISH) latinInputMode.name.lowercase() else inputMode.name.lowercase(),
@@ -2212,23 +2289,17 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         var method = "unknown"
         var accepted = false
         var keyEventFallback = false
+        var preflightKnown = false
+        var previousCodepointSupplementary = false
+        var composingSpanObserved = false
         try {
-            val selected = connection.getSelectedText(0)
-            if (!selected.isNullOrEmpty()) {
-                method = "selection_commit"
-                accepted = connection.commitText("", 1)
-            } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
-                // Editors without the codepoint API can interpret DEL themselves;
-                // deleting one UTF-16 unit could leave half of an emoji behind.
-                method = "key_event_fallback"
-                keyEventFallback = true
-                val down = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
-                val up = connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
-                accepted = down && up
-            } else {
-                method = "codepoint_delete"
-                accepted = true
-            }
+            val result = deleteOneEditorUnit(connection)
+            method = result.method
+            accepted = result.accepted
+            keyEventFallback = result.keyEventFallback
+            preflightKnown = result.preflightKnown
+            previousCodepointSupplementary = result.previousCodepointSupplementary
+            composingSpanObserved = result.composingSpanObserved
             OpenLessIssue1527Diagnostics.emit(
                 operationId = operationId,
                 probeId = "P3",
@@ -2239,6 +2310,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "route" to "input_connection",
                     "method" to method,
                     "accepted" to accepted,
+                    "preflight_known" to preflightKnown,
+                    "previous_codepoint_supplementary" to previousCodepointSupplementary,
+                    "composing_span_observed" to composingSpanObserved,
                     "duration_ms" to OpenLessIssue1527Diagnostics.elapsedMs(startedAt),
                 ),
             )
@@ -2256,6 +2330,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                     "path" to "editor_direct",
                     "method" to method,
                     "accepted" to accepted,
+                    "preflight_known" to preflightKnown,
+                    "previous_codepoint_supplementary" to previousCodepointSupplementary,
+                    "composing_span_observed" to composingSpanObserved,
                     "observable" to false,
                     "mutation_observed" to false,
                     "operation_continues" to false,

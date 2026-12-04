@@ -47,6 +47,114 @@ class ImeEditingSafetyInstrumentedTest {
         assertEquals("a", text)
     }
 
+    @Test fun bmpBackspaceUsesUtf16DeletionBeforeSlowCodepointFallback() {
+        val calls = mutableListOf<String>()
+        onMain {
+            val edit = EditText(context).apply { setText("a"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return false
+                }
+            }
+            service(edit, connection).deleteBackward()
+        }
+        assertEquals(listOf("utf16"), calls)
+    }
+
+
+    @Test fun bmpFastPathDoesNotTreatAnIntactAdjacentEmojiAsCorruption() {
+        var utf16Calls = 0
+        var text = ""
+        onMain {
+            val edit = EditText(context).apply { setText("😀x"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    utf16Calls++
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+            }
+            service(edit, connection).deleteBackward()
+            text = edit.text.toString()
+        }
+        assertEquals(1, utf16Calls)
+        assertEquals("😀", text)
+    }
+
+    @Test fun composingSpanForcesCodepointDeletion() {
+        val calls = mutableListOf<String>()
+        onMain {
+            val edit = EditText(context).apply { setText("😀a"); setSelection(length()) }
+            edit.text.setSpan(
+                Any(),
+                2,
+                3,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING,
+            )
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return true
+                }
+
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return true
+                }
+            }
+            service(edit, connection).deleteBackward()
+        }
+        assertEquals(listOf("codepoint"), calls)
+    }
+
+    @Test fun supplementaryBackspaceKeepsCodepointDeletionSafety() {
+        val calls = mutableListOf<String>()
+        var text = ""
+        onMain {
+            val edit = EditText(context).apply { setText("😀"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return false
+                }
+
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+                }
+            }
+            service(edit, connection).deleteBackward()
+            text = edit.text.toString()
+        }
+        assertEquals(listOf("codepoint"), calls)
+        assertEquals("", text)
+    }
+
+    @Test fun caretInsideSurrogatePairStillUsesCodepointDeletion() {
+        val calls = mutableListOf<String>()
+        onMain {
+            val edit = EditText(context).apply { setText("😀"); setSelection(1) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return true
+                }
+
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return true
+                }
+            }
+            service(edit, connection).deleteBackward()
+        }
+        assertEquals(listOf("codepoint"), calls)
+    }
+
     @Test fun backspacePreservesSelectionReplacementSemantics() {
         var text = ""
         onMain {
@@ -62,6 +170,7 @@ class ImeEditingSafetyInstrumentedTest {
         onMain {
             val edit = EditText(context).apply { setText("a"); setSelection(1) }
             val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) = false
                 override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) = false
                 override fun sendKeyEvent(event: KeyEvent): Boolean {
                     events += event.action to event.keyCode
