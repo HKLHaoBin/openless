@@ -57,12 +57,26 @@ internal object OpenLessIssue1527Diagnostics {
     }
 
     private fun refreshGate(preferences: SharedPreferences) {
-        synchronized(terminalFenceLock) {
-            if (preferences.getBoolean(ENABLED_KEY, false)) {
+        val becameEnabled = synchronized(terminalFenceLock) {
+            val nextEnabled = preferences.getBoolean(ENABLED_KEY, false)
+            if (nextEnabled) {
+                val changed = !enabled
                 enabled = true
+                changed
             } else {
                 disableLocked()
+                false
             }
+        }
+        if (becameEnabled) {
+            emit(
+                operationId = null,
+                probeId = "G0",
+                hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
+                event = "diagnostics_gate",
+                outcome = "enabled",
+                safe = mapOf("source" to "key_debug_features_enabled"),
+            )
         }
     }
 
