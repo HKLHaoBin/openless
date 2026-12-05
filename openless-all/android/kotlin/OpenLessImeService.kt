@@ -2198,6 +2198,26 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         android.view.KeyEvent.FLAG_SOFT_KEYBOARD or android.view.KeyEvent.FLAG_KEEP_TOUCH_MODE,
     )
 
+    private fun sendTimedDeleteKeyPair(
+        connection: android.view.inputmethod.InputConnection,
+        method: String,
+    ): String {
+        if (currentInputConnection !== connection) return "${method}_editor_changed_before_down"
+        val downTime = android.os.SystemClock.uptimeMillis()
+        connection.sendKeyEvent(
+            softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
+        )
+        if (currentInputConnection !== connection) return "${method}_editor_changed_after_down"
+        connection.sendKeyEvent(
+            softwareDeleteKeyEvent(
+                downTime,
+                android.os.SystemClock.uptimeMillis(),
+                android.view.KeyEvent.ACTION_UP,
+            ),
+        )
+        return method
+    }
+
 
     /**
      * Deletes one editor unit without using the slow codepoint API for ordinary
@@ -2225,22 +2245,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
         )
         if (styledBeforeText == null) {
-            val downTime = android.os.SystemClock.uptimeMillis()
-            connection.sendKeyEvent(
-                softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
-            )
-            connection.sendKeyEvent(
-                softwareDeleteKeyEvent(
-                    downTime,
-                    android.os.SystemClock.uptimeMillis(),
-                    android.view.KeyEvent.ACTION_UP,
-                ),
-            )
+            val method = sendTimedDeleteKeyPair(connection, "key_event_unknown_preflight_unconfirmed")
             return EditorDeleteResult(
                 // Key dispatch has no synchronous mutation receipt. Do not
                 // retry with a second deletion when its status is uncertain.
                 accepted = false,
-                method = "key_event_unknown_preflight_unconfirmed",
+                method = method,
                 keyEventFallback = true,
                 preflightKnown = false,
                 previousCodepointSupplementary = false,
@@ -2276,20 +2286,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             }
         }
 
-        val downTime = android.os.SystemClock.uptimeMillis()
-        connection.sendKeyEvent(
-            softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
-        )
-        connection.sendKeyEvent(
-            softwareDeleteKeyEvent(
-                downTime,
-                android.os.SystemClock.uptimeMillis(),
-                android.view.KeyEvent.ACTION_UP,
-            ),
-        )
+        val method = sendTimedDeleteKeyPair(connection, "key_event_fallback")
         return EditorDeleteResult(
             accepted = false,
-            method = "key_event_fallback",
+            method = method,
             keyEventFallback = true,
             preflightKnown = preflightKnown,
             previousCodepointSupplementary = previousCodepointSupplementary,
@@ -2375,7 +2375,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
                 event = "backspace_terminal",
                 outcome = when {
-                    keyEventFallback -> "key_event_dispatched"
+                    keyEventFallback && !method.contains("_editor_changed_") -> "key_event_dispatched"
                     accepted -> "accepted"
                     else -> "rejected"
                 },

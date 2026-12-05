@@ -263,6 +263,29 @@ class ImeEditingSafetyInstrumentedTest {
         assertEquals(listOf("codepoint"), calls)
     }
 
+    @Test fun keyEventFallbackDoesNotSendUpAfterConnectionChanges() {
+        val events = mutableListOf<Int>()
+        lateinit var targetService: OpenLessImeService
+        lateinit var replacement: InputConnection
+        onMain {
+            val edit = EditText(context).apply { setText("a"); setSelection(1) }
+            replacement = base(edit)
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = null
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    events += event.action
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        set(targetService, "draftConnection", replacement)
+                    }
+                    return true
+                }
+            }
+            targetService = service(edit, connection)
+            targetService.deleteBackward()
+        }
+        assertEquals(listOf(KeyEvent.ACTION_DOWN), events)
+    }
+
 
     @Test fun rangeSelectionAddsPartialOffsetAndDoesNotSplitEmoji() {
         val selections = mutableListOf<Pair<Int, Int>>()
