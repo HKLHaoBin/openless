@@ -134,6 +134,52 @@ class ImeAutoTextIntegrationTest {
         }
     }
 
+    @Test fun queuedAssociationSurvivesAnAllowedToAllowedRestart() {
+        val store = StrokeUserFrequency.associations(instrumentation.targetContext)
+        val controller = RimePinyinController(instrumentation.targetContext)
+        store.clear()
+        try {
+            instrumentation.runOnMainSync {
+                controller.setLearningAllowed(true)
+                controller.recordCommittedText("天气")
+                controller.recordCommittedText("预")
+                controller.setLearningAllowed(true)
+            }
+            assertTrue(waitFor { store.picksFor("天气").any { it.first == "预" } })
+        } finally {
+            controller.shutdown()
+            store.clear()
+        }
+    }
+
+    @Test fun queuedAssociationIsDroppedWhenTheContextResets() {
+        val store = StrokeUserFrequency.associations(instrumentation.targetContext)
+        val controller = RimePinyinController(instrumentation.targetContext)
+        store.clear()
+        try {
+            instrumentation.runOnMainSync {
+                controller.setLearningAllowed(true)
+                controller.recordCommittedText("天气")
+                controller.recordCommittedText("预")
+                controller.resetAssociationContext()
+            }
+            Thread.sleep(250)
+            assertTrue(store.picksFor("天气").none { it.first == "预" })
+        } finally {
+            controller.shutdown()
+            store.clear()
+        }
+    }
+
+    private fun waitFor(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(25)
+        }
+        return condition()
+    }
+
     private fun editor(text: String, reportsPosition: Boolean = true): Pair<OpenLessImeService, EditText> {
         val service = OpenLessImeService()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
