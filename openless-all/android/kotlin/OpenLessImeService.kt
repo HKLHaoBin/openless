@@ -1358,13 +1358,21 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             return
         }
         clearEnglishAutoText()
-        deleteBackward(operationId)
-        if (englishComposingWord.isNotEmpty()) {
-            englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
+        val editorAccepted = deleteBackward(operationId)
+        if (editorAccepted) {
+            if (englishComposingWord.isNotEmpty()) {
+                englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
+            }
+            updateEnglishCandidates(
+                if (OpenLessIssue1527Diagnostics.isOperationOpen(operationId)) operationId else null,
+            )
+        } else {
+            // A key-event fallback has no synchronous mutation receipt. Do not
+            // keep a retryable prefix that could cause a later candidate tap
+            // to operate on stale editor text after an unknown delete.
+            englishComposingWord.clear()
+            updateEnglishCandidates()
         }
-        updateEnglishCandidates(
-            if (OpenLessIssue1527Diagnostics.isOperationOpen(operationId)) operationId else null,
-        )
     }
 
     private class LatinCandidate(val label: String, val longPress: (() -> Unit)?, val action: () -> Unit)
@@ -2174,6 +2182,23 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         }
     }
 
+    private fun softwareDeleteKeyEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+    ): android.view.KeyEvent = android.view.KeyEvent(
+        downTime,
+        eventTime,
+        action,
+        android.view.KeyEvent.KEYCODE_DEL,
+        0,
+        0,
+        android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+        0,
+        android.view.KeyEvent.FLAG_SOFT_KEYBOARD or android.view.KeyEvent.FLAG_KEEP_TOUCH_MODE,
+    )
+
+
     /**
      * Deletes one editor unit without using the slow codepoint API for ordinary
      * BMP text. Some host InputConnection implementations take about two
@@ -2195,14 +2220,39 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             )
         }
 
-        val beforeText = connection.getTextBeforeCursor(
+        val styledBeforeText = connection.getTextBeforeCursor(
             2,
             android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
         )
-        val before = beforeText?.toString()
+        if (styledBeforeText == null) {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            connection.sendKeyEvent(
+                softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
+            )
+            connection.sendKeyEvent(
+                softwareDeleteKeyEvent(
+                    downTime,
+                    android.os.SystemClock.uptimeMillis(),
+                    android.view.KeyEvent.ACTION_UP,
+                ),
+            )
+            return EditorDeleteResult(
+                // Key dispatch has no synchronous mutation receipt. Do not
+                // retry with a second deletion when its status is uncertain.
+                accepted = false,
+                method = "key_event_unknown_preflight_unconfirmed",
+                keyEventFallback = true,
+                preflightKnown = false,
+                previousCodepointSupplementary = false,
+                composingSpanObserved = false,
+            )
+        }
+
+        val beforeText = styledBeforeText
+        val before = beforeText.toString()
         val composingSpanObserved = hasComposingSpan(beforeText)
-        val preflightKnown = before != null && !composingSpanObserved
-        val previousCodepointSupplementary = before?.lastOrNull()?.let(Character::isSurrogate) == true
+        val preflightKnown = !composingSpanObserved
+        val previousCodepointSupplementary = before.lastOrNull()?.let(Character::isSurrogate) == true
 
         // InputConnection has no atomic compare-and-delete operation. Do not
         // perform a second mutating verification call after deletion: a target
@@ -2224,18 +2274,21 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
                 return EditorDeleteResult(true, "codepoint_delete_after_utf16_rejected", false, true, false, false)
             }
-        } else if (connection.deleteSurroundingTextInCodePoints(1, 0)) {
-            return EditorDeleteResult(true, "codepoint_delete_unknown_preflight", false, false, false, false)
         }
 
-        val down = connection.sendKeyEvent(
-            android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL),
+        val downTime = android.os.SystemClock.uptimeMillis()
+        connection.sendKeyEvent(
+            softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
         )
-        val up = connection.sendKeyEvent(
-            android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL),
+        connection.sendKeyEvent(
+            softwareDeleteKeyEvent(
+                downTime,
+                android.os.SystemClock.uptimeMillis(),
+                android.view.KeyEvent.ACTION_UP,
+            ),
         )
         return EditorDeleteResult(
-            accepted = down && up,
+            accepted = false,
             method = "key_event_fallback",
             keyEventFallback = true,
             preflightKnown = preflightKnown,
@@ -2322,7 +2375,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 hypothesisIds = listOf("H1", "H2", "H3", "H4", "H5"),
                 event = "backspace_terminal",
                 outcome = when {
-                    keyEventFallback && accepted -> "key_event_dispatched"
+                    keyEventFallback -> "key_event_dispatched"
                     accepted -> "accepted"
                     else -> "rejected"
                 },

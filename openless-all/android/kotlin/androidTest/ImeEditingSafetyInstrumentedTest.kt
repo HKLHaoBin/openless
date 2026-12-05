@@ -12,6 +12,7 @@ import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -181,6 +182,87 @@ class ImeEditingSafetyInstrumentedTest {
         }
         assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_UP to KeyEvent.KEYCODE_DEL), events)
     }
+
+    @Test fun styledBmpSnapshotUsesUtf16DeleteWithoutFallback() {
+        val events = mutableListOf<KeyEvent>()
+        val calls = mutableListOf<String>()
+        var accepted = false
+        onMain {
+            val edit = EditText(context).apply { setText("a"); setSelection(1) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = "a"
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return true
+                }
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return false
+                }
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    events += event
+                    return true
+                }
+            }
+            accepted = service(edit, connection).deleteBackward()
+        }
+        assertTrue(accepted)
+        assertEquals(listOf("utf16"), calls)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun styledSnapshotNullUsesCapturedKeyEventWithoutSlowCodepointRetry() {
+        val events = mutableListOf<KeyEvent>()
+        val calls = mutableListOf<String>()
+        var accepted = true
+        onMain {
+            val edit = EditText(context).apply { setText("a"); setSelection(1) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = null
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return true
+                }
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    events += event
+                    return true
+                }
+            }
+            accepted = service(edit, connection).deleteBackward()
+        }
+        assertFalse(accepted)
+        assertEquals(emptyList<String>(), calls)
+        assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), events.map { it.action })
+        assertEquals(listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DEL), events.map { it.keyCode })
+        assertTrue(events.all { it.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0 })
+        assertTrue(events.all { it.flags and KeyEvent.FLAG_KEEP_TOUCH_MODE != 0 })
+        assertTrue(events[0].downTime > 0L)
+        assertEquals(events[0].downTime, events[1].downTime)
+        assertTrue(events[1].eventTime >= events[0].eventTime)
+    }
+
+    @Test fun styledSupplementarySnapshotUsesCodepointDelete() {
+        val calls = mutableListOf<String>()
+        var accepted = false
+        onMain {
+            val edit = EditText(context).apply { setText("😀"); setSelection(2) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = "😀"
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    return true
+                }
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint"
+                    return true
+                }
+            }
+            accepted = service(edit, connection).deleteBackward()
+        }
+        assertTrue(accepted)
+        assertEquals(listOf("codepoint"), calls)
+    }
+
 
     @Test fun rangeSelectionAddsPartialOffsetAndDoesNotSplitEmoji() {
         val selections = mutableListOf<Pair<Int, Int>>()

@@ -267,6 +267,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         } else {
             service.deleteBackward()
             confirmedText = ""
+            strokeQueryEpoch++
+            lastStrokeCandidates = emptyList()
             populateCandidateRow(emptyList())
         }
     }
