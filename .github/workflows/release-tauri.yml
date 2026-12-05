@@ -578,7 +578,7 @@ jobs:
           const overlay = JSON.parse(fs.readFileSync('src-tauri/tauri.msi-version.json', 'utf8'));
           const baseFragments = conf.bundle?.windows?.wix?.fragmentPaths ?? [];
           const fragmentIndex = baseFragments.findIndex((entry) =>
-            entry.replace(/\\/g, '/').endsWith('/openless-ime.wxs') || entry === 'openless-ime.wxs',
+            entry.split(String.fromCharCode(92)).join('/').endsWith('/openless-ime.wxs') || entry === 'openless-ime.wxs',
           );
           const fragmentSource = fragmentIndex >= 0
             ? path.resolve('src-tauri', baseFragments[fragmentIndex])
