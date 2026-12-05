@@ -23,9 +23,12 @@ internal class RimePinyinController(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = RimeTaskQueue.executor
     private val cloudWorker = Executors.newSingleThreadExecutor()
+    private val associationFrequency by lazy { StrokeUserFrequency.associations(context) }
     @Volatile private var generation = 0L
     @Volatile private var requestId = 0L
     @Volatile private var learning = false
+    @Volatile private var learningEpoch = 0L
+    @Volatile private var associationEpoch = 0L
     @Volatile private var encoding = ""
     @Volatile private var preeditText = ""
     @Volatile private var statusHint: String? = null
@@ -44,7 +47,12 @@ internal class RimePinyinController(context: Context) {
     fun statusHint(): String? = statusHint
     fun isEmpty(): Boolean = encoding.isEmpty()
     fun preload() { OpenLessRime.preloadAsync(context) }
-    fun setLearningAllowed(allowed: Boolean) { learning = allowed; clear(); resetAssociationContext() }
+    fun setLearningAllowed(allowed: Boolean) {
+        if (learning != allowed) learningEpoch++
+        learning = allowed
+        clear()
+        resetAssociationContext()
+    }
     fun refresh(update: (List<String>) -> Unit) { submit("state", "", update) }
     private fun deliver(text: String, epoch: Long): Boolean = onEditor(epoch) { commit(text) }
     private fun onEditor(epoch: Long, action: () -> Boolean): Boolean {
@@ -139,9 +147,13 @@ internal class RimePinyinController(context: Context) {
                 val rows = state.optJSONArray("candidates")
                 val result = if (rows == null) emptyList() else (0 until rows.length()).map { rows.getString(it) }
                 val contextForPrediction = predictionContext
+                val personalPicks = if (input.isNotEmpty() && learning &&
+                    OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
+                    associationFrequency.picksFor(contextForPrediction)
+                } else emptyList()
                 val ranked = if (input.isNotEmpty() && learning &&
                     OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
-                    RimePrediction.rank(result, contextForPrediction)
+                    RimePrediction.rank(result, contextForPrediction, personalPicks)
                 } else result
                 main.post {
                     if (epoch != generation || revision != requestId) return@post
@@ -187,6 +199,7 @@ internal class RimePinyinController(context: Context) {
         submit("key", letter.code.toString(), update)
     }
     fun backspace(update: (List<String>) -> Unit, deleteFromEditor: () -> Unit) {
+        if (isEmpty()) resetAssociationContext()
         submit("backspace", "", update, deleteFromEditor)
     }
     fun selectCandidate(text: String, update: (List<String>) -> Unit) {
@@ -265,8 +278,25 @@ internal class RimePinyinController(context: Context) {
         }, 180)
     }
     fun recordCommittedText(text: String) {
-        if (learning) predictionContext = RimePrediction.append(predictionContext, text)
+        if (!learning) return
+        val contextBefore = predictionContext
+        predictionContext = RimePrediction.append(predictionContext, text)
+        if (!RimePrediction.shouldLearn(contextBefore, text)) return
+        val learningEpochAtCommit = learningEpoch
+        val associationEpochAtCommit = associationEpoch
+        worker.execute {
+            if (learning &&
+                learningEpochAtCommit == learningEpoch &&
+                associationEpochAtCommit == associationEpoch &&
+                OpenLessAndroidPreferences.strokeAssociationEnabled(context)
+            ) {
+                runCatching { associationFrequency.record(contextBefore, text) }
+            }
+        }
     }
     fun associationContext(): String = predictionContext
-    fun resetAssociationContext() { predictionContext = "" }
+    fun resetAssociationContext() {
+        associationEpoch++
+        predictionContext = ""
+    }
 }

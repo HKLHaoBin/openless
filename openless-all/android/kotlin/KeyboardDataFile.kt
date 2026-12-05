@@ -155,7 +155,8 @@ internal object KeyboardDataFile {
             val stamp = value.get(key)
             require(
                 stamp is String && StrokeUserFrequency.isValidEntry(key, stamp) &&
-                    StrokeUserFrequency.isStrokeCodeKey(key) == strokeKeys,
+                    (if (strokeKeys) StrokeUserFrequency.isStrokeCodeKey(key)
+                    else StrokeUserFrequency.isAssociationKey(key)),
             ) { "Invalid ${section.key} entry" }
             entries[key] = stamp
         }

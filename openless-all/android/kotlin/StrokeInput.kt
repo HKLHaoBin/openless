@@ -20,7 +20,8 @@ internal class StrokeInputRepository(context: Context) {
         "上" to "hs", "中" to "s", "国" to "s", "大" to "h", "为" to "n", "来" to "h",
     )
 
-    private val userFrequency = StrokeUserFrequency.strokeCodes(context)
+    private val userFrequency by lazy { StrokeUserFrequency.strokeCodes(appContext) }
+    private val associationFrequency by lazy { StrokeUserFrequency.associations(appContext) }
 
     private var session = ""
     private var sessionGeneration = -1L
@@ -33,11 +34,22 @@ internal class StrokeInputRepository(context: Context) {
         executor.execute { runCatching { ensureSession() } }
     }
 
-    fun searchAsync(pattern: String, predictionContext: String, callback: (List<String>) -> Unit) {
+    fun searchAsync(
+        pattern: String,
+        predictionContext: String,
+        learningAllowed: Boolean,
+        callback: (List<String>) -> Unit,
+    ) {
         val epoch = queryEpoch.incrementAndGet()
         executor.execute {
+            val associationEnabled = learningAllowed && OpenLessAndroidPreferences.strokeAssociationEnabled(appContext)
+            val context = if (associationEnabled) predictionContext else ""
+            val personalPicks = if (context.isNotEmpty()) associationFrequency.picksFor(context) else emptyList()
             val result = if (pattern.isEmpty()) emptyList() else runCatching {
-                rankWithUserPicks(pattern, RimePrediction.rank(queryRime(pattern), predictionContext))
+                rankWithUserPicks(
+                    pattern,
+                    RimePrediction.rank(queryRime(pattern), context, personalPicks),
+                )
             }.getOrElse { failure ->
                 android.util.Log.w("OpenLessStroke", "rime stroke query failed: ${failure.javaClass.simpleName}")
                 rankWithUserPicks(pattern, fallbackCandidates(pattern))
@@ -50,6 +62,15 @@ internal class StrokeInputRepository(context: Context) {
         executor.execute {
             if (shouldRecordStrokePick(wasTop, userFrequency.score(pattern, candidate) > 0.0)) {
                 userFrequency.record(pattern, candidate)
+            }
+        }
+    }
+
+    fun recordAssociation(context: String, candidate: String, allowed: () -> Boolean) {
+        if (!RimePrediction.shouldLearn(context, candidate)) return
+        executor.execute {
+            if (runCatching { allowed() }.getOrDefault(false)) {
+                runCatching { associationFrequency.record(context, candidate) }
             }
         }
     }
@@ -106,10 +127,13 @@ internal class StrokeInputRepository(context: Context) {
                 ensureSession()
                 val merged = LinkedHashSet<String>()
                 for (code in expandStrokePattern(pattern)) merged += queryCode(code)
-                merged.take(MAX_CANDIDATES)
+                merged.toList()
             }
         }
-        filterStrokeEntries(pattern, entries, MAX_CANDIDATES)
+        // Do not sample the dictionary before ranking. The presentation limit
+        // belongs to rankStrokeCandidates, otherwise a learned match that
+        // appears after the first 36 dictionary rows can never be promoted.
+        filterStrokeEntries(pattern, entries, Int.MAX_VALUE)
     }
 
     private fun queryCode(code: String): List<String> {
@@ -136,7 +160,8 @@ internal class StrokeInputRepository(context: Context) {
 
     private fun rankWithUserPicks(pattern: String, candidates: List<String>): List<String> {
         val entries = candidates.map { it to pattern }
-        return rankStrokeCandidates(entries, pattern, userFrequency.picksFor(pattern), MAX_CANDIDATES) { 0L }
+        val limit = if ('*' in pattern) Int.MAX_VALUE else MAX_CANDIDATES
+        return rankStrokeCandidates(entries, pattern, userFrequency.picksFor(pattern), limit) { 0L }
     }
 
     private fun fallbackCandidates(pattern: String): List<String> =
@@ -213,7 +238,8 @@ internal fun rankStrokeCandidates(
     frequencyOf: (String) -> Long,
 ): List<String> {
     val result = LinkedHashSet<String>()
-    picks.filter { it.second > 0.0 }
+    val available = entries.mapTo(mutableSetOf()) { it.first }
+    picks.filter { it.second > 0.0 && it.first in available }
         .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenByDescending { frequencyOf(it.first) })
         .forEach { if (result.size < limit) result += it.first }
     for ((char, code) in entries) {

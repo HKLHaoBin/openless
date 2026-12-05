@@ -61,4 +61,18 @@ class StrokePatternExpansionTest {
             filterStrokeEntries("********", entries, 36),
         )
     }
+
+    @Test fun wildcardMatchesAreCollectedBeforeThePresentationLimit() {
+        val entries = (0 until 40).map { "candidate$it" to "hhhhhhhh" }
+        assertEquals(40, filterStrokeEntries("********", entries, Int.MAX_VALUE).size)
+        val ranked = rankStrokeCandidates(entries, "********", listOf("candidate39" to 79.0), Int.MAX_VALUE) { 0L }
+        assertEquals(40, ranked.size)
+        assertEquals("candidate39", ranked.first())
+    }
+
+    @Test fun wildcardResultsArePagedWithoutDroppingTheTail() {
+        val entries = (0 until 40).map { "candidate$it" }
+        assertEquals(entries.take(36), strokeCandidatePage(entries, 0, 36))
+        assertEquals(entries.drop(36), strokeCandidatePage(entries, 1, 36))
+    }
 }

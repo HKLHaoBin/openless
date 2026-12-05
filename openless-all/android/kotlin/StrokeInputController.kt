@@ -9,6 +9,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
     private var strokeQueryEpoch = 0L
     private val wordSegments = mutableListOf<String>()
     private var lastStrokeCandidates: List<String> = emptyList()
+    private var allStrokeCandidates: List<String> = emptyList()
+    private var strokeCandidatePage = 0
     private var confirmedText = ""
     private var panel: ImeStrokePanel? = null
     private var candidateEntries = emptyList<CandidateSpec>()
@@ -41,6 +43,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         candidateEntries = emptyList()
         wordSegments.clear()
         lastStrokeCandidates = emptyList()
+        allStrokeCandidates = emptyList()
+        strokeCandidatePage = 0
         strokeNumberMode = false
         numberSymbolMode = false
         symbolPageIndex = 0
@@ -61,6 +65,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         strokeQueryEpoch++
         wordSegments.clear()
         lastStrokeCandidates = emptyList()
+        allStrokeCandidates = emptyList()
+        strokeCandidatePage = 0
         candidateEntries = emptyList()
         refreshPanel()
     }
@@ -127,7 +133,7 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
             "segment" -> segmentStroke()
             "script" -> {
                 service.toggleScriptPreference()
-                renderCandidateRow(lastStrokeCandidates)
+                renderStrokeCandidatePage()
             }
             "space" -> commitDirect(" ")
             "backspace" -> if (strokeNumberMode) service.deleteBackward() else deleteStroke()
@@ -157,6 +163,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         if (strokeCode.length >= 32) return
         if (strokeCode.isEmpty()) {
             lastStrokeCandidates = emptyList()
+            allStrokeCandidates = emptyList()
+            strokeCandidatePage = 0
             renderCandidateRow(emptyList())
         }
         strokeCode += stroke
@@ -171,6 +179,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         strokeCode = ""
         strokeQueryEpoch++
         lastStrokeCandidates = emptyList()
+        allStrokeCandidates = emptyList()
+        strokeCandidatePage = 0
         updateStrokePreview()
         renderCandidateRow(emptyList())
     }
@@ -180,17 +190,26 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
     private fun refreshStrokeCandidates(code: String) {
         val query = ++strokeQueryEpoch
         if (service.isSensitiveField(service.currentInputEditorInfo)) {
+            allStrokeCandidates = emptyList()
+            lastStrokeCandidates = emptyList()
+            strokeCandidatePage = 0
             renderCandidateRow(emptyList())
             return
         }
-        val context = if (service.personalizedLearningAllowed() &&
-            OpenLessAndroidPreferences.strokeAssociationEnabled(service)) {
+        allStrokeCandidates = emptyList()
+        lastStrokeCandidates = emptyList()
+        strokeCandidatePage = 0
+        renderCandidateRow(emptyList())
+        val learningAllowed = service.personalizedLearningAllowed()
+        val context = if (learningAllowed) {
             RimePrediction.append(confirmedText, wordSegments.joinToString(""))
         } else ""
-        strokeRepository.searchAsync(code, context) { result ->
+        strokeRepository.searchAsync(code, context, learningAllowed) { result ->
             if (query != strokeQueryEpoch || service.inputMode != OpenLessImeService.InputMode.STROKE) return@searchAsync
+            allStrokeCandidates = result
             lastStrokeCandidates = result
-            renderCandidateRow(result)
+            strokeCandidatePage = 0
+            renderStrokeCandidatePage()
         }
     }
 
@@ -204,7 +223,25 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         strokeMatches.forEach { word ->
             entries += CandidateSpec(service.outputScript(word)) { commitStrokeCandidate(word) }
         }
+        if (strokeCandidatePage > 0) {
+            entries.add(0, CandidateSpec("上一页") { setStrokeCandidatePage(strokeCandidatePage - 1) })
+        }
+        val pageEnd = (strokeCandidatePage + 1) * STROKE_PAGE_SIZE
+        if (pageEnd < allStrokeCandidates.size) {
+            entries += CandidateSpec("下一页") { setStrokeCandidatePage(strokeCandidatePage + 1) }
+        }
         populateCandidateRow(entries)
+    }
+
+    private fun renderStrokeCandidatePage() {
+        val page = strokeCandidatePage(allStrokeCandidates, strokeCandidatePage, STROKE_PAGE_SIZE)
+        renderCandidateRow(page)
+    }
+
+    private fun setStrokeCandidatePage(page: Int) {
+        val lastPage = ((allStrokeCandidates.size - 1).coerceAtLeast(0) / STROKE_PAGE_SIZE)
+        strokeCandidatePage = page.coerceIn(0, lastPage)
+        renderStrokeCandidatePage()
     }
 
     private data class CandidateSpec(val label: String, val action: () -> Unit)
@@ -226,8 +263,17 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
     private fun commitWord(word: String): Boolean {
         if (word.isEmpty() || service.isSensitiveField(service.currentInputEditorInfo)) return false
         val connection = service.currentInputConnection ?: return false
+        val contextBefore = confirmedText
         if (!connection.commitText(service.outputScript(word), 1)) return false
-        confirmedText = if (service.personalizedLearningAllowed()) RimePrediction.append(confirmedText, word) else ""
+        if (service.personalizedLearningAllowed()) {
+            confirmedText = RimePrediction.append(confirmedText, word)
+            strokeRepository.recordAssociation(contextBefore, word) {
+                service.personalizedLearningAllowed() &&
+                    OpenLessAndroidPreferences.strokeAssociationEnabled(service)
+            }
+        } else {
+            confirmedText = ""
+        }
         clearStrokes()
         return true
     }
@@ -241,10 +287,15 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
                 appendStroke("")
             } else {
                 lastStrokeCandidates = emptyList()
+                allStrokeCandidates = emptyList()
+                strokeCandidatePage = 0
                 renderCandidateRow(emptyList())
             }
         } else if (wordSegments.isNotEmpty()) {
             wordSegments.removeAt(wordSegments.lastIndex)
+            allStrokeCandidates = emptyList()
+            lastStrokeCandidates = emptyList()
+            strokeCandidatePage = 0
             updateStrokePreview()
             renderCandidateRow(emptyList())
         } else {
@@ -259,6 +310,8 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         strokeQueryEpoch++
         wordSegments.clear()
         lastStrokeCandidates = emptyList()
+        allStrokeCandidates = emptyList()
+        strokeCandidatePage = 0
         candidateEntries = emptyList()
         refreshPanel()
     }
@@ -273,4 +326,12 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
         abandonComposition()
         service.currentInputConnection?.commitText(text, 1)
     }
+}
+
+private const val STROKE_PAGE_SIZE = 36
+
+internal fun strokeCandidatePage(entries: List<String>, page: Int, pageSize: Int): List<String> {
+    require(pageSize > 0)
+    val start = (page.coerceAtLeast(0) * pageSize).coerceAtMost(entries.size)
+    return entries.drop(start).take(pageSize)
 }
