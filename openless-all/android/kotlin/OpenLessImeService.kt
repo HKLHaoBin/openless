@@ -399,6 +399,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private var latinInputMode = LatinInputMode.ENGLISH
     private val rimePinyinController by lazy { RimePinyinController(this) }
     private var pinyinComposingActive = false
+    private var pinyinComposingSelection: Int? = null
     /**
      * The connection that owns the live pinyin composing span (null when none).
      * A composing span belongs to exactly one text target: clearing it through
@@ -418,7 +419,18 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     // committed immediately, same as before this feature: this buffer only
     // tracks what to re-query/replace for candidates.
     private val englishComposingWord = StringBuilder()
+    private var englishComposingEnd: EnglishEditAnchor? = null
     private var englishCandidateQueryEpoch = 0L
+    private var adaptivePredictionRevision = 0L
+    private var pinyinMutationGeneration = 0L
+    private var pinyinMutationPending = false
+    private var pinyinAdaptiveContextValid = true
+    private var pinyinMutationConnection: android.view.inputmethod.InputConnection? = null
+    private var pinyinMutationSelection: Int? = null
+    private var pinyinMutationSessionEpoch = -1L
+    private var pinyinMutationEditorWriteActive = false
+    private var observedSelectionConnection: android.view.inputmethod.InputConnection? = null
+    private var observedSelectionOffset: Int? = null
     // Lazy, not eager: the base dictionary/trie only gets built the first
     // time the English keyboard is actually opened (see
     // EnglishCandidateProvider.ensureLoaded()), so switching to English
@@ -450,6 +462,23 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     // The space selectEnglishCandidate() appended, still right before the
     // caret: sentence punctuation typed next takes its place ("word, ").
     private data class EnglishEditAnchor(val connection: android.view.inputmethod.InputConnection, val offset: Int)
+    private data class EnglishCandidateBinding(
+        val epoch: Long,
+        val session: Long,
+        val connection: android.view.inputmethod.InputConnection?,
+        val anchor: EnglishEditAnchor?,
+        val typed: String,
+        val beforeContext: String?,
+    )
+    private data class PinyinCandidateBinding(
+        val generation: Long,
+        val session: Long,
+        val connection: android.view.inputmethod.InputConnection?,
+        val selection: Int?,
+        val beforeContext: String?,
+    )
+    private var englishCandidateCommitActive = false
+    private var englishEditorWriteActive = false
     private var englishAutoSpace: EnglishEditAnchor? = null
     private var lastEnglishSpace: EnglishEditAnchor? = null
     private var lastEnglishSpaceAt = 0L
@@ -718,7 +747,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * path's own commitEnglishChar() ever calls commitText().
      */
     private fun toggleLatinInputMode() {
+        invalidatePinyinAdaptiveContext()
+        clearAdaptiveKeyboardPrediction()
         englishComposingWord.clear()
+        englishComposingEnd = null
         invalidateEnglishCandidates()
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
@@ -741,7 +773,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      */
     private fun refreshLatinCandidateBar() {
         if (latinInputMode == LatinInputMode.PINYIN) {
-            rimePinyinController.refresh { renderPinyinCandidates(it) }
+            if (pinyinMutationPending) return
+            val token = beginPinyinMutation()
+            rimePinyinController.refreshScoped(
+                { renderPinyinMutation(token, it) },
+                pinyinEditorFence(token),
+            )
         } else {
             updateEnglishCandidates()
         }
@@ -1088,7 +1125,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         inputMode = selected
         saveInputMode(selected)
         englishLayer = EnglishLayer.LETTERS
+        invalidatePinyinAdaptiveContext()
+        clearAdaptiveKeyboardPrediction()
         englishComposingWord.clear()
+        englishComposingEnd = null
         invalidateEnglishCandidates()
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
@@ -1189,6 +1229,200 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             editorActionLabel(),
             englishUi,
         )
+        updateAdaptiveKeyboardPrediction()
+    }
+
+    /** Keeps adaptive hit testing local, scoped, and disabled for sensitive editors. */
+    private fun updateAdaptiveKeyboardPrediction() {
+        val panel = typingPanel ?: return
+        val editor = currentInputEditorInfo
+        val revision = ++adaptivePredictionRevision
+        if (latinInputMode == LatinInputMode.PINYIN &&
+            (pinyinMutationPending || !pinyinAdaptiveContextValid)
+        ) {
+            panel.setNextKeyPrediction(null)
+            return
+        }
+        val allowed = inputMode == InputMode.ENGLISH &&
+            englishLayer == EnglishLayer.LETTERS &&
+            personalizedLearningAllowed() &&
+            !editor?.packageName.isNullOrBlank() &&
+            !ImePrivacyPolicy.isSensitivePackage(editor?.packageName) &&
+            !isSensitiveField(editor) &&
+            !ImeLearningPolicy.isPassword(editor?.inputType ?: InputType.TYPE_NULL)
+        if (!allowed) {
+            panel.setNextKeyPrediction(null)
+            return
+        }
+        val language = if (latinInputMode == LatinInputMode.PINYIN) ImeTypingLanguage.PINYIN else ImeTypingLanguage.ENGLISH
+        val layout = ImeKeyboardLayouts.rows(
+            ImeKeyboardLayer.LETTERS,
+            language,
+            when (shiftState) {
+                ShiftState.OFF -> ImeLetterCase.LOWER
+                ShiftState.SHIFT_ONCE -> ImeLetterCase.SHIFT
+                ShiftState.CAPS_LOCK -> ImeLetterCase.CAPS_LOCK
+            },
+            editorActionLabel(),
+        )
+        val context = if (latinInputMode == LatinInputMode.PINYIN) {
+            rimePinyinController.currentEncoding()
+        } else {
+            englishComposingWord.toString()
+        }
+        val scope = "$sessionEpoch:$revision:$inputMode:$latinInputMode:$englishLayer:$shiftState"
+        panel.setNextKeyPrediction(ImeNextKeyPredictor.predict(context, layout, scope))
+    }
+
+    private fun clearAdaptiveKeyboardPrediction() {
+        adaptivePredictionRevision++
+        typingPanel?.setNextKeyPrediction(null)
+    }
+
+    private inline fun <T> withEnglishEditorWrite(action: () -> T): T {
+        englishEditorWriteActive = true
+        return try {
+            action()
+        } finally {
+            englishEditorWriteActive = false
+        }
+    }
+
+    private fun invalidatePinyinAdaptiveContext() {
+        pinyinMutationGeneration++
+        pinyinMutationPending = false
+        pinyinAdaptiveContextValid = false
+        pinyinMutationConnection = null
+        pinyinMutationSelection = null
+        pinyinMutationSessionEpoch = -1L
+        rimePinyinController.invalidateEditorTarget()
+        clearAdaptiveKeyboardPrediction()
+    }
+
+    private fun beginPinyinMutation(): Long {
+        pinyinMutationGeneration++
+        if (!pinyinMutationPending) {
+            pinyinMutationConnection = currentInputConnection
+            pinyinMutationSelection = pinyinMutationConnection?.let { currentSelectionOffset(it) }
+            pinyinMutationSessionEpoch = sessionEpoch
+        }
+        pinyinMutationPending = true
+        pinyinAdaptiveContextValid = false
+        clearAdaptiveKeyboardPrediction()
+        return pinyinMutationGeneration
+    }
+
+    private fun rememberPinyinMutationSelection() {
+        val connection = currentInputConnection ?: return
+        if (pinyinMutationConnection !== connection || pinyinMutationSessionEpoch != sessionEpoch) return
+        pinyinMutationSelection = postEditorWriteSelectionOffset(connection)
+    }
+
+    private fun postEditorWriteSelectionOffset(
+        connection: android.view.inputmethod.InputConnection,
+    ): Int? = englishEditAnchor(connection)?.offset
+        ?: observedSelectionOffset.takeIf { observedSelectionConnection === connection }
+
+    private fun pinyinMutationTargetMatchesCurrent(): Boolean {
+        val connection = currentInputConnection ?: return false
+        if (pinyinMutationConnection !== connection || pinyinMutationSessionEpoch != sessionEpoch) return false
+        val current = currentSelectionOffset(connection)
+        val expected = pinyinMutationSelection
+        return expected == null || current == null || current == expected
+    }
+
+    private fun invalidatePinyinEditorContext() {
+        invalidatePinyinAdaptiveContext()
+        dropPinyinComposingState()
+        rimePinyinController.clear()
+        renderPinyinCandidates(emptyList())
+    }
+
+    /**
+     * Queued Rime mutations share one editor target. The operation token fences
+     * result rendering, but must not reject an older key that is already queued
+     * behind a newer key on RimeTaskQueue; target/session fencing still rejects
+     * writes after the editor itself changes.
+     */
+    private fun pinyinEditorFence(@Suppress("UNUSED_PARAMETER") token: Long): () -> Boolean = {
+        if (!pinyinMutationTargetMatchesCurrent()) {
+            invalidatePinyinEditorContext()
+            false
+        } else {
+            true
+        }
+    }
+
+    private fun renderPinyinMutation(token: Long, update: RimeCandidateUpdate) {
+        if (token != pinyinMutationGeneration) return
+        if (!pinyinMutationTargetMatchesCurrent()) {
+            invalidatePinyinEditorContext()
+            return
+        }
+        pinyinAdaptiveContextValid = false
+        pinyinMutationEditorWriteActive = true
+        try {
+            renderPinyinCandidates(update.candidates)
+        } finally {
+            pinyinMutationEditorWriteActive = false
+        }
+        if (token != pinyinMutationGeneration) return
+        pinyinMutationPending = false
+        pinyinAdaptiveContextValid = update.kind != RimeCandidateUpdateKind.RECOVERY &&
+            pinyinComposingActive &&
+            pinyinComposingConnection === currentInputConnection &&
+            pinyinComposingSelection != null
+        updateAdaptiveKeyboardPrediction()
+    }
+
+    private fun validatePinyinCompositionSelection(selectionStart: Int, selectionEnd: Int) {
+        if (pinyinMutationPending) {
+            val knownSelectionMismatch = pinyinMutationSelection != null && (
+                selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd ||
+                    selectionStart >= 0 && selectionStart != pinyinMutationSelection
+                )
+            if (!pinyinMutationEditorWriteActive &&
+                (pinyinMutationConnection !== currentInputConnection ||
+                    pinyinMutationSessionEpoch != sessionEpoch ||
+                    knownSelectionMismatch)
+            ) {
+                invalidatePinyinEditorContext()
+            }
+            return
+        }
+        if (!pinyinComposingActive || rimePinyinController.isEmpty()) return
+        val owner = pinyinComposingConnection
+        val expected = pinyinComposingSelection
+        val knownSelectionMismatch = expected != null && selectionStart >= 0 &&
+            selectionStart != expected
+        if (owner == null || owner !== currentInputConnection ||
+            (selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd) ||
+            knownSelectionMismatch
+        ) {
+            invalidatePinyinEditorContext()
+        }
+    }
+
+    /** Drops the English composition when the host cursor no longer owns it. */
+    private fun validateEnglishCompositionSelection(selectionStart: Int, selectionEnd: Int) {
+        if (englishCandidateCommitActive || englishEditorWriteActive || englishComposingWord.isEmpty()) return
+        val connection = currentInputConnection
+        val anchor = englishComposingEnd
+        val selectionKnown = selectionStart >= 0 && selectionEnd >= 0
+        val anchorMatches = when {
+            anchor == null || !selectionKnown -> true
+            else -> anchor.connection === connection && anchor.offset == selectionStart
+        }
+        val before = runCatching {
+            connection?.getTextBeforeCursor(englishComposingWord.length, 0)?.toString()
+        }.getOrNull()
+        val textMatches = before != null && before.equals(englishComposingWord.toString(), ignoreCase = true)
+        if ((selectionKnown && selectionStart != selectionEnd) || !anchorMatches || !textMatches) {
+            englishComposingWord.clear()
+            englishComposingEnd = null
+            invalidateEnglishCandidates()
+            clearAdaptiveKeyboardPrediction()
+        }
     }
 
     private fun editorActionLabel(): String {
@@ -1215,7 +1449,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             ImeKeyAction.ToggleSymbols -> handleEnglishRow3ModeToggle()
             ImeKeyAction.Space -> {
                 if (latinInputMode == LatinInputMode.PINYIN) {
-                    rimePinyinController.space { renderPinyinCandidates(it) }
+                    val token = beginPinyinMutation()
+                    rimePinyinController.spaceScoped(
+                        { renderPinyinMutation(token, it) },
+                        pinyinEditorFence(token),
+                    )
                 } else {
                     finalizeEnglishComposingWord()
                     commitEnglishSpace()
@@ -1290,6 +1528,21 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         return EnglishEditAnchor(connection, extracted.startOffset + extracted.selectionStart)
     }
 
+    private fun currentSelectionOffset(connection: android.view.inputmethod.InputConnection): Int? =
+        englishEditAnchor(connection)?.offset
+            ?: if (pinyinMutationEditorWriteActive) {
+                null
+            } else {
+                observedSelectionOffset.takeIf { observedSelectionConnection === connection }
+            }
+
+    private fun textBeforeCursor(
+        connection: android.view.inputmethod.InputConnection,
+        length: Int,
+    ): String? = runCatching {
+        connection.getTextBeforeCursor(length, 0)?.toString()
+    }.getOrNull()
+
     private fun clearEnglishAutoText() {
         englishAutoSpace = null
         lastEnglishSpace = null
@@ -1322,10 +1575,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             !ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0) &&
             EnglishAutoText.doubleSpaceMakesFullStop(connection.getTextBeforeCursor(2, 0) ?: "")
         ) {
-            if (connection.deleteSurroundingText(1, 0)) connection.commitText(". ", 1)
+            withEnglishEditorWrite {
+                if (connection.deleteSurroundingText(1, 0)) connection.commitText(". ", 1)
+            }
             return
         }
-        if (connection.commitText(" ", 1)) {
+        if (withEnglishEditorWrite { connection.commitText(" ", 1) }) {
             lastEnglishSpace = englishEditAnchor(connection)
             lastEnglishSpaceAt = now
         }
@@ -1334,18 +1589,27 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     /** Backspace on the English keyboard: same field edit as everywhere else, plus keeping englishComposingWord (and therefore the candidate bar) in sync. In Pinyin mode, deletes from the (never-committed) encoding instead — falls back to the normal field edit only once the encoding is already empty (plan 3.3: "编码为空时 Backspace 恢复现有普通删除"). */
     private fun englishDeleteBackward() {
         if (latinInputMode == LatinInputMode.PINYIN) {
-            rimePinyinController.backspace({ renderPinyinCandidates(it) }, {
+            val token = beginPinyinMutation()
+            rimePinyinController.backspaceScoped({ renderPinyinMutation(token, it) }, {
                 rimePinyinController.resetAssociationContext()
-                deleteBackward()
-            })
+                pinyinMutationEditorWriteActive = true
+                try {
+                    deleteBackward()
+                    rememberPinyinMutationSelection()
+                } finally {
+                    pinyinMutationEditorWriteActive = false
+                }
+            }, pinyinEditorFence(token))
             return
         }
         clearEnglishAutoText()
-        deleteBackward()
+        withEnglishEditorWrite { deleteBackward() }
         if (englishComposingWord.isNotEmpty()) {
             englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
         }
+        englishComposingEnd = currentInputConnection?.let { englishEditAnchor(it) }
         updateEnglishCandidates()
+        updateAdaptiveKeyboardPrediction()
     }
 
     private class LatinCandidate(val label: String, val longPress: (() -> Unit)?, val action: () -> Unit)
@@ -1375,9 +1639,16 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             latinInputMode == LatinInputMode.PINYIN &&
             !ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)
         if (allowed && !preedit.isNullOrEmpty()) {
-            connection.setComposingText(preedit, 1)
+            pinyinMutationEditorWriteActive = true
+            try {
+                connection.setComposingText(preedit, 1)
+            } finally {
+                pinyinMutationEditorWriteActive = false
+            }
             pinyinComposingActive = true
             pinyinComposingConnection = connection
+            pinyinComposingSelection = currentSelectionOffset(connection)
+            if (pinyinMutationPending) pinyinMutationSelection = pinyinComposingSelection
         } else {
             clearPinyinComposingInEditor()
         }
@@ -1403,9 +1674,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun dropPinyinComposingState() {
         pinyinComposingActive = false
         pinyinComposingConnection = null
+        pinyinComposingSelection = null
     }
 
     private fun clearPinyinEncoding() {
+        invalidatePinyinAdaptiveContext()
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
         renderPinyinCandidates(emptyList())
@@ -1413,7 +1686,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     private fun commitRawPinyinInput() {
         if (latinInputMode != LatinInputMode.PINYIN || ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)) return
-        rimePinyinController.commitRawInput({ renderPinyinCandidates(it) }, {})
+        val token = beginPinyinMutation()
+        rimePinyinController.commitRawInputScoped(
+            { renderPinyinMutation(token, it) },
+            {},
+            pinyinEditorFence(token),
+        )
     }
 
     private fun handleTypingCursorMove(delta: Int) {
@@ -1743,12 +2021,22 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             if (char.length == 1 && char[0].isLetter()) {
                 // Feed letter to Rime composition; preserve uppercase when Shift/CapsLock is on
                 // so mixed English tokens (e.g. AI, DNA) work natively in rime_ice.
-                rimePinyinController.appendLetter(char[0]) { renderPinyinCandidates(it) }
+                val token = beginPinyinMutation()
+                rimePinyinController.appendLetterScoped(
+                    char[0],
+                    { renderPinyinMutation(token, it) },
+                    pinyinEditorFence(token),
+                )
                 consumeShiftOnce()
                 return
             }
             val mapped = smartPinyinPunctuation(char)
-            rimePinyinController.insertLiteral(mapped) { renderPinyinCandidates(it) }
+            val token = beginPinyinMutation()
+            rimePinyinController.insertLiteralScoped(
+                mapped,
+                { renderPinyinMutation(token, it) },
+                pinyinEditorFence(token),
+            )
             return
         }
         val connection = currentInputConnection ?: return
@@ -1756,15 +2044,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             EnglishAutoText.swallowsAutoSpace(char) && connection.getTextBeforeCursor(1, 0)?.toString() == " "
         clearEnglishAutoText()
         if (replaceAutoSpace) {
-            if (!connection.deleteSurroundingText(1, 0) || !connection.commitText("$char ", 1)) return
+            val replaced = withEnglishEditorWrite {
+                connection.deleteSurroundingText(1, 0) && connection.commitText("$char ", 1)
+            }
+            if (!replaced) return
             englishAutoSpace = englishEditAnchor(connection)
             finalizeEnglishComposingWord()
             consumeShiftOnce()
             return
         }
-        if (!connection.commitText(char, 1)) return
+        if (!withEnglishEditorWrite { connection.commitText(char, 1) }) return
         if (personalizedLearningAllowed() && char.length == 1 && char[0].isLetter()) {
             englishComposingWord.append(char.lowercase())
+            englishComposingEnd = englishEditAnchor(connection)
             updateEnglishCandidates()
         } else {
             // Digits/punctuation end whatever word was being tracked, same
@@ -1774,6 +2066,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             finalizeEnglishComposingWord()
         }
         consumeShiftOnce()
+        updateAdaptiveKeyboardPrediction()
     }
 
     /** A one-shot capital (the user's or updateAutoShift()'s) is spent by the character just typed. */
@@ -1793,7 +2086,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             }
             englishComposingWord.clear()
         }
+        englishComposingEnd = null
         updateEnglishCandidates()
+        updateAdaptiveKeyboardPrediction()
     }
 
     private fun englishSuggestionsEnabled(): Boolean =
@@ -1802,6 +2097,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun invalidateEnglishCandidates() {
         englishCandidateQueryEpoch++
         if (englishCandidateProviderLazy.isInitialized()) englishCandidateProvider.cancelPendingQuery()
+        if (typingPanel != null) renderEnglishCandidates(emptyList(), englishCandidateQueryEpoch)
     }
 
     /**
@@ -1820,14 +2116,54 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             return
         }
         englishCandidateProvider.queryTopN(prefix, ENGLISH_CANDIDATE_QUERY_LIMIT) { results ->
-            if (epoch == englishCandidateQueryEpoch) renderEnglishCandidates(results)
+            if (epoch == englishCandidateQueryEpoch) renderEnglishCandidates(results, epoch)
         }
     }
 
-    private fun renderEnglishCandidates(words: List<String>) {
-        populateLatinCandidateRow(
-            words.map { word -> LatinCandidate(word, longPress = { forgetEnglishCandidate(word) }) { selectEnglishCandidate(word) } },
+    private fun renderEnglishCandidates(words: List<String>, epoch: Long = englishCandidateQueryEpoch) {
+        val connection = currentInputConnection
+        val binding = EnglishCandidateBinding(
+            epoch = epoch,
+            session = sessionEpoch,
+            connection = connection,
+            anchor = englishComposingEnd,
+            typed = englishComposingWord.toString(),
+            beforeContext = connection?.let { textBeforeCursor(it, CANDIDATE_CONTEXT_WINDOW) },
         )
+        populateLatinCandidateRow(
+            words.map { word ->
+                LatinCandidate(
+                    word,
+                    longPress = {
+                        if (isCurrentEnglishCandidateBinding(binding)) forgetEnglishCandidate(word, binding)
+                    },
+                ) {
+                    if (isCurrentEnglishCandidateBinding(binding)) selectEnglishCandidate(word, binding)
+                }
+            },
+        )
+    }
+
+    private fun isCurrentEnglishCandidateBinding(binding: EnglishCandidateBinding): Boolean {
+        val connection = currentInputConnection ?: return false
+        if (binding.epoch != englishCandidateQueryEpoch || binding.session != sessionEpoch ||
+            englishCandidateCommitActive || connection !== binding.connection ||
+            englishComposingWord.toString() != binding.typed || binding.typed.isEmpty()
+        ) return false
+        val before = runCatching {
+            connection.getTextBeforeCursor(
+                maxOf(binding.typed.length, binding.beforeContext?.length ?: 0),
+                0,
+            )?.toString()
+        }.getOrNull() ?: return false
+        if (!before.endsWith(binding.typed, ignoreCase = true)) return false
+        if (binding.beforeContext != null && !before.endsWith(binding.beforeContext)) return false
+        val anchor = binding.anchor
+        if (anchor == null) return true
+        val current = englishEditAnchor(connection) ?: return true
+        val composingEnd = englishComposingEnd ?: return false
+        return current.offset == anchor.offset && composingEnd.connection === connection &&
+            composingEnd.offset == anchor.offset
     }
 
     /**
@@ -1839,27 +2175,116 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * without this, any drift between the two left the old prefix letters
      * sitting in front of the inserted word instead of being replaced by it.
      */
-    private fun selectEnglishCandidate(word: String) {
+    private fun restoreEnglishCandidateEdit(
+        connection: android.view.inputmethod.InputConnection,
+        typedPrefix: String,
+        replacement: String,
+        beforeWindow: String,
+        expectedResidual: String,
+    ): Boolean {
+        val current = connection.getTextBeforeCursor(beforeWindow.length + replacement.length, 0)?.toString()
+        if (current == expectedResidual + replacement) {
+            if (!connection.deleteSurroundingText(replacement.length, 0)) return false
+            val afterDelete = connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString()
+            if (afterDelete != expectedResidual) return false
+        } else if (current != expectedResidual) {
+            return false
+        }
+        if (!connection.commitText(typedPrefix, 1)) return false
+        return connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow
+    }
+
+    private fun selectEnglishCandidate(word: String, binding: EnglishCandidateBinding) {
         if (!personalizedLearningAllowed()) return
+        if (!isCurrentEnglishCandidateBinding(binding)) return
         val connection = currentInputConnection ?: return
         val typed = englishComposingWord.toString()
-        var typedPrefix = ""
-        for (length in typed.length downTo 1) {
-            val actual = connection.getTextBeforeCursor(length, 0)?.toString()
-            if (actual != null && actual.equals(typed.takeLast(length), ignoreCase = true)) {
-                typedPrefix = actual
-                connection.deleteSurroundingText(length, 0)
-                break
+        if (typed.isEmpty()) return
+        englishCandidateCommitActive = true
+        try {
+            val typedPrefix = connection.getTextBeforeCursor(typed.length, 0)?.toString()
+            if (typedPrefix == null || !typedPrefix.equals(typed, ignoreCase = true)) return
+            val beforeWindow = binding.beforeContext
+                ?: connection.getTextBeforeCursor(typed.length + 1, 0)?.toString()
+                ?: return
+            if (!beforeWindow.endsWith(typedPrefix, ignoreCase = true)) return
+            val expectedResidual = beforeWindow.dropLast(typedPrefix.length)
+            val expectedAfterDelete = binding.anchor?.offset?.minus(typed.length)
+            if (!connection.deleteSurroundingText(typed.length, 0)) {
+                englishComposingWord.clear()
+                englishComposingEnd = null
+                invalidateEnglishCandidates()
+                clearAdaptiveKeyboardPrediction()
+                return
             }
+            val afterDelete = englishEditAnchor(connection)
+            val deleteTextVerified = connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString()
+                ?.endsWith(expectedResidual) == true
+            val deleteCaretVerified = binding.anchor == null ||
+                (afterDelete != null && afterDelete.offset == expectedAfterDelete)
+            if (!deleteTextVerified || !deleteCaretVerified) {
+                if (deleteTextVerified) {
+                    runCatching {
+                        connection.commitText(typedPrefix, 1)
+                        connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow
+                    }
+                }
+                englishComposingWord.clear()
+                englishComposingEnd = null
+                invalidateEnglishCandidates()
+                clearAdaptiveKeyboardPrediction()
+                return
+            }
+            val candidate = EnglishAutoText.candidateText(word, typedPrefix, shiftState == ShiftState.CAPS_LOCK)
+            val replacement = "$candidate "
+            clearEnglishAutoText()
+            if (!connection.commitText(replacement, 1)) {
+                restoreEnglishCandidateEdit(
+                    connection,
+                    typedPrefix,
+                    replacement,
+                    beforeWindow,
+                    expectedResidual,
+                )
+                englishComposingWord.clear()
+                englishComposingEnd = null
+                invalidateEnglishCandidates()
+                clearAdaptiveKeyboardPrediction()
+                return
+            }
+            val afterCommit = englishEditAnchor(connection)
+            val commitTextVerified = connection.getTextBeforeCursor(
+                expectedResidual.length + replacement.length,
+                0,
+            )?.toString()?.endsWith(expectedResidual + replacement) == true
+            val commitCaretVerified = binding.anchor == null ||
+                (expectedAfterDelete != null && afterCommit != null &&
+                    afterCommit.offset == expectedAfterDelete + replacement.length)
+            val commitVerified = commitTextVerified && commitCaretVerified
+            if (!commitVerified) {
+                restoreEnglishCandidateEdit(
+                    connection,
+                    typedPrefix,
+                    replacement,
+                    beforeWindow,
+                    expectedResidual,
+                )
+                englishComposingWord.clear()
+                englishComposingEnd = null
+                invalidateEnglishCandidates()
+                clearAdaptiveKeyboardPrediction()
+                return
+            }
+            englishAutoSpace = afterCommit
+            englishCandidateProvider.recordCommit(word)
+            englishComposingWord.clear()
+            englishComposingEnd = null
+            updateEnglishCandidates()
+            updateAdaptiveKeyboardPrediction()
+            performKeyHaptic()
+        } finally {
+            englishCandidateCommitActive = false
         }
-        val candidate = EnglishAutoText.candidateText(word, typedPrefix, shiftState == ShiftState.CAPS_LOCK)
-        clearEnglishAutoText()
-        if (!connection.commitText("$candidate ", 1)) return
-        englishAutoSpace = englishEditAnchor(connection)
-        englishCandidateProvider.recordCommit(word)
-        englishComposingWord.clear()
-        updateEnglishCandidates()
-        performKeyHaptic()
     }
 
     /**
@@ -1870,7 +2295,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * (silent, not an error toast — a base-dictionary word appearing in the
      * candidate row is completely ordinary, not something to explain away).
      */
-    private fun forgetEnglishCandidate(word: String) {
+    private fun forgetEnglishCandidate(word: String, binding: EnglishCandidateBinding) {
+        if (!isCurrentEnglishCandidateBinding(binding)) return
         if (!englishCandidateProvider.isCustomWord(word)) return
         englishCandidateProvider.forgetCustomWord(word)
         performKeyHaptic()
@@ -1908,23 +2334,66 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun renderPinyinCandidates(candidates: List<String>) {
         val preedit = rimePinyinController.currentPreedit().takeIf { it.isNotEmpty() }
         syncPinyinComposingText(preedit)
+        val connection = pinyinComposingConnection
         val allowForget = personalizedLearningAllowed() && preedit != null
+        val binding = PinyinCandidateBinding(
+            generation = pinyinMutationGeneration,
+            session = sessionEpoch,
+            connection = connection,
+            selection = pinyinComposingSelection,
+            beforeContext = connection?.let { textBeforeCursor(it, CANDIDATE_CONTEXT_WINDOW) },
+        )
         populateLatinCandidateRow(
             candidates.map { char ->
                 LatinCandidate(
                     char,
-                    longPress = if (allowForget) ({ forgetPinyinCandidate(char) }) else null,
-                ) { selectPinyinCandidate(char) }
+                    longPress = if (allowForget) ({
+                        if (isCurrentPinyinCandidateBinding(binding)) forgetPinyinCandidate(char, binding)
+                    }) else null,
+                ) {
+                    if (isCurrentPinyinCandidateBinding(binding)) selectPinyinCandidate(char, binding)
+                }
             },
             leadingLabel = preedit,
             statusHint = rimePinyinController.statusHint(),
         )
+        updateAdaptiveKeyboardPrediction()
     }
 
-    private fun forgetPinyinCandidate(word: String) {
+    private fun isCurrentPinyinCandidateBinding(binding: PinyinCandidateBinding): Boolean {
+        val connection = binding.connection ?: return false
+        if (binding.generation != pinyinMutationGeneration || binding.session != sessionEpoch ||
+            pinyinMutationPending || !pinyinComposingActive ||
+            pinyinComposingConnection !== connection ||
+            binding.selection != null && pinyinComposingSelection != null &&
+                pinyinComposingSelection != binding.selection ||
+            currentInputConnection !== connection
+        ) return false
+        if (binding.beforeContext != null &&
+            textBeforeCursor(connection, binding.beforeContext.length)?.endsWith(binding.beforeContext) != true
+        ) return false
+        val current = currentSelectionOffset(connection)
+        return when {
+            binding.selection != null && current != null -> current == binding.selection
+            else -> true
+        }
+    }
+
+    private fun forgetPinyinCandidate(word: String, binding: PinyinCandidateBinding) {
         if (!personalizedLearningAllowed()) return
-        rimePinyinController.deleteCandidate(word, { renderPinyinCandidates(it) }) { deleted ->
-            if (deleted) {
+        if (!isCurrentPinyinCandidateBinding(binding)) return
+        if (!rimePinyinController.canDeleteCandidate(word)) {
+            clearAdaptiveKeyboardPrediction()
+            return
+        }
+        val token = beginPinyinMutation()
+        rimePinyinController.deleteCandidateScoped(
+            word,
+            { renderPinyinMutation(token, it) },
+            pinyinEditorFence(token),
+        ) { deleted ->
+            val fenceStillValid = pinyinEditorFence(token)
+            if (deleted && token == pinyinMutationGeneration && fenceStillValid() && pinyinAdaptiveContextValid) {
                 performKeyHaptic()
                 OpenLessNativeNotice.makeText(this, ui("已删除「$word」", "Removed \"$word\""), Toast.LENGTH_SHORT).show()
             }
@@ -1932,9 +2401,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     /** Candidate tap is the ONLY way a pinyin candidate reaches the field — see toggleLatinInputMode()'s doc comment on why Space deliberately never does this. */
-    private fun selectPinyinCandidate(char: String) {
+    private fun selectPinyinCandidate(char: String, binding: PinyinCandidateBinding) {
         if (ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)) return
-        rimePinyinController.selectCandidate(char) { renderPinyinCandidates(it) }
+        if (!isCurrentPinyinCandidateBinding(binding)) return
+        if (!rimePinyinController.canSelectCandidate(char)) {
+            clearAdaptiveKeyboardPrediction()
+            return
+        }
+        val token = beginPinyinMutation()
+        rimePinyinController.selectCandidateScoped(
+            char,
+            { renderPinyinMutation(token, it) },
+            pinyinEditorFence(token),
+        )
     }
 
     /**
@@ -1961,7 +2440,16 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         clearEnglishAutoText()
         if (inputMode == InputMode.ENGLISH && latinInputMode == LatinInputMode.PINYIN &&
             !ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)) {
-            rimePinyinController.confirmFirst({ renderPinyinCandidates(it) }, { sendEditorEnterKey() })
+            val token = beginPinyinMutation()
+            rimePinyinController.confirmFirstScoped({ renderPinyinMutation(token, it) }, {
+                pinyinMutationEditorWriteActive = true
+                try {
+                    sendEditorEnterKey()
+                    rememberPinyinMutationSelection()
+                } finally {
+                    pinyinMutationEditorWriteActive = false
+                }
+            }, pinyinEditorFence(token))
             return
         }
         sendEditorEnterKey()
@@ -1986,6 +2474,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         cancelImeSession()
+        invalidatePinyinAdaptiveContext()
         revokeProducerTarget()
         closeDraft()
         super.onStartInput(attribute, restarting)
@@ -2004,6 +2493,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         autoShift = false
         clearEnglishAutoText()
         englishComposingWord.clear()
+        englishComposingEnd = null
         invalidateEnglishCandidates()
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
@@ -2011,12 +2501,20 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         rimePinyinController.setLearningAllowed(personalizedLearningAllowed())
         rimePinyinController.bindCommit { text ->
             if (ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0)) false
-            else if (currentInputConnection?.commitText(text, 1) == true) {
-                dropPinyinComposingState()
-                rimePinyinController.recordCommittedText(text)
-                performKeyHaptic()
-                true
-            } else false
+            else {
+                pinyinMutationEditorWriteActive = true
+                try {
+                    if (withEnglishEditorWrite { currentInputConnection?.commitText(text, 1) == true }) {
+                        rememberPinyinMutationSelection()
+                        dropPinyinComposingState()
+                        rimePinyinController.recordCommittedText(text)
+                        performKeyHaptic()
+                        true
+                    } else false
+                } finally {
+                    pinyinMutationEditorWriteActive = false
+                }
+            }
         }
         if (ImeLearningPolicy.isPassword(attribute?.inputType ?: 0) ||
             ImeEditorFieldPolicy.prefersNumeric(attribute?.inputType ?: 0)) {
@@ -2119,6 +2617,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     override fun onFinishInput() {
         keyboardHeader?.cancelInteractions()
+        invalidatePinyinAdaptiveContext()
         typingPanel?.closeTransientUi()
         clipboardPanel?.cancelInteractions()
         clearEnglishAutoText()
@@ -2128,6 +2627,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         revokeProducerTarget()
         invalidateEnglishCandidates()
         englishComposingWord.clear()
+        englishComposingEnd = null
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
         rimePinyinController.resetAssociationContext()
@@ -2169,7 +2669,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        observedSelectionConnection = currentInputConnection
+        observedSelectionOffset = if (newSelStart >= 0 && newSelStart == newSelEnd) newSelStart else null
         if (draftEdit == null) invalidateEnglishAutoTextSelection(newSelStart, newSelEnd)
+        validateEnglishCompositionSelection(newSelStart, newSelEnd)
+        validatePinyinCompositionSelection(newSelStart, newSelEnd)
         // Selecting another span must not discard the user's pending undo/redo.
         if (newSelStart < 0 || newSelStart != newSelEnd) return
         invalidateDictationResultIfTextChanged()
@@ -2196,10 +2700,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         rimePinyinController.resetAssociationContext()
         if (inputMode != InputMode.ENGLISH) return
         if (latinInputMode == LatinInputMode.PINYIN) {
+            invalidatePinyinAdaptiveContext()
             if (rimePinyinController.isEmpty()) renderPinyinCandidates(emptyList())
         } else if (englishComposingWord.isNotEmpty()) {
             englishComposingWord.clear()
+            englishComposingEnd = null
             updateEnglishCandidates()
+            clearAdaptiveKeyboardPrediction()
+        } else {
+            clearAdaptiveKeyboardPrediction()
         }
     }
 
@@ -2590,6 +3099,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     private fun invalidateSession(message: String) {
         sessionEpoch++
+        clearAdaptiveKeyboardPrediction()
         updateStatus(message)
     }
 
@@ -2832,8 +3342,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     /** Composition and dictation-result state belongs to one text target; drop it when the target flips between the host field and the draft. */
     private fun resetEditingStateForTargetChange() {
+        invalidatePinyinAdaptiveContext()
         clearEnglishAutoText()
         englishComposingWord.clear()
+        englishComposingEnd = null
         invalidateEnglishCandidates()
         clearPinyinComposingInEditor()
         rimePinyinController.clear()
@@ -2858,7 +3370,13 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         draftEdit = object : android.widget.EditText(this) {
             override fun onSelectionChanged(selStart: Int, selEnd: Int) {
                 super.onSelectionChanged(selStart, selEnd)
+                observedSelectionConnection = currentInputConnection
+                observedSelectionOffset = if (selStart >= 0 && selStart == selEnd) selStart else null
                 invalidateEnglishAutoTextSelection(selStart, selEnd)
+                if (!englishCandidateCommitActive && !pinyinMutationEditorWriteActive) {
+                    validateEnglishCompositionSelection(selStart, selEnd)
+                    validatePinyinCompositionSelection(selStart, selEnd)
+                }
             }
         }.apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -3512,6 +4030,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         // keystroke; comfortably more than can fit on screen at once so
         // scrolling actually reveals more real options.
         private const val ENGLISH_CANDIDATE_QUERY_LIMIT = 10
+        private const val CANDIDATE_CONTEXT_WINDOW = 64
         private const val DOUBLE_SPACE_WINDOW_MS = 500L
         // Same hue family as OpenLessOverlayService's OverlayVisualState
         // (recording/processing), plus a light-green "ready" and an amber

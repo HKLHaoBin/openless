@@ -103,6 +103,13 @@ class ImeTypingPanelInstrumentedTest {
         return PointF(rect.exactCenterX(), rect.exactCenterY())
     }
 
+    private fun keyBounds(tag: String): Rect {
+        val key = taggedKey(tag) ?: throw AssertionError("未找到按键 tag=$tag")
+        val rect = Rect(0, 0, key.width, key.height)
+        panel.offsetDescendantRectToMyCoords(key, rect)
+        return rect
+    }
+
     private fun countKeys(): Int {
         var count = 0
         fun walk(view: View) {
@@ -248,6 +255,44 @@ class ImeTypingPanelInstrumentedTest {
     @Test
     fun letterDragRetargetsToFinalKeyOnly() {
         onMain { buildPanel(); pressKey("letters_r1_c1", thenMoveTo = "letters_r1_c2") }
+        assertEquals(listOf<ImeKeyAction>(ImeKeyAction.Text("w")), actions)
+    }
+
+    @Test
+    fun adaptivePredictionChangesBoundaryWithoutChangingVisualBoundsAndFreezesPressedGeometry() {
+        var boundary = 0f
+        var rowY = 0f
+        var qBounds = Rect()
+        var wBounds = Rect()
+        onMain {
+            buildPanel()
+            val q = keyCenter("letters_r1_c1")
+            val w = keyCenter("letters_r1_c2")
+            boundary = (q.x + w.x) / 2f
+            rowY = q.y
+            qBounds = keyBounds("letters_r1_c1")
+            wBounds = keyBounds("letters_r1_c2")
+            dispatch(MotionEvent.ACTION_DOWN, PointF(boundary - 6f, rowY))
+            panel.setNextKeyPrediction(
+                ImeNextKeyPrediction("after-down", mapOf("letters_r1_c2" to 1f), 1f),
+            )
+            assertEquals(qBounds, keyBounds("letters_r1_c1"))
+            assertEquals(wBounds, keyBounds("letters_r1_c2"))
+            dispatch(MotionEvent.ACTION_UP, PointF(boundary - 6f, rowY))
+        }
+        assertEquals(listOf<ImeKeyAction>(ImeKeyAction.Text("q")), actions)
+
+        onMain {
+            buildPanel()
+            val q = keyCenter("letters_r1_c1")
+            val w = keyCenter("letters_r1_c2")
+            val adaptiveBoundary = (q.x + w.x) / 2f
+            panel.setNextKeyPrediction(
+                ImeNextKeyPrediction("new-press", mapOf("letters_r1_c2" to 1f), 1f),
+            )
+            dispatch(MotionEvent.ACTION_DOWN, PointF(adaptiveBoundary - 6f, q.y))
+            dispatch(MotionEvent.ACTION_UP, PointF(adaptiveBoundary - 6f, q.y))
+        }
         assertEquals(listOf<ImeKeyAction>(ImeKeyAction.Text("w")), actions)
     }
 

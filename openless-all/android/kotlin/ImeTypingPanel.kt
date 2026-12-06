@@ -185,6 +185,11 @@ internal class ImeTypingPanel(
         }
     }
 
+    /** Updates transparent key hit geometry without changing the rendered keycaps. */
+    fun setNextKeyPrediction(prediction: ImeNextKeyPrediction?) {
+        grid.setNextKeyPrediction(prediction)
+    }
+
     fun submitCandidates(items: List<Candidate>, preedit: String?, statusHint: String? = null) {
         candidates = items
         candidatePreedit = preedit
@@ -564,6 +569,9 @@ internal class ImeTypingPanel(
         private var pointerActive = false
         private var voiceRejected = false
         private var activePointer = -1
+        private var nextKeyPrediction: ImeNextKeyPrediction? = null
+        private var hitAreas = emptyList<List<ImeHitArea>>()
+        private var activeHitAreas: List<List<ImeHitArea>>? = null
         private val repeat = object : Runnable {
             override fun run() {
                 if (pointerActive && specOf(pressed)?.action == ImeKeyAction.Backspace && !backspaceSwiping && isAttachedToWindow) {
@@ -607,6 +615,11 @@ internal class ImeTypingPanel(
             }
         }
 
+        fun setNextKeyPrediction(prediction: ImeNextKeyPrediction?) {
+            nextKeyPrediction = prediction
+            rebuildHitAreas()
+        }
+
         fun setKeys(layout: List<List<ImeKeySpec>>, inset: Boolean) {
             val sameGeometry = insetSecondRow == inset &&
                 rows.map { row -> row.map { it.id to it.weight } } == layout.map { row -> row.map { it.id to it.weight } }
@@ -620,6 +633,7 @@ internal class ImeTypingPanel(
                     if (preserveSecondary) key.activeOverride = spec.secondary
                 }
                 if (pressed != null && !longPressed && !swipeUpSecondary) showPreview(pressed)
+                rebuildHitAreas()
                 return
             }
             cancelTouch()
@@ -636,6 +650,7 @@ internal class ImeTypingPanel(
                 keys[key] = spec
                 addView(key)
             }
+            rebuildHitAreas()
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -673,6 +688,7 @@ internal class ImeTypingPanel(
                     x += unit * spec.weight
                 }
             }
+            rebuildHitAreas()
         }
 
         override fun onInterceptTouchEvent(event: MotionEvent) = true
@@ -805,6 +821,7 @@ internal class ImeTypingPanel(
         private fun beginPointer(pointerId: Int, x: Float, y: Float) {
             activePointer = pointerId
             pointerActive = true
+            activeHitAreas = hitAreas
             downX = x
             downY = y
             pressed = hit(x, y)
@@ -866,8 +883,28 @@ internal class ImeTypingPanel(
             val rowIndex = (y * rows.size / height.coerceAtLeast(1)).toInt().coerceIn(0, rows.lastIndex.coerceAtLeast(0))
             val row = rows.getOrNull(rowIndex) ?: return null
             val offset = rows.take(rowIndex).sumOf { it.size }
+            val areas = (activeHitAreas ?: hitAreas).getOrNull(rowIndex)
+            if (areas != null && areas.size == row.size) {
+                val areaIndex = areas.indexOfFirst { x <= it.right }
+                if (areaIndex >= 0) return getChildAt(offset + areaIndex) as? KeyCapView
+            }
             return row.indices.mapNotNull { getChildAt(offset + it) as? KeyCapView }
                 .minByOrNull { abs(x - (it.left + it.right) / 2f) }
+        }
+
+        private fun rebuildHitAreas() {
+            if (width <= 0 || height <= 0 || rows.isEmpty() || childCount == 0) {
+                hitAreas = emptyList()
+                return
+            }
+            hitAreas = rows.mapIndexed { rowIndex, row ->
+                val offset = rows.take(rowIndex).sumOf { it.size }
+                val centers = row.indices.map { index ->
+                    val key = getChildAt(offset + index)
+                    (key.left + key.right) / 2f
+                }
+                ImeAdaptiveHitAreas.calculate(row, centers, width.toFloat(), nextKeyPrediction)
+            }
         }
 
         private fun finishTouch() {
@@ -888,6 +925,7 @@ internal class ImeTypingPanel(
             holdingVoice = false
             voiceCancelled = false
             voiceRejected = false
+            activeHitAreas = null
         }
 
         fun cancelTouch() {

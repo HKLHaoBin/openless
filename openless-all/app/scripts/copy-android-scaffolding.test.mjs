@@ -155,6 +155,7 @@ try {
     ['kotlin/ImeGestureSession.kt', 'src/main/java/com/openless/app/ImeGestureSession.kt'],
     ['kotlin/OpenLessProducerCaptureBridge.kt', 'src/main/java/com/openless/app/OpenLessProducerCaptureBridge.kt'],
     ['kotlin/ImeKeyboardModels.kt', 'src/main/java/com/openless/app/ImeKeyboardModels.kt'],
+    ['kotlin/ImeAdaptiveHitAreas.kt', 'src/main/java/com/openless/app/ImeAdaptiveHitAreas.kt'],
     ['kotlin/ImeTypingPanel.kt', 'src/main/java/com/openless/app/ImeTypingPanel.kt'],
     [
       'kotlin/androidTest/ImeTypingPanelInstrumentedTest.kt',
@@ -163,6 +164,10 @@ try {
     [
       'kotlin/test/ImeGestureSessionTest.kt',
       'src/test/java/com/openless/app/ImeGestureSessionTest.kt',
+    ],
+    [
+      'kotlin/test/ImeAdaptiveHitAreasTest.kt',
+      'src/test/java/com/openless/app/ImeAdaptiveHitAreasTest.kt',
     ],
   ]) {
     assert.equal(

@@ -17,6 +17,17 @@ private inline fun <T> imeStage(name: String, action: () -> T): T {
     try { return action() } finally { Trace.endSection() }
 }
 
+internal enum class RimeCandidateUpdateKind {
+    LOCAL,
+    RECOVERY,
+    CLOUD,
+}
+
+internal data class RimeCandidateUpdate(
+    val candidates: List<String>,
+    val kind: RimeCandidateUpdateKind,
+)
+
 /** The common Rime engine owns composition; the host owns target-editor writes. */
 internal class RimePinyinController(context: Context) {
     private val context = context.applicationContext
@@ -34,8 +45,9 @@ internal class RimePinyinController(context: Context) {
     @Volatile private var candidateRevision = 0L
     private var session = ""
     private var sessionGeneration = 0L
-    private var pending = ""
-    private var pendingLiteral = ""
+    private data class PendingEditorWrite(val text: String, val fence: () -> Boolean)
+    private var pending: PendingEditorWrite? = null
+    private var pendingLiteral: PendingEditorWrite? = null
     private var commit: (String) -> Boolean = { false }
     @Volatile private var predictionContext = ""
     fun bindCommit(handler: (String) -> Boolean) { commit = handler }
@@ -43,17 +55,31 @@ internal class RimePinyinController(context: Context) {
     fun currentPreedit(): String = preeditText.ifEmpty { encoding }
     fun statusHint(): String? = statusHint
     fun isEmpty(): Boolean = encoding.isEmpty()
+    fun canSelectCandidate(text: String): Boolean = cloudChoices.contains(text) || candidates.contains(text)
+    fun canDeleteCandidate(text: String): Boolean = !cloudChoices.contains(text) && candidates.contains(text)
     fun preload() { OpenLessRime.preloadAsync(context) }
     fun setLearningAllowed(allowed: Boolean) { learning = allowed; clear(); resetAssociationContext() }
-    fun refresh(update: (List<String>) -> Unit) { submit("state", "", update) }
-    private fun deliver(text: String, epoch: Long): Boolean = onEditor(epoch) { commit(text) }
-    private fun onEditor(epoch: Long, action: () -> Boolean): Boolean {
+    fun refreshScoped(update: (RimeCandidateUpdate) -> Unit, editorFence: () -> Boolean) {
+        submit("state", "", update, editorFence = editorFence)
+    }
+    fun refresh(update: (List<String>) -> Unit) {
+        refreshScoped({ result -> update(result.candidates) }, { true })
+    }
+    private fun verifyEditorFence(epoch: Long, editorFence: () -> Boolean): Boolean =
+        onEditor(epoch, editorFence) { true }
+    private fun deliver(text: String, epoch: Long, fence: () -> Boolean): Boolean =
+        onEditor(epoch, fence) { commit(text) }
+    private fun onEditor(epoch: Long, fence: () -> Boolean, action: () -> Boolean): Boolean {
         val ready = CountDownLatch(1)
         val delivery = AtomicInteger(0) // waiting, executing, complete, cancelled
         var accepted = false
         if (!main.post {
             if (!delivery.compareAndSet(0, 1)) { ready.countDown(); return@post }
-            try { if (epoch == generation) accepted = imeStage("OL.ime.editor") { runCatching(action).getOrDefault(false) } }
+            try {
+                if (epoch == generation && runCatching(fence).getOrDefault(false)) {
+                    accepted = imeStage("OL.ime.editor") { runCatching(action).getOrDefault(false) }
+                }
+            }
             finally { delivery.set(2); ready.countDown() }
         }) return false
         if (!ready.await(5, TimeUnit.SECONDS)) {
@@ -63,15 +89,15 @@ internal class RimePinyinController(context: Context) {
         }
         return accepted && epoch == generation
     }
-    private fun submit(operation: String, argument: String, update: (List<String>) -> Unit, emptyAction: (() -> Unit)? = null) {
+    private fun submit(
+        operation: String,
+        argument: String,
+        update: (RimeCandidateUpdate) -> Unit,
+        emptyAction: (() -> Unit)? = null,
+        editorFence: (() -> Boolean)? = null,
+    ) {
         val epoch = generation
         val revision = ++requestId
-        if (!OpenLessRime.isReady && operation != "state") {
-            statusHint = "词库初始化中…"
-            main.post {
-                if (epoch == generation && revision == requestId && !OpenLessRime.isReady) update(candidates)
-            }
-        }
         val traceQueue = Build.VERSION.SDK_INT >= 29 && Trace.isEnabled()
         if (traceQueue) Trace.beginAsyncSection("OL.ime.queue", revision.toInt())
         worker.execute {
@@ -89,13 +115,14 @@ internal class RimePinyinController(context: Context) {
                     sessionGeneration = OpenLessRime.sessionGeneration
                     session = OpenLessRime.request("create", "", if (learning) "learning" else "private").getString("session")
                 }
-                if (pending.isNotEmpty()) {
-                    check(deliver(pending, epoch)) { "Editor write failed" }
-                    OpenLessRime.request("ack", session); pending = ""
+                pending?.let { write ->
+                    check(deliver(write.text, epoch, write.fence)) { "Editor write failed" }
+                    OpenLessRime.request("ack", session)
+                    pending = null
                 }
-                if (pendingLiteral.isNotEmpty()) {
-                    check(deliver(pendingLiteral, epoch)) { "Editor write failed" }
-                    pendingLiteral = ""
+                pendingLiteral?.let { write ->
+                    check(deliver(write.text, epoch, write.fence)) { "Editor write failed" }
+                    pendingLiteral = null
                 }
                 // Inspect the native composition on the worker, after all earlier keys.
                 // UI snapshots may lag behind fast typing or an in-flight commit.
@@ -115,22 +142,38 @@ internal class RimePinyinController(context: Context) {
                     "commitRaw" -> ""
                     else -> argument
                 }
+                val fence = editorFence ?: error("Editor fence unavailable")
+                check(verifyEditorFence(epoch, fence)) { "Editor target changed" }
                 if (!composing && operation in listOf("backspace", "space", "confirmFirst", "commitRaw")) {
-                    if (operation == "space") check(deliver(" ", epoch)) { "Editor write failed" }
-                    else check(onEditor(epoch) { emptyAction?.invoke(); true }) { "Editor unavailable" }
+                    if (operation == "space") {
+                        check(deliver(" ", epoch, fence)) { "Editor write failed" }
+                    } else {
+                        check(onEditor(epoch, fence) { emptyAction?.invoke(); true }) { "Editor unavailable" }
+                    }
                 } else {
                     state = imeStage("OL.ime.operation") { OpenLessRime.request(nativeOperation, session, nativeArgument) }
                 }
-                if (operation == "literal" && nativeOperation == "confirm") pendingLiteral = argument
-                if (rawBeforeClear.isNotEmpty()) pendingLiteral = rawBeforeClear
-                pending = state.optString("commit")
-                if (pending.isNotEmpty()) {
-                    check(deliver(pending, epoch)) { "Editor write failed" }
-                    state = OpenLessRime.request("ack", session); pending = ""
+                if (operation == "literal" && nativeOperation == "confirm") {
+                    pendingLiteral = PendingEditorWrite(argument, fence)
                 }
-                if (pendingLiteral.isNotEmpty()) {
-                    check(deliver(pendingLiteral, epoch)) { "Editor write failed" }
-                    pendingLiteral = ""
+                if (rawBeforeClear.isNotEmpty()) {
+                    pendingLiteral = PendingEditorWrite(rawBeforeClear, fence)
+                }
+                val commitText = state.optString("commit")
+                pending = if (commitText.isEmpty()) {
+                    null
+                } else {
+                    PendingEditorWrite(commitText, editorFence ?: error("Editor fence unavailable"))
+                }
+                if (pending != null) {
+                    val write = pending ?: error("Pending editor write missing")
+                    check(deliver(write.text, epoch, write.fence)) { "Editor write failed" }
+                    state = OpenLessRime.request("ack", session)
+                    pending = null
+                }
+                pendingLiteral?.let { write ->
+                    check(deliver(write.text, epoch, write.fence)) { "Editor write failed" }
+                    pendingLiteral = null
                 }
                 if (epoch != generation || revision != requestId) return@execute
                 state = imeStage("OL.ime.candidates") { OpenLessRime.request("candidates", session) }
@@ -150,7 +193,9 @@ internal class RimePinyinController(context: Context) {
                     // Keep the native order for selection indices; only reorder the visible list.
                     encoding = input; preeditText = preedit; candidates = result; cloudChoices = emptySet()
                     candidateRevision = state.optLong("revision")
-                    imeStage("OL.ime.renderCandidates") { update(displayed) }
+                    imeStage("OL.ime.renderCandidates") {
+                        update(RimeCandidateUpdate(displayed, RimeCandidateUpdateKind.LOCAL))
+                    }
                     scheduleCloud(input, displayed, epoch, revision, update)
                 }
             } catch (error: Throwable) {
@@ -167,7 +212,8 @@ internal class RimePinyinController(context: Context) {
                         if (epoch == generation && revision == requestId) {
                             statusHint = null
                             encoding = input; preeditText = preedit; candidates = result
-                            candidateRevision = state.optLong("revision"); update(result)
+                            candidateRevision = state.optLong("revision")
+                            update(RimeCandidateUpdate(result, RimeCandidateUpdateKind.RECOVERY))
                         }
                     }
                 }
@@ -176,28 +222,42 @@ internal class RimePinyinController(context: Context) {
                     main.post {
                         if (epoch == generation && revision == requestId) {
                             statusHint = "拼音引擎异常：$reason"
-                            update(emptyList())
+                            update(RimeCandidateUpdate(emptyList(), RimeCandidateUpdateKind.RECOVERY))
                         }
                     }
                 }
             }
         }
     }
+    fun appendLetterScoped(letter: Char, update: (RimeCandidateUpdate) -> Unit, editorFence: () -> Boolean) {
+        submit("key", letter.code.toString(), update, editorFence = editorFence)
+    }
     fun appendLetter(letter: Char, update: (List<String>) -> Unit) {
-        submit("key", letter.code.toString(), update)
+        appendLetterScoped(letter, { result -> update(result.candidates) }, { true })
+    }
+    fun backspaceScoped(update: (RimeCandidateUpdate) -> Unit, deleteFromEditor: () -> Unit, editorFence: () -> Boolean) {
+        submit("backspace", "", update, deleteFromEditor, editorFence)
     }
     fun backspace(update: (List<String>) -> Unit, deleteFromEditor: () -> Unit) {
-        submit("backspace", "", update, deleteFromEditor)
+        backspaceScoped({ result -> update(result.candidates) }, deleteFromEditor, { true })
     }
-    fun selectCandidate(text: String, update: (List<String>) -> Unit) {
+    fun selectCandidateScoped(text: String, update: (RimeCandidateUpdate) -> Unit, editorFence: () -> Boolean) {
         if (cloudChoices.contains(text)) {
-            submit("external", "$candidateRevision@$text", update)
+            submit("external", "$candidateRevision@$text", update, editorFence = editorFence)
             return
         }
         val index = candidates.indexOf(text)
-        if (index >= 0) submit("select_absolute", "$index@$candidateRevision", update)
+        if (index >= 0) submit("select_absolute", "$index@$candidateRevision", update, editorFence = editorFence)
     }
-    fun deleteCandidate(text: String, update: (List<String>) -> Unit, onResult: (Boolean) -> Unit = {}) {
+    fun selectCandidate(text: String, update: (List<String>) -> Unit) {
+        selectCandidateScoped(text, { result -> update(result.candidates) }, { true })
+    }
+    fun deleteCandidateScoped(
+        text: String,
+        update: (RimeCandidateUpdate) -> Unit,
+        editorFence: () -> Boolean,
+        onResult: (Boolean) -> Unit = {},
+    ) {
         if (cloudChoices.contains(text)) { onResult(false); return }
         val index = candidates.indexOf(text)
         if (index < 0) { onResult(false); return }
@@ -205,12 +265,14 @@ internal class RimePinyinController(context: Context) {
         val revision = ++requestId
         val targetRev = candidateRevision
         worker.execute {
+            if (!verifyEditorFence(epoch, editorFence)) return@execute
             val deleted = runCatching {
                 if (epoch != generation || session.isEmpty()) return@runCatching false
                 OpenLessRime.request("delete_candidate", session, "$index@$targetRev")
                 true
             }.getOrDefault(false)
             if (epoch != generation || revision != requestId) return@execute
+            if (!verifyEditorFence(epoch, editorFence)) return@execute
             val refreshed = runCatching { OpenLessRime.request("candidates", session) }.getOrNull()
             main.post {
                 if (epoch != generation || revision != requestId) return@post
@@ -220,25 +282,57 @@ internal class RimePinyinController(context: Context) {
                     val rows = refreshed.optJSONArray("candidates")
                     val result = if (rows == null) emptyList() else (0 until rows.length()).map { rows.getString(it) }
                     encoding = input; preeditText = preedit; candidates = result
-                    candidateRevision = refreshed.optLong("revision"); update(result)
-                }
+                    candidateRevision = refreshed.optLong("revision")
+                    update(RimeCandidateUpdate(result, RimeCandidateUpdateKind.LOCAL))
+                } else update(RimeCandidateUpdate(emptyList(), RimeCandidateUpdateKind.RECOVERY))
                 onResult(deleted)
             }
         }
     }
-    fun space(update: (List<String>) -> Unit) { submit("space", "", update) }
+    fun spaceScoped(update: (RimeCandidateUpdate) -> Unit, editorFence: () -> Boolean) {
+        submit("space", "", update, editorFence = editorFence)
+    }
+    fun space(update: (List<String>) -> Unit) {
+        spaceScoped({ result -> update(result.candidates) }, { true })
+    }
+    fun confirmFirstScoped(update: (RimeCandidateUpdate) -> Unit, emptyAction: () -> Unit, editorFence: () -> Boolean) {
+        submit("confirmFirst", "", update, emptyAction, editorFence)
+    }
     fun confirmFirst(update: (List<String>) -> Unit, emptyAction: () -> Unit) {
-        submit("confirmFirst", "", update, emptyAction)
+        confirmFirstScoped({ result -> update(result.candidates) }, emptyAction, { true })
+    }
+    fun commitRawInputScoped(update: (RimeCandidateUpdate) -> Unit, emptyAction: () -> Unit, editorFence: () -> Boolean) {
+        submit("commitRaw", "", update, emptyAction, editorFence)
     }
     fun commitRawInput(update: (List<String>) -> Unit, emptyAction: () -> Unit) {
-        submit("commitRaw", "", update, emptyAction)
+        commitRawInputScoped({ result -> update(result.candidates) }, emptyAction, { true })
     }
-    fun insertLiteral(text: String, update: (List<String>) -> Unit) { submit("literal", text, update) }
+    fun insertLiteralScoped(text: String, update: (RimeCandidateUpdate) -> Unit, editorFence: () -> Boolean) {
+        submit("literal", text, update, editorFence = editorFence)
+    }
+    fun insertLiteral(text: String, update: (List<String>) -> Unit) {
+        insertLiteralScoped(text, { result -> update(result.candidates) }, { true })
+    }
+    fun deleteCandidate(
+        text: String,
+        update: (List<String>) -> Unit,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        deleteCandidateScoped(text, { result -> update(result.candidates) }, { true }, onResult)
+    }
+    fun invalidateEditorTarget() {
+        generation++
+        requestId++
+        pending = null
+        pendingLiteral = null
+        cloudChoices = emptySet()
+    }
     fun clear() {
         generation++; requestId++; encoding = ""; preeditText = ""; candidates = emptyList(); cloudChoices = emptySet()
+        pending = null; pendingLiteral = null
         worker.execute {
             try { if (session.isNotEmpty()) OpenLessRime.request("destroy", session) }
-            catch (_: Throwable) {} finally { session = ""; pending = ""; pendingLiteral = "" }
+            catch (_: Throwable) {} finally { session = ""; pending = null; pendingLiteral = null }
         }
     }
     // The input queue also belongs to other controllers and dictionary maintenance.
@@ -246,7 +340,13 @@ internal class RimePinyinController(context: Context) {
     private fun cloudEnabled(): Boolean = learning && context.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
         .getBoolean("cloud_pinyin_enabled", false)
 
-    private fun scheduleCloud(input: String, local: List<String>, epoch: Long, revision: Long, update: (List<String>) -> Unit) {
+    private fun scheduleCloud(
+        input: String,
+        local: List<String>,
+        epoch: Long,
+        revision: Long,
+        update: (RimeCandidateUpdate) -> Unit,
+    ) {
         if (!cloudEnabled() || !input.matches(Regex("[a-z']{2,64}"))) return
         main.postDelayed({
             if (!cloudEnabled() || epoch != generation || revision != requestId) return@postDelayed
@@ -259,7 +359,7 @@ internal class RimePinyinController(context: Context) {
                 main.post {
                     if (!cloudEnabled() || epoch != generation || revision != requestId || encoding != input) return@post
                     cloudChoices = rows.toSet()
-                    update(local.take(1) + rows + local.drop(1))
+                    update(RimeCandidateUpdate(local.take(1) + rows + local.drop(1), RimeCandidateUpdateKind.CLOUD))
                 }
             }
         }, 180)

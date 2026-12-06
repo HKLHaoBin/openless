@@ -68,6 +68,7 @@ const KOTLIN_FILES = [
   'OpenLessImeService.kt',
   'ImeGestureSession.kt',
   'ImeKeyboardModels.kt',
+  'ImeAdaptiveHitAreas.kt',
   'ImeTypingPanel.kt',
   'ImeVoicePanel.kt',
   'ImeModeBar.kt',
@@ -120,6 +121,7 @@ const KOTLIN_FILES = [
 const KOTLIN_TEST_FILES = [
   'ImeGestureSessionTest.kt',
   'ImeKeyboardModelsTest.kt',
+  'ImeAdaptiveHitAreasTest.kt',
   'ImeVoiceUiStateTest.kt',
   'ImeVoiceFramePolicyTest.kt',
   'ImeVoiceEligibilityTest.kt',

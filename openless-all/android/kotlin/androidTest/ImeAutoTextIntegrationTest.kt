@@ -134,6 +134,71 @@ class ImeAutoTextIntegrationTest {
         }
     }
 
+    @Test fun unknownSelectionCallbackDoesNotInvalidatePendingPinyinMutation() = instrumentation.runOnMainSync {
+        val (service, _) = editor("draft")
+        val connection = service.currentInputConnection
+        setField(service, "pinyinMutationPending", true)
+        setField(service, "pinyinMutationConnection", connection)
+        setField(service, "pinyinMutationSessionEpoch", 0L)
+        setField(service, "pinyinMutationSelection", null)
+        setField(service, "pinyinMutationEditorWriteActive", false)
+        service.onUpdateSelection(-1, -1, -1, -1, -1, -1)
+        assertTrue(getField<Boolean>(service, "pinyinMutationPending"))
+        assertEquals(connection, getField<InputConnection>(service, "pinyinMutationConnection"))
+    }
+
+    @Test fun queuedOlderPinyinFenceKeepsSameEditorTarget() = instrumentation.runOnMainSync {
+        val (service, _) = editor("draft")
+        val connection = service.currentInputConnection
+        setField(service, "pinyinMutationGeneration", 2L)
+        setField(service, "pinyinMutationPending", true)
+        setField(service, "pinyinMutationConnection", connection)
+        setField(service, "pinyinMutationSessionEpoch", 0L)
+        setField(service, "pinyinMutationSelection", null)
+        val method = OpenLessImeService::class.java.getDeclaredMethod("pinyinEditorFence", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val fence = method.invoke(service, 1L) as Function0<*>
+        assertTrue(fence.invoke() as Boolean)
+    }
+
+    @Test fun positionOpaquePinyinCandidateBindingUsesConnectionAndCompositionOwnership() =
+        instrumentation.runOnMainSync {
+            val (service, _) = editor("draft", reportsPosition = false)
+            val connection = service.currentInputConnection
+            setField(service, "pinyinMutationGeneration", 7L)
+            setField(service, "sessionEpoch", 0L)
+            setField(service, "pinyinMutationPending", false)
+            setField(service, "pinyinComposingActive", true)
+            setField(service, "pinyinComposingConnection", connection)
+            setField(service, "pinyinComposingSelection", null)
+            setField(service, "pinyinAdaptiveContextValid", false)
+            val bindingClass = Class.forName("com.openless.app.OpenLessImeService\$PinyinCandidateBinding")
+            val constructor = bindingClass.declaredConstructors.single().apply { isAccessible = true }
+            val binding = constructor.newInstance(7L, 0L, connection, null, "draft")
+            val method = OpenLessImeService::class.java
+                .getDeclaredMethod("isCurrentPinyinCandidateBinding", bindingClass)
+                .apply { isAccessible = true }
+            assertTrue(method.invoke(service, binding) as Boolean)
+        }
+
+    @Test fun failedCandidateRollbackRestoresTypedPrefixOnlyAfterVerifiedResidual() =
+        instrumentation.runOnMainSync {
+            val (service, edit) = editor("a")
+            edit.setSelection(edit.length)
+            val method = OpenLessImeService::class.java.getDeclaredMethod(
+                "restoreEnglishCandidateEdit",
+                InputConnection::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+            ).apply { isAccessible = true }
+            val connection = service.currentInputConnection
+            val restored = method.invoke(service, connection, "foo", "foobar ", "afoo", "a") as Boolean
+            assertTrue(restored)
+            assertEquals("afoo", edit.text.toString())
+        }
+
     private fun editor(text: String, reportsPosition: Boolean = true): Pair<OpenLessImeService, EditText> {
         val service = OpenLessImeService()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
@@ -170,6 +235,10 @@ class ImeAutoTextIntegrationTest {
     private fun setField(service: OpenLessImeService, name: String, value: Any?) {
         OpenLessImeService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> getField(service: OpenLessImeService, name: String): T =
+        OpenLessImeService::class.java.getDeclaredField(name).apply { isAccessible = true }.get(service) as T
 
     private fun call(service: OpenLessImeService, name: String, vararg args: String) {
         OpenLessImeService::class.java.getDeclaredMethod(name, *args.map { String::class.java }.toTypedArray())
