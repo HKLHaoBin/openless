@@ -2,8 +2,10 @@ package com.openless.app
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
@@ -12,6 +14,7 @@ import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +37,29 @@ class ImeEditingSafetyInstrumentedTest {
     }
     private fun base(edit: EditText) = object : BaseInputConnection(edit, true) {
         override fun getEditable() = edit.text
+    }
+
+    private fun remoteMetadata(edit: EditText, partial: Boolean = false): InputConnection =
+        object : InputConnectionWrapper(base(edit), false) {
+            override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? =
+                ExtractedText().apply {
+                    text = edit.text.toString()
+                    startOffset = 0
+                    partialStartOffset = if (partial) 0 else -1
+                    partialEndOffset = if (partial) edit.length else -1
+                    selectionStart = edit.selectionStart
+                    selectionEnd = edit.selectionEnd
+                }
+        }
+
+    private fun sensitiveService(edit: EditText, connection: InputConnection): OpenLessImeService {
+        val service = bareService()
+        service.onStartInput(EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }, false)
+        set(service, "draftEdit", edit)
+        set(service, "draftConnection", connection)
+        return service
     }
 
     @Test fun backspaceDeletesAnEntireSupplementaryCodepoint() {
@@ -127,6 +153,58 @@ class ImeEditingSafetyInstrumentedTest {
         assertTrue(selections.isEmpty())
     }
 
+    @Test fun falseCommitReturnStillReportsAppliedMutation() {
+        var result: OpenLessImeService.ExternalTextCommitResult? = null
+        onMain {
+            val edit = EditText(context).apply { setText("a"); setSelection(1) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    super.commitText(text, newCursorPosition)
+                    return false
+                }
+            }
+            result = service(edit, connection).commitExternalTextResult("x")
+            assertEquals("ax", edit.text.toString())
+        }
+        assertEquals(OpenLessImeService.ExternalTextCommitResult.APPLIED, result)
+    }
+
+    @Test fun sensitiveRemoteConnectionDeletesCodepointWithoutLocalEditable() {
+        var result: Boolean? = null
+        var text = ""
+        onMain {
+            val edit = EditText(context).apply { setText("a😀"); setSelection(length()) }
+            result = sensitiveService(edit, remoteMetadata(edit)).deleteBackward()
+            text = edit.text.toString()
+        }
+        assertEquals(true, result)
+        assertEquals("a", text)
+    }
+
+    @Test fun sensitiveRemoteConnectionDeletesActiveSelectionWithoutLocalEditable() {
+        var result: Boolean? = null
+        var text = ""
+        onMain {
+            val edit = EditText(context).apply { setText("abcd"); setSelection(1, 3) }
+            result = sensitiveService(edit, remoteMetadata(edit)).deleteBackward()
+            text = edit.text.toString()
+        }
+        assertEquals(true, result)
+        assertEquals("ad", text)
+    }
+
+    @Test fun opaquePartialSelectionUsesSelectionEvidenceWhenContextExcludesSelection() {
+        var result: Boolean? = null
+        var text = ""
+        onMain {
+            val edit = EditText(context).apply { setText("abcd"); setSelection(1, 3) }
+            result = service(edit, remoteMetadata(edit, partial = true)).deleteBackward()
+            text = edit.text.toString()
+        }
+        assertEquals(true, result)
+        assertEquals("ad", text)
+    }
+
     private fun bareService(): OpenLessImeService {
         val service = OpenLessImeService()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
@@ -165,6 +243,32 @@ class ImeEditingSafetyInstrumentedTest {
             if (text.isNullOrEmpty()) emptyComposingWrites++
             return super.setComposingText(text, newCursorPosition)
         }
+    }
+
+    @Test
+    fun falseComposingClearReturnStillDropsStaleOwnership() {
+        var active = true
+        var span = 0
+        onMain {
+            val edit = EditText(context).apply { setText("draft"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    val applied = super.setComposingText(text, newCursorPosition)
+                    return if (text.isNullOrEmpty()) false else applied
+                }
+            }
+            connection.setComposingText("ni", 1)
+            val service = service(edit, connection)
+            set(service, "pinyinComposingActive", true)
+            set(service, "pinyinComposingConnection", connection)
+            set(service, "pinyinComposingText", "ni")
+            clearPinyinComposing(service)
+            active = OpenLessImeService::class.java.getDeclaredField("pinyinComposingActive")
+                .apply { isAccessible = true }.getBoolean(service)
+            span = BaseInputConnection.getComposingSpanStart(edit.text)
+        }
+        assertFalse(active)
+        assertEquals(-1, span)
     }
 
     @Test

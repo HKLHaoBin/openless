@@ -731,6 +731,15 @@ internal class ImeTypingPanel(
                     val y = event.getY(index)
                     val spec = specOf(pressed)
 
+                    if (spec?.action == ImeKeyAction.Backspace &&
+                        (x < 0f || y < 0f || x >= width || y >= height)
+                    ) {
+                        backspaceGestureBlocked = true
+                        handler.removeCallbacks(repeat)
+                        backspaceGesture.cancel()
+                        return true
+                    }
+
                     if (holdingVoice) {
                         voiceCancelled = downY - y > dp(48)
                         renderVoice(voiceMessage.text.toString(), listening, processing)
@@ -862,17 +871,21 @@ internal class ImeTypingPanel(
             }
             val rejected = voiceRejected
             val terminal = hit(x, y)
-            val hadTarget = terminal == pressed && pressed != null
+            val hadTarget = if (wasBackspaceSwipe) {
+                pressed != null && terminal != null
+            } else {
+                terminal == pressed && pressed != null
+            }
             finishTouch()
             when {
                 wasVoice -> onVoiceEnd(cancelled)
                 wasCursorSlide -> Unit
-                wasBackspaceSwipe -> if (!editingLocked && !wasBackspaceGestureBlocked) {
+                wasBackspaceSwipe -> if (hadTarget && !editingLocked && !wasBackspaceGestureBlocked) {
                     when (backspaceDirection) {
                         ImeGestureSession.Direction.LEFT -> onDeleteWord()
                         ImeGestureSession.Direction.UP -> onDeleteAllBeforeCursor()
                         ImeGestureSession.Direction.DOWN -> onUndoDelete()
-                        else -> Unit
+                        else -> if (!didRepeat && spec?.action == ImeKeyAction.Backspace) onAction(ImeKeyAction.Backspace)
                     }
                 }
                 wasBackspaceGestureBlocked -> Unit

@@ -130,7 +130,7 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
                 renderCandidateRow(lastStrokeCandidates)
             }
             "space" -> commitDirect(" ")
-            "backspace" -> if (strokeNumberMode) service.deleteBackward() else deleteStroke()
+            "backspace" -> if (strokeNumberMode) deleteNumberModeBackward() else deleteStroke()
             "enter" -> { abandonComposition(); service.sendEnterKey() }
             "clear" -> clearStrokes()
             "symbols" -> { strokeNumberMode = true; numberSymbolMode = true; symbolPageIndex = 0; refreshPanel() }
@@ -225,11 +225,34 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
 
     private fun commitWord(word: String): Boolean {
         if (word.isEmpty() || service.isSensitiveField(service.currentInputEditorInfo)) return false
-        val connection = service.currentInputConnection ?: return false
-        if (!connection.commitText(service.outputScript(word), 1)) return false
-        confirmedText = if (service.personalizedLearningAllowed()) RimePrediction.append(confirmedText, word) else ""
-        clearStrokes()
-        return true
+        val target = service.currentInputConnection
+        return when (service.commitExternalTextResult(service.outputScript(word), target)) {
+            OpenLessImeService.ExternalTextCommitResult.APPLIED -> {
+                confirmedText = if (service.personalizedLearningAllowed()) RimePrediction.append(confirmedText, word) else ""
+                clearStrokes()
+                true
+            }
+            OpenLessImeService.ExternalTextCommitResult.NOT_APPLIED -> false
+            OpenLessImeService.ExternalTextCommitResult.UNKNOWN -> {
+                // Do not retry a write whose host-side result is ambiguous:
+                // retaining the stroke composition could duplicate already
+                // inserted text on the next candidate tap.
+                if (service.currentInputConnection === target) abandonComposition()
+                false
+            }
+        }
+    }
+
+    private fun deleteNumberModeBackward() {
+        val target = service.currentInputConnection
+        val deleted = service.deleteBackward()
+        if (deleted != false && service.currentInputConnection === target) {
+            strokeQueryEpoch++
+            confirmedText = ""
+            lastStrokeCandidates = emptyList()
+            candidateEntries = emptyList()
+            refreshPanel()
+        }
     }
 
     private fun deleteStroke() {
@@ -248,9 +271,14 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
             updateStrokePreview()
             renderCandidateRow(emptyList())
         } else {
-            service.deleteBackward()
-            confirmedText = ""
-            populateCandidateRow(emptyList())
+            val target = service.currentInputConnection
+            val deleted = service.deleteBackward()
+            if (deleted != false && service.currentInputConnection === target) {
+                strokeQueryEpoch++
+                confirmedText = ""
+                lastStrokeCandidates = emptyList()
+                populateCandidateRow(emptyList())
+            }
         }
     }
 
@@ -270,7 +298,13 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
     }
 
     private fun commitDirect(text: String) {
-        abandonComposition()
-        service.currentInputConnection?.commitText(text, 1)
+        val target = service.currentInputConnection
+        when (service.commitRawTextResult(text, target)) {
+            OpenLessImeService.ExternalTextCommitResult.APPLIED -> abandonComposition()
+            OpenLessImeService.ExternalTextCommitResult.UNKNOWN -> {
+                if (service.currentInputConnection === target) abandonComposition()
+            }
+            OpenLessImeService.ExternalTextCommitResult.NOT_APPLIED -> Unit
+        }
     }
 }

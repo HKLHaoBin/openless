@@ -381,8 +381,20 @@ class ImeTypingPanelInstrumentedTest {
     fun backspaceSwipeDownTriggersUndoWithoutPlainBackspace() {
         onMain {
             buildPanel()
-            val start = keyCenter("backspace")
-            val down = PointF(start.x, start.y + 160f)
+            // Keep the synthetic panel bounds density-scaled: the gesture
+            // threshold is in dp, while this test's old fixed 900px bottom
+            // could put the endpoint outside the panel on dense devices.
+            layoutPanel(height = maxOf(900, (900f * context.resources.displayMetrics.density).toInt()))
+            val key = taggedKey("backspace") ?: throw AssertionError("未找到退格键")
+            val rect = Rect(0, 0, key.width, key.height)
+            panel.offsetDescendantRectToMyCoords(key, rect)
+            val start = PointF(
+                rect.exactCenterX(),
+                rect.top + minOf(4f, (rect.height() - 1).coerceAtLeast(0).toFloat()),
+            )
+            val threshold = 42f * context.resources.displayMetrics.density
+            val down = PointF(start.x, start.y + threshold)
+            check(down.y < panel.height) { "下滑端点必须位于面板内: y=${down.y}, height=${panel.height}" }
             dispatch(MotionEvent.ACTION_DOWN, start)
             dispatch(MotionEvent.ACTION_MOVE, down)
             dispatch(MotionEvent.ACTION_UP, down)

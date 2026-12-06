@@ -68,6 +68,20 @@ class ImeAutoTextIntegrationTest {
         assertEquals("word.  ", edit.text.toString())
     }
 
+    @Test fun rejectedEnglishSpaceReplacementClearsStaleComposingWord() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("word")
+        val rejectingConnection = object : InputConnectionWrapper(connection(edit, true), false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = false
+        }
+        setField(service, "draftConnection", rejectingConnection)
+        (getField(service, "englishComposingWord") as StringBuilder).append("word")
+
+        call(service, "commitEnglishSpace")
+
+        assertEquals("word", edit.text.toString())
+        assertEquals("", getField(service, "englishComposingWord").toString())
+    }
+
     @Test fun selectedTextAndUnknownPositionsDoNotDeleteNeighboringSpaces() = instrumentation.runOnMainSync {
         val (service, edit) = editor("a word ")
         armCandidateSpace(service)
@@ -199,6 +213,32 @@ class ImeAutoTextIntegrationTest {
         assertEquals("abf", edit.text.toString())
     }
 
+    @Test fun deleteAllBeforeCursorInLargeDocumentCanBeUndone() = instrumentation.runOnMainSync {
+        val original = "p".repeat(100) + "s".repeat(70_000)
+        val (service, edit) = editor(original)
+        edit.setSelection(100)
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals("s".repeat(70_000), edit.text.toString())
+
+        call(service, "handleTypingUndoDelete")
+        assertEquals(original, edit.text.toString())
+        assertEquals(100, edit.selectionStart)
+        assertEquals(100, edit.selectionEnd)
+    }
+
+    @Test fun selectedDeleteAwayFromCaretInLargeDocumentCanBeUndone() = instrumentation.runOnMainSync {
+        val original = "a".repeat(70_000) + "XYZ" + "b".repeat(100)
+        val (service, edit) = editor(original)
+        edit.setSelection(70_000, 70_003)
+        call(service, "deleteBackward")
+        assertEquals("a".repeat(70_000) + "b".repeat(100), edit.text.toString())
+
+        call(service, "handleTypingUndoDelete")
+        assertEquals(original, edit.text.toString())
+        assertEquals(70_000, edit.selectionStart)
+        assertEquals(70_003, edit.selectionEnd)
+    }
+
     @Test fun ordinaryBackspaceUsesARealSelectionWhenSelectedTextIsUnavailable() = instrumentation.runOnMainSync {
         val (service, edit) = editor("abcdef", reportsPosition = false, reportsSelection = false)
         edit.setSelection(2, 5)
@@ -247,6 +287,67 @@ class ImeAutoTextIntegrationTest {
         assertEquals("abcdef", edit.text.toString())
         assertEquals(2, edit.selectionStart)
         assertEquals(5, edit.selectionEnd)
+    }
+
+    @Test fun noOpBackspaceAtTheStartPreservesDeleteUndo() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        call(service, "handleTypingDeleteAllBeforeCursor")
+        assertEquals("", edit.text.toString())
+
+        call(service, "deleteBackward")
+        call(service, "handleTypingUndoDelete")
+        assertEquals("abc", edit.text.toString())
+        assertEquals(3, edit.selectionStart)
+        assertEquals(3, edit.selectionEnd)
+    }
+
+    @Test fun nonEditingShiftActionPreservesDeleteUndo() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        call(service, "deleteBackward")
+        assertEquals("ab", edit.text.toString())
+
+        callKeyAction(service, ImeKeyAction.Shift)
+        call(service, "handleTypingUndoDelete")
+        assertEquals("abc", edit.text.toString())
+    }
+
+    @Test fun clipboardHistoryPasteInvalidatesDeleteUndo() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        call(service, "deleteBackward")
+        assertEquals("ab", edit.text.toString())
+
+        call(service, "pasteClipboardHistory", "z")
+        call(service, "handleTypingUndoDelete")
+        assertEquals("abz", edit.text.toString())
+    }
+
+    @Test fun successfulClipboardHistoryPasteDismissesStaleQuickChip() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        call(service, "offerClipboardQuickChip", "1234")
+        call(service, "pasteClipboardHistory", "z")
+
+        val payload = OpenLessImeService::class.java.getDeclaredField("quickChipPayload")
+            .apply { isAccessible = true }.get(service)
+        assertTrue(payload == null)
+        assertEquals("abcz", edit.text.toString())
+    }
+
+    @Test fun successfulContextMenuPasteDismissesStaleQuickChip() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("abc")
+        val pasteConnection = object : InputConnectionWrapper(connection(edit, true), false) {
+            override fun performContextMenuAction(id: Int): Boolean {
+                if (id == android.R.id.paste) super.commitText("z", 1)
+                return true
+            }
+        }
+        setField(service, "draftConnection", pasteConnection)
+        call(service, "offerClipboardQuickChip", "1234")
+        call(service, "pasteClipboardContextMenu")
+
+        val payload = OpenLessImeService::class.java.getDeclaredField("quickChipPayload")
+            .apply { isAccessible = true }.get(service)
+        assertTrue(payload == null)
+        assertEquals("abcz", edit.text.toString())
     }
 
     private fun editor(
@@ -300,9 +401,23 @@ class ImeAutoTextIntegrationTest {
         OpenLessImeService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
     }
 
+    private fun getField(service: OpenLessImeService, name: String): Any =
+        OpenLessImeService::class.java.getDeclaredField(name).apply { isAccessible = true }.get(service)
+
     private fun call(service: OpenLessImeService, name: String, vararg args: String) {
-        OpenLessImeService::class.java.getDeclaredMethod(name, *args.map { String::class.java }.toTypedArray())
-            .apply { isAccessible = true }.invoke(service, *args)
+        val parameterTypes = args.map { String::class.java }.toTypedArray()
+        val method = OpenLessImeService::class.java.declaredMethods.firstOrNull {
+            (it.name == name || it.name.startsWith(name + "\$")) && it.parameterTypes.contentEquals(parameterTypes)
+        } ?: error("No method $name with ${parameterTypes.size} parameters")
+        method.apply { isAccessible = true }.invoke(service, *args)
+    }
+
+    private fun callKeyAction(service: OpenLessImeService, action: ImeKeyAction) {
+        val method = OpenLessImeService::class.java.declaredMethods.firstOrNull {
+            (it.name == "handleTypingAction" || it.name.startsWith("handleTypingAction" + "\$")) &&
+                it.parameterTypes.size == 1 && it.parameterTypes[0] == ImeKeyAction::class.java
+        } ?: error("No handleTypingAction method")
+        method.apply { isAccessible = true }.invoke(service, action)
     }
 
     private fun probe(id: String, hypothesis: String, observed: Boolean) {
