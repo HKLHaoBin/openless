@@ -4537,18 +4537,18 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         rimePinyinController.setLearningAllowed(personalizedLearningAllowed())
         rimePinyinController.bindCommit { text ->
             val commitConnection = currentInputConnection
+            fun clearPinyinStateIfOwned() {
+                if (currentInputConnection === commitConnection) {
+                    finishPinyinComposingAfterUncertainState(commitConnection)
+                    rimePinyinController.clear()
+                    populateLatinCandidateRow(emptyList())
+                } else {
+                    invalidateTypingDeleteUndoFor(commitConnection)
+                }
+            }
             try {
                 if (commitConnection == null) {
                     return@bindCommit false
-                }
-                fun clearPinyinStateIfOwned() {
-                    if (currentInputConnection === commitConnection) {
-                        finishPinyinComposingAfterUncertainState(commitConnection)
-                        rimePinyinController.clear()
-                        populateLatinCandidateRow(emptyList())
-                    } else {
-                        invalidateTypingDeleteUndoFor(commitConnection)
-                    }
                 }
                 if (isSensitiveField(currentInputEditorInfo)) {
                     false
