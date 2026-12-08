@@ -56,8 +56,8 @@ class NativeSegmentedControl(
         val x = fromX; val width = fromWidth
         val target = buttons[index]
         motion = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 200L
-            interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            duration = 300L
+            interpolator = PathInterpolator(0f, 0f, .58f, 1f)
             addUpdateListener {
                 val p = it.animatedValue as Float
                 fromX = x + (target.left - x) * p

@@ -18,7 +18,9 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
     private val copy = MainUiCopy()
     private val words = NativeSettingsCopy(copy)
     private val menu = NativeSettingsMenu(activity, theme)
-    private val status = MainUiViews.text(activity, "", 12f, theme.danger)
+    private val status = MainUiViews.text(activity, "", 13f, theme.secondaryText).apply {
+        setPadding(0, activity.dp(8), 0, 0)
+    }
     private val form = MainUiViews.column(activity)
     private val secrets = mutableListOf<NativeTextField>()
     private var closed = false
@@ -47,7 +49,7 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
             if (providers.isNullOrEmpty()) return@providers failedRead()
             if (channelId == null) bind(providers.filterNot { it.providerType.startsWith("local-") }, null, null)
             else if (kind == "omni") request("get_native_channel_fields", args().put("id", channelId), { it as JSONObject }) { fields ->
-                fields.fold({ bind(providers, NativeChannel(channelId, channelId, channelId, true), it) }, { failedRead() })
+                fields.fold({ bind(providers.filter { p -> p.providerType == channelId }, NativeChannel(channelId, channelId, channelId, true), it) }, { failedRead() })
             } else request("list_channels", args(), NativeScreenData::channels) channels@{ reply ->
                 val channel = reply.getOrNull()?.items?.firstOrNull { it.id == channelId } ?: return@channels failedRead()
                 request("get_native_channel_fields", args().put("id", channel.id), { it as JSONObject }) { fields ->
@@ -61,14 +63,14 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
         onValidityChanged?.invoke(false)
     }
     private fun label(text: String, hint: String = ""): LinearLayout = LinearLayout(activity).apply {
-        orientation = HORIZONTAL
-        addView(MainUiViews.text(activity, text, 12.5f, theme.secondaryText, true), LayoutParams(0, -2, 1f))
-        if (hint.isNotEmpty()) addView(MainUiViews.text(activity, hint, 12f, theme.secondaryText))
+        orientation = VERTICAL
+        addView(MainUiViews.text(activity, text, 13f, theme.text, true), LayoutParams(-1, -2))
+        if (hint.isNotEmpty()) addView(MainUiViews.text(activity, hint, 12f, theme.secondaryText), LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
     }
     private fun field(label: String, secret: Boolean = false): NativeTextField = NativeTextField(activity, theme).apply {
         contentDescription = label; hint = label; isSaveEnabled = false; setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        minimumHeight = activity.dp(46); textSize = 14.5f
+        minimumHeight = activity.dp(48); textSize = 14.5f
         background = ripple(theme.surface, activity.dp(14f), theme.outline, theme.accent)
         setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
         if (secret) secrets += this
@@ -76,7 +78,9 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
     private fun bind(providers: List<NativeProviderDescriptor>, channel: NativeChannel?, values: JSONObject?) {
         if (providers.isEmpty()) { failedRead(); return }
         busy = false; status.text = ""; form.removeAllViews()
-        var descriptor = providers.firstOrNull { it.providerType == channel?.provider } ?: providers.first()
+        val existing = providers.firstOrNull { it.providerType == channel?.provider }
+        if (channel != null && existing == null) { failedRead(); return }
+        var descriptor = existing ?: providers.first()
         val picker = MainUiViews.column(activity, 14).apply {
             background = ripple(theme.surface, activity.dp(16f), theme.outline, theme.accent)
             minimumHeight = activity.dp(50)
@@ -87,31 +91,52 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
         picker.addView(name); picker.addView(code)
         form.addView(label(t("提供商", "Provider")))
         form.addView(picker, LayoutParams(-1, -2).apply { topMargin = activity.dp(6); bottomMargin = activity.dp(12) })
+        val guidance = MainUiViews.text(activity, "", 13f, theme.secondaryText)
+        form.addView(guidance, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(16) })
         val fields = MainUiViews.column(activity)
-        form.addView(fields)
+        form.addView(fields, LayoutParams(-1, -2))
         var inputs = emptyList<Pair<NativeCredentialField, NativeTextField>>()
         fun validate(): Boolean {
+            val endpoint = inputs.firstOrNull { it.first.account.endsWith(".endpoint") }?.second?.text.toString().trim()
+            val keyOptional = NativeScreenData.optionalProviderKey(descriptor, endpoint)
             val ok = !busy && !uncertain && inputs.isNotEmpty() && inputs.all { (f, view) ->
                 val value = view.text.toString().trim()
-                when { f.secret -> channel != null || value.isNotEmpty(); f.account.endsWith(".endpoint") -> NativeScreenData.validProviderEndpoint(value, allowWebSocket = kind == "asr"); else -> value.isNotEmpty() }
+                when { f.secret -> channel != null || keyOptional || value.isNotEmpty(); f.account.endsWith(".endpoint") -> NativeScreenData.validProviderEndpoint(value, allowWebSocket = kind == "asr"); else -> value.isNotEmpty() }
             }
             valid = ok; onValidityChanged?.invoke(ok)
             return ok
         }
         fun build(initial: Boolean) {
             secrets.forEach { it.text.clear() }; secrets.clear(); fields.removeAllViews()
-            name.text = words.provider(descriptor.providerType) + "    " + t("选择 ⌄", "Choose ⌄")
+            name.text = words.provider(descriptor.providerType) + if (channel == null) "  ⌄" else ""
             code.text = descriptor.defaultModel.orEmpty()
+            code.visibility = if (code.text.isEmpty()) View.GONE else View.VISIBLE
+            guidance.text = if (descriptor.providerType == "lmstudio")
+                t("连接电脑上的 LM Studio 服务，不会在手机内运行语言模型。填写手机可访问的局域网地址（如 http://192.168.1.10:1234/v1）和已加载的模型 ID；localhost 指手机自身。API Key 可选。",
+                    "Connect to LM Studio on your computer; this does not run a language model on the phone. Use a LAN address reachable from the phone (e.g. http://192.168.1.10:1234/v1) and the loaded model ID. localhost means this phone. API Key is optional.")
+            else t("配置会加密保存在本机。留空密钥可保留已保存值；保存不会自动测试网络连接。",
+                "Configuration is encrypted on this device. Leave a saved key blank to keep it. Saving does not test the network.")
             val candidate = channel ?: NativeChannel("draft", "", descriptor.providerType, false)
             // API Key, model, Base URL follow the HTML field order; vendor-specific credentials remain explicit.
-            val definitions = NativeScreenData.editorCredentialFields(kind, candidate).sortedBy { when { it.secret -> 0; it.account.endsWith(".endpoint") -> 2; else -> 1 } }
+            val definitions = NativeScreenData.editorCredentialFields(kind, candidate)
+                .filter { it.secret || kind != "asr" || descriptor.authRequirement !in setOf("volcengine", "xfyun", "tencent_cloud") }
+                .sortedBy { when { it.secret -> 0; it.account.endsWith(".endpoint") -> 2; else -> 1 } }
             inputs = definitions.map { definition ->
                 val title = if (definition.account.endsWith(".endpoint")) t("接口地址（Base URL）", "Base URL") else if (!definition.secret) t("模型名称", "Model name") else words.field(definition.account, definition.label)
                 val body = MainUiViews.column(activity)
-                body.addView(label(title, if (definition.secret) t("仅存于本机钥匙库", "Stored in local keystore") else ""))
+                body.addView(label(title, if (definition.secret) {
+                    if (descriptor.authRequirement.lowercase() in setOf("endpoint_model_optional_api_key", "api_key_unless_custom_endpoint"))
+                        t("自定义端点可不填；已有密钥留空保留", "Optional for custom endpoints; leave blank to keep a saved key")
+                    else t("仅存于本机钥匙库", "Stored in local keystore")
+                } else ""))
                 val view = field(title, definition.secret)
                 if (definition.secret && channel != null) view.hint = t("留空保留已保存密钥", "Leave blank to keep saved key")
-                if (!definition.secret) view.setText(if (initial && values != null) values.optString(if (definition.account.endsWith(".endpoint")) "endpoint" else "model", "") else if (definition.account.endsWith(".endpoint")) descriptor.defaultEndpoint.orEmpty() else descriptor.defaultModel.orEmpty())
+                if (!definition.secret) {
+                    val key = if (definition.account.endsWith(".endpoint")) "endpoint" else "model"
+                    val fallback = if (key == "endpoint") descriptor.defaultEndpoint.orEmpty() else descriptor.defaultModel.orEmpty()
+                    view.setText(if (initial && values != null && !values.isNull(key)) values.optString(key) else fallback)
+                    if (key == "endpoint") view.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                }
                 if (definition.secret) {
                     val box = LinearLayout(activity).apply { orientation = HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL; background = rounded(theme.surface, activity.dp(14f), theme.outline) }
                     view.background = null; box.addView(view, LayoutParams(0, -2, 1f))
@@ -120,7 +145,12 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
                         view.transformationMethod = if (showing) android.text.method.PasswordTransformationMethod.getInstance() else null
                         view.setSelection(view.text.length)
                         (box.getChildAt(1) as android.widget.Button).text = if (showing) t("显示", "Show") else t("隐藏", "Hide")
-                    }.apply { textSize = 12f; background = null; minWidth = 0; minimumWidth = 0 }, LayoutParams(activity.dp(54), -2))
+                    }.apply {
+                        textSize = 12f; background = null
+                        minWidth = activity.dp(54); minimumWidth = minWidth
+                        setPadding(activity.dp(8), 0, activity.dp(8), 0)
+                        setSingleLine(true)
+                    }, LayoutParams(-2, -2))
                     body.addView(box, LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
                 } else body.addView(view, LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
                 view.addTextChangedListener(object : android.text.TextWatcher {
@@ -131,15 +161,10 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
                 fields.addView(body, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
                 definition to view
             }
-            fields.addView(NativeSwitch(activity, theme).apply {
-                text = t("流式输出", "Streaming output"); isEnabled = false; isChecked = false
-                contentDescription = t("流式输出：当前宿主未开放配置", "Streaming output: configuration unavailable on this host")
-            })
-            fields.addView(MainUiViews.text(activity, t("降低首字响应延迟 · 当前 Android 宿主未开放流式配置", "Lower first-token latency · Streaming configuration unavailable on this host"), 12f, theme.secondaryText))
             validate()
         }
         picker.setOnClickListener {
-            if (!busy && !uncertain && !closed) menu.show(picker, providers.map { NativeSettingsMenu.Option(words.provider(it.providerType), it.defaultModel.orEmpty() + " · " + it.defaultEndpoint.orEmpty().removePrefix("https://")) }, providers.indexOf(descriptor), true,
+            if (!busy && !uncertain && !closed) menu.show(picker, providers.map { NativeSettingsMenu.Option(words.provider(it.providerType), listOfNotNull(it.defaultModel, it.defaultEndpoint?.removePrefix("https://")).filter(String::isNotBlank).joinToString(" · ")) }, providers.indexOf(descriptor), true,
                 t("选择提供商", "Choose provider")) { index -> descriptor = providers[index]; build(false) }
         }
         // Existing channel type cannot be changed by set_credential; do not silently save under the old type.

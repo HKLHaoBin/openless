@@ -49,7 +49,7 @@ data class NativeSettings(val theme: String, val retentionDays: Int, val debugAu
                           val localFallback: Boolean = false)
 data class NativeSettingsSnapshot(val preferences:NativeSettings,val revision:Long)
 data class NativeCredentialsStatus(val activeAsrProvider:String,val activeLlmProvider:String,val pipelineMode:String,val asrConfigured:Boolean,val llmConfigured:Boolean,val omniConfigured:Boolean)
-data class NativeProviderDescriptor(val providerType:String,val labelKey:String,val authRequirement:String,val defaultEndpoint:String?, val defaultModel: String? = null, val staticModels: List<String> = emptyList())
+data class NativeProviderDescriptor(val providerType:String,val labelKey:String,val authRequirement:String,val defaultEndpoint:String?, val defaultModel: String? = null, val staticModels: List<String> = emptyList(), val endpointPresets: List<String> = emptyList())
 data class NativeLocalModel(val runtime:String,val modelId:String,val displayName:String,val family:String,val mode:String?,val installed:Boolean,val downloadedBytes:Long,val sizeBytes:Long?,
                             val supportedMirrors: List<String> = listOf("huggingface", "hf-mirror"))
 data class NativeCredentialField(val account:String,val label:String,val secret:Boolean=true)
@@ -245,7 +245,7 @@ object NativeScreenData {
         if (kind == "llm") {
             val current = credentialFields(kind, channel)
             return (listOf(NativeCredentialField("ark.endpoint", "Base URL", false),
-                NativeCredentialField("ark.model_id", "Model", false)) + current).distinctBy { it.account }
+                NativeCredentialField("ark.model_id", "Model", false), NativeCredentialField("ark.api_key", "API Key")) + current).distinctBy { it.account }
         }
         require(kind == "asr")
         if (channel.provider.startsWith("local-") || channel.provider.startsWith("experimental-") ||
@@ -253,6 +253,30 @@ object NativeScreenData {
         val auth = credentialFields(kind, channel).ifEmpty { listOf(NativeCredentialField("asr.api_key", "API Key")) }
         return listOf(NativeCredentialField("asr.endpoint", "Base URL", false),
             NativeCredentialField("asr.model", "Model", false)) + auth
+    }
+    /** Mirrors Core provider_rules::api_key_required; vendor presets are not custom endpoints. */
+    fun optionalProviderKey(provider: NativeProviderDescriptor, endpoint: String): Boolean {
+        fun normalize(value: String) = value.trim().trimEnd('/').removeSuffix("/chat/completions")
+            .removeSuffix("/responses").removeSuffix("/messages").trimEnd('/').lowercase(java.util.Locale.ROOT)
+        fun matchesPreset(preset: String): Boolean = runCatching {
+            val current = java.net.URI(endpoint.trim()); val target = java.net.URI(preset)
+            fun port(uri: java.net.URI) = if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+            fun path(uri: java.net.URI): String {
+                val base = uri.path.orEmpty().trimEnd('/')
+                val suffix = listOf("/chat/completions", "/responses", "/messages", "/models").firstOrNull { base.endsWith(it) }
+                return (if (suffix == null) base else base.removeSuffix(suffix)).removeSuffix("/v3")
+            }
+            current.scheme.equals(target.scheme, true) && current.host.equals(target.host, true) &&
+                port(current) == port(target) && current.rawUserInfo == null && current.rawQuery == null && current.rawFragment == null &&
+                path(current) == path(target)
+        }.getOrDefault(false)
+        return when (provider.authRequirement) {
+            "none", "endpoint_model_optional_api_key" -> true
+            "api_key_unless_custom_endpoint" -> endpoint.isNotBlank() &&
+                provider.defaultEndpoint?.let { normalize(it) == normalize(endpoint) } != true &&
+                provider.endpointPresets.none(::matchesPreset)
+            else -> false
+        }
     }
     fun credentialCommand(kind:String,channel:NativeChannel,field:NativeCredentialField,value:String):NativeChannelCommand {
         val allowed=credentialFields(kind,channel);check(allowed.any{it.account==field.account});val secret=value.trim();require(secret.isNotEmpty())
@@ -294,7 +318,8 @@ object NativeScreenData {
             val o=a.getJSONObject(index)
             NativeProviderDescriptor(o.getString("providerType"),o.getString("labelKey"),o.getString("authRequirement"),if(o.isNull("defaultEndpoint"))null else o.getString("defaultEndpoint"),
                 if(o.isNull("defaultModel")) null else o.getString("defaultModel"),
-                o.optJSONArray("staticModels")?.let(::modelNames).orEmpty())
+                o.optJSONArray("staticModels")?.let(::modelNames).orEmpty(),
+                o.optJSONArray("endpointPresets")?.let { presets -> (0 until presets.length()).mapNotNull { presets.optJSONObject(it)?.optString("endpoint")?.takeIf(String::isNotBlank) } }.orEmpty())
         }
     }
     fun localModels(value:Any): List<NativeLocalModel> {
@@ -336,9 +361,10 @@ object NativeScreenData {
     }
     fun validProviderEndpoint(value: String, allowWebSocket: Boolean = false): Boolean = runCatching {
         val uri = java.net.URI(value)
-        val host = uri.host?.lowercase() ?: return@runCatching false
-        (uri.scheme.equals("https", true) || (allowWebSocket && uri.scheme.equals("wss", true)) ||
-            (uri.scheme.equals("http", true) && host in setOf("localhost", "127.0.0.1", "[::1]"))) &&
+        if (uri.host.isNullOrBlank()) return@runCatching false
+        // Core supports explicit HTTP endpoints, including LAN-hosted LM Studio servers.
+        (uri.scheme.equals("https", true) || uri.scheme.equals("http", true) ||
+            (allowWebSocket && uri.scheme.lowercase() in setOf("ws", "wss"))) &&
             uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null
     }.getOrDefault(false)
     fun completedMutation(value: Any): Boolean {

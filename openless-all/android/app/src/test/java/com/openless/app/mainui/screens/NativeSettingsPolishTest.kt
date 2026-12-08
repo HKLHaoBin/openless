@@ -113,8 +113,9 @@ class NativeSettingsPolishTest {
             page.measure(View.MeasureSpec.makeMeasureSpec(288, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             page.layout(0, 0, 288, page.measuredHeight)
             val label = all(page).filterIsInstance<TextView>().single { it.text == "Accent color" }
-            val palette = (label.parent as ViewGroup).let { it.getChildAt(it.indexOfChild(label) + 2) } as ViewGroup
-            assertTrue(label.bottom <= palette.top)
+            val palette = all(page).single { it.tag == "appearance-accent-palette" } as ViewGroup
+            fun bounds(view: View) = android.graphics.Rect().also { view.getDrawingRect(it); page.offsetDescendantRectToMyCoords(view, it) }
+            assertTrue(bounds(label).bottom <= bounds(palette).top)
             assertEquals(5, palette.childCount)
             for (i in 0 until palette.childCount) {
                 val swatch = palette.getChildAt(i)

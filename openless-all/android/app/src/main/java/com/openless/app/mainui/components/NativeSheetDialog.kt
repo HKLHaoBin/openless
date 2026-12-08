@@ -204,7 +204,7 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
             setDimAmount(if (menu) 0.12f else if (settingsForm) { if (dark) .44f else .28f } else 0.42f)
             setGravity(if (menu) Gravity.TOP or Gravity.END else if (compact || actionSheet || settingsPicker || spec.options != null) Gravity.BOTTOM else Gravity.CENTER)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                if (compact) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                if (presentation == Presentation.WORD_EDITOR) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
             setWindowAnimations(0)
         }
         card.requestFocus()
@@ -227,7 +227,9 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
         if (ValueAnimator.areAnimatorsEnabled()) {
             content.animate().cancel(); content.alpha = 0f
             content.translationY = context.dp(if (presentation == Presentation.MENU) -6f else 16f)
-            content.animate().alpha(1f).translationY(0f).setDuration(200L).start()
+            content.animate().alpha(1f).translationY(0f)
+                .setDuration(if (presentation == Presentation.SETTINGS_FORM || presentation == Presentation.SETTINGS_PICKER) 300L else 200L)
+                .setInterpolator(android.view.animation.PathInterpolator(0f, 0f, .58f, 1f)).start()
         }
     }
     override fun setCancelable(flag: Boolean) { super.setCancelable(flag); spec.cancelAllowed = flag }

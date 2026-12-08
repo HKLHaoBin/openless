@@ -3,6 +3,12 @@ package com.openless.app.mainui.screens
 /** Japanese native UI catalog. Keys are the canonical English copy, shared across screens. */
 internal object NativeJapaneseCopy {
     private val messages = listOf("""
+Traditional: transcribe speech, then process text. Multimodal: send audio directly to an audio model. Translation can still use the text model.|従来モードは音声認識の後にテキストを処理します。マルチモーダルモードは音声を直接モデルに送ります。翻訳では引き続きテキストモデルを利用できます。
+Enabled channels are used in order; the check marks the preferred channel. LM Studio connects to a language model server on a computer, not an offline speech model on this phone.|有効な接続先を順に使用し、チェックは優先接続先を示します。LM Studio はパソコン上の言語モデルサーバーに接続します。スマートフォン内のオフライン音声モデルではありません。
+Download and select on-device speech recognition models|端末内の音声認識モデルをダウンロード・選択
+Connect to LM Studio on your computer; this does not run a language model on the phone. Use a LAN address reachable from the phone (e.g. http://192.168.1.10:1234/v1) and the loaded model ID. localhost means this phone. API Key is optional.|パソコン上の LM Studio に接続します。スマートフォン内で言語モデルを実行する機能ではありません。端末から接続できる LAN アドレス（例：http://192.168.1.10:1234/v1）と読み込み済みのモデル ID を入力してください。localhost はこの端末を指します。API キーは任意です。
+Configuration is encrypted on this device. Leave a saved key blank to keep it. Saving does not test the network.|設定はこの端末内で暗号化して保存されます。保存済みキーは空欄で保持されます。保存時にネットワーク接続テストは行いません。
+Optional for custom endpoints; leave blank to keep a saved key|カスタム接続先では任意。空欄で保存済みキーを保持
 Microphone allowed. Tap Start recording again.|マイクの使用が許可されました。もう一度「録音開始」をタップしてください。
 Microphone was not allowed. Enable it in Android app settings, then return and start manually.|マイクの使用が許可されていません。Android のアプリ設定で許可し、戻って手動で録音を開始してください。
 Home|ホーム

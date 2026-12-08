@@ -69,6 +69,7 @@ class UiFixtureGateway : NativeUiGateway {
     var settingsSupported = false
     var settingsWritable = true
     var batchAPorts = false
+    var providerCatalogOverride: JSONArray? = null
     var loginRecovery = false
     var pendingLogin: JSONObject? = null
     var marketFeedSize: Int? = null
@@ -232,10 +233,11 @@ class UiFixtureGateway : NativeUiGateway {
             "delete_native_history_entry" -> { mutationArguments.add(args); deletedHistory += args.getString("id"); JSONObject().put("recordingFilesRemoved", true) }
             "get_credentials" -> JSONObject().put("activeAsrProvider", "whisper").put("activeLlmProvider", "openai")
                 .put("pipelineMode", "traditional").put("asrConfigured", true).put("llmConfigured", false).put("omniConfigured", false)
-            "list_provider_descriptors" -> if (args.getString("kind") == "omni") JSONArray().put(JSONObject().put("providerType", "custom")
+            "list_provider_descriptors" -> providerCatalogOverride ?: if (args.getString("kind") == "omni") JSONArray().put(JSONObject().put("providerType", "custom")
                 .put("labelKey", "custom").put("authRequirement", "api_key").put("staticModels", JSONArray(listOf("preset-audio"))))
             else JSONArray().put(JSONObject().put("providerType", "fixture-provider")
                 .put("labelKey", "fixture.provider").put("authRequirement", "api_key"))
+                .put(JSONObject().put("providerType", "openai").put("labelKey", "openai").put("authRequirement", "api_key"))
             "list_local_models" -> legacyModels
             "get_host_port_status" -> JSONObject().put("schemaVersion", 1).put("readyForDistribution", false).put("recorder", "fixture-recorder").put("textInsertion", "fixture-insertion").put("overlayControl", "not-implemented")
             "get_settings" -> JSONObject().put("themeMode", "system").put("historyRetentionDays", 30).put("recordAudioForDebug", false)

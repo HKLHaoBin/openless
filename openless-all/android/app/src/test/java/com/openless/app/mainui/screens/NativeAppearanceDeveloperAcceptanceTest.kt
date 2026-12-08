@@ -1,0 +1,141 @@
+package com.openless.app.mainui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.DialogInterface
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
+import com.openless.app.mainui.components.*
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], manifest = Config.NONE, application = GatewayTestApplication::class, qualifiers = "w400dp-h800dp-mdpi")
+class NativeAppearanceDeveloperAcceptanceTest {
+    private fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+    private fun pump(host: UiFixtureGateway) { repeat(12) { host.drainWorker(); shadowOf(Looper.getMainLooper()).idle() } }
+    private fun locale(locale: Locale, run: () -> Unit) { val old = Locale.getDefault(); try { Locale.setDefault(locale); run() } finally { Locale.setDefault(old) } }
+    private val caps = NativeMainCapabilities(setOf("list_channels", "list_provider_descriptors", "get_native_channel_fields", "get_settings_snapshot", "get_native_omni_status", "create_channel", "set_credential", "update_setting_fields"), true, false, false)
+    @Test fun selectedAccentNameIsLocalizedAndCanvasIsAnIndependentCard() {
+        for ((language, expected) in listOf(Locale.SIMPLIFIED_CHINESE to "靛紫", Locale.US to "Indigo", Locale.JAPANESE to "インディゴ")) locale(language) {
+            Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+                val activity = owner.get()
+                activity.getSharedPreferences("openless_main_appearance", Context.MODE_PRIVATE).edit().putString("accent", "#5856D6").commit()
+                val host = UiFixtureGateway()
+                val page = NativeAppearanceSettingsView(activity, host, caps, MainUiTheme.light()) {}
+                pump(host)
+                assertTrue(all(page).filterIsInstance<TextView>().any { it.text == expected })
+                val palette = all(page).single { it.tag == "appearance-accent-palette" } as ViewGroup
+                assertEquals(5, palette.childCount)
+                assertEquals(1, (0 until palette.childCount).count { palette.getChildAt(it).isSelected })
+                val selected = (0 until palette.childCount).map { palette.getChildAt(it) }.single { it.isSelected }
+                assertEquals(expected, selected.contentDescription)
+                val colors = all(page).filterIsInstance<MainSettingsGroup>().single { all(it).contains(palette) }
+                assertEquals(3, colors.childCount) // heading, accent card, independent canvas card
+                assertEquals(activity.dp(8), (colors.getChildAt(2).layoutParams as android.widget.LinearLayout.LayoutParams).topMargin)
+                page.close()
+            }
+        }
+    }
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun accentSelectionRendersSurfaceGapAndColorOuterRing() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val color = Color.rgb(88, 86, 214)
+            val drawable = NativeAccentSwatchDrawable(owner.get(), color, Color.WHITE, true)
+            drawable.setBounds(0, 0, 48, 48)
+            val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+            drawable.draw(Canvas(bitmap))
+            assertEquals(color, bitmap.getPixel(24, 24))
+            assertEquals(Color.WHITE, bitmap.getPixel(43, 24))
+            assertEquals(color, bitmap.getPixel(45, 24))
+            bitmap.recycle()
+        }
+    }
+    @Test fun localLanguageModelUsesReachableEndpointRequiredModelAndOptionalKey() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway().apply {
+                providerCatalogOverride = JSONArray().put(JSONObject().put("providerType", "lmstudio").put("labelKey", "lmstudio")
+                    .put("authRequirement", "endpoint_model_optional_api_key").put("defaultEndpoint", "http://localhost:1234/v1"))
+            }
+            var saved = false
+            val form = NativeChannelEditorView(owner.get(), host, caps, "llm", null, MainUiTheme.light()) { saved = true }
+            owner.get().setContentView(form); pump(host)
+            val fields = all(form).filterIsInstance<EditText>()
+            fun field(label: String) = fields.single { it.contentDescription == label }
+            assertTrue(all(form).filterIsInstance<TextView>().any { it.text.contains("localhost means this phone") })
+            field("Base URL").setText("http://192.168.1.10:1234/v1")
+            form.save(); pump(host)
+            assertFalse(saved); assertTrue(host.mutationArguments.isEmpty())
+            field("Model name").setText("qwen3-8b")
+            assertTrue(field("API Key").text.isEmpty())
+            form.save(); pump(host)
+            assertTrue(saved)
+            assertEquals("lmstudio", host.requests.single { it.first == "create_channel" }.second.getString("providerType"))
+            assertEquals(setOf("ark.endpoint", "ark.model_id"), host.mutationArguments.map { it.getString("account") }.toSet())
+            assertTrue(host.requests.none { it.first == "validate_native_channel" })
+            form.close()
+        }
+    }
+    @Test fun nativeAsrAuthDoesNotInventRequiredEndpointOrModelFields() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway().apply {
+                providerCatalogOverride = JSONArray().put(JSONObject().put("providerType", "volcengine").put("labelKey", "volcengine")
+                    .put("authRequirement", "volcengine"))
+            }
+            var saved = false
+            val form = NativeChannelEditorView(owner.get(), host, caps, "asr", null, MainUiTheme.light()) { saved = true }
+            owner.get().setContentView(form); pump(host)
+            val fields = all(form).filterIsInstance<EditText>()
+            assertEquals(2, fields.size)
+            assertTrue(fields.none { it.contentDescription == "Base URL" || it.contentDescription == "Model name" })
+            fields.forEach { it.setText("fixture-secret") }
+            form.save(); pump(host)
+            assertTrue(saved)
+            assertEquals(setOf("volcengine.app_key", "volcengine.access_key"), host.mutationArguments.map { it.getString("account") }.toSet())
+            form.close()
+        }
+    }
+    @Test fun optionalKeyPolicyKeepsVendorDefaultsAndPresetsProtected() {
+        val provider = NativeProviderDescriptor("ark", "ark", "api_key_unless_custom_endpoint", "https://api.vendor.test/v1",
+            endpointPresets = listOf("https://region.vendor.test/v1"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider, "https://api.vendor.test/v1/chat/completions/"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider, "https://region.vendor.test/v1"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider, "https://REGION.vendor.test:443/v1/models"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider.copy(endpointPresets = listOf("https://region.vendor.test/v3")), "https://region.vendor.test/v3/chat/completions"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider, ""))
+        assertTrue(NativeScreenData.optionalProviderKey(provider, "http://192.168.1.10:1234/v1"))
+        assertFalse(NativeScreenData.optionalProviderKey(provider.copy(authRequirement = "api_key"), "http://192.168.1.10:1234/v1"))
+    }
+    @Test fun developerHasNoFakePolishOrStreamingSwitchAndCancelNeverCreatesAChannel() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway()
+            val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
+            owner.get().setContentView(page); pump(host)
+            assertTrue(all(page).none { it is NativeSwitch })
+            page.editProvider("llm", null); pump(host)
+            val sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
+            val form = all(sheet.window!!.decorView).filterIsInstance<NativeChannelEditorView>().single()
+            assertTrue(all(form).none { it is NativeSwitch })
+            sheet.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(); pump(host)
+            assertFalse(page.hasModal)
+            assertTrue(host.requests.none { it.first == "create_channel" || it.first == "set_credential" })
+            page.close()
+        }
+    }
+}

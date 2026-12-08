@@ -14,22 +14,24 @@ import com.openless.app.mainui.core.NativeUiGateway
 import com.openless.app.mainui.navigation.NativeSettingsRoute.Page
 import org.json.JSONObject
 
-/** Channel lists stay mounted while a CAS-confirmed pipeline change updates only relevant groups. */
+/** Speech engine/resources page; developer configuration has its own independent view and lifetime. */
 internal class NativeSpeechSettingsView(private val activity: Activity, private val gateway: NativeUiGateway,
     private val caps: NativeMainCapabilities, private val theme: MainUiTheme,
     private val developer: Boolean = false,
     private val open: (Page, String?) -> Unit
 ) : LinearLayout(activity) {
+    private val developerView = if (developer) NativeDeveloperModelsView(activity, gateway, caps, theme, open) else null
     private val scope = gateway.openScope()
     private val copy = MainUiCopy()
-    private val words = NativeSettingsCopy(copy)
     private var closed = false
-    var busy = false
-        private set
+    private var voiceBusy = false
+    var busy: Boolean
+        get() = developerView?.busy ?: voiceBusy
+        private set(value) { voiceBusy = value }
     private var snapshot: NativeSettingsSnapshot? = null
     private var dialog: NativeSheetDialog? = null
     private var editor: NativeChannelEditorView? = null
-    val hasModal get() = dialog?.isShowing == true
+    val hasModal get() = developerView?.hasModal ?: (dialog?.isShowing == true)
     private var localModels = emptyList<NativeLocalModel>()
     private var activeModel: String? = null
     private var localRead = false
@@ -43,74 +45,17 @@ internal class NativeSpeechSettingsView(private val activity: Activity, private 
     private var resources: MainSettingsGroup? = null
     private var permissionRow: MainSettingsRow? = null
     private var micGate: LinearLayout? = null
-    private val pipeline = MainSettingsGroup(activity, t("处理管线", "Processing pipeline"), theme, plain = true)
-    private val speech = MainSettingsGroup(activity, t("语音识别提供商", "Speech recognition providers"), theme, plain = true)
-    private val language = MainSettingsGroup(activity, t("文字处理", "Text processing"), theme, plain = true)
-    private val omni = MainSettingsGroup(activity, t("多模态音频模型", "Multimodal audio models"), theme, plain = true)
-    private val status = MainUiViews.text(activity, "", 13f, theme.secondaryText).apply {
-        visibility = View.GONE
-        setPadding(activity.dp(16), activity.dp(8), activity.dp(16), activity.dp(8))
-    }
-    private fun updateStatus(message: String) {
-        status.text = message
-        status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
-    }
-    private val selector = NativeSegmentedControl(activity,
-        listOf(t("传统模式", "Traditional"), t("多模态模型", "Multimodal model")), theme, ::selectPipeline)
     private val canChoosePipeline = "get_native_omni_status" in caps.commands
     private fun t(zh: String, en: String) = copy.text(zh, en)
     init {
         orientation = VERTICAL
+        if (developerView != null) addView(developerView, LayoutParams(-1, -2))
         if (!developer) buildVoicePage()
-        if (developer && canChoosePipeline) {
-            addGroup(pipeline)
-            pipeline.addControl(selector)
-            pipeline.addControl(NativeSwitch(activity, theme).apply { text = t("自动润色", "Automatic polishing"); isEnabled = false; contentDescription = t("自动润色：当前宿主未开放此配置", "Automatic polishing: configuration unavailable") })
-            pipeline.rows.addView(status)
-            pipeline.footer(t("切换处理方式不会删除其他模式的渠道或密钥。", "Switching pipelines does not delete the other mode's providers or keys."))
-            readPipeline()
-        }
-        if (developer) { addGroup(speech); addGroup(language) }
-        if (developer && canChoosePipeline) addGroup(omni)
-        if (developer) channels("asr", Page.ASR_EDITOR, speech)
-        if (developer) channels("llm", Page.LLM_EDITOR, language)
-        speech.footer(t("已启用的首选渠道优先用于识别；本地 Sherpa 模型在模型管理页配置。", "The preferred enabled channel is used first. Manage local Sherpa recognition on the models page."))
-        language.footer(t("用于润色与翻译。未配置时，可继续使用不依赖文字模型的识别方式。", "Used for polishing and translation. Recognition without a text model remains available."))
-        if (developer && canChoosePipeline) read("get_native_omni_status", target = omni, decode = { (it as JSONObject).getString("activeOmniProvider") }) { active ->
-            read("list_provider_descriptors", JSONObject().put("kind", "omni"), omni, NativeScreenData::providerDescriptors) { providers ->
-                var current = active
-                val choices = mutableListOf<Pair<String, MainSettingsRow>>()
-                providers.forEach { provider ->
-                    val name = words.provider(provider.providerType)
-                    val line = LinearLayout(activity).apply { orientation = HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
-                    val choice = MainSettingsRow(activity, name, if (current == provider.providerType) "✓" else "", theme = theme, plain = true, disclosure = false, onClick = {
-                        if (canAct() && "set_native_omni_provider" in caps.commands && current != provider.providerType) {
-                            busy = true
-                            gateway.invoke(scope, "set_native_omni_provider", JSONObject().put("kind", "omni").put("id", provider.providerType), { (it as JSONObject).getString("activeOmniProvider") }) { result ->
-                                if (!closed) {
-                                    busy = false
-                                    if (result.getOrNull() == provider.providerType) {
-                                        current = provider.providerType
-                                        choices.forEach { (id, row) -> row.bindValue(if (id == current) "✓" else "") }
-                                    } else choices.forEach { it.second.isEnabled = false }
-                                    NativeToast.show(activity, if (result.getOrNull() == provider.providerType) t("已设为当前使用", "Provider selected") else t("选择未确认，请重新进入核对", "Selection not confirmed; reopen to check"), theme)
-                                }
-                            }
-                        }
-                    })
-                    choices += provider.providerType to choice
-                    line.addView(choice, LayoutParams(0, -2, 1f))
-                    line.addView(NativeGlyphButton(activity, SettingsGlyph.PENCIL, t("配置$name", "Configure $name"), theme) { editProvider("omni", provider.providerType) }, LayoutParams(activity.dp(44), activity.dp(44)))
-                    omni.addControl(line)
-                }
-            }
-        }
         if (!developer && canChoosePipeline) readPipeline()
         if (!developer && "list_channels" in caps.commands) gateway.invoke(scope, "list_channels", JSONObject().put("kind", "asr"), NativeScreenData::channels) { reply ->
             if (!closed) { asrChannels = reply.getOrNull()?.items.orEmpty(); channelsLoaded = reply.isSuccess; bindEngines() }
         }
-        refreshModels()
-        refreshPlatformStatus()
+        if (!developer) { refreshModels(); refreshPlatformStatus() }
     }
     /** P13 order is deliberate. Android-only service configuration follows these four groups. */
     private fun buildVoicePage() {
@@ -260,36 +205,6 @@ internal class NativeSpeechSettingsView(private val activity: Activity, private 
             refreshModels()
         }
     }
-    private fun chooseProvider() {
-        if (!ensureTraditional()) return
-        if (!channelsLoaded) { NativeToast.show(activity, t("提供商尚未就绪，请稍后重试", "Providers not loaded; try again shortly"), theme); return }
-        val providers = asrChannels.filterNot { it.provider in setOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech") }
-        show(NativeSheetDialog.Builder(activity, theme).asSettingsPicker().setTitle(t("选择语音识别提供商", "Choose speech recognition provider"))
-            .setMessage(t("选择已启用提供商作为首选；停用的提供商需先在下方配置中启用。", "Select an enabled provider as preferred. Enable disabled providers in their configuration first."))
-            .apply { if (providers.isNotEmpty()) setSingleChoiceItems(providers.map { it.name + " · " + words.provider(it.provider) + if (!it.enabled) t(" · 已停用", " · Disabled") else "" }.toTypedArray(),
-                providers.indexOfFirst { activeModel == null && it.enabled && it.id == asrChannels.firstOrNull { c -> c.enabled }?.id }) { d, index ->
-                    d.dismiss(); preferProvider(providers[index])
-                } }
-            .setPositiveButton(t("添加提供商", "Add provider")) { _, _ -> if (!closed && !busy) open(Page.ASR_EDITOR, null) }
-            .setNegativeButton(t("取消", "Cancel"), null).create())
-    }
-    private fun preferProvider(channel: NativeChannel) {
-        if (closed || busy) return
-        if (!channel.enabled || "reorder_channels" !in caps.commands) {
-            NativeToast.show(activity, t("请先在提供商配置中启用并设为首选", "Enable and prefer this provider in its configuration"), theme); return
-        }
-        if (localRead && activeModel == null && channel.id == asrChannels.firstOrNull { it.enabled }?.id) return
-        val command = NativeScreenData.channelCommand("asr", channel, NativeChannelAction.PREFER)
-        busy = true
-        gateway.invoke(scope, command.command, command.args, { it }) { result ->
-            if (closed) return@invoke
-            busy = false
-            NativeToast.show(activity, if (result.isSuccess) t("已设为首选，正在核对状态", "Preferred provider saved; checking status") else t("保存未确认，正在核对状态", "Save not confirmed; checking status"), theme)
-            channelsLoaded = false; bindEngines()
-            speech.clearRows(); channels("asr", Page.ASR_EDITOR, speech)
-            refreshModels()
-        }
-    }
     private fun addGroup(group: MainSettingsGroup) {
         addView(group, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(MainUiSpace.SECTION) })
     }
@@ -297,52 +212,8 @@ internal class NativeSpeechSettingsView(private val activity: Activity, private 
         group.addRow(MainSettingsRow(activity, title, value, detail, theme = theme, plain = true,
             onClick = { if (!closed && !busy && !hasModal) tap() }))
     }
-    private fun <T> read(command: String, args: JSONObject = JSONObject(), target: MainSettingsGroup,
-                         decode: (Any) -> T, done: (T) -> Unit) {
-        if (command !in caps.commands) {
-            target.rows.addView(MainUiViews.text(activity, t("当前版本暂不支持", "Not available in this version"), 14f, theme.secondaryText))
-            return
-        }
-        val loading = MainUiViews.text(activity, t("正在读取…", "Loading…"), 14f, theme.secondaryText)
-        target.rows.addView(loading)
-        gateway.invoke(scope, command, args, decode) { reply ->
-            if (closed) return@invoke
-            target.rows.removeView(loading)
-            reply.fold(done) {
-                val error = MainUiViews.text(activity, t("无法读取，请重试", "Could not load; retry"), 14f, theme.danger)
-                val retry = MainUiViews.action(activity, t("重新读取", "Retry"), theme, false) {}
-                target.rows.addView(error); target.rows.addView(retry)
-                retry.setOnClickListener { if (!closed && !busy) {
-                    target.rows.removeView(error); target.rows.removeView(retry)
-                    read(command, args, target, decode, done)
-                } }
-            }
-        }
-    }
-    private fun channels(kind: String, editor: Page, group: MainSettingsGroup) {
-        read("list_channels", JSONObject().put("kind", kind), group, NativeScreenData::channels) { page ->
-            if (kind == "asr") {
-                asrChannels = page.items
-                channelsLoaded = true
-                bindEngines()
-            }
-            if (page.items.size < page.total) group.footer(t("仅显示前 100 个渠道。", "Showing the first 100 channels."))
-            val preferred = page.items.firstOrNull { it.enabled }?.id
-            page.items.forEach { channel ->
-                val line = LinearLayout(activity).apply { orientation = HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
-                val selected = channel.enabled && channel.id == preferred
-                line.addView(MainSettingsRow(activity, channel.name, if (selected) "✓" else "", words.provider(channel.provider), theme = theme, plain = true, disclosure = false,
-                    onClick = { if (canAct()) selectChannel(kind, channel) }), LayoutParams(0, -2, 1f))
-                if (channel.provider !in setOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech", "chatgpt_siwc", "codex_oauth")) {
-                    line.addView(NativeGlyphButton(activity, SettingsGlyph.PENCIL, t("配置${channel.name}", "Configure ${channel.name}"), theme) { if (canAct()) editProvider(kind, channel.id) }, LayoutParams(activity.dp(44), activity.dp(44)))
-                    if (kind == "asr" || page.items.size > 1) line.addView(NativeGlyphButton(activity, SettingsGlyph.CLOSE, t("删除${channel.name}", "Delete ${channel.name}"), theme) { if (canAct()) deleteProvider(kind, channel) }, LayoutParams(activity.dp(44), activity.dp(44)))
-                }
-                group.addControl(line)
-            }
-            row(group, t("+ 添加提供商", "+ Add provider")) { editProvider(kind, null) }
-        }
-    }
     fun editProvider(kind: String, id: String?) {
+        if (developerView != null) { developerView.editProvider(kind, id); return }
         if (closed || busy || hasModal) return
         lateinit var owner: NativeSheetDialog
         val next = NativeChannelEditorView(activity, gateway, caps, kind, id, theme) { if (!closed) owner.dismiss() }
@@ -353,7 +224,6 @@ internal class NativeSpeechSettingsView(private val activity: Activity, private 
         dialog = owner
         owner.setOnDismissListener {
             next.close(); if (editor === next) editor = null; if (dialog === owner) dialog = null
-            if (!closed && developer && kind in setOf("asr", "llm")) { val group = if (kind == "asr") speech else language; group.clearRows(); channels(kind, if (kind == "asr") Page.ASR_EDITOR else Page.LLM_EDITOR, group) }
         }
         owner.show()
         owner.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { next.save() }
@@ -363,100 +233,18 @@ internal class NativeSpeechSettingsView(private val activity: Activity, private 
             owner.setCancelable(!next.busy); owner.setCanceledOnTouchOutside(!next.busy)
         }
     }
-    private fun selectChannel(kind: String, channel: NativeChannel) {
-        if (!canAct()) return
-        if (channel.provider in setOf("chatgpt_siwc", "codex_oauth")) {
-            NativeToast.show(activity, t("此渠道绑定账户，当前原生界面仅供查看", "This login-bound channel is read-only in the native UI"), theme); return
-        }
-        if ("reorder_channels" !in caps.commands || (!channel.enabled && "set_channel_enabled" !in caps.commands)) return
-        busy = true
-        fun finish() {
-            busy = false
-            val group = if (kind == "asr") speech else language
-            group.clearRows(); channels(kind, if (kind == "asr") Page.ASR_EDITOR else Page.LLM_EDITOR, group)
-        }
-        fun prefer() {
-            val command = NativeScreenData.channelCommand(kind, channel.copy(enabled = true), NativeChannelAction.PREFER)
-            gateway.invoke(scope, command.command, command.args, NativeScreenData::completedMutation) { result ->
-                if (!closed) { if (result.isFailure) NativeToast.show(activity, t("保存未确认，请核对状态", "Save not confirmed; check status"), theme); finish() }
-            }
-        }
-        if (channel.enabled) prefer() else gateway.invoke(scope, "set_channel_enabled", JSONObject().put("kind", kind).put("id", channel.id).put("enabled", true), NativeScreenData::completedMutation) { result ->
-            if (!closed) { if (result.isSuccess) prefer() else finish() }
-        }
-    }
-    private fun deleteProvider(kind: String, channel: NativeChannel) {
-        if ("delete_channel" !in caps.commands) return
-        // HTML dev-del removes the row directly; do not introduce a confirmation page.
-        busy = true
-        gateway.invoke(scope, "delete_channel", JSONObject().put("kind", kind).put("id", channel.id), NativeScreenData::completedMutation) { result ->
-            if (!closed) {
-                busy = false
-                if (result.isFailure) NativeToast.show(activity, t("删除未确认，正在核对", "Deletion not confirmed; checking"), theme)
-                val group = if (kind == "asr") speech else language; group.clearRows()
-                channels(kind, if (kind == "asr") Page.ASR_EDITOR else Page.LLM_EDITOR, group)
-            }
-        }
-    }
-    private fun showPipeline(saved: NativeSettingsSnapshot): Boolean {
-        snapshot = saved
-        bindEngines()
-        if (saved.preferences.pipelineMode !in setOf("traditional", "multimodal")) {
-            updateStatus(t("当前处理方式暂不支持在此修改", "The current processing mode cannot be changed here"))
-            speech.visibility = View.VISIBLE; omni.visibility = View.VISIBLE
-            return false
-        }
-        val multimodal = saved.preferences.pipelineMode == "multimodal" && saved.preferences.multimodalEnabled
-        selector.select(if (multimodal) 1 else 0, animate = false)
-        if (isLaidOut && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            android.transition.TransitionManager.beginDelayedTransition(this,
-                android.transition.AutoTransition().setDuration(220L))
-        }
-        speech.visibility = if (multimodal) View.GONE else View.VISIBLE
-        language.visibility = View.VISIBLE // Translation can still use the configured text channel.
-        omni.visibility = if (multimodal) View.VISIBLE else View.GONE
-        return true
-    }
     private fun readPipeline() {
-        selector.setControlsEnabled(false)
-        if ("get_settings_snapshot" !in caps.commands) {
-            updateStatus(t("无法读取处理方式", "Processing mode unavailable"))
-            return
-        }
+        if ("get_settings_snapshot" !in caps.commands) return
         busy = true
         gateway.invoke(scope, "get_settings_snapshot", decode = NativeScreenData::settingsSnapshot) { reply ->
             if (closed) return@invoke
             busy = false
-            reply.fold({ selector.setControlsEnabled(showPipeline(it) && "update_setting_fields" in caps.commands) }, {
-                updateStatus(t("无法读取处理方式，请重新进入此页", "Could not read processing mode. Reopen this page."))
-            })
-        }
-    }
-    private fun selectPipeline(index: Int) {
-        val before = snapshot ?: return
-        if (closed || busy || "update_setting_fields" !in caps.commands) return
-        val next = index == 1
-        val current = before.preferences.pipelineMode == "multimodal" && before.preferences.multimodalEnabled
-        if (next == current) return
-        busy = true; selector.setControlsEnabled(false)
-        updateStatus(t("正在保存…", "Saving…"))
-        gateway.invoke(scope, "update_setting_fields", NativeScreenData.pipelinePatch(before, next), NativeScreenData::settingsSnapshot) { reply ->
-            if (closed) return@invoke
-            busy = false
-            val saved = reply.getOrNull()?.takeIf { it.revision > before.revision && it.preferences.multimodalEnabled == next &&
-                it.preferences.pipelineMode == if (next) "multimodal" else "traditional" }
-            if (saved != null) {
-                showPipeline(saved)
-                updateStatus("")
-                selector.setControlsEnabled(true)
-                NativeToast.show(activity, t("已自动保存", "Saved automatically"), theme)
-            } else {
-                updateStatus(t("保存结果未确认，正在核对状态", "Save not confirmed. Checking status."))
-                readPipeline() // A read reconciles uncertainty; never replay the dispatched mutation.
-            }
+            snapshot = reply.getOrNull()
+            bindEngines()
         }
     }
     fun close() {
+        developerView?.close()
         closed = true; editor?.close(); editor = null; dialog?.dismiss(); dialog = null
         scope.close(); android.transition.TransitionManager.endTransitions(this)
     }

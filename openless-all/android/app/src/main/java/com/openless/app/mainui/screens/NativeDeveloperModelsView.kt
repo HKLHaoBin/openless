@@ -1,0 +1,246 @@
+package com.openless.app.mainui.screens
+
+import android.app.Activity
+import android.content.DialogInterface
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import com.openless.app.mainui.components.*
+import com.openless.app.mainui.core.NativeUiGateway
+import com.openless.app.mainui.navigation.NativeSettingsRoute.Page
+import org.json.JSONObject
+
+/** Developer configuration owns its loading, mutation and modal lifetimes independently of speech UI. */
+internal class NativeDeveloperModelsView(private val activity: Activity, private val gateway: NativeUiGateway,
+    private val caps: NativeMainCapabilities, private val theme: MainUiTheme,
+    private val open: (Page, String?) -> Unit
+) : LinearLayout(activity) {
+    private val scope = gateway.openScope()
+    private val copy = MainUiCopy()
+    private val words = NativeSettingsCopy(copy)
+    private fun t(zh: String, en: String) = copy.text(zh, en)
+    private var closed = false
+    var busy = false; private set
+    private var snapshot: NativeSettingsSnapshot? = null
+    private var dialog: NativeSheetDialog? = null
+    private var editor: NativeChannelEditorView? = null
+    val hasModal get() = dialog?.isShowing == true || editor?.hasModal == true
+    private val pipeline = group(t("处理管线", "Processing pipeline"))
+    private val speech = group(t("语音识别", "Speech recognition"))
+    private val omni = group(t("多模态音频模型", "Multimodal audio models"))
+    private val language = group(t("文字处理", "Text processing"))
+    private val status = MainUiViews.text(activity, "", 13f, theme.danger).apply { visibility = GONE }
+    private val selector = NativeSegmentedControl(activity,
+        listOf(t("传统模式", "Traditional"), t("多模态模型", "Multimodal model")), theme, ::selectPipeline)
+    init {
+        orientation = VERTICAL
+        omni.visibility = GONE
+        val pipelineBody = MainUiViews.column(activity, 16)
+        pipelineBody.addView(selector)
+        pipelineBody.addView(MainUiViews.text(activity,
+            t("传统模式：语音识别后交给文字模型处理。多模态模式：音频直接交给音频模型；翻译仍可使用文字模型。",
+                "Traditional: transcribe speech, then process text. Multimodal: send audio directly to an audio model. Translation can still use the text model."), 13f, theme.secondaryText),
+            LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
+        pipeline.addControl(pipelineBody)
+        addView(status, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
+        language.footer(t("按顺序使用已启用渠道，勾选表示首选。LM Studio 连接电脑上的语言模型服务，不是手机离线语音模型。",
+            "Enabled channels are used in order; the check marks the preferred channel. LM Studio connects to a language model server on a computer, not an offline speech model on this phone."))
+        readPipeline()
+        reloadChannels("asr")
+        reloadChannels("llm")
+        reloadOmni()
+    }
+    private fun group(title: String) = MainSettingsGroup(activity, title, theme, plain = true).also {
+        addView(it, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(24) })
+    }
+    private fun canAct() = !closed && !busy && !hasModal
+    private fun message(text: String) { status.text = text; status.visibility = if (text.isEmpty()) GONE else VISIBLE }
+    private fun action(group: MainSettingsGroup, title: String, detail: String = "", callback: () -> Unit) {
+        group.addRow(MainSettingsRow(activity, title, subtitle = detail, theme = theme, plain = true,
+            onClick = { if (canAct()) callback() }))
+    }
+    private fun <T> read(command: String, args: JSONObject, group: MainSettingsGroup, decode: (Any) -> T, done: (T) -> Unit) {
+        if (command !in caps.commands) {
+            group.addControl(MainUiViews.text(activity, t("当前版本暂不支持", "Not available in this version"), 14f, theme.secondaryText)); return
+        }
+        val loading = MainUiViews.text(activity, t("正在读取…", "Loading…"), 14f, theme.secondaryText).apply {
+            setPadding(activity.dp(16), activity.dp(16), activity.dp(16), activity.dp(16))
+        }
+        group.addControl(loading)
+        gateway.invoke(scope, command, args, decode) { result ->
+            if (closed) return@invoke
+            group.clearRows()
+            result.fold(done) {
+                action(group, t("无法读取，请重试", "Could not load; retry")) {
+                    group.clearRows(); read(command, args, group, decode, done)
+                }
+            }
+        }
+    }
+    private fun reloadChannels(kind: String) {
+        val group = if (kind == "asr") speech else language
+        group.clearRows()
+        read("list_channels", JSONObject().put("kind", kind), group, NativeScreenData::channels) { page ->
+            val preferred = page.items.firstOrNull { it.enabled }?.id
+            page.items.forEach { channel ->
+                val nativeSpeech = channel.provider in setOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech")
+                val loginBound = channel.provider in setOf("chatgpt_siwc", "codex_oauth")
+                val detail = words.provider(channel.provider) + if (!channel.enabled) t(" · 已停用", " · Disabled") else ""
+                providerRow(group, channel.name, detail, channel.enabled && channel.id == preferred,
+                    choose = { if (nativeSpeech) open(Page.LOCAL_MODELS, null) else if (!loginBound) selectChannel(kind, channel) },
+                    edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
+                    delete = if (nativeSpeech || loginBound || (kind == "llm" && page.items.size <= 1)) null else ({ deleteChannel(kind, channel) }))
+            }
+            action(group, t("+ 添加提供商", "+ Add provider")) { editProvider(kind, null) }
+            if (kind == "asr") action(group, t("管理本地语音模型", "Manage Sherpa models"),
+                t("下载与切换手机离线识别模型", "Download and select on-device speech recognition models")) { open(Page.LOCAL_MODELS, null) }
+        }
+    }
+    /** One consistent content inset; fixed 44dp action slots never squeeze the text/check out of alignment. */
+    private fun providerRow(group: MainSettingsGroup, title: String, detail: String, selected: Boolean,
+        choose: () -> Unit, edit: (() -> Unit)?, delete: (() -> Unit)?) {
+        val line = LinearLayout(activity).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(activity.dp(16), activity.dp(8), activity.dp(8), activity.dp(8))
+        }
+        val labels = MainUiViews.column(activity).apply {
+            minimumHeight = activity.dp(48); gravity = Gravity.CENTER_VERTICAL
+            background = ripple(theme.surface, activity.dp(12f), null, theme.accent)
+            addView(MainUiViews.text(activity, title, 15.5f, theme.text, true))
+            addView(MainUiViews.text(activity, detail, 12f, theme.secondaryText))
+            contentDescription = "$title, $detail"
+            isSelected = selected
+            setOnClickListener { if (canAct()) choose() }
+        }
+        line.addView(labels, LayoutParams(0, -2, 1f))
+        line.addView(MainUiViews.text(activity, if (selected) "✓" else "", 18f, theme.accent, true).apply {
+            gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LayoutParams(activity.dp(28), activity.dp(44)))
+        fun button(glyph: SettingsGlyph, label: String, callback: (() -> Unit)?) {
+            val button = NativeGlyphButton(activity, glyph, label, theme) { if (canAct()) callback?.invoke() }
+            // Reserve both slots on every row, including built-in/read-only providers.
+            button.visibility = if (callback == null) INVISIBLE else VISIBLE
+            line.addView(button, LayoutParams(activity.dp(44), activity.dp(44)))
+        }
+        button(SettingsGlyph.PENCIL, t("配置$title", "Configure $title"), edit)
+        button(SettingsGlyph.CLOSE, t("删除$title", "Delete $title"), delete)
+        group.addControl(line)
+    }
+    private fun selectChannel(kind: String, channel: NativeChannel) {
+        if (!canAct() || "reorder_channels" !in caps.commands || (!channel.enabled && "set_channel_enabled" !in caps.commands)) return
+        busy = true
+        fun done(success: Boolean) {
+            busy = false
+            if (!success) message(t("保存未确认，请核对状态", "Save not confirmed; check status"))
+            reloadChannels(kind)
+        }
+        fun prefer() {
+            val command = NativeScreenData.channelCommand(kind, channel.copy(enabled = true), NativeChannelAction.PREFER)
+            gateway.invoke(scope, command.command, command.args, NativeScreenData::completedMutation) { if (!closed) done(it.isSuccess) }
+        }
+        if (channel.enabled) prefer() else gateway.invoke(scope, "set_channel_enabled",
+            JSONObject().put("kind", kind).put("id", channel.id).put("enabled", true), NativeScreenData::completedMutation) {
+            if (!closed) { if (it.isSuccess) prefer() else done(false) }
+        }
+    }
+    private fun deleteChannel(kind: String, channel: NativeChannel) {
+        if ("delete_channel" !in caps.commands) return
+        busy = true
+        gateway.invoke(scope, "delete_channel", JSONObject().put("kind", kind).put("id", channel.id), NativeScreenData::completedMutation) {
+            if (!closed) {
+                busy = false
+                if (it.isFailure) message(t("删除未确认，正在核对", "Deletion not confirmed; checking"))
+                reloadChannels(kind)
+            }
+        }
+    }
+    private fun reloadOmni() {
+        omni.clearRows()
+        read("get_native_omni_status", JSONObject(), omni, { (it as JSONObject).getString("activeOmniProvider") }) { active ->
+            read("list_provider_descriptors", JSONObject().put("kind", "omni"), omni, NativeScreenData::providerDescriptors) { providers ->
+                providers.forEach { provider ->
+                    providerRow(omni, words.provider(provider.providerType), provider.defaultModel.orEmpty(), active == provider.providerType,
+                        choose = {
+                            if (active != provider.providerType && "set_native_omni_provider" in caps.commands) {
+                                busy = true
+                                gateway.invoke(scope, "set_native_omni_provider", JSONObject().put("id", provider.providerType),
+                                    { (it as JSONObject).getString("activeOmniProvider") }) {
+                                    if (!closed) { busy = false; if (it.getOrNull() != provider.providerType) message(t("选择未确认，请重新进入核对", "Selection not confirmed; reopen to check")); reloadOmni() }
+                                }
+                            }
+                        }, edit = { editProvider("omni", provider.providerType) }, delete = null)
+                }
+            }
+        }
+    }
+    fun editProvider(kind: String, id: String?) {
+        if (!canAct()) return
+        lateinit var owner: NativeSheetDialog
+        val next = NativeChannelEditorView(activity, gateway, caps, kind, id, theme) { if (!closed) owner.dismiss() }
+        editor = next
+        owner = NativeSheetDialog.Builder(activity, theme).asSettingsForm(tall = true)
+            .setTitle(if (id != null) t("配置提供商", "Configure provider") else if (kind == "asr") t("添加语音识别提供商", "Add speech recognition provider") else t("添加文字处理提供商", "Add text processing provider"))
+            .setView(next).setNegativeButton(t("关闭", "Close"), null).setPositiveButton(t("完成", "Done"), null).create()
+        dialog = owner
+        owner.setOnDismissListener {
+            next.close(); if (editor === next) editor = null; if (dialog === owner) dialog = null
+            if (!closed) { if (kind == "omni") reloadOmni() else reloadChannels(kind) }
+        }
+        owner.show()
+        owner.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { next.save() }
+        next.onValidityChanged = { valid ->
+            owner.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = valid
+            owner.getButton(DialogInterface.BUTTON_NEGATIVE).isEnabled = !next.busy
+            owner.setCancelable(!next.busy); owner.setCanceledOnTouchOutside(!next.busy)
+        }
+    }
+    private fun bindPipeline(saved: NativeSettingsSnapshot, animate: Boolean) {
+        snapshot = saved
+        if (saved.preferences.pipelineMode !in setOf("traditional", "multimodal")) {
+            selector.setControlsEnabled(false)
+            message(t("当前处理方式暂不支持在此修改", "The current processing mode cannot be changed here"))
+            speech.visibility = VISIBLE; omni.visibility = VISIBLE
+            return
+        }
+        val multimodal = saved.preferences.pipelineMode == "multimodal" && saved.preferences.multimodalEnabled
+        if (animate && isLaidOut && nativeMotionEnabled()) {
+            android.transition.TransitionManager.beginDelayedTransition(this, android.transition.TransitionSet().apply {
+                ordering = android.transition.TransitionSet.ORDERING_TOGETHER
+                addTransition(android.transition.ChangeBounds())
+                addTransition(android.transition.Fade())
+                duration = 300L
+                interpolator = android.view.animation.PathInterpolator(0f, 0f, .58f, 1f)
+            })
+        }
+        selector.select(if (multimodal) 1 else 0, false)
+        speech.visibility = if (multimodal) GONE else VISIBLE
+        omni.visibility = if (multimodal) VISIBLE else GONE
+        selector.setControlsEnabled(saved.preferences.pipelineMode in setOf("traditional", "multimodal") && "update_setting_fields" in caps.commands)
+    }
+    private fun readPipeline() {
+        selector.setControlsEnabled(false)
+        if ("get_settings_snapshot" !in caps.commands) { message(t("无法读取处理方式", "Processing mode unavailable")); return }
+        busy = true
+        gateway.invoke(scope, "get_settings_snapshot", decode = NativeScreenData::settingsSnapshot) { reply ->
+            if (!closed) { busy = false; reply.fold({ bindPipeline(it, false) }, { message(t("无法读取处理方式，请重新进入此页", "Could not read processing mode. Reopen this page.")) }) }
+        }
+    }
+    private fun selectPipeline(index: Int) {
+        val before = snapshot ?: return
+        if (!canAct() || "update_setting_fields" !in caps.commands) return
+        val next = index == 1
+        if (next == (before.preferences.pipelineMode == "multimodal" && before.preferences.multimodalEnabled)) return
+        busy = true; selector.setControlsEnabled(false)
+        gateway.invoke(scope, "update_setting_fields", NativeScreenData.pipelinePatch(before, next), NativeScreenData::settingsSnapshot) { reply ->
+            if (closed) return@invoke
+            busy = false
+            val saved = reply.getOrNull()?.takeIf { it.revision > before.revision && it.preferences.multimodalEnabled == next && it.preferences.pipelineMode == if (next) "multimodal" else "traditional" }
+            if (saved != null) { message(""); bindPipeline(saved, true) }
+            else { message(t("保存未确认，请核对状态", "Save not confirmed; check status")); readPipeline() }
+        }
+    }
+    fun close() {
+        closed = true; editor?.close(); editor = null; dialog?.dismiss(); dialog = null
+        scope.close(); android.transition.TransitionManager.endTransitions(this)
+    }
+}
