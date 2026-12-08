@@ -115,13 +115,14 @@ internal class NativeAccountSettingsView(
         }
     }
     private fun restoreFailure(error: Throwable): String {
-        val code = listOf("sync_restore_rolled_back", "recovery_required", "stale_preview", "sync_documents_source_changed", "runtime_busy", "sync_conflict_choice_required")
+        val code = listOf("sync_restore_rolled_back", "recovery_required", "stale_preview", "sync_documents_source_changed", "runtime_busy", "sync_conflict_choice_required", "sync_documents_unsupported")
             .firstOrNull { Regex("(?<![a-z_])$it(?![a-z_])").containsMatchIn(error.message.orEmpty()) } ?: "unclassified"
         android.util.Log.w("OpenLessSyncRestore", "stage=ui_apply_restore outcome=failed reason=$code")
         return when (code) {
             "sync_restore_rolled_back" -> t("合并写入校验失败，已回滚本机更改。请重新预览后重试；未自动重放。", "Merge verification failed; local changes were rolled back. Preview again before retrying; nothing was replayed automatically.")
             "recovery_required" -> t("合并需要安全恢复，已暂停写入。请保留本机数据并刷新状态。", "Merge needs safe recovery; writes are paused. Keep local data and refresh status.")
             "stale_preview", "sync_documents_source_changed", "runtime_busy" -> t("合并预览已过期或本机正在使用。请重新打开预览，核对选择后再合并。", "The merge preview expired or this device is busy. Reopen the preview and review choices before merging.")
+            "sync_documents_unsupported" -> t("同步快照包含本机暂无法无损恢复的字段，写入未完成。请保留数据并提供 OpenLessSyncRestore 日志。", "The snapshot contains fields this device cannot restore losslessly. Restore did not complete. Keep your data and provide OpenLessSyncRestore logs.")
             "sync_conflict_choice_required" -> t("请为所有冲突项选择保留版本后再合并。", "Choose a version for every conflict before merging.")
             else -> t("合并未完成。请刷新状态并重新预览；不会自动重复提交。", "Merge did not complete. Refresh status and preview again; it will not be resubmitted automatically.")
         }

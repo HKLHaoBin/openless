@@ -204,7 +204,10 @@ impl CoreSyncStore {
             .lock()
             .map_err(|_| DocumentError::RecoveryRequired)?
             .clone()
-            .ok_or(DocumentError::Unsupported)
+            .ok_or_else(|| {
+                log::warn!(target: "openless_sync_restore", "stage=restore_admission domain=HostRuntime field=restoreEffects path=missing_hook");
+                DocumentError::Unsupported
+            })
     }
 
     async fn apply_runtime_effects(&self, permit: &ExclusivePermit) -> DocumentResult<()> {
@@ -334,10 +337,13 @@ impl CoreSyncStore {
             .set
             .tombstones
             .retain(|mark| self.permits_sync_document(mark.kind, &mark.id));
-        crate::cloud_sync_e2ee_documents::validate_sync_documents(
+        let desired = crate::cloud_sync_e2ee_documents::validate_sync_documents(
             desired.set.clone(),
             desired.revision,
-        )
+        )?;
+        native::canonicalize_native_documents_for_platform(desired, self.inner.device.os == "android").map_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize error={e:?}"); e
+        })
     }
 
     async fn restore_scope_with_android_revision(
@@ -348,8 +354,9 @@ impl CoreSyncStore {
     ) -> DocumentResult<ExportedDocuments> {
         self.validate_local_scope(&context.scope)?;
         let scope = context.scope.clone();
-        let desired = self.normalize_receiver_documents(desired)?;
-        let desired = native::canonicalize_native_documents(desired)?;
+        let desired = self.normalize_receiver_documents(desired).map_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=receiver_normalize error={e:?}"); e
+        })?;
         let plan = crate::cloud_sync_e2ee_documents::prepare_sync_restore(desired, context)?
             .with_android_revision(android_revision);
         let store = self.clone();

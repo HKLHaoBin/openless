@@ -827,6 +827,23 @@ async fn complete_native_restore_keeps_all_history_order_unknown_preferences_and
 }
 
 #[tokio::test]
+async fn android_missing_restore_hook_reproduces_unsupported_before_journal_or_writes() {
+    let fixture=Fixture::with_profile(crate::PlatformProfile::android(true),"android-admission","android");
+    let before=fixture.export().await;
+    let effects=fixture.store.inner.runtime_effects.lock().unwrap().take().unwrap();
+    let mut desired=before.documents.documents().clone();
+    set_doc(&mut desired,DocumentKind::Preferences,"themeMode",json!("dark"));
+    let input=validate(desired);
+    assert_eq!(fixture.store.restore_scope(input.clone(),fixture.context(&before)).await.unwrap_err(),DocumentError::Unsupported);
+    assert!(!fixture.store.is_recovering());
+    assert_eq!(fixture.export().await.documents.documents().documents,before.documents.documents().documents);
+    assert_eq!(fixture.store.generation().unwrap(),before.generation);
+    fixture.store.bind_runtime_effects(effects).unwrap();
+    fixture.store.restore_scope(input,fixture.context(&before)).await.unwrap();
+    assert_eq!(serde_json::to_value(fixture.repo.preferences.get().theme_mode).unwrap(), json!("dark"));
+}
+
+#[tokio::test]
 async fn android_restore_optional_capsule_field_rolls_back_and_can_retry() {
     let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-device", "android");
     let before = fixture.export().await;
@@ -1194,7 +1211,8 @@ async fn activity_restore_beyond_rolling_retention_keeps_every_source_record() {
 #[tokio::test]
 async fn all_eleven_kinds_restore_stable_ids_credentials_icons_presets_and_foreign_profiles() {
     use base64::Engine;
-    let fixture = Fixture::new();
+    for (android, sparse) in [(false, false), (true, false), (true, true)] {
+    let fixture = if android { Fixture::with_profile(crate::PlatformProfile::android(true), "fixture-device", "android") } else { Fixture::new() };
     let before = fixture
         .store
         .export_scope(fixture.scope.clone())
@@ -1285,10 +1303,25 @@ async fn all_eleven_kinds_restore_stable_ids_credentials_icons_presets_and_forei
         "foreign-device",
         json!({"device":{"id":"foreign-device","os":"windows","arch":"x86_64","appVersion":"2.0.0-Beta.3"},"preferences":{"microphoneDeviceName":"foreign microphone","codingAgentExe":"C:\\fixture\\do-not-run.exe"},"channels":[{"id":"foreign-local","namespace":"asr","providerType":"foundry-local-whisper","name":"Foreign local model","enabled":true,"order":0,"active":true}],"providerCredentials":[{"channelId":"foreign-local","namespace":"asr","accounts":{"asr.model":"fixture-local-model"}}],"windowPositions":[]}),
     );
-    let desired = native::canonicalize_native_documents(validate(desired)).unwrap();
+    if sparse {
+        for doc in &mut desired.documents {
+            let fields: &[&str] = match doc.kind {
+                DocumentKind::Channels => &["configuration"],
+                DocumentKind::Dictionary => &["note", "hits", "enabled", "createdAt"],
+                DocumentKind::Corrections => &["enabled", "createdAt", "source"],
+                DocumentKind::VocabularyPresets => &["order"],
+                DocumentKind::History => &["translationActive", "asrTranscript", "stylePackId", "polishSource"],
+                _ => &[],
+            };
+            for field in fields { doc.value.as_object_mut().unwrap().remove(*field); }
+            if doc.kind == DocumentKind::History { doc.value["references"] = json!([]); }
+        }
+    }
+    let input = validate(desired);
+    let desired = native::canonicalize_native_documents_for_platform(input.clone(), android).unwrap();
     let result = fixture
         .store
-        .restore_scope(desired.clone(), fixture.context(&before))
+        .restore_scope(input, fixture.context(&before))
         .await
         .unwrap();
     assert_eq!(
@@ -1303,6 +1336,8 @@ async fn all_eleven_kinds_restore_stable_ids_credentials_icons_presets_and_forei
         .map(|doc| doc.kind)
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(kinds.len(), 11);
+    let repeat = fixture.store.restore_scope(result.documents.clone(), fixture.context(&result)).await.unwrap();
+    assert_eq!(repeat.documents.documents().documents, result.documents.documents().documents);
     {
         let credentials = fixture.credentials.value.lock().unwrap();
         assert_eq!(credentials.channels.len(), 1);
@@ -1369,6 +1404,50 @@ async fn all_eleven_kinds_restore_stable_ids_credentials_icons_presets_and_forei
         .icon_data_url("builtin.light")
         .unwrap()
         .is_some());
+    }
+}
+
+#[tokio::test]
+async fn android_valid_wire_null_defaults_and_sparse_records_roundtrip_before_journal() {
+    let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-defaults", "android");
+    let before = fixture.export().await;
+    let mut desired = before.documents.documents().clone();
+    set_doc(&mut desired, DocumentKind::Dictionary, "null-defaults", json!({"id":"null-defaults","phrase":"kept","enabled":null,"hits":null,"createdAt":null}));
+    set_doc(&mut desired, DocumentKind::Corrections, "null-rule", json!({"id":"null-rule","pattern":"a","replacement":"b","enabled":null,"createdAt":null}));
+    set_doc(&mut desired, DocumentKind::History, "empty-references", json!({"id":"empty-references","createdAt":"2026-12-08T00:00:00Z","rawTranscript":"raw","finalText":"final","mode":"raw","insertStatus":"inserted","references":[],"translationActive":null}));
+    let style = desired.documents.iter_mut().find(|d|d.kind==DocumentKind::StylePacks).unwrap();
+    style.value["pack"]["enabled"] = Value::Null;
+    let desired = validate(desired);
+    let expected = native::canonicalize_native_documents_for_platform(desired.clone(), true).unwrap();
+    let applied = fixture.store.restore_scope(desired, fixture.context(&before)).await.unwrap();
+    assert_eq!(applied.documents.documents().documents, expected.documents().documents);
+    assert_eq!(fixture.repo.vocabulary.list().unwrap()[0].hits,0);
+    assert!(fixture.repo.vocabulary.list().unwrap()[0].enabled);
+    assert!(!fixture.store.is_recovering());
+    let reopened = fixture.reopened();
+    assert_eq!(reopened.export().await.documents.documents().documents, applied.documents.documents().documents);
+}
+
+#[tokio::test]
+async fn android_sparse_channels_keep_raw_order_and_canonicalize_structured_accounts() {
+    let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-channels", "android");
+    let before=fixture.export().await;
+    let mut desired=before.documents.documents().clone();
+    for (id,order,enabled,active) in [("z",91,true,true),("a",91,false,false),("b",700,true,false)] {
+        set_doc(&mut desired,DocumentKind::Channels,&format!("llm:{id}"),json!({"id":id,"namespace":"llm","providerType":"custom","name":id,"enabled":enabled,"order":order,"active":active}));
+        set_doc(&mut desired,DocumentKind::ProviderCredentials,&format!("llm:{id}"),json!({"channelId":id,"namespace":"llm","accounts":{"ark.api_key":"canary-kept","ark.temperature":"1","ark.extra_headers":"{ \"Z-Test\": \"last\", \"A-Test\": \"first\" }"}}));
+    }
+    let input=validate(desired);
+    let expected=native::canonicalize_native_documents_for_platform(input.clone(),true).unwrap();
+    let result=fixture.store.restore_scope(input,fixture.context(&before)).await.unwrap();
+    assert_eq!(result.documents.documents().documents,expected.documents().documents);
+    for (id,order) in [("z",91),("a",91),("b",700)] {
+        let doc=step3_doc(result.documents.documents(),DocumentKind::Channels,&format!("llm:{id}"));
+        assert_eq!(doc.value["order"],order);
+        assert_eq!(doc.value["configuration"]["ark.temperature"],"1.0");
+    }
+    let credentials=fixture.credentials.value.lock().unwrap();
+    assert!(credentials.credentials.iter().all(|c|c.accounts["ark.api_key"]=="canary-kept"));
 }
 
 #[tokio::test]

@@ -30,7 +30,7 @@ object NativeCoreEvents {
 
     @JvmStatic
     fun onCoreEvent(kind: String, payloadJson: String) {
-        if (kind !in setOf("backend:event", "backend:resync", "backend:bootstrap", "capture:event", "android:overlay-state")) return
+        if (kind !in setOf("backend:event", "backend:resync", "backend:bootstrap", "capture:event", "android:overlay-state", "android:restore-target")) return
         if (payloadJson.length > 1_048_576) return
         val ids = synchronized(lock) { listeners.keys.toList() }
         main.post {

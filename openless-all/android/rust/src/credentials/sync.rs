@@ -439,6 +439,22 @@ fn oauth_binding(
 mod tests {
     use super::*;
     #[test]
+    fn sync_export_preserves_sparse_duplicate_and_disabled_channel_order_not_ui_rank() {
+        let mut root = json!({"version":2,"active":{"asr":"","llm":"z"},"providers":{"asr":{},"llm":{
+            "z":{"providerType":"custom","order":81,"enabled":true},
+            "a":{"providerType":"custom","order":81,"enabled":false},
+            "b":{"providerType":"custom","order":900,"enabled":true}
+        }},"omni":{"active":"","providers":{}}});
+        let before = export(&root).unwrap();
+        assert_eq!(before.channels.iter().map(|c| (c.id.as_str(),c.order,c.enabled)).collect::<Vec<_>>(), vec![("a",81,false),("z",81,true),("b",900,true)]);
+        replace(&mut root, &before).unwrap();
+        assert_eq!(export(&root).unwrap(), before);
+        assert_eq!(root["providers"]["llm"]["b"]["order"], 900);
+        // Reading the UI list must not rewrite the raw vault projection.
+        let _ = metadata(&root).unwrap().list_channels(ChannelKind::Llm);
+        assert_eq!(export(&root).unwrap(), before);
+    }
+    #[test]
     fn provider_projection_roundtrips_without_local_tokens_or_keys() {
         let mut root = json!({"version":2,"active":{"asr":"a","llm":"l"},"providers":{"asr":{"a":{"providerType":"custom","apiKey":"asr-secret","enabled":true}},"llm":{"l":{"providerType":"custom","model":"m","temperature":0.7,"apiKey":"llm-secret"}}},"omni":{"active":"custom","providers":{}},"cloud_sync":{"customToken":"local-only"},"unknown":{"preserve":true}});
         let snapshot = export(&root).unwrap();

@@ -11,6 +11,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[29],manifest=Config.NONE)
 class NativeCoreEventsTest {
+    @Test fun journalRestoreRefreshReachesMainWithoutReplayingAfterRetirement() {
+        val received=mutableListOf<String>()
+        val token=NativeCoreEvents.observe(object:NativeCoreEvents.Listener {
+            override fun onCoreEvent(kind:String,payloadJson:String) {
+                assertSame(Looper.getMainLooper(),Looper.myLooper());received+=kind
+            }
+        })
+        val worker=Thread { NativeCoreEvents.onCoreEvent("android:restore-target","{}") }
+        worker.start();worker.join();shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("android:restore-target"),received)
+        NativeCoreEvents.onCoreEvent("android:restore-target","{}")
+        token.close();shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1,received.size)
+    }
     @Test fun overlayEventsReachLiveReceiversOnMainButNeverReplayOrDeliverAfterUnsubscribe(){
         val events=mutableListOf<Pair<String,String>>()
         val token=NativeCoreEvents.observe(object:NativeCoreEvents.Listener{

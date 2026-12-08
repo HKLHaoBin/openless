@@ -15,6 +15,7 @@ mod host_graph;
 mod local_models;
 pub mod ime_actor;
 mod sync_diagnostics;
+mod restore_runtime;
 pub mod insertion;
 #[path = "../../../app/shared/remote_tls/mobile_host.rs"]
 mod remote_microphone;

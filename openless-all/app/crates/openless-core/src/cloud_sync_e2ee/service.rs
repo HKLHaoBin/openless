@@ -2074,9 +2074,13 @@ impl EncryptedSyncService {
                         &local_sync,
                         &remote,
                     )
-                    .map_err(document_error)?
+                    .map_err(|e| {
+                        log::warn!(target: "openless_sync_restore", "stage=merge_diff error={e:?}"); document_error(e)
+                    })?
                     .resolve(&choices)
-                    .map_err(document_error)?
+                    .map_err(|e| {
+                        log::warn!(target: "openless_sync_restore", "stage=merge_resolve error={e:?}"); document_error(e)
+                    })?
                 }
                 RestoreMode::KeepLocal => unreachable!("handled above"),
             };
@@ -2084,7 +2088,9 @@ impl EncryptedSyncService {
                 desired_sync.documents().clone(),
                 &local_raw_docs,
                 remote.observed_revision(),
-            )?;
+            ).map_err(|e| {
+                log::warn!(target: "openless_sync_restore", "stage=attach_local_history code={:?}", e.code); e
+            })?;
             let context = RestoreContext {
                 scope: scope.clone(),
                 operation_id: uuid::Uuid::new_v4().to_string(),

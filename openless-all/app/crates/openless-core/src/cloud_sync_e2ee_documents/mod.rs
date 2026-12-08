@@ -32,6 +32,8 @@ pub use types::*;
 pub(crate) use validate::{identifier, validate_scope};
 pub use validate::{validate_credential_set, validate_icon, validate_sync_documents};
 
+pub(crate) mod diagnostics;
+
 pub(crate) fn is_optional_portable_preference(id: &str) -> bool {
     // These fields intentionally disappear when cleared. A complete native image
     // must clear them before replacement/rollback, not retain the previous value.

@@ -180,7 +180,9 @@ pub async fn apply_sync_restore(
             Some(plan.context.local_generation),
         )
         .await?;
-    lease.prepare_target(&plan.desired, plan.android_revision.as_deref())?;
+    lease.prepare_target(&plan.desired, plan.android_revision.as_deref()).map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=prepare_target error={e:?}"); e
+    })?;
     let before = export_snapshot(lease.capture().await?)?;
     if before.generation != plan.context.local_generation {
         return Err(DocumentError::StalePreview);
@@ -283,6 +285,8 @@ fn materialize_receiver_fields(
                 || old.kind == DocumentKind::VocabularyPresets
                 || old.kind == DocumentKind::StylePacks;
             if native_required {
+                let field = if super::registry::preference_field(&old.id).is_some() { old.id.as_str() } else { "record" };
+                log::warn!(target: "openless_sync_restore", "stage=materialize_receiver domain={:?} field={field} path=tombstone.required", old.kind);
                 return Err(DocumentError::Unsupported);
             }
         } else {
@@ -297,6 +301,7 @@ fn materialize_receiver_fields(
         let mut value: DeviceProfileRecord = serde_json::from_value(profile.value.clone())
             .map_err(|_| DocumentError::InvalidDocument)?;
         if value.device.os != target.os || value.device.arch != target.arch {
+            log::warn!(target: "openless_sync_restore", "stage=materialize_receiver domain=DeviceProfile field=record path=device.platform");
             return Err(DocumentError::Unsupported);
         }
         if let Some(previous) = before
@@ -550,6 +555,15 @@ async fn replace_and_verify(
     if actual.set.documents != expected.set.documents
         || actual.set.tombstones != expected.set.tombstones
     {
+        for expected_doc in &expected.set.documents {
+            if let Some(actual_doc) = actual.set.documents.iter().find(|doc| doc.kind == expected_doc.kind && doc.id == expected_doc.id) {
+                if actual_doc.value != expected_doc.value {
+                    super::diagnostics::failed("reexport_verify", expected_doc.kind, &expected_doc.value, &actual_doc.value, false);
+                }
+            } else {
+                log::warn!(target: "openless_sync_restore", "stage=reexport_verify domain={:?} field=record path=missing_document", expected_doc.kind);
+            }
+        }
         // No values or arbitrary document IDs: preference keys are registry-defined.
         let changed_preferences: Vec<_> = actual.set.documents.iter()
             .filter(|doc| doc.kind == crate::cloud_sync_e2ee_protocol::types::DocumentKind::Preferences

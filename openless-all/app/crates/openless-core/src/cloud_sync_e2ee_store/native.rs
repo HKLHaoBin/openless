@@ -41,23 +41,72 @@ fn ordered<T: DeserializeOwned>(
     values.into_iter().map(|doc| typed(&doc.value)).collect()
 }
 
+#[cfg(test)]
 pub(super) fn canonicalize_native_documents(
     desired: ValidatedSyncDocuments,
 ) -> DocumentResult<ValidatedSyncDocuments> {
+    canonicalize_native_documents_for_platform(desired, false)
+}
+
+pub(super) fn canonicalize_native_documents_for_platform(
+    desired: ValidatedSyncDocuments, android: bool,
+) -> DocumentResult<ValidatedSyncDocuments> {
     let mut set = desired.documents().clone();
     for doc in &mut set.documents {
-        let original = doc.value.clone();
-        let mut canonical = match doc.kind {
+        if matches!(doc.kind, DocumentKind::Preferences | DocumentKind::UiPreferences) { continue; }
+        let mut original = doc.value.clone();
+        // The wire validator explicitly accepts null for these defaulted fields.
+        // Resolve that absence before native serde, and before the journal, rather
+        // than failing after the receiver has already started materializing rows.
+        let null_defaults: &[&str] = match doc.kind {
+            DocumentKind::Dictionary => &["enabled", "hits", "createdAt"],
+            DocumentKind::Corrections => &["enabled", "createdAt"],
+            DocumentKind::History => &["translationActive"],
+            _ => &[],
+        };
+        for field in null_defaults {
+            if original.get(*field) == Some(&Value::Null) { original.as_object_mut().unwrap().remove(*field); }
+        }
+        if doc.kind == DocumentKind::History {
+            if original.get("hasAudioRecording") == Some(&Value::Null) { original.as_object_mut().unwrap().remove("hasAudioRecording"); }
+            if let Some(references) = original.get_mut("references").and_then(Value::as_array_mut) {
+                for reference in references {
+                    if let Some(fields) = reference.as_object_mut() {
+                        for key in ["imageIndex", "name", "text", "url", "storedFile", "renderedToken", "sizeBytes"] {
+                            if fields.get(key) == Some(&Value::Null) { fields.remove(key); }
+                        }
+                    }
+                }
+            }
+        }
+        if doc.kind == DocumentKind::StylePacks && original["pack"].get("enabled") == Some(&Value::Null) {
+            original["pack"].as_object_mut().unwrap().remove("enabled");
+        }
+        let mut canonical = (|| -> DocumentResult<Value> { Ok(match doc.kind {
             DocumentKind::Dictionary => serde_json::to_value(typed::<DictionaryEntry>(&original)?),
             DocumentKind::Corrections => serde_json::to_value(typed::<CorrectionRule>(&original)?),
-            DocumentKind::History => serde_json::to_value(typed::<DictationSession>(&original)?),
+            DocumentKind::History => {
+                let mut row: DictationSession = typed(&original)?;
+                // Audio is receiver-local; export always projects false, including
+                // sparse/legacy snapshots that omitted the availability marker.
+                row.has_audio_recording = Some(false);
+                serde_json::to_value(row)
+            },
+            DocumentKind::Channels => serde_json::to_value(typed::<ChannelRecord>(&original)?),
+            DocumentKind::ProviderCredentials => serde_json::to_value(typed::<ProviderCredentialRecord>(&original)?),
+            DocumentKind::VocabularyPresets => serde_json::to_value(typed::<VocabularyPresetRecord>(&original)?),
+            DocumentKind::Activity => serde_json::to_value(typed::<ActivityRecord>(&original)?),
+            DocumentKind::DeviceProfile => serde_json::to_value(typed::<DeviceProfileRecord>(&original)?),
             DocumentKind::StylePacks => {
                 let mut record: StylePackRecord = typed(&original)?;
                 let pack: crate::style_packs::StylePack = typed(record.pack.expose())?;
                 let mut canonical =
                     serde_json::to_value(pack).map_err(|_| DocumentError::InvalidDocument)?;
                 crate::persistence::ensure_lossless_value(record.pack.expose(), &canonical, &[])
-                    .map_err(|_| DocumentError::Unsupported)?;
+                    .map_err(|_| {
+                        diagnostics::failed("native_canonicalize", doc.kind, record.pack.expose(), &canonical, true);
+                        DocumentError::Unsupported
+                    })?;
                 canonical
                     .as_object_mut()
                     .ok_or(DocumentError::InvalidDocument)?
@@ -69,11 +118,22 @@ pub(super) fn canonicalize_native_documents(
                 record.pack = SecretJson::new(canonical);
                 serde_json::to_value(record)
             }
-            _ => continue,
+            DocumentKind::Preferences | DocumentKind::UiPreferences => unreachable!(),
         }
-        .map_err(|_| DocumentError::InvalidDocument)?;
-        crate::persistence::ensure_lossless_value(&original, &canonical, &["sortIndex"])
-            .map_err(|_| DocumentError::Unsupported)?;
+        .map_err(|_| DocumentError::InvalidDocument)?) })().map_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize domain={:?} field=record path=decode error={e:?}", doc.kind); e
+        })?;
+        // Empty references serialize as absence; both mean no references. This is
+        // the sole omitted native collection, not permission to drop unknown data.
+        let mut lossless_original = original.clone();
+        if doc.kind == DocumentKind::History && lossless_original.get("references") == Some(&serde_json::json!([])) {
+            lossless_original.as_object_mut().unwrap().remove("references");
+        }
+        crate::persistence::ensure_lossless_value(&lossless_original, &canonical, &["sortIndex"])
+            .map_err(|_| {
+                diagnostics::failed("native_canonicalize", doc.kind, &lossless_original, &canonical, true);
+                DocumentError::Unsupported
+            })?;
         if let Some(index) = original.get("sortIndex") {
             canonical
                 .as_object_mut()
@@ -82,6 +142,30 @@ pub(super) fn canonicalize_native_documents(
         }
         doc.value = canonical;
     }
+    // Android stores these controlled accounts as a JSON number/object. Normalize
+    // their formatting before journalling, so parsing is not a post-write mutation.
+    // All other strings (including secrets) remain byte-for-byte unchanged.
+    if android { for doc in &mut set.documents {
+        match doc.kind {
+            DocumentKind::ProviderCredentials => {
+                let mut record: ProviderCredentialRecord = typed(&doc.value)?;
+                canonicalize_accounts(&mut record.accounts)?;
+                doc.value = serde_json::to_value(record).map_err(|_| DocumentError::InvalidDocument)?;
+            }
+            DocumentKind::DeviceProfile => {
+                let mut profile: DeviceProfileRecord = typed(&doc.value)?;
+                for record in &mut profile.provider_credentials { canonicalize_accounts(&mut record.accounts)?; }
+                for channel in &mut profile.channels { canonicalize_accounts(&mut channel.configuration)?; }
+                doc.value = serde_json::to_value(profile).map_err(|_| DocumentError::InvalidDocument)?;
+            }
+            DocumentKind::Channels => {
+                let mut channel: ChannelRecord = typed(&doc.value)?;
+                canonicalize_accounts(&mut channel.configuration)?;
+                doc.value = serde_json::to_value(channel).map_err(|_| DocumentError::InvalidDocument)?;
+            }
+            _ => {}
+        }
+    } }
     // Older sync snapshots kept public provider settings only in the
     // credential record. Normalize those records into the channel projection
     // before restore verification so legacy snapshots remain round-trippable.
@@ -132,7 +216,53 @@ pub(super) fn canonicalize_native_documents(
             configuration.entry(account).or_insert(Value::String(value));
         }
     }
+    // Native preflight treats a reviewed channel's public configuration as
+    // authoritative over its credential shadow. Journal that exact projection.
+    let channels: Vec<ChannelRecord> = set.documents.iter().filter(|d|d.kind==DocumentKind::Channels)
+        .map(|d|typed(&d.value)).collect::<DocumentResult<_>>()?;
+    for doc in &mut set.documents {
+        if doc.kind == DocumentKind::ProviderCredentials {
+            let mut record: ProviderCredentialRecord=typed(&doc.value)?;
+            if let Some(channel)=channels.iter().find(|c|c.id==record.channel_id && c.namespace==record.namespace) {
+                record.accounts.extend(channel.configuration.clone());
+            }
+            doc.value=serde_json::to_value(record).map_err(|_|DocumentError::InvalidDocument)?;
+        }
+        if doc.kind == DocumentKind::DeviceProfile {
+            let mut profile:DeviceProfileRecord=typed(&doc.value)?;
+            for channel in &mut profile.channels {
+                let record=profile.provider_credentials.iter_mut().find(|c|c.channel_id==channel.id && c.namespace==channel.namespace).ok_or(DocumentError::InvalidReference)?;
+                for (account,value) in &record.accounts {
+                    if registry::public_credential_account(channel.namespace,account) && registry::public_credential_value_safe(account,value) {
+                        channel.configuration.entry(account.clone()).or_insert_with(||value.clone());
+                    }
+                }
+                record.accounts.extend(channel.configuration.clone());
+            }
+            profile.channels.sort_by(|a,b|(a.namespace,a.order,&a.id).cmp(&(b.namespace,b.order,&b.id)));
+            profile.provider_credentials.sort_by(|a,b|(a.namespace,&a.channel_id).cmp(&(b.namespace,&b.channel_id)));
+            doc.value=serde_json::to_value(profile).map_err(|_|DocumentError::InvalidDocument)?;
+        }
+    }
     validate_sync_documents(set, desired.observed_revision())
+}
+
+fn canonicalize_accounts(accounts: &mut std::collections::BTreeMap<String, String>) -> DocumentResult<()> {
+    for (account, value) in accounts {
+        match account.as_str() {
+            "ark.temperature" | "omni.temperature" => {
+                let parsed: f64 = value.parse().map_err(|_| DocumentError::InvalidDocument)?;
+                if !parsed.is_finite() || !(0.0..=2.0).contains(&parsed) { return Err(DocumentError::InvalidDocument); }
+                *value = serde_json::json!(parsed).to_string();
+            }
+            "ark.extra_headers" | "omni.extra_headers" => {
+                let parsed: std::collections::BTreeMap<String, String> = serde_json::from_str(value).map_err(|_| DocumentError::InvalidDocument)?;
+                *value = serde_json::to_string(&parsed).map_err(|_| DocumentError::InvalidDocument)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

@@ -84,7 +84,7 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
 
     override fun onCoreEvent(kind: String, payloadJson: String) {
-        if (kind == "backend:bootstrap" || kind == "android:overlay-preference") reconcileOverlay()
+        if (kind == "backend:bootstrap" || kind == "android:overlay-preference" || kind == "android:restore-target") reconcileOverlay()
         if (kind == "backend:event") {
             com.openless.app.mainui.core.NativeCapsuleFrames.decode(payloadJson)?.let { frame ->
                 OpenLessOverlayBridge.onCapsuleStateChangedWithSession(frame.state,frame.message,frame.level,frame.sessionId)

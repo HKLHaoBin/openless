@@ -106,6 +106,7 @@ class NativeAccountSettingsViewTest {
     }
     @Test fun mergeFailuresExplainRecoveryAndNeverReplayTheWrite() {
         for ((reason, expected) in listOf(
+            "sync_documents_unsupported" to "cannot restore losslessly",
             "sync_restore_rolled_back" to "local changes were rolled back",
             "recovery_required" to "writes are paused",
             "stale_preview" to "Reopen the preview",
