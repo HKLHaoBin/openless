@@ -97,7 +97,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                     edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
                     delete = if (nativeSpeech || loginBound || (kind == "llm" && page.items.size <= 1)) null else ({ deleteChannel(kind, channel) }))
                 if (!nativeSpeech && !loginBound) testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) })
-                if (kind == "llm" && !loginBound && "set_channel_enabled" in caps.commands) {
+                if (!nativeSpeech && !loginBound && "set_channel_enabled" in caps.commands) {
                     action(group, if (channel.enabled) t("停用渠道（保留配置）", "Disable channel (keep configuration)") else t("启用渠道", "Enable channel"), channel.name) {
                         val command = NativeScreenData.channelCommand(kind, channel, NativeChannelAction.TOGGLE_ENABLED)
                         busy = true

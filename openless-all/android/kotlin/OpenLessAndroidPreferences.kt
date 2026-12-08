@@ -97,9 +97,12 @@ object OpenLessAndroidPreferences {
     fun strokeUsageEnabled(context: Context): Boolean =
         readPreferenceBoolean(context, "strokeUsageEnabled") ?: true
 
-    fun cursorContextEnabled(context: Context): Boolean =
-        // Privacy must not fall back to a stale legacy file or enabled default when the authoritative read fails.
-        readPreferences(context, failClosed = true)?.optBoolean("cursorContextEnabled", true) ?: false
+    fun cursorContextEnabled(context: Context): Boolean {
+        // Only an absent field in a readable document may use the enabled default.
+        val preferences = readPreferences(context, failClosed = true) ?: return false
+        return if (!preferences.has("cursorContextEnabled")) true
+        else preferences.opt("cursorContextEnabled") as? Boolean ?: false
+    }
 
     private fun readPreferenceString(context: Context, key: String): String? =
         readPreferences(context)?.optString(key, "")?.takeIf { it.isNotBlank() }

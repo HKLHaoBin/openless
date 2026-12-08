@@ -363,17 +363,26 @@ internal class ImeTypingPanel(
         view.tag="ime-t9-delete"
         val handler=Handler(Looper.getMainLooper())
         var x=0f;var y=0f;var repeated=false;var swiped=false;var steps=0;var clear=false
-        val repeat=object:Runnable {override fun run(){if(t9DeleteActive && view.isAttachedToWindow && !swiped && !clear && !listening && !processing){repeated=true;onAction(ImeKeyAction.Backspace);handler.postDelayed(this,policy.repeatIntervalMs)}}}
+        var activePointerId=MotionEvent.INVALID_POINTER_ID;var cancelled=false
+        val repeat=object:Runnable {override fun run(){if(t9DeleteActive && !cancelled && view.isAttachedToWindow && !swiped && !clear && !listening && !processing){repeated=true;onAction(ImeKeyAction.Backspace);handler.postDelayed(this,policy.repeatIntervalMs)}}}
+        fun cancelGesture(){cancelled=true;handler.removeCallbacks(repeat);if(swiped)onDeleteGesture(0,true,true);swiped=false;clear=false;steps=0}
         view.setOnTouchListener{_,event->
             when(event.actionMasked){
-                MotionEvent.ACTION_DOWN->{if(listening||processing)return@setOnTouchListener true;x=event.x;y=event.y;repeated=false;swiped=false;clear=false;steps=0;t9DeleteActive=true;handler.postDelayed(repeat,uxPrefs.getInt("ime_hold_delay",500).coerceIn(200,1000).toLong());view.parent?.requestDisallowInterceptTouchEvent(true)}
-                MotionEvent.ACTION_MOVE->{val dx=x-event.x;val dy=y-event.y
+                MotionEvent.ACTION_DOWN->{if(listening||processing)return@setOnTouchListener true;activePointerId=event.getPointerId(0);cancelled=false;x=event.x;y=event.y;repeated=false;swiped=false;clear=false;steps=0;t9DeleteActive=true;handler.postDelayed(repeat,uxPrefs.getInt("ime_hold_delay",500).coerceIn(200,1000).toLong());view.parent?.requestDisallowInterceptTouchEvent(true)}
+                MotionEvent.ACTION_POINTER_DOWN->cancelGesture()
+                MotionEvent.ACTION_POINTER_UP->{if(event.getPointerId(event.actionIndex)==activePointerId)cancelGesture()}
+                MotionEvent.ACTION_MOVE->{
+                    if(cancelled || !t9DeleteActive)return@setOnTouchListener true
+                    val index=event.findPointerIndex(activePointerId)
+                    if(index<0 || event.pointerCount>1){cancelGesture();return@setOnTouchListener true}
+                    val dx=x-event.getX(index);val dy=y-event.getY(index)
                     if(dy>dp(48)&&dy>abs(dx)*1.3f){clear=true;handler.removeCallbacks(repeat)}
                     else if(dx>dp(38)&&dx>abs(dy)*1.3f){swiped=true;handler.removeCallbacks(repeat);steps=((dx-dp(24))/dp(20)).toInt().coerceIn(0,128);onDeleteGesture(steps,false,false)}
                 }
                 MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{handler.removeCallbacks(repeat);t9DeleteActive=false
-                    if(event.actionMasked==MotionEvent.ACTION_CANCEL || event.pointerCount>1){if(swiped)onDeleteGesture(0,true,true)}
+                    if(cancelled || event.actionMasked==MotionEvent.ACTION_CANCEL || event.pointerCount>1 || event.getPointerId(0)!=activePointerId)cancelGesture()
                     else if(clear || (y-event.y>dp(48)&&y-event.y>abs(event.x-x)*1.3f))onClearField() else if(swiped){if(!onDeleteGesture(steps,true,false))repeat(steps){onDeleteWord()}} else if(!repeated)view.performClick()
+                    activePointerId=MotionEvent.INVALID_POINTER_ID
                     view.parent?.requestDisallowInterceptTouchEvent(false);post{val pending=pendingT9;pendingT9=null;pending?.invoke()}
                 }
             };true
@@ -405,6 +414,15 @@ internal class ImeTypingPanel(
     }
     private val voiceSheet = LinearLayout(context)
     private val voiceMessage = label("", 16f)
+    private var voiceErrorActive = false
+    private val voiceError = label("", 13f).apply {
+        tag = "ime-voice-error"
+        visibility = GONE
+        setTextColor(palette.error)
+        setBackgroundColor(palette.surface)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     private val voiceWaveform = LevelView(context)
     private val voiceHint = label("", 13f)
     private val voiceCancel = label("取消 / Cancel", 15f)
@@ -564,6 +582,7 @@ internal class ImeTypingPanel(
             }, LayoutParams(dp(132), dp(38)).apply { topMargin = dp(4) })
         }
         body.addView(voiceSheet, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(voiceError, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         body.clipChildren = false
         body.clipToPadding = false
         preview.visibility = GONE
@@ -666,19 +685,16 @@ internal class ImeTypingPanel(
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)
     }
 
-    fun renderVoice(message: String, recording: Boolean, busy: Boolean, level: Float? = null, cancellable: Boolean = recording || busy) {
+    fun renderVoice(message: String, recording: Boolean, busy: Boolean, level: Float? = null, cancellable: Boolean = recording || busy, error: Boolean = voiceErrorActive) {
         listening = recording
         processing = busy
         voiceCancel.isEnabled = cancellable
         voiceCancel.alpha = if (cancellable) 1f else 0.4f
         voiceCancel.text = if (english) "Cancel" else "取消"
         voiceMessage.text = message
-        if (!recording && !busy && !holdingVoice && message.isNotBlank() && candidates.isEmpty() && candidatePreedit.isNullOrEmpty()) {
-            candidateStrip.setEmptyHint(message)
-            // Keep idle instructions out of the candidate/toolbar slot. Failures remain
-            // available through the voice surface and accessibility announcement.
-            if(message.contains("失败") || message.contains("权限")) announceForAccessibility(message)
-        }
+        voiceErrorActive = error
+        voiceError.text = if (error) message else ""
+        voiceError.visibility = if (error && !recording && !busy && !holdingVoice && message.isNotBlank()) VISIBLE else GONE
         if (recording || busy) toolsPanel.visibility = GONE
         voiceSheet.visibility = if (holdingVoice || recording || busy) VISIBLE else GONE
         voiceHint.text = when {

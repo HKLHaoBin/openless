@@ -83,13 +83,50 @@ class NativeAppearanceDeveloperAcceptanceTest {
             val host = UiFixtureGateway()
             val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
             pump(host)
-            all(page).filterIsInstance<MainSettingsRow>().single { it.contentDescription.toString().startsWith("Disable channel (keep configuration)") }.performClick()
+            all(page).filterIsInstance<MainSettingsRow>().last { it.contentDescription.toString().startsWith("Disable channel (keep configuration)") }.performClick()
             pump(host)
             val request = host.requests.single { it.first == "set_channel_enabled" }.second
             assertEquals("llm", request.getString("kind")); assertFalse(request.getBoolean("enabled"))
             assertTrue(host.requests.none { it.first in setOf("delete_channel", "reorder_channels", "remove_credential") })
             assertTrue(all(page).filterIsInstance<MainSettingsRow>().any { it.contentDescription.toString().startsWith("Enable channel") })
             page.close()
+        }
+    }
+    @Test fun cloudAsrCanDisableAndEnableWithoutDeletingConfiguration() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway()
+            val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            fun click(title: String) {
+                all(page).filterIsInstance<MainSettingsRow>().first { it.contentDescription.toString().startsWith(title) }.performClick()
+                pump(host)
+            }
+            click("Disable channel (keep configuration)")
+            val disable = host.requests.single { it.first == "set_channel_enabled" }.second
+            assertEquals("asr", disable.getString("kind")); assertEquals("channel1", disable.getString("id"))
+            assertFalse(disable.getBoolean("enabled")); assertEquals(3, disable.length())
+            click("Enable channel")
+            val enable = host.requests.last { it.first == "set_channel_enabled" }.second
+            assertEquals("asr", enable.getString("kind")); assertEquals("channel1", enable.getString("id"))
+            assertTrue(enable.getBoolean("enabled")); assertEquals(3, enable.length())
+            assertTrue(host.requests.none { it.first in setOf("delete_channel", "reorder_channels", "remove_credential", "set_credential") })
+            page.close()
+        }
+    }
+    @Test fun localAndLoginBoundChannelsNeverOfferEnableDisable() = locale(Locale.US) {
+        for (provider in listOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech", "chatgpt_siwc", "codex_oauth")) {
+            Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+                val host = UiFixtureGateway().apply {
+                    channelsOverride = JSONArray().put(JSONObject().put("id", "protected").put("name", "Protected").put("providerType", provider).put("enabled", true))
+                }
+                val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
+                pump(host)
+                assertFalse(provider, all(page).filterIsInstance<MainSettingsRow>().any {
+                    it.contentDescription.toString().startsWith("Disable channel") || it.contentDescription.toString().startsWith("Enable channel")
+                })
+                assertTrue(host.requests.none { it.first == "set_channel_enabled" })
+                page.close()
+            }
         }
     }
     @Test fun cloudAsrHasARealValidationAction() = locale(Locale.US) {

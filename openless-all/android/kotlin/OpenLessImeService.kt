@@ -3092,6 +3092,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         typingPanel?.renderVoice(
             caption, capture, busy, if (pushAudio) snapshot.audioLevel else null,
             snapshot.canCancel && typingVoiceOwner?.matches(sessionEpoch, imeRequestId) == true,
+            error = snapshot.phase == ImeVoicePhase.ERROR,
         )
         updateDictationResultControls()
         updateBackendLinkIndicator()

@@ -58,6 +58,22 @@ class ImePrivacyBypassTest {
             if (oldDb == null) database.delete() else database.writeBytes(oldDb)
         }
     }
+    @Test fun cursorContextOnlyAcceptsActualBooleansAndDefaultsOnlyForAbsentField() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val directory = java.io.File(context.filesDir, "OpenLess").apply { mkdirs() }
+        val prefs = java.io.File(directory, "preferences.json")
+        val original = prefs.takeIf { it.exists() }?.readBytes()
+        try {
+            prefs.writeText("{}")
+            assertTrue(OpenLessAndroidPreferences.cursorContextEnabled(context))
+            for (value in listOf("true", "false", "null", "0", "1", "\"true\"", "\"false\"", "\"invalid\"", "[]", "{}")) {
+                prefs.writeText("{\"cursorContextEnabled\":$value}")
+                assertEquals(value, value == "true", OpenLessAndroidPreferences.cursorContextEnabled(context))
+            }
+        } finally {
+            if (original == null) prefs.delete() else prefs.writeBytes(original)
+        }
+    }
     @Test fun rejectedSpeechLeaseConfirmationCopiesWithoutAnyEditorWrite() {
         val service=Robolectric.buildService(OpenLessImeService::class.java).get()
         InputMethodService::class.java.getDeclaredField("mInputEditorInfo").apply{isAccessible=true}.set(service,EditorInfo().apply{inputType=InputType.TYPE_CLASS_TEXT})
