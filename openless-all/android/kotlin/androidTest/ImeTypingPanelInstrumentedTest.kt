@@ -328,13 +328,29 @@ class ImeTypingPanelInstrumentedTest {
         onMain {
             buildPanel()
             val start = keyCenter("backspace")
-            val left = PointF(start.x - 160f, start.y)
+            // The progressive gesture starts after 38dp; (44 - 24) / 20 is
+            // exactly one word step. Fixed pixels meant six steps on mdpi CI.
+            val left = PointF(start.x - 44f * context.resources.displayMetrics.density, start.y)
             dispatch(MotionEvent.ACTION_DOWN, start)
             dispatch(MotionEvent.ACTION_MOVE, left)
             dispatch(MotionEvent.ACTION_UP, left)
         }
         assertTrue("退格左滑不应提交普通退格", actions.isEmpty())
         assertEquals(1, deleteWordCount)
+    }
+
+    @Test
+    fun backspaceLongSwipeDeletesThreeWordsWithoutPlainBackspace() {
+        onMain {
+            buildPanel()
+            val start = keyCenter("backspace")
+            val left = PointF(start.x - 84f * context.resources.displayMetrics.density, start.y)
+            dispatch(MotionEvent.ACTION_DOWN, start)
+            dispatch(MotionEvent.ACTION_MOVE, left)
+            dispatch(MotionEvent.ACTION_UP, left)
+        }
+        assertTrue("左滑删词不应额外提交普通退格", actions.isEmpty())
+        assertEquals(3, deleteWordCount)
     }
 
     @Test
