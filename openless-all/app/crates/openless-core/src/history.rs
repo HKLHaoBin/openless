@@ -237,6 +237,7 @@ pub struct HistoryStore {
         )>,
     >,
     learning_revision: AtomicU64,
+    count_only_retention: std::sync::atomic::AtomicBool,
     /// Clock used for retention pruning and recent-window checks.
     clock: Mutex<Arc<dyn Clock>>,
 }
@@ -260,8 +261,15 @@ impl HistoryStore {
             #[cfg(test)]
             write_pause: Mutex::default(),
             learning_revision: AtomicU64::new(0),
+            count_only_retention: std::sync::atomic::AtomicBool::new(false),
             clock: Mutex::new(Arc::new(SystemClock)),
         }
+    }
+
+    /// Mobile hosts retain history by entry count, independently from the recording
+    /// archive's age policy. Bind once during repository graph construction.
+    pub fn use_count_only_retention(&self) {
+        self.count_only_retention.store(true, Ordering::Release);
     }
 
     /// Sync-gate identity of the history document.
@@ -336,6 +344,7 @@ impl HistoryStore {
         retention_days: u32,
         max_entries: Option<u32>,
     ) -> Result<(), BackendError> {
+        let retention_days = if self.count_only_retention.load(Ordering::Acquire) { 0 } else { retention_days };
         crate::cloud_sync_e2ee_store::gate::with_registered_mutation(
             self.path(),
             crate::cloud_sync_e2ee_store::gate::ChangeOrigin::User,
@@ -377,6 +386,7 @@ impl HistoryStore {
         retention_days: u32,
         max_entries: Option<u32>,
     ) -> Result<(), BackendError> {
+        let retention_days = if self.count_only_retention.load(Ordering::Acquire) { 0 } else { retention_days };
         crate::cloud_sync_e2ee_store::gate::with_registered_mutation(
             self.path(),
             crate::cloud_sync_e2ee_store::gate::ChangeOrigin::User,
@@ -891,6 +901,24 @@ mod tests {
         assert_eq!(sessions.len(), 5);
         assert_eq!(sessions[0].id, "new-6");
         assert!(sessions.iter().all(|session| session.id != "old"));
+    }
+
+    #[test]
+    fn mobile_count_policy_keeps_old_text_and_caps_append_and_upsert() {
+        let root = std::env::temp_dir().join(format!("history-count-{}", crate::SessionId::new()));
+        let store = HistoryStore::at_data_dir(&root);
+        store.use_count_only_retention();
+        let old = (chrono::Utc::now() - chrono::Duration::days(400)).to_rfc3339();
+        store.append_with_retention(session("old", old), 1, Some(5)).unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
+        for i in 0..5 {
+            store.upsert_with_retention(session(&format!("new-{i}"), chrono::Utc::now().to_rfc3339()), 1, Some(5)).unwrap();
+        }
+        let rows = store.list().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert!(!rows.iter().any(|row| row.id == "old"));
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

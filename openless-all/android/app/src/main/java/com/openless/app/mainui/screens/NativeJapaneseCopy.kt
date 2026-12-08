@@ -3,6 +3,16 @@ package com.openless.app.mainui.screens
 /** Japanese native UI catalog. Keys are the canonical English copy, shared across screens. */
 internal object NativeJapaneseCopy {
     private val messages = listOf("""
+History is retained by entry count; debug audio is cleaned up by age. Lower limits prune older data on subsequent writes. Retain audio only for troubleshooting.|履歴は件数、デバッグ録音は日数で保存します。上限を減らすと次回の書き込み時に古いデータが削除されます。録音は問題の調査時だけ保存してください。
+Continue enabling automatic sync|自動同期の有効化を続ける
+Check system permissions|システム権限を確認
+Retained entries (5–200)|保存件数（5～200 件）
+History entry limit|履歴の保存件数
+Debug audio retention duration|デバッグ録音の保存期間
+Enter 0–365 days|0～365 日で入力してください
+Enter 5–200 entries|5～200 件で入力してください
+Remember sync key on this device (background sync after restart)|この端末に同期鍵を保存（再起動後もバックグラウンド同期）
+When off, automatic sync lasts only for this process; unlock again after restart. Android Keystore protects the key, not your password.|オフの場合、自動同期は現在のプロセス内のみです。再起動後は再度解除してください。パスワードではなく同期鍵を Android Keystore で保護します。
 Based on actual Android runtime dependencies. Tap a project for its offline license, source and notices; original license texts are unchanged.|Android の実際の実行時依存関係に基づく一覧です。項目をタップすると、ライセンス・出典・告知をオフラインで確認できます。ライセンス原文は変更していません。
 Application license|アプリのライセンス
 Android open-source dependencies|Android のオープンソース依存関係
@@ -118,7 +128,7 @@ Review settings|設定を確認
 Manage the keyboard, accessibility and background permissions.|キーボード、ユーザー補助、バックグラウンドの権限を管理します。
 Checks never start recording or grant permissions. Review and confirm permissions in system settings.|状態の確認だけで録音を開始したり権限を付与したりすることはありません。システム設定で確認してください。
 Data and privacy|データとプライバシー
-History retention|履歴の保存期間
+History retention|履歴の保存件数
 Debug recordings|デバッグ用録音
 Retaining audio|音声を保存する
 Not retaining audio|音声を保存しない

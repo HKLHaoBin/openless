@@ -687,27 +687,31 @@ class NativeMainScreen(
             }
         }
     }
-    private fun editRetention(snapshot:NativeSettingsSnapshot) {
+    private fun editRetention(snapshot:NativeSettingsSnapshot, audio: Boolean) {
         if(disposed||hasModal||mutationBusy)return
         val body=MainUiViews.column(activity,20)
-        body.addView(MainUiViews.text(activity,t("缩短保留期限可能移除旧记录。调试录音包含你的声音，仅在排查问题时开启。", "Shortening retention may remove older records. Debug recordings contain your voice; enable only for troubleshooting."),14f,theme.secondaryText))
+        body.addView(MainUiViews.text(activity,t("历史记录按次数保留；调试录音按天数清理。缩小上限会在后续写入时清理旧数据，录音仅建议排查问题时保留。", "History is retained by entry count; debug audio is cleaned up by age. Lower limits prune older data on subsequent writes. Retain audio only for troubleshooting."),14f,theme.secondaryText))
         val days=NativeTextField(activity, theme).apply{
             inputType=android.text.InputType.TYPE_CLASS_NUMBER
-            hint=t("保留天数（0 表示不限天数）", "Retention days (0 for no time limit)");setText(snapshot.preferences.retentionDays.toString())
+            hint=if (audio) t("保留天数（0 表示不限天数）", "Retention days (0 for no time limit)") else t("保留次数（5–200 次）", "Retained entries (5–200)")
+            setText((if (audio) snapshot.preferences.retentionDays else snapshot.preferences.historyMaxEntries ?: 200).toString())
         }
         body.addView(days)
         val debug=NativeSwitch(activity, theme).apply{
             text=t("保留调试录音", "Retain debug audio");isChecked=snapshot.preferences.debugAudio
         }
-        body.addView(debug)
+        if (audio) body.addView(debug)
         val status=MainUiViews.text(activity,"",14f,theme.danger);body.addView(status)
-        val editor=NativeSheetDialog.Builder(activity, theme).setTitle(t("记录与录音保留", "History and audio retention"))
+        val editor=NativeSheetDialog.Builder(activity, theme).setTitle(if (audio) t("调试录音保留时长", "Debug audio retention duration") else t("历史记录保留次数", "History entry limit"))
             .setView(body).setNegativeButton(t("取消", "Cancel"),null).setPositiveButton(t("确认保存", "Confirm save"),null).create()
         showDialog(editor)
         editor.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             val value=days.text.toString().trim().toIntOrNull()
-            if(value==null||value<0){days.error=t("请输入非负整数", "Enter a non-negative integer");return@setOnClickListener}
-            val args=NativeScreenData.retentionPatch(snapshot,value,debug.isChecked)
+            if(value==null || (if (audio) value !in 0..365 else value !in 5..200)) {
+                days.error=if (audio) t("请输入 0–365 天", "Enter 0–365 days") else t("请输入 5–200 次", "Enter 5–200 entries")
+                return@setOnClickListener
+            }
+            val args=if (audio) NativeScreenData.retentionPatch(snapshot,value,debug.isChecked) else NativeScreenData.historyCountPatch(snapshot,value)
             if(args.getJSONObject("edits").length()==0){editor.dismiss();return@setOnClickListener}
             mutate(editor,status,"update_setting_fields",args, { reply ->
                 check(NativeScreenData.settingsSnapshot(reply).revision > snapshot.revision) { "Settings save revision did not advance" }; true
@@ -904,12 +908,11 @@ class NativeMainScreen(
             if (page == Page.DEVELOPER) {
                 val platform = group("Android 平台扩展", "Android platform extensions")
                 row(platform, t("状态检查", "Status checks")) { openSettingsPage(requireNotNull(settingsRoute).child(Page.DIAGNOSTICS)) }
-                row(platform, t("输入法与悬浮球", "Keyboard and floating overlay")) { openSettingsPage(requireNotNull(settingsRoute).child(Page.INPUT)) }
             }
             return
         }
         if (page == Page.DIAGNOSTICS) {
-            advancedView = NativeAdvancedSettingsView(activity, gateway, capabilities, theme) { target ->
+            advancedView = NativeAdvancedSettingsView(activity, gateway, capabilities, theme, ::editRetention) { target ->
                 openSettingsPage(requireNotNull(settingsRoute).child(target))
             }.also { content.addView(it) }
             return

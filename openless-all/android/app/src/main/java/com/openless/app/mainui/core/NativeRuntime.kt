@@ -79,7 +79,10 @@ object NativeRuntime {
                 lastError = result.exceptionOrNull()?.let(::readableError)
             }
             emitBootStatus()
-            if (result.isSuccess) refreshCapabilities()
+            if (result.isSuccess) {
+                refreshCapabilities()
+                invoke(processScope, "cloud_sync_e2ee_status", decode = { it as JSONObject }) { }
+            }
         }
     }
 
@@ -119,7 +122,14 @@ object NativeRuntime {
         decode: (Any) -> T,
         onResult: (Result<T>) -> Unit,
     ): NativeCommandQueue.Call = queue.submitDecoded(scope, command, args.toString(),
-        { raw -> decode(replyValue(raw)) }, onResult)
+        { raw ->
+            val value = replyValue(raw)
+            if (command.startsWith("cloud_sync_e2ee_") && value is JSONObject) {
+                val status = value.optJSONObject("status") ?: value
+                if (status.has("enabled") && status.has("keyState")) app.get()?.let { NativeSyncJobs.reconcile(it, status) }
+            }
+            decode(value)
+        }, onResult)
 
     private fun decodeStartup(raw: String): JSONObject {
         val startup = replyValue(raw) as? JSONObject ?: error("Invalid native startup reply")

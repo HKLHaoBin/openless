@@ -259,8 +259,9 @@ internal class NativeAccountSettingsView(
     private fun syncControls(s: JSONObject?) {
         val group = MainSettingsGroup(activity, t("端到端加密云同步 (E2EE)", "End-to-end encrypted cloud sync (E2EE)"), theme, plain = true)
         actions.addView(group, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(16) })
-        val ready = s?.optBoolean("enabled") == true && s.optString("keyState") == "unlocked"
-        val locked = s?.optString("syncState") == "unlock_required" || (s?.optBoolean("enabled") == true && !ready)
+        val unlocked = s?.optString("keyState") == "unlocked"
+        val ready = s?.optBoolean("enabled") == true && unlocked
+        val locked = s?.optString("syncState") == "unlock_required" || (s != null && !s.isNull("vaultId") && !unlocked)
         val label = when (s?.optString("syncState")) {
             "conflict" -> t("需要处理冲突", "Review conflicts")
             "recovery_required" -> t("需要恢复", "Recovery required")
@@ -272,8 +273,8 @@ internal class NativeAccountSettingsView(
         group.addRow(MainSettingsRow(activity, t("加密云同步", "Encrypted cloud sync"), label, theme = theme, plain = true, disclosure = false))
         group.addControl(NativeSwitch(activity, theme).apply {
             text = t("自动加密同步", "Automatic encrypted sync"); isChecked = s?.optBoolean("enabled") == true; isEnabled = !busy
-            setOnCheckedChangeListener { _, _ ->
-                if (!busy && !hasModal) {
+            setOnCheckedChangeListener { _, checked ->
+                if (!busy && !hasModal && checked != (s?.optBoolean("enabled") == true)) {
                     if (s?.optBoolean("enabled") == true) syncCommand("cloud_sync_e2ee_set_enabled", JSONObject().put("enabled", false))
                     else prepareEnable()
                     isChecked = s?.optBoolean("enabled") == true
@@ -281,9 +282,10 @@ internal class NativeAccountSettingsView(
             }
         })
         fun row(zh: String, en: String, run: () -> Unit) = group.addRow(MainSettingsRow(activity, t(zh, en), theme = theme, plain = true, onClick = { if (!busy && !hasModal) run() }).apply { isEnabled = !busy; alpha = if (busy) 0.45f else 1f })
-        if (ready) {
+        if (unlocked) {
+            if (!ready) row("继续开启自动同步", "Continue enabling automatic sync", ::prepareEnable)
             val lastSync = s?.optString("lastSuccessfulSyncAt")?.let { NativeHistoryFormatting().date(it) }.orEmpty()
-            group.addRow(MainSettingsRow(activity, t("立即同步", "Sync now"), lastSync, theme = theme, plain = true,
+            if (ready) group.addRow(MainSettingsRow(activity, t("立即同步", "Sync now"), lastSync, theme = theme, plain = true,
                 onClick = { if (!busy && !hasModal) syncCommand("cloud_sync_e2ee_sync_now") }).apply { isEnabled = !busy; alpha = if (busy) 0.45f else 1f })
             row("恢复与冲突合并", "Restore and merge conflicts", ::restoreSheet)
             row("锁定同步密钥", "Lock sync key") { syncCommand("cloud_sync_e2ee_lock") }
@@ -324,6 +326,12 @@ internal class NativeAccountSettingsView(
         field(if (mode == "unlock") "同步密码" else "新同步密码（至少 6 位）", if (mode == "unlock") "Sync password" else "New sync password (at least 6 characters)")
         if (mode != "unlock") field("确认同步密码", "Confirm sync password")
         form.addView(MainUiViews.text(activity, t("密码仅用于端到端加密，无法找回。请妥善保管；本机不保存密码。", "Your password protects end-to-end encryption and cannot be recovered. It is not stored on this device."), 12f, theme.secondaryText))
+        val remember = NativeSwitch(activity, theme).apply {
+            text = t("在本机记住同步密钥（允许重启后后台同步）", "Remember sync key on this device (background sync after restart)")
+            isChecked = status?.optBoolean("keyRemembered") == true
+        }
+        form.addView(remember)
+        form.addView(MainUiViews.text(activity, t("关闭时仅在本次进程中自动同步；重启后需手动解锁。密钥由 Android Keystore 保护，不保存同步密码。", "When off, automatic sync lasts only for this process; unlock again after restart. Android Keystore protects the key, not your password."), 12f, theme.secondaryText))
         val owner = NativeSheetDialog.Builder(activity, theme).asSettingsForm()
             .setTitle(when (mode) { "change" -> t("修改同步密码", "Change sync password"); "unlock" -> t("解锁端到端加密同步", "Unlock end-to-end encrypted sync"); else -> t("设置同步密码", "Set sync password") })
             .setView(form).setNegativeButton(t("关闭", "Close"), null).setPositiveButton(t("确认", "Confirm"), null).create()
@@ -340,7 +348,7 @@ internal class NativeAccountSettingsView(
             if (mode != "unlock" && password != values.last()) {
                 secrets.last().error = t("两次密码不一致", "Passwords do not match"); return@setOnClickListener
             }
-            val args = JSONObject().put("rememberKey", false)
+            val args = JSONObject().put("rememberKey", remember.isChecked)
             val command = when (mode) {
                 "change" -> { args.put("currentPassword", values[0]).put("newPassword", password).put("confirmation", values.last()); "cloud_sync_e2ee_change_password" }
                 "unlock" -> { args.put("password", password); "cloud_sync_e2ee_unlock" }

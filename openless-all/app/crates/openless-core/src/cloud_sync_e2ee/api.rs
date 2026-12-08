@@ -1,4 +1,5 @@
 use super::OpenLessBackend;
+use std::sync::Arc;
 use crate::{cloud_sync_e2ee::*, BackendError};
 
 impl OpenLessBackend {
@@ -130,6 +131,9 @@ impl OpenLessBackend {
         consent_version: String,
         expected_scope: Option<ConsentScope>,
     ) -> Result<EnablePreparation, BackendError> {
+        // Backend startup deliberately tolerates a locked/unavailable credential store.
+        // A later explicit setup/unlock must retry startup, not wake an absent consumer.
+        self.encrypted_sync_service()?.start(Arc::clone(&self.deps.task_spawner)).await?;
         self.encrypted_sync_service()?
             .prepare_enable_scoped(consent_version, expected_scope)
             .await
@@ -143,6 +147,7 @@ impl OpenLessBackend {
         consent_version: String,
         observed_revision: String,
     ) -> Result<EncryptedSyncStatus, BackendError> {
+        self.encrypted_sync_service()?.start(Arc::clone(&self.deps.task_spawner)).await?;
         self.encrypted_sync_service()?
             .create(
                 password,
@@ -159,6 +164,7 @@ impl OpenLessBackend {
         password: String,
         remember_key: bool,
     ) -> Result<EncryptedSyncStatus, BackendError> {
+        self.encrypted_sync_service()?.start(Arc::clone(&self.deps.task_spawner)).await?;
         self.encrypted_sync_service()?
             .unlock(password, remember_key)
             .await
@@ -172,6 +178,9 @@ impl OpenLessBackend {
         &self,
         enabled: bool,
     ) -> Result<EncryptedSyncStatus, BackendError> {
+        if enabled {
+            self.encrypted_sync_service()?.start(Arc::clone(&self.deps.task_spawner)).await?;
+        }
         self.encrypted_sync_service()?.set_enabled(enabled).await
     }
 

@@ -357,7 +357,7 @@ class NativeMainActivityTest {
     private fun tapSettingsRow(activity: MainActivity, label: String) {
         if (label == "Appearance") { tapSettingsRow(activity, "Language and appearance"); return }
         if (label == "Keyboard and floating overlay" && all(root(activity)).any { it is NativeSettingsHomeView }) {
-            tapSettingsRow(activity, "Developer mode"); tapSettingsRow(activity, label); return
+            tapSettingsRow(activity, "Check system permissions"); return
         }
         if (label == "Advanced settings") { tapSettingsRow(activity, "Developer mode"); tapSettingsRow(activity, "Status checks"); return }
         if (label == "Translation" && all(root(activity)).any { it is NativeSettingsHomeView }) { tapDock(activity, "Translate"); return }
@@ -1554,25 +1554,48 @@ class NativeMainActivityTest {
         assertEquals("Speech", all(root(recreated)).filterIsInstance<EditText>().single().text.toString())
         all(root(recreated)).single { it.contentDescription == "Close search" }.performClick(); settle()
         assertTrue(all(root(recreated)).none { it is EditText })
-        assertEquals(9, all(root(recreated)).filterIsInstance<NativeSettingsHomeView>().flatMap(::all).filterIsInstance<MainSettingsRow>().count { it.isShown })
+        assertEquals(10, all(root(recreated)).filterIsInstance<NativeSettingsHomeView>().flatMap(::all).filterIsInstance<MainSettingsRow>().count { it.isShown })
         assertTrue(host.mutationArguments.isEmpty())
+    }
+    @Test fun diagnosticsRetentionEditorsPersistCountAndAudioDurationIndependently() {
+        host.settingsSupported = true
+        val activity = start("settings")
+        tapSettingsRow(activity, "Advanced settings")
+        tapSettingsRow(activity, "History retention")
+        var sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
+        assertTrue(sheet.isShowing)
+        var field = all(sheet.window!!.decorView).filterIsInstance<EditText>().single()
+        assertEquals("200", field.text.toString())
+        field.setText("4"); sheet.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); settle()
+        assertNotNull(field.error); assertTrue(host.mutationArguments.isEmpty())
+        field.setText("25"); sheet.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); settle()
+        assertFalse(sheet.isShowing)
+        assertEquals(25, host.preferences.getInt("historyMaxEntries"))
+        assertEquals(30, host.preferences.getInt("historyRetentionDays"))
+        assertFalse(host.preferences.getBoolean("recordAudioForDebug"))
+        tapSettingsRow(activity, "Debug recordings")
+        sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
+        field = all(sheet.window!!.decorView).filterIsInstance<EditText>().single()
+        assertEquals("30", field.text.toString()); field.setText("14")
+        touchControl(all(sheet.window!!.decorView).filterIsInstance<com.openless.app.mainui.components.NativeSwitch>().single())
+        sheet.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); settle()
+        assertFalse(sheet.isShowing)
+        assertEquals(25, host.preferences.getInt("historyMaxEntries"))
+        assertEquals(14, host.preferences.getInt("historyRetentionDays"))
+        assertTrue(host.preferences.getBoolean("recordAudioForDebug"))
+        assertEquals(2, host.mutationArguments.size)
+        assertEquals(8L, host.mutationArguments.last().getLong("expectedRevision"))
     }
     @Test fun nestedSettingsReturnToTheirActualSourceAfterRecreation() {
         host.settingsSupported = true
         val activity = start("settings")
-        tapSettingsRow(activity, "Advanced settings")
-        tapSettingsRow(activity, "Keyboard and system permissions")
+        tapSettingsRow(activity, "Check system permissions")
         tapSettingsRow(activity, "Shizuku status and recovery")
         controller!!.recreate(); settle()
         val recreated = controller!!.get()
         recreated.onBackPressedDispatcher.onBackPressed(); settle()
         assertTrue(all(root(recreated)).any { it is NativeInputSettingsView })
         assertEquals(View.GONE, dock(recreated).visibility)
-        recreated.onBackPressedDispatcher.onBackPressed(); settle()
-        assertTrue(all(root(recreated)).any { it is NativeAdvancedSettingsView })
-        assertEquals(View.GONE, dock(recreated).visibility)
-        recreated.onBackPressedDispatcher.onBackPressed(); settle()
-        assertTrue(all(root(recreated)).any { it is NativeSpeechSettingsView }) // Developer page owns the Android diagnostics entry.
         recreated.onBackPressedDispatcher.onBackPressed(); settle()
         assertTrue(all(root(recreated)).any { it is NativeSettingsHomeView })
         assertEquals(View.VISIBLE, dock(recreated).visibility)

@@ -23144,6 +23144,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn encrypted_sync_explicit_actions_start_a_missing_consumer_once() {
+        struct CountSpawner(std::sync::atomic::AtomicUsize);
+        impl crate::TaskSpawner for CountSpawner {
+            fn spawn(&self, _task: futures_util::future::BoxFuture<'static, ()>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        for action in ["prepare", "create", "unlock", "enable"] {
+            let mut backend = runtime_restore_backend();
+            let spawner = Arc::new(CountSpawner(std::sync::atomic::AtomicUsize::new(0)));
+            backend.backend.deps.task_spawner = spawner.clone();
+            // A previous tolerant Backend.start may have left no auto-sync consumer.
+            // Authentication may fail here; starting the consumer must not depend on it.
+            for _ in 0..2 {
+                match action {
+                    "prepare" => { let _ = backend.cloud_sync_e2ee_prepare_enable(crate::cloud_sync_e2ee::CONSENT_VERSION.into(), None).await; }
+                    "create" => { let _ = backend.cloud_sync_e2ee_create("password".into(), "password".into(), false, crate::cloud_sync_e2ee::CONSENT_VERSION.into(), "0".into()).await; }
+                    "unlock" => { let _ = backend.cloud_sync_e2ee_unlock("password".into(), false).await; }
+                    _ => { let _ = backend.cloud_sync_e2ee_set_enabled(true).await; }
+                }
+            }
+            assert_eq!(spawner.0.load(Ordering::SeqCst), 1, "{action}");
+            backend.backend.shutdown().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn runtime_restore_actual_store_recovery_rejects_active_voice_before_repository_mutation()
     {
         use crate::cloud_sync_e2ee_documents::DocumentError;

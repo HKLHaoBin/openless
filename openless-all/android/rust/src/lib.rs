@@ -316,7 +316,7 @@ fn native_capabilities() -> Value {
     let mut commands = SUPPORTED.to_vec();
     commands.extend_from_slice(account_sync::COMMANDS);
     if platform.supports_local_asr { commands.extend_from_slice(local_models::COMMANDS); }
-    let capabilities = json!({"contractVersion":openless_core::BACKEND_CONTRACT_VERSION,"platform":platform,"supportedCommands":commands,"writableSettingFields":["/themeMode","/historyRetentionDays","/recordAudioForDebug","/androidOverlayTrigger","/androidOverlayActivationMode","/androidOverlaySizeDp","/translationTargetLanguage","/pipelineMode","/multimodalPipelineEnabled","/localAsrFallbackEnabled"],"portStatus":port_status()});
+    let capabilities = json!({"contractVersion":openless_core::BACKEND_CONTRACT_VERSION,"platform":platform,"supportedCommands":commands,"writableSettingFields":["/themeMode","/historyRetentionDays","/historyMaxEntries","/recordAudioForDebug","/androidOverlayTrigger","/androidOverlayActivationMode","/androidOverlaySizeDp","/translationTargetLanguage","/pipelineMode","/multimodalPipelineEnabled","/localAsrFallbackEnabled"],"portStatus":port_status()});
     status.as_object_mut().expect("metadata object").extend(
         capabilities
             .as_object()
@@ -581,13 +581,16 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
                 || edits.keys().any(|key| {
                     !matches!(
                         key.as_str(),
-                        "/themeMode" | "/historyRetentionDays" | "/recordAudioForDebug" | "/androidOverlayTrigger" | "/androidOverlayActivationMode" | "/androidOverlaySizeDp" | "/translationTargetLanguage"
+                        "/themeMode" | "/historyRetentionDays" | "/historyMaxEntries" | "/recordAudioForDebug" | "/androidOverlayTrigger" | "/androidOverlayActivationMode" | "/androidOverlaySizeDp" | "/translationTargetLanguage"
                             | "/pipelineMode" | "/multimodalPipelineEnabled" | "/localAsrFallbackEnabled"
                             | "/audioEnhancementEnabled" | "/audioDsp/noiseReduction" | "/audioDsp/agcEnabled" | "/audioDsp/dereverbLevel"
                     )
                 })
             {
                 return Err(unavailable("requested setting runtime effects"));
+            }
+            if edits.get("/historyMaxEntries").is_some_and(|v| !v.is_null() && !v.as_u64().is_some_and(|n| (5..=200).contains(&n))) {
+                return Err("History count must be from 5 to 200".into());
             }
             if let Some(mode) = edits.get("/androidOverlayTrigger") {
                 if !matches!(mode.as_str(), Some("always" | "background" | "never")) {
@@ -1548,6 +1551,28 @@ mod tests {
             initial_recording
         );
         close_preferences_fixture(host);
+    }
+    #[test]
+    fn history_count_and_audio_duration_are_independent_persisted_cas_fields() {
+        let host = preferences_fixture("retention-count");
+        let before = dispatch(&host, "get_settings_snapshot", json!({})).unwrap();
+        let revision = before["revision"].as_u64().unwrap();
+        for value in [json!(0), json!(4), json!(201), json!("20"), json!(true)] {
+            assert!(dispatch(&host, "update_setting_fields", json!({"edits":{"/historyMaxEntries":value},"expectedRevision":revision})).is_err());
+        }
+        let saved = dispatch(&host, "update_setting_fields", json!({"edits":{"/historyMaxEntries":25,"/historyRetentionDays":14,"/recordAudioForDebug":true},"expectedRevision":revision})).unwrap();
+        assert_eq!(saved["preferences"]["historyMaxEntries"], 25);
+        assert_eq!(saved["preferences"]["historyRetentionDays"], 14);
+        assert!(dispatch(&host, "update_setting_fields", json!({"edits":{"/historyMaxEntries":30},"expectedRevision":revision})).is_err());
+        assert_eq!(saved, dispatch(&host, "get_settings_snapshot", json!({})).unwrap());
+        let data = host.data.clone();
+        host.runtime.block_on(host.backend.shutdown()).unwrap();
+        drop(host);
+        let reopened = build(data).unwrap();
+        let persisted = dispatch(&reopened, "get_settings_snapshot", json!({})).unwrap();
+        assert_eq!(persisted["preferences"]["historyMaxEntries"], 25);
+        assert_eq!(persisted["preferences"]["historyRetentionDays"], 14);
+        close_preferences_fixture(reopened);
     }
     #[test]
     fn dispatcher_competing_cas_writers_return_only_their_committed_outcome() {

@@ -52,9 +52,11 @@ class NativeAccountSettingsViewTest {
         private val worker=ArrayDeque<Runnable>()
         var github=false;var custom=false;var syncSignedIn=false;var consent=false
         var syncState = "disabled"
+        var enabledOverride: Boolean? = null
+        var keyOverride: String? = null
         private fun status()=JSONObject().put("authState",if(syncSignedIn)"signed_in" else "signed_out")
-            .put("syncState",syncState).put("enabled", syncState != "disabled").put("keyState", if(syncState == "ready") "unlocked" else "locked")
-            .put("remoteRevision", "revision-proof").put("vaultId", "vault-proof").put("serviceOrigin",if(custom)"https://custom.example" else "https://apic.openless.top:9443")
+            .put("syncState",syncState).put("enabled", enabledOverride ?: (syncState != "disabled")).put("keyState", keyOverride ?: if(syncState == "ready") "unlocked" else "locked")
+            .put("remoteRevision", "revision-proof").put("vaultId", if (syncState == "disabled") JSONObject.NULL else "vault-proof").put("serviceOrigin",if(custom)"https://custom.example" else "https://apic.openless.top:9443")
             .put("canCheckBackupMetadata",consent).put("account",JSONObject().put("login","not-the-github-account"))
         private val queue=NativeCommandQueue(Executor{worker.addLast(it)},Executor{it.run()}){cmd,raw->
             calls+=cmd; arguments += cmd to JSONObject(raw)
@@ -100,6 +102,19 @@ class NativeAccountSettingsViewTest {
     private fun view(a:Activity,h:Host,flow:NativeAccountFlow=NativeAccountFlow()): NativeAccountSettingsView {
         flow.resume(h, h.commands)
         return NativeAccountSettingsView(a,h,NativeMainCapabilities(h.commands,false,false,false),flow,MainUiTheme.light())
+    }
+    @Test fun disabledUnlockedConflictStillOffersRestoreInsteadOfPasswordSetup() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = Host().apply { github = true; syncState = "conflict"; enabledOverride = false; keyOverride = "unlocked" }
+            val view = view(owner.get(), host); host.pump()
+            assertTrue(text(view).contains("Restore and merge conflicts"))
+            assertTrue(text(view).contains("Continue enabling automatic sync"))
+            assertFalse(text(view).contains("Set password and enable sync"))
+            row(view, "Restore and merge conflicts").performClick(); host.pump()
+            assertTrue(host.calls.contains("cloud_sync_e2ee_preview_restore"))
+            assertFalse(host.calls.contains("cloud_sync_e2ee_apply_restore"))
+            view.close()
+        }
     }
     @Test fun loginAutomaticallyCopiesCodeAndOpensBrowserOnlyAfterNativePersistenceAck() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
@@ -326,6 +341,20 @@ class NativeAccountSettingsViewTest {
             assertEquals("encrypted-full-snapshot-v2", args.getString("consentVersion"))
             assertFalse(args.getBoolean("rememberKey")); assertTrue(inputs.all { it.text.isEmpty() })
             assertTrue(all(v).filterIsInstance<MainSettingsRow>().any { it.contentDescription == "Sync now" })
+            v.close()
+        }
+    }
+    @Test fun rememberingSyncKeyIsExplicitAndPassedToCoreOnUnlock() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val h = Host().apply { github = true; syncState = "unlock_required" }; val v = view(owner.get(), h); h.pump()
+            row(v, "Unlock cloud sync with password").performClick()
+            val sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
+            val remember = all(sheet.window!!.decorView).filterIsInstance<NativeSwitch>().single()
+            assertFalse(remember.isChecked)
+            touchControl(remember)
+            all(sheet.window!!.decorView).filterIsInstance<android.widget.EditText>().single().setText("password")
+            sheet.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); h.pump()
+            assertTrue(h.arguments.single { it.first == "cloud_sync_e2ee_unlock" }.second.getBoolean("rememberKey"))
             v.close()
         }
     }

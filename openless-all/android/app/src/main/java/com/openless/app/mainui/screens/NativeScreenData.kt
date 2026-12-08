@@ -46,7 +46,7 @@ data class NativeChannelCommand(val command:String,val args:JSONObject)
 data class NativeSettings(val theme: String, val retentionDays: Int, val debugAudio: Boolean,
                           val overlayMode: String = "background", val overlayActivation: String = "tap", val overlaySize: Int = 72,
                           val pipelineMode: String = "traditional", val multimodalEnabled: Boolean = false,
-                          val localFallback: Boolean = false)
+                          val localFallback: Boolean = false, val historyMaxEntries: Int? = null)
 data class NativeSettingsSnapshot(val preferences:NativeSettings,val revision:Long)
 data class NativeCredentialsStatus(val activeAsrProvider:String,val activeLlmProvider:String,val pipelineMode:String,val asrConfigured:Boolean,val llmConfigured:Boolean,val omniConfigured:Boolean)
 data class NativeProviderDescriptor(val providerType:String,val labelKey:String,val authRequirement:String,val defaultEndpoint:String?, val defaultModel: String? = null, val staticModels: List<String> = emptyList(), val endpointPresets: List<String> = emptyList())
@@ -306,7 +306,8 @@ object NativeScreenData {
         return NativeSettings(o.getString("themeMode"), o.getInt("historyRetentionDays"), o.getBoolean("recordAudioForDebug"),
             o.optString("androidOverlayTrigger", "background").let { if (it == "keyboard") "background" else it },
             o.optString("androidOverlayActivationMode", "tap"), o.optInt("androidOverlaySizeDp", 72).coerceIn(48, 120),
-            o.optString("pipelineMode", "traditional"), o.optBoolean("multimodalPipelineEnabled"), o.optBoolean("localAsrFallbackEnabled"))
+            o.optString("pipelineMode", "traditional"), o.optBoolean("multimodalPipelineEnabled"), o.optBoolean("localAsrFallbackEnabled"),
+            if (o.isNull("historyMaxEntries")) null else o.getInt("historyMaxEntries"))
     }
     fun credentials(value: Any): NativeCredentialsStatus {
         val o=value as? JSONObject ?: error("Invalid credentials status")
@@ -353,6 +354,12 @@ object NativeScreenData {
         if(days!=snapshot.preferences.retentionDays)edits.put("/historyRetentionDays",days)
         if(debugAudio!=snapshot.preferences.debugAudio)edits.put("/recordAudioForDebug",debugAudio)
         return JSONObject().put("edits",edits).put("expectedRevision",snapshot.revision)
+    }
+    fun historyCountPatch(snapshot: NativeSettingsSnapshot, count: Int): JSONObject {
+        require(count in 5..200)
+        return JSONObject().put("expectedRevision", snapshot.revision).put("edits", JSONObject().apply {
+            if (count != (snapshot.preferences.historyMaxEntries ?: 200)) put("/historyMaxEntries", count)
+        })
     }
     fun overlayPatch(snapshot: NativeSettingsSnapshot, mode: String): JSONObject {
         require(mode in setOf("always", "background", "never"))

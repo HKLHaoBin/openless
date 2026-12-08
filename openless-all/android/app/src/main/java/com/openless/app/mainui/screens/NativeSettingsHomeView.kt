@@ -53,6 +53,9 @@ internal class NativeSettingsHomeView(context: Context, private val theme: MainU
         link(general, Page.APPEARANCE, "界面语言与外观", "Language and appearance",
             t("浅色、深色或跟随系统", "Light, dark or follow system"), SettingsGlyph.APPEARANCE, 0xff5757d6.toInt(),
             keywords = "theme dark light 主题 外观 深色 浅色")
+        link(general, Page.INPUT, "检查系统权限", "Check system permissions",
+            t("管理输入法、无障碍服务和后台运行权限。", "Manage the keyboard, accessibility and background permissions."), SettingsGlyph.SHIELD,
+            keywords = "permissions microphone notification battery background accessibility keyboard 权限 麦克风 通知 电池 后台 无障碍 输入法")
         val about = group("帮助与关于", "Help and about")
         link(about, Page.HELP, "帮助中心", "Help center", "", SettingsGlyph.INFO, 0xff30b0c7.toInt(), keywords = "help 帮助 文档")
         link(about, Page.RELEASE_NOTES, "版本说明", "Release notes", "", SettingsGlyph.INFO, 0xffff9500.toInt(), keywords = "version release 版本 更新日志")

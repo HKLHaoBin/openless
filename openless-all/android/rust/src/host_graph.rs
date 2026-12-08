@@ -37,6 +37,8 @@ pub fn construct(
     // Reuse this exact store in Core.new rather than reopening/potentially writing
     // a second PreferencesStore just to choose the model directory.
     let repositories = BackendRepositories::open_with_profile(&config.data_dir, &config.platform_profile)?;
+    // Android exposes text-history count and debug-audio duration as separate policies.
+    repositories.history.use_count_only_retention();
     let preferences = repositories.preferences.get();
     let ports = asr::build(
         credentials.clone(),

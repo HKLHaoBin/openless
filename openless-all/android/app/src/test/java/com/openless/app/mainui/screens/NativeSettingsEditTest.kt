@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeSettingsEditTest {
+    @Test fun historyUsesCountWithoutChangingAudioAgeOrEnabledFlag() {
+        val snapshot = NativeSettingsSnapshot(NativeSettings("system", 7, true, historyMaxEntries = 20), 8)
+        val edits = NativeScreenData.historyCountPatch(snapshot, 50).getJSONObject("edits")
+        assertEquals(50, edits.getInt("/historyMaxEntries"))
+        assertFalse(edits.has("/historyRetentionDays")); assertFalse(edits.has("/recordAudioForDebug"))
+        assertEquals(0, NativeScreenData.historyCountPatch(snapshot, 20).getJSONObject("edits").length())
+        for (bad in listOf(-1, 0, 4, 201)) assertTrue(runCatching { NativeScreenData.historyCountPatch(snapshot, bad) }.isFailure)
+    }
     private fun snapshot(revision:Any=7)=JSONObject().put("revision",revision)
         .put("preferences",JSONObject().put("themeMode","system").put("historyRetentionDays",30).put("recordAudioForDebug",false))
     @Test fun snapshotCarriesTheSamePreferencesAndExactRevision(){

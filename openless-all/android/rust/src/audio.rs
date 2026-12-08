@@ -524,6 +524,9 @@ impl AudioRecorder for NativeRecorder {
                                 return Ok(());
                             }
                             let plan = &context.recording;
+                            // Apply the persisted debug-audio age/count policy independently
+                            // from text history. Permanent quick notes are never age-pruned.
+                            let _ = archive::prune_debug(&root, plan.retention_days, plan.max_entries);
                             let permanent = matches!(
                                 context.output_target,
                                 DictationOutputTarget::QuickNote | DictationOutputTarget::Undecided

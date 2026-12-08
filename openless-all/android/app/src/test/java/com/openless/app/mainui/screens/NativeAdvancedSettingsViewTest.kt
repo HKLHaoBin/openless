@@ -57,7 +57,7 @@ class NativeAdvancedSettingsViewTest {
                                 onResult: (Result<T>) -> Unit) = queue.submitDecoded(scope, command, args.toString(), { decode(JSONObject(it).get("value")) }, onResult)
         fun drain() { while (workers.isNotEmpty()) workers.removeFirst().run(); shadowOf(Looper.getMainLooper()).idle() }
     }
-    private val commands = setOf("get_credentials", "get_settings_snapshot", "get_host_port_status", "list_channels", "get_native_local_models")
+    private val commands = setOf("update_setting_fields", "get_credentials", "get_settings_snapshot", "get_host_port_status", "list_channels", "get_native_local_models")
     private fun all(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { all(view.getChildAt(it)) } else emptyList()
     private fun texts(view: View) = all(view).filterIsInstance<TextView>().map { it.text.toString() }
@@ -72,27 +72,40 @@ class NativeAdvancedSettingsViewTest {
             val activity = owner.get(); val host = Host(); val opened = mutableListOf<Page>()
             val view = view(activity, host, opened)
             activity.setContentView(view); host.drain()
-            assertEquals(listOf("录音与输入", "数据与隐私", "应用信息"),
+            assertEquals(listOf("数据与隐私", "应用信息"),
                 all(view).filterIsInstance<MainSettingsGroup>().map { (it.getChildAt(0) as TextView).text.toString() })
             val copy = texts(view).joinToString(" ")
             listOf("secret-provider-id", "internal-recorder", "readyForDistribution", "traditional", "开发验收", "分发检查").forEach {
                 assertFalse("Leaked $it", copy.contains(it))
             }
             listOf("语音与模型", "刷新检查", "悬浮球").forEach { assertFalse(copy.contains(it)) }
-            assertFalse(host.requests.contains("get_credentials")); assertTrue(copy.contains("30 天"))
+            assertFalse(host.requests.contains("get_credentials")); assertTrue(copy.contains("200 次"))
             assertTrue(copy.contains("不保留录音")); assertTrue(copy.contains("已连接"))
             assertFalse(row(view, "应用版本").isClickable)
             assertFalse(row(view, "数据服务").isClickable)
             assertTrue(opened.isEmpty())
             assertNull(shadowOf(activity).nextStartedActivity)
-            row(view, "输入法与系统权限").performClick(); row(view, "历史记录").performClick()
-            assertEquals(listOf(Page.INPUT, Page.PRIVACY), opened)
+            assertFalse(copy.contains("输入法与系统权限")); assertFalse(copy.contains("麦克风权限"))
+            row(view, "历史记录").performClick()
+            assertTrue(opened.isEmpty())
             view.refreshPlatformStatus(); host.drain()
             assertEquals(2, host.requests.size)
             assertTrue(host.requests.all { it.startsWith("get_") })
-            row(view, "麦克风权限").performClick()
-            assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+            assertNull(shadowOf(activity).nextStartedActivity)
             view.close()
+        }
+    }
+    @Test fun retentionRowsOpenRealEditorsWithFreshSnapshotNotPrivacyPage() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = Host(); val edits = mutableListOf<Pair<NativeSettingsSnapshot, Boolean>>()
+            val view = NativeAdvancedSettingsView(owner.get(), host, NativeMainCapabilities(commands, true, true, false),
+                MainUiTheme.light(), { snapshot, audio -> edits += snapshot to audio }) { fail("Must not navigate to static privacy") }
+            row(view, "历史记录").performClick(); assertTrue(edits.isEmpty())
+            host.drain()
+            row(view, "历史记录").performClick(); row(view, "调试录音").performClick()
+            assertEquals(listOf(false, true), edits.map { it.second })
+            assertEquals(7L, edits.first().first.revision)
+            view.close(); row(view, "历史记录").performClick(); assertEquals(2, edits.size)
         }
     }
     @Test fun failedReadsCanBeRetriedWithoutLeakingErrorsAndUnknownModesAreReadable() {
@@ -104,7 +117,7 @@ class NativeAdvancedSettingsViewTest {
             host.fail = false; host.mode = "unknown-internal-mode"; host.retentionDays = 0
             view.close()
             val reopened = view(owner.get(), host, mutableListOf()); host.drain()
-            assertTrue(texts(reopened).contains("不限天数"))
+            assertTrue(texts(reopened).contains("200 次"))
             reopened.close()
             assertFalse(texts(view).any { it.contains("unknown-internal-mode") })
             view.close()
@@ -126,7 +139,7 @@ class NativeAdvancedSettingsViewTest {
             val host = Host(); val opened = mutableListOf<Page>(); val view = view(owner.get(), host, opened)
             val before = texts(view)
             view.close(); host.drain()
-            row(view, "输入法与系统权限").performClick(); view.refreshPlatformStatus()
+            row(view, "历史记录").performClick(); view.refreshPlatformStatus()
             assertTrue(opened.isEmpty())
             assertEquals(before, texts(view))
             assertTrue(host.requests.isEmpty())

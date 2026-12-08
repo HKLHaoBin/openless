@@ -155,7 +155,7 @@ class NativeSettingsPolishTest {
             Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
                 val home = NativeSettingsHomeView(owner.get(), MainUiTheme.light(), {})
                 home.filter("キーボード")
-                assertEquals(1, all(home).filterIsInstance<MainSettingsRow>().count { it.visibility == View.VISIBLE })
+                assertEquals(2, all(home).filterIsInstance<MainSettingsRow>().count { it.visibility == View.VISIBLE })
                 assertTrue(all(home).filterIsInstance<TextView>().any { it.text == "キーボード設定" })
             }
         } finally { Locale.setDefault(old) }
