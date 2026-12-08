@@ -100,8 +100,8 @@ class StrokePatternExpansionTest {
 
     @Test fun strokeDictionaryParserRejectsMissingOrMalformedData() {
         assertEquals(
-            listOf("你" to "hsp", "好" to "ny"),
-            parseStrokeDictionary(sequenceOf("---", "name: stroke", "...", "你\thsp", "好\tny")),
+            listOf("你" to "hsp", "好" to "nz"),
+            parseStrokeDictionary(sequenceOf("---", "name: stroke", "...", "你\thsp", "好\tnz")),
         )
         assertTrue(runCatching {
             parseStrokeDictionary(sequenceOf("---", "name: stroke", "...", "broken"))
@@ -118,13 +118,12 @@ class StrokePatternExpansionTest {
     }
 
     @Test fun malformedCandidatePagesFailClosed() {
-        val missing = org.json.JSONObject().put("candidates", org.json.JSONArray())
-        assertTrue(runCatching { parseStrokeCandidatePageOrThrow(missing) }.isFailure)
-        val wrongTypes = org.json.JSONObject()
-            .put("candidateOffset", 0)
-            .put("candidateHasNext", true)
-            .put("candidates", org.json.JSONArray().put(4))
-        assertTrue(runCatching { parseStrokeCandidatePageOrThrow(wrongTypes) }.isFailure)
+        assertTrue(runCatching {
+            parseStrokeCandidatePageFields(null, null, emptyList())
+        }.isFailure)
+        assertTrue(runCatching {
+            parseStrokeCandidatePageFields(0, true, listOf(4))
+        }.isFailure)
     }
 
     @Test fun learnedStrokeCandidateIsRecoveredWhenNativeRowsOmitIt() {

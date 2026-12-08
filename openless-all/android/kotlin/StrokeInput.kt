@@ -27,6 +27,22 @@ internal data class StrokeCandidatePage(
 
 internal fun parseStrokeCandidatePage(state: JSONObject): StrokeCandidatePage {
     val rawOffset = state.get("candidateOffset")
+    val rawHasNext = state.get("candidateHasNext")
+    val rows = state.get("candidates")
+    require(rows is org.json.JSONArray) { "Invalid candidate page" }
+    return parseStrokeCandidatePageFields(
+        rawOffset,
+        rawHasNext,
+        (0 until rows.length()).map { rows.get(it) },
+    )
+}
+
+/** Parses page fields without requiring Android's JSONObject runtime. */
+internal fun parseStrokeCandidatePageFields(
+    rawOffset: Any?,
+    rawHasNext: Any?,
+    rawCandidates: List<Any?>?,
+): StrokeCandidatePage {
     val offset = when (rawOffset) {
         is Int -> rawOffset
         is Long -> rawOffset.toInt().also {
@@ -34,12 +50,9 @@ internal fun parseStrokeCandidatePage(state: JSONObject): StrokeCandidatePage {
         }
         else -> error("Invalid candidate offset type")
     }
-    val rawHasNext = state.get("candidateHasNext")
     require(rawHasNext is Boolean) { "Invalid candidate continuation flag" }
-    val rows = state.get("candidates")
-    require(rows is org.json.JSONArray) { "Invalid candidate page" }
-    val candidates = (0 until rows.length()).map {
-        val candidate = rows.get(it)
+    require(rawCandidates != null) { "Invalid candidate page" }
+    val candidates = rawCandidates.map { candidate ->
         require(candidate is String && candidate.isNotEmpty()) { "Invalid candidate value" }
         candidate
     }
