@@ -58,6 +58,24 @@ class NativeVocabularyViewTest {
     private fun view(a: Activity, h: Host, s: NativeVocabularyState, edit: (NativeVocabulary?) -> Unit = {}) = NativeVocabularyView(a, h,
         NativeMainCapabilities(setOf("get_native_vocabulary_page", "remove_vocab"), false, false, false), MainUiTheme.light(), s, edit, {})
     private fun button(v: View, label: String) = all(v).filterIsInstance<Button>().single { it.text == label || it.contentDescription == label }
+    @Test fun searchRetainsOldRowsUntilReplacementArrivesAndDoesNotEditStaleRows() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = Host(); val state = NativeVocabularyState(); var edits = 0
+            val view = view(owner.get(), host, state) { edits++ }
+            owner.get().setContentView(view); host.pump()
+            val old = all(view).filterIsInstance<NativeVocabularyRow>().first()
+            all(view).filterIsInstance<android.widget.EditText>().first().setText("Term 60")
+            assertSame(old, all(view).filterIsInstance<NativeVocabularyRow>().first())
+            old.performClick(); assertEquals(0, edits)
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+            assertSame(old, all(view).filterIsInstance<NativeVocabularyRow>().first())
+            host.pump()
+            val result = all(view).filterIsInstance<NativeVocabularyRow>()
+            assertEquals(1, result.size); assertNotSame(old, result.first())
+            result.first().performClick(); assertEquals(1, edits)
+            view.close()
+        }
+    }
     @Test fun directTapEditsAndSelectAllLoadsAllMatchingPagesBeforeEnablingDeletion() {
         val locale = Locale.getDefault(); Locale.setDefault(Locale.US)
         try { Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
@@ -130,7 +148,8 @@ class NativeVocabularyViewTest {
             assertEquals(NativeSheetDialog.Presentation.ACTION_SHEET, confirm.presentation)
             assertTrue(all(confirm.window!!.decorView).filterIsInstance<android.widget.TextView>().any { it.text == "Clear all 61 phrases?" })
             assertTrue(host.calls.none { it.first == "remove_vocab" })
-            confirm.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(); host.pump()
+            confirm.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250)); host.pump()
             assertFalse(view.selecting); assertEquals(61, host.records.size)
             clearMenu(); confirm = ShadowDialog.getLatestDialog() as NativeSheetDialog
             confirm.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); host.pump()

@@ -33,7 +33,7 @@ class NativeSettingsPolishTest {
             val host = UiFixtureGateway()
             val page = NativeAudioEnhancementView(owner.get(), host, MainUiTheme.light())
             owner.get().setContentView(page); pump(host)
-            for (label in listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Echo / reverb reduction")) {
+            for (label in listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Dereverberation")) {
                 touchControl(toggle(page, label))
                 assertTrue(all(page).filterIsInstance<NativeSwitch>().none { it.isEnabled })
                 pump(host)
@@ -47,7 +47,7 @@ class NativeSettingsPolishTest {
             assertTrue(toggle(reopened, "Voice enhancement").isChecked)
             assertFalse(toggle(reopened, "Background noise reduction").isChecked)
             assertFalse(toggle(reopened, "Volume leveling").isChecked)
-            assertTrue(toggle(reopened, "Echo / reverb reduction").isChecked)
+            assertTrue(toggle(reopened, "Dereverberation").isChecked)
             all(reopened).filterIsInstance<MainSettingsRow>().single().performClick(); pump(host)
             assertFalse(host.preferences.getBoolean("audioEnhancementEnabled")); assertEquals(0, dsp.getInt("dereverbLevel"))
             assertEquals("rnnoise", dsp.getString("noiseReduction")); assertTrue(dsp.getBoolean("agcEnabled"))

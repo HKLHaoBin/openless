@@ -43,6 +43,7 @@ internal class NativeStyleDetailView(context: Context, private val gateway: com.
     private val detailStatus = MainUiViews.text(context, "", 14f, theme.secondaryText)
     private val retry = MainUiViews.action(context, t("重试详情", "Retry details"), theme, false) { if (!busy) reload() }
     private val body = MainUiViews.text(context, "", 16f, theme.text).apply { setTextIsSelectable(true) }
+    private val bodyMotion = NativeTextTransition(body)
     private val contentRetry = MainUiViews.action(context, t("重新读取内容", "Reload content"), theme, false) { if (!busy) refreshInstalled() }
     private val footer = MainUiViews.column(context)
     private val status = MainUiViews.text(context, "", 13f, theme.secondaryText)
@@ -167,17 +168,18 @@ internal class NativeStyleDetailView(context: Context, private val gateway: com.
     private fun actualContent(): String = if (state.contentSegment == 0) full?.prompt?.takeIf(String::isNotBlank) ?: local?.prompt.orEmpty()
         else local?.examples?.joinToString("\n\n") { listOf(it.title, t("原文", "Input") + ":\n" + it.input, t("结果", "Output") + ":\n" + it.output).filter(String::isNotBlank).joinToString("\n") }.orEmpty()
     private fun bindContent() {
+        beginContentTransition(content)
         root.visibility = if (state.contentOpen) GONE else VISIBLE
         preview.visibility = if (state.contentOpen) VISIBLE else GONE
         headerTitle.text = if (!state.contentOpen) name.text else if (state.contentSegment == 0) t("语音提示词", "Prompt") else t("使用示例", "Examples")
         val text = actualContent()
         val installed = NativeScreenData.installedMatch(state.installed, id)
-        body.text = text.ifBlank {
+        bodyMotion.bind(text.ifBlank {
             if (state.contentSegment != 1) t("暂无可预览内容", "No preview content available")
             else if (local != null) t("此风格未提供使用示例", "This style provides no examples")
             else if (installed != null) t("本地示例暂不可用，请重新读取内容", "Local examples unavailable; reload content")
             else t("市场预览未提供示例，安装后可查看风格包中的真实示例", "The market preview provides no examples. Install to inspect actual examples in the style pack")
-        }
+        })
         contentRetry.visibility = if (state.contentOpen && text.isBlank() && installed != null && local == null && "get_native_style_detail" in commands) VISIBLE else GONE
         headerCopy.visibility = if (state.contentOpen) VISIBLE else GONE
         headerCopy.isEnabled = text.isNotBlank()
@@ -226,5 +228,5 @@ internal class NativeStyleDetailView(context: Context, private val gateway: com.
         }
     }
     fun setBottomClearance(px: Int) { content.setPadding(context.dp(16), context.dp(16), context.dp(16), px + context.dp(16)) }
-    fun dispose() { closed = true; readEpoch++; localEpoch++; scope.close() }
+    fun dispose() { bodyMotion.cancel(); android.transition.TransitionManager.endTransitions(content); closed = true; readEpoch++; localEpoch++; scope.close() }
 }

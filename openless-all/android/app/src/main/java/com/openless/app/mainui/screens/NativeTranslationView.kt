@@ -267,18 +267,28 @@ internal class NativeTranslationView(private val activity: Activity, private val
             var x = 0f; var y = 0f; var swiping = false; var revealed = false; var startOffset = 0f
             fun reveal(open: Boolean, longPress: Boolean = false) {
                 revealed = open
-                item.animate().translationX(if (open && !longPress) -activity.dp(64f) else 0f).setDuration(280).start()
+                item.animate().withEndAction(null).cancel()
+                if (open) delete.visibility = VISIBLE
+                delete.isEnabled = open && !busy
+                item.animate().translationX(if (open && !longPress) -activity.dp(64f) else 0f).setDuration(280)
+                    .withEndAction { if (!revealed) delete.visibility = INVISIBLE }.start()
                 item.setBackgroundColor(if (open) pressed else normal)
-                delete.visibility = if (open) VISIBLE else INVISIBLE
                 if (longPress) delete.bringToFront() else item.bringToFront()
             }
             item.setOnLongClickListener { reveal(true, longPress = true); true }
-            item.setOnClickListener { if (revealed) reveal(false) }
+            item.setOnClickListener { if (revealed || item.translationX != 0f || delete.visibility == VISIBLE) reveal(false) }
             item.setOnTouchListener { view, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { x = e.rawX; y = e.rawY; startOffset = view.translationX; swiping = false; false }
+                    MotionEvent.ACTION_DOWN -> {
+                        view.animate().withEndAction(null).cancel()
+                        x = e.rawX; y = e.rawY; startOffset = view.translationX; swiping = false; false
+                    }
                     MotionEvent.ACTION_MOVE -> {
                         if (kotlin.math.abs(e.rawX - x) > activity.dp(12) && kotlin.math.abs(e.rawX - x) > kotlin.math.abs(e.rawY - y)) {
+                            if (!swiping) {
+                                view.animate().withEndAction(null).cancel()
+                                startOffset = view.translationX
+                            }
                             swiping = true; view.cancelLongPress(); view.parent.requestDisallowInterceptTouchEvent(true)
                             delete.visibility = VISIBLE; item.bringToFront(); item.setBackgroundColor(pressed)
                             view.translationX = (startOffset + e.rawX - x).coerceIn(-activity.dp(64f), 0f)
@@ -288,7 +298,7 @@ internal class NativeTranslationView(private val activity: Activity, private val
                         if (swiping) { reveal(startOffset + e.rawX - x < -activity.dp(32)); swiping = false; true }
                         else false
                     }
-                    MotionEvent.ACTION_CANCEL -> { if (swiping) reveal(revealed); swiping = false; false }
+                    MotionEvent.ACTION_CANCEL -> { reveal(revealed); swiping = false; true }
                     else -> false
                 }
             }

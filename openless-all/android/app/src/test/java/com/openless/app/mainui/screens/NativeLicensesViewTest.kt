@@ -60,6 +60,7 @@ class NativeLicensesViewTest {
                     val body = all(sheet.window!!.decorView).filterIsInstance<TextView>().joinToString("\n") { it.text }
                     assertTrue(body.contains("BSD-3-Clause")); assertTrue(body.contains("RIME Developers"))
                     sheet.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
                     assertFalse(sheet.isShowing)
                 }
             }

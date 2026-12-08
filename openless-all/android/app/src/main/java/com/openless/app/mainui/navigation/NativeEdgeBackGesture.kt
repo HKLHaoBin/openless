@@ -16,11 +16,13 @@ internal class NativeEdgeBackGesture(
     private var tracker: VelocityTracker? = null
     private var candidate = false
     private var dragging = false
+    private var settling = false
     private var startX = 0f
     private var startY = 0f
     private val slop = ViewConfiguration.get(stage.context).scaledTouchSlop
 
     fun dispatch(event: MotionEvent, child: (MotionEvent) -> Boolean): Boolean {
+        if (settling) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             reset()
             candidate = allowed() && event.x <= stage.context.dp(28f)
@@ -35,7 +37,8 @@ internal class NativeEdgeBackGesture(
             MotionEvent.ACTION_MOVE -> {
                 if (!allowed() || event.pointerCount != 1) {
                     val owned = dragging
-                    reset()
+                    release()
+                    if (owned) settle(false)
                     return if (owned) true else child(event)
                 }
                 if (!dragging && abs(dy) > slop && abs(dy) > abs(dx)) {
@@ -58,23 +61,41 @@ internal class NativeEdgeBackGesture(
                 tracker?.computeCurrentVelocity(1000)
                 val commit = owned && allowed() && (dx > stage.width * 0.35f ||
                     (dx > stage.context.dp(48f) && (tracker?.xVelocity ?: 0f) > stage.context.dp(700f)))
-                reset()
-                if (commit) pop()
-                if (owned) return true
+                release()
+                if (owned) { settle(commit); return true }
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                 val owned = dragging
-                reset()
-                if (owned) return true
+                release()
+                if (owned) { settle(false); return true }
             }
         }
         return child(event)
     }
 
-    fun reset() {
+    private fun release() {
         tracker?.recycle(); tracker = null
         candidate = false; dragging = false
-        stage.animate().cancel()
+    }
+    private fun settle(commit: Boolean) {
+        settling = true
+        fun finish() {
+            if (!settling) return
+            // Keep the gate closed while pop synchronously swaps the route.
+            if (commit) pop()
+            stage.translationX = 0f
+            settling = false
+        }
+        if (!stage.isAttachedToWindow || !android.animation.ValueAnimator.areAnimatorsEnabled()) finish()
+        else stage.animate().translationX(if (commit) stage.width.toFloat() else 0f)
+            .setDuration(if (commit) 180L else 220L)
+            .setInterpolator(android.view.animation.PathInterpolator(.22f, 1f, .36f, 1f))
+            .withEndAction { finish() }.start()
+    }
+    fun reset() {
+        release()
+        settling = false
+        stage.animate().withEndAction(null).cancel()
         stage.translationX = 0f
     }
 }

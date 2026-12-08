@@ -46,7 +46,7 @@ class NativeSettingsDeepInteractionTest {
             val host = UiFixtureGateway()
             val page = NativeAudioEnhancementView(owner.get(), host, MainUiTheme.light())
             owner.get().setContentView(page); pump(host)
-            assertTrue(texts(page).containsAll(listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Echo / reverb reduction", "Restore defaults")))
+            assertTrue(texts(page).containsAll(listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Dereverberation", "Restore defaults")))
             assertEquals(4, all(page).filterIsInstance<NativeSwitch>().size)
             assertTrue(all(page).filterIsInstance<NativeSwitch>().all { it.isEnabled })
             touchControl(all(page).filterIsInstance<NativeSwitch>().single { it.text == "Voice enhancement" }); pump(host)

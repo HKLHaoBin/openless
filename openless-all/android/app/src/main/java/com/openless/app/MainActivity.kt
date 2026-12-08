@@ -375,8 +375,18 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
     private fun syncStatusBarAppearance() {
         // The status bar is transparent: contrast follows the effective app canvas,
         // not the device theme from which the Activity was originally inflated.
-        WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars =
-            androidx.core.graphics.ColorUtils.calculateLuminance(currentTheme.canvas) > 0.5
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        val light = androidx.core.graphics.ColorUtils.calculateLuminance(currentTheme.canvas) > 0.5
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
     private fun showStartupError() {
         showStatus(t("原生数据服务尚未准备完成。未启用录音或悬浮窗。", "Native data service is not ready. Recording and overlay have not been enabled."), true)
@@ -413,7 +423,6 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         settingsRoute = null
         destination = next; section = nextSection
         showRoute(false)
-        screen?.scroll?.let { animatePage(it, sideways = 0f) }
     }
     private fun animatePage(view: View, sideways: Float = 0f, expand: Boolean = false) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return
@@ -429,10 +438,8 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
     private fun openSettingsPage(next: NativeSettingsRoute?) {
         if (destination != MainDestination.SETTINGS || noticeDialog != null || screen?.isBusy == true || screen?.hasModal == true) return
         saveScroll()
-        val returning = settingsRoute != null && (next == null || next == settingsRoute?.parent)
         settingsRoute = next
         showRoute(false)
-        screen?.scroll?.let { animatePage(it, sideways = dp(if (returning) -18 else 24).toFloat()) }
     }
     private fun restoreRoute(key: String) {
         saveScroll()
@@ -457,6 +464,8 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         detailView?.dispose(); detailView = null
         styleDetailView?.dispose(); styleDetailView = null
         screen?.dispose(); screen = null
+        com.openless.app.mainui.components.beginContentTransition(body)
+        for (index in 0 until body.childCount) com.openless.app.mainui.components.setTreeEnabled(body.getChildAt(index), false)
         body.removeAllViews()
         val next = NativeMainScreen(this, gateway, destination, section, caps, uncertainMutation = uncertainMutation,
             recordingPort = recording, microphoneGranted = microphoneGranted(), onRecordingStart = { requestRecordingStart() },

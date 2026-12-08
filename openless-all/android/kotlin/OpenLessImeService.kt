@@ -694,6 +694,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private var appliedKeyboardFootprintKey: String? = null
     private var surfaceHost: ImeSurfaceHost? = null
     private var keyboardSurface: View? = null
+    private var panelMotion: ImePanelMotion? = null
     private var draftBar: ImeDraftBar? = null
     private var voiceButton: ImeVoiceButton? = null
     private var voicePanel: ImeVoicePanel? = null
@@ -1139,6 +1140,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 if (clipboardHistoryMode) buildClipboardHistoryView() else buildClipboardView()
             else -> buildVoiceInputView()
         }
+        panelMotion = ImePanelMotion(content, keyboardHeader)
         val speechPrefs=getSharedPreferences("openless_ime_ui",MODE_PRIVATE)
         val speechUi=nativeProducerBridge!=null && speechPrefs.getBoolean("ime_actor_enabled",false) && speechPrefs.getBoolean("ime_speech_draft",false)
         val keyboard = if(speechUi){
@@ -1297,8 +1299,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * right, -1 = from the left) — used for swipe-triggered mode switches
      * and toggle-segment taps so the transition reads as a continuation of
      * the gesture, not an instant swap. Only the content BELOW the header
-     * slides; the header itself (every panel builder addView()'s it first,
-     * so it's always childAt(0) — Logo, mode toggle, backend-link
+     * slides; the explicitly bound header (Logo, mode toggle, backend-link
      * indicator) stays anchored in place across the transition instead of
      * sliding off and back with the rest, which previously read as the
      * Logo "jumping" on every switch. The starting offset uses the screen
@@ -1306,25 +1307,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * width.
      */
     private fun refreshInputView(slideDirection: Int) {
-        val keyboard = replaceSurfaceContent()
-        val offset = resources.displayMetrics.widthPixels.toFloat() * slideDirection
-        // RaisedKeyboardHost wraps [panel, raiseSpacer] — slide the panel's
-        // own children (skip header at 0), not the raise spacer. The draft
-        // bar sits above that host and stays put as well.
-        val container = when (keyboard) {
-            is RaisedKeyboardHost -> keyboard.getChildAt(0) as? ViewGroup
-            is ViewGroup -> keyboard
-            else -> null
-        } ?: return
-        for (index in 1 until container.childCount) {
-            val child = container.getChildAt(index)
-            child.translationX = offset
-            child.animate()
-                .translationX(0f)
-                .setDuration(180L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .start()
-        }
+        replaceSurfaceContent()
+        panelMotion?.slide(resources.displayMetrics.widthPixels.toFloat() * slideDirection)
     }
 
     private fun buildDivider(): View = View(this).apply { setBackgroundColor(tone(Color.rgb(68, 68, 68), Color.rgb(215, 215, 218))) }

@@ -164,7 +164,7 @@ class NativeSpeechSettingsViewTest {
         assertFalse(row("On-device speech").isSelected)
         row("On-device speech").performClick()
         assertTrue(texts(sheet().window!!.decorView).contains("No downloaded models. Download one first."))
-        sheet().dismiss(); host.failModelRead = false
+        sheet().dismiss(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250)); host.failModelRead = false
         button("Check model").performClick(); pump()
         assertTrue(row("On-device speech").isSelected)
     }
@@ -205,7 +205,11 @@ class NativeSpeechSettingsViewTest {
     @Test fun closeDismissesOwnedSheetsAndLateResultsDoNotWriteOrReopenAnything() {
         start(); row("On-device speech").performClick()
         val d = sheet(); assertTrue(d.isShowing)
-        view!!.close(); assertFalse(d.isShowing)
+        view!!.close()
+        assertTrue(d.closing)
+        d.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        assertFalse(d.isShowing)
         d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); pump()
         assertTrue(routes.isEmpty()); assertTrue(host.mutationArguments.isEmpty())
     }

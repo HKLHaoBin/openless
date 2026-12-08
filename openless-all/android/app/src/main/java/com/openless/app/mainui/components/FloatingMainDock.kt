@@ -207,6 +207,7 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
         val overlay = menu ?: return false
         menu = null; menuAnimation?.cancel(); menuAnimation = null
         val content = overlay.findViewWithTag<LinearLayout>("fab-menu")
+        setTreeEnabled(overlay, false)
         val field = (0 until overlay.childCount).map { overlay.getChildAt(it) }.filterIsInstance<LiquidFabField>().single()
         if (isAttachedToWindow && nativeMotionEnabled()) {
             closingMenu = overlay
@@ -216,7 +217,7 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
             val anchor = IntArray(2); val origin = IntArray(2)
             fab.getLocationInWindow(anchor); overlay.getLocationInWindow(origin)
             val endBottom = anchor[1] - origin[1] + fab.height
-            ValueAnimator.ofFloat(0f, 1f).apply {
+            menuAnimation = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 200
                 interpolator = android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f)
                 addUpdateListener {
@@ -234,6 +235,7 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
                     override fun onAnimationEnd(animation: Animator) {
                         (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
                         if (closingMenu === overlay) closingMenu = null
+                        if (menuAnimation === animation) menuAnimation = null
                     }
                 })
                 start()
@@ -247,11 +249,13 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
     }
     private fun showMenu(anchor: View) {
         if (closeMenu() || !dockEnabled) return
+        menuAnimation?.cancel(); menuAnimation = null
         closingMenu?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; closingMenu = null
         // HTML P07: ONE 202dp liquid flyer, 8dp inset, transparent 48dp rows, 2dp gaps.
         // Mount below the real dock: the four tabs never shift, blur or get covered by the scrim.
         val host = parent as? FrameLayout ?: return
         val uiCopy = MainUiCopy()
+        var actionSubmitted = false
         val overlay = FrameLayout(context).apply { clipChildren = false; clipToPadding = false; tag = "fab-overlay" }
         val backdrop = View(context).apply {
             tag = "fab-backdrop"
@@ -286,7 +290,12 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
                 compoundDrawablePadding = context.dp(12)
                 setCompoundDrawablesRelative(icon, null, null, null)
                 isFocusable = true
-                setOnClickListener { closeMenu(); action() }
+                setOnClickListener {
+                    if (menu !== overlay || actionSubmitted || !isEnabled) return@setOnClickListener
+                    actionSubmitted = true
+                    closeMenu()
+                    action()
+                }
             }
             content.addView(row, LinearLayout.LayoutParams(-1, context.dp(48)).apply { if (content.childCount > 0) topMargin = context.dp(2) })
         }
@@ -350,6 +359,7 @@ class FloatingMainDock(context: Context, labels: DockLabels, onDestination: (Mai
     }
     override fun onDetachedFromWindow() {
         closeMenu(); closingMenu?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; closingMenu = null
+        menuAnimation?.cancel(); menuAnimation = null
         cancelLens(); super.onDetachedFromWindow()
     }
 }

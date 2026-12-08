@@ -34,6 +34,7 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
     private var debounce: Runnable? = null
     private var closed = false
     private var loading = false
+    private var replacing = false
     private var complete = false
     private var failed = false
     private var offset = 0
@@ -82,7 +83,7 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
                 clearRequested = false
                 state.query = query; state.selected.clear()
                 cancelRead(); loading = true; complete = false; failed = false
-                entries.clear(); rows.clear(); slots.clear(); list.removeAllViews(); update()
+                replacing = true; update()
                 debounce = Runnable { debounce = null; reload() }.also { handler.postDelayed(it, 250) }
             }
         }.also { search = it }, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
@@ -106,7 +107,7 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
         cancelRead()
         scope = gateway.openScope()
         loading = false; complete = false; failed = false; offset = 0; total = 0
-        entries.clear(); rows.clear(); slots.clear(); list.removeAllViews()
+        replacing = true
         request()
     }
     private fun request() {
@@ -133,6 +134,11 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
             if (closed || owner !== scope) return@invoke
             loading = false
             reply.fold({ page ->
+                if (replacing) {
+                    beginContentTransition(list)
+                    entries.clear(); rows.clear(); slots.clear(); list.removeAllViews()
+                    replacing = false
+                }
                 total = page.total; offset += page.items.size
                 page.items.forEach(::bindRow)
                 updateDividers()
@@ -156,7 +162,7 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
         val existing = rows[entry.id]
         if (existing != null) { existing.bindEntry(entry); return }
         val row = NativeVocabularyRow(activity, entry, theme, copy) {
-            if (!closed && !busy && !hasModal) {
+            if (!closed && !busy && !hasModal && !loading && !replacing) {
                 val current = entries[entry.id] ?: return@NativeVocabularyRow
                 if (state.selecting) {
                     if (!state.selected.add(entry.id)) state.selected.remove(entry.id)
@@ -270,13 +276,14 @@ internal class NativeVocabularyView(private val activity: Activity, private val 
         count.text = t("已选 ${state.selected.size} 项", "${state.selected.size} selected")
         copySelected.isEnabled = canSelectAll && state.selected.isNotEmpty()
         delete.isEnabled = canSelectAll && state.selected.isNotEmpty() && "remove_vocab" in caps.commands
-        rows.forEach { (id, row) -> row.bindSelection(state.selecting, id in state.selected); row.isEnabled = !busy }
+        rows.forEach { (id, row) -> row.bindSelection(state.selecting, id in state.selected); row.isEnabled = !busy && !loading && !replacing }
         changed()
     }
     fun showMore(anchor: View? = null) {
         if (closed || busy || hasModal) return
         val owner = NativeSheetDialog.Builder(activity, theme).asMenu(anchor, setOf(1))
             .setItems(arrayOf(t("选择词条", "Select phrases"), t("清空", "Clear vocabulary"))) { _, index ->
+                sheet = null // The closing menu is inert; the selected action may own a new sheet.
                 if (index == 0) enterSelection() else prepareClear()
             }.create()
         sheet = owner

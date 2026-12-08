@@ -22,6 +22,9 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
     val presentation get() = spec.presentation
     private val theme = spec.theme
     private val buttons = mutableMapOf<Int, Button>()
+    internal var closing = false
+        private set
+    private var finishingClose = false
     lateinit var listView: ListView
         private set
     init {
@@ -55,7 +58,7 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
         }
         fun action(role: Int, label: CharSequence, callback: ((DialogInterface, Int) -> Unit)?): Button =
             MainUiViews.action(context, label, theme, !actionSheet && role == DialogInterface.BUTTON_POSITIVE) {
-                if (isShowing) { dismiss(); callback?.invoke(this, role) }
+                if (isShowing && !closing) { dismiss(); callback?.invoke(this, role) }
             }.also {
                 if (settingsPicker) {
                     it.stateListAnimator = null; it.elevation = 0f; it.translationZ = 0f
@@ -167,6 +170,7 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
                     }
                 }
                 setOnItemClickListener { _, _, index, _ ->
+                    if (closing || !isShowing) return@setOnItemClickListener
                     if (spec.single) {
                         selected = index; (adapter as BaseAdapter).notifyDataSetChanged()
                         spec.optionClick?.invoke(this@NativeSheetDialog, index)
@@ -211,6 +215,7 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
         setCanceledOnTouchOutside(true)
     }
     override fun show() {
+        if (closing) return
         super.show()
         val w = context.resources.displayMetrics.widthPixels.coerceAtMost(context.dp(if (presentation == Presentation.MENU) 224 else 568))
         window?.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -233,7 +238,28 @@ class NativeSheetDialog private constructor(context: Context, private val spec: 
         }
     }
     override fun setCancelable(flag: Boolean) { super.setCancelable(flag); spec.cancelAllowed = flag }
-    override fun dismiss() { window?.findViewById<View>(android.R.id.content)?.animate()?.cancel(); super.dismiss() }
+    override fun dismiss() {
+        if (finishingClose) { super.dismiss(); return }
+        close(cancelled = false)
+    }
+    override fun cancel() { close(cancelled = true) }
+    private fun close(cancelled: Boolean) {
+        if (closing || !isShowing) return
+        closing = true
+        val content = window?.findViewById<View>(android.R.id.content)
+        content?.animate()?.withEndAction(null)?.cancel()
+        content?.let { setTreeEnabled(it, false) }
+        fun finish() {
+            finishingClose = true
+            try { if (cancelled) super.cancel() else super.dismiss() }
+            finally { finishingClose = false; closing = false }
+        }
+        if (content == null || !content.isAttachedToWindow || !nativeMotionEnabled()) finish()
+        else content.animate().alpha(0f)
+            .translationY(context.dp(if (presentation == Presentation.MENU) -6f else 24f))
+            .setDuration(200L).setInterpolator(android.view.animation.PathInterpolator(.4f, 0f, 1f, 1f))
+            .withEndAction { finish() }.start()
+    }
     fun getButton(role: Int): Button = checkNotNull(buttons[role]) { "No button for role $role" }
     fun setActionLabel(role: Int, label: CharSequence) {
         getButton(role).apply { contentDescription = label; if (presentation != Presentation.WORD_EDITOR && presentation != Presentation.SETTINGS_FORM) text = label }

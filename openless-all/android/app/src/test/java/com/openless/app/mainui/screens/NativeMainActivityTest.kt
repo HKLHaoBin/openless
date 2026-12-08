@@ -1094,6 +1094,8 @@ class NativeMainActivityTest {
         event(android.view.MotionEvent.ACTION_DOWN, 160f)
         event(android.view.MotionEvent.ACTION_MOVE, 80f)
         event(android.view.MotionEvent.ACTION_CANCEL, 80f)
+        assertEquals(View.VISIBLE, delete.visibility) // Retained until the foreground has covered it.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(320))
         assertEquals(View.INVISIBLE, delete.visibility)
         assertTrue(host.mutationArguments.isEmpty())
         row.performLongClick()
@@ -1103,6 +1105,31 @@ class NativeMainActivityTest {
         delete.performClick(); settle()
         assertFalse(all(page).any { it.tag == "日本語" })
         assertTrue(host.mutationArguments.isEmpty()) // Removing a non-default is shortlist-only.
+    }
+    @Test fun translationSwipeInterruptsClosingAnimationFromCurrentOffset() {
+        host.settingsSupported = true; host.batchBPorts = true
+        val activity = start(); tapDock(activity, "Translate")
+        val page = all(root(activity)).filterIsInstance<NativeTranslationView>().single()
+        val row = all(page).single { it is android.widget.LinearLayout && it.tag == "日本語" }
+        val delete = all(page).single { it.contentDescription == "Delete 日本語" }
+        fun event(action: Int, x: Float) {
+            android.view.MotionEvent.obtain(0, 100, action, x, 20f, 0).let { row.dispatchTouchEvent(it); it.recycle() }
+        }
+        event(android.view.MotionEvent.ACTION_DOWN, 160f); event(android.view.MotionEvent.ACTION_MOVE, 80f)
+        event(android.view.MotionEvent.ACTION_UP, 80f)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(320))
+        row.performClick() // Start closing, then take over halfway through.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+        val current = row.translationX
+        event(android.view.MotionEvent.ACTION_DOWN, 160f)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+        assertEquals(current, row.translationX, .1f)
+        event(android.view.MotionEvent.ACTION_MOVE, 140f)
+        assertEquals((current - 20f).coerceAtLeast(-activity.dp(64f)), row.translationX, .1f)
+        event(android.view.MotionEvent.ACTION_UP, 140f)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(320))
+        assertTrue(host.mutationArguments.isEmpty())
+        assertEquals(if (row.translationX < 0f) View.VISIBLE else View.INVISIBLE, delete.visibility)
     }
     @Test fun readOnlyTranslationTargetHasNoWriteAction() {
         host.settingsSupported = true; host.batchBPorts = true; host.translationWritable = false
@@ -1157,7 +1184,9 @@ class NativeMainActivityTest {
         field.setText("Phrase 1");mainLooper().idleFor(java.time.Duration.ofMillis(250))
         host.duringVocabularyRead={host.duringVocabularyRead=null;field.setText("Phrase 58")}
         settle()
-        assertTrue(all(root(activity)).filterIsInstance<NativeVocabularyRow>().isEmpty())
+        val retained = all(root(activity)).filterIsInstance<NativeVocabularyRow>()
+        assertTrue(retained.isNotEmpty())
+        assertTrue(retained.none { it.isEnabled })
         mainLooper().idleFor(java.time.Duration.ofMillis(250));settle()
         assertEquals(listOf("Phrase 58, Manual, Disabled"),all(root(activity)).filterIsInstance<NativeVocabularyRow>().map{it.contentDescription.toString()})
     }
@@ -1487,23 +1516,31 @@ class NativeMainActivityTest {
         assertEquals(48,scroll.paddingBottom)
         assertTrue(scroll.getChildAt(0).bottom-scroll.scrollY<=scroll.height-scroll.paddingBottom)
     }
-    @Test @Config(qualifiers="w400dp-h800dp-notnight-mdpi")
+    @Test @Config(sdk=[29,30,31,32,33,34], qualifiers="w400dp-h800dp-notnight-mdpi")
     fun forcedDarkThemeUsesLightStatusIconsOnASystemLightDevice() {
         host.startupTheme="dark"
         val activity=start()
         val bars=androidx.core.view.WindowCompat.getInsetsController(activity.window,root(activity))
         assertFalse(bars.isAppearanceLightStatusBars)
+        assertFalse(bars.isAppearanceLightNavigationBars)
+        assertEquals(android.graphics.Color.TRANSPARENT, activity.window.statusBarColor)
+        assertEquals(android.graphics.Color.TRANSPARENT, activity.window.navigationBarColor)
+        assertFalse(activity.window.isStatusBarContrastEnforced)
+        assertFalse(activity.window.isNavigationBarContrastEnforced)
         ReflectionHelpers.callInstanceMethod<Unit>(activity,"setThemeMode",ReflectionHelpers.ClassParameter.from(String::class.java,"light"))
         assertTrue(bars.isAppearanceLightStatusBars)
+        assertTrue(bars.isAppearanceLightNavigationBars)
     }
-    @Test @Config(qualifiers="w400dp-h800dp-night-mdpi")
+    @Test @Config(sdk=[29,30,31,32,33,34], qualifiers="w400dp-h800dp-night-mdpi")
     fun forcedLightThemeUsesDarkStatusIconsAndSystemModeRestoresNightContrast() {
         host.startupTheme="light"
         val activity=start()
         val bars=androidx.core.view.WindowCompat.getInsetsController(activity.window,root(activity))
         assertTrue(bars.isAppearanceLightStatusBars)
+        assertTrue(bars.isAppearanceLightNavigationBars)
         ReflectionHelpers.callInstanceMethod<Unit>(activity,"setThemeMode",ReflectionHelpers.ClassParameter.from(String::class.java,"system"))
         assertFalse(bars.isAppearanceLightStatusBars)
+        assertFalse(bars.isAppearanceLightNavigationBars)
     }
 
     @Test fun keyboardInsetsHideDockAndClearScrollTailThenRestoreMeasuredOverlayClearance() {

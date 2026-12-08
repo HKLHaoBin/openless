@@ -388,7 +388,7 @@ Applies to the next recording. Uses RNNoise, AGC and lightweight comb-filter der
 Could not read enhancement settings. Reopen to retry.|音声強化の設定を読み込めませんでした。開き直して再試行してください。
 Background noise reduction|背景ノイズ除去
 Volume leveling|音量の均一化
-Echo / reverb reduction|エコー・残響の軽減
+Dereverberation|残響除去
 Restore defaults|初期設定に戻す
 Search target languages…|翻訳先の言語を検索…
 Could not load; tap to retry|読み込めませんでした。タップして再試行

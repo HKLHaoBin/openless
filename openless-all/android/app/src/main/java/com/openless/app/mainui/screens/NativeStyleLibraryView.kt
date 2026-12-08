@@ -202,10 +202,12 @@ internal class NativeStyleLibraryView(private val activity: Activity, private va
     private fun openDetail(id: String) {
         if (closed || busy || hasModal) return
         state.detailId = id; state.contentOpen = false; state.segment = 0; full = null
+        beginContentTransition(this)
         root.visibility = GONE; details.visibility = VISIBLE; drawDetail(); changed(); readDetail()
     }
     fun closeDetail(): Boolean {
         if (!showingDetail || busy || hasModal) return false
+        beginContentTransition(this)
         if (state.contentOpen) { state.contentOpen = false; drawDetail() }
         else { state.detailId = null; full = null; root.visibility = VISIBLE; details.visibility = GONE }
         changed(); return true
@@ -221,6 +223,7 @@ internal class NativeStyleLibraryView(private val activity: Activity, private va
     }
     private fun drawDetail() {
         if (!showingDetail) return
+        beginContentTransition(details)
         details.removeAllViews(); actionGroup = null
         val style = current(state.detailId.orEmpty()) ?: full?.style
         if (style != null) details.addView(MainUiViews.card(activity, theme).apply {
@@ -230,7 +233,8 @@ internal class NativeStyleLibraryView(private val activity: Activity, private va
         val data = full
         if (state.contentOpen && data != null) {
             val body = MainUiViews.text(activity, "", 16f, theme.text).apply { setTextIsSelectable(true) }
-            fun bind() { body.text = contentText(data); changed() }
+            val bodyMotion = NativeTextTransition(body)
+            fun bind() { beginContentTransition(details); bodyMotion.bind(contentText(data)); changed() }
             details.addView(NativeSegmentedControl(activity, listOf(t("语音提示词", "Prompt"), t("使用示例", "Examples")), theme) {
                 state.segment = it; bind()
             }.apply { select(state.segment, animate = false) }, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(16) })
@@ -323,5 +327,5 @@ internal class NativeStyleLibraryView(private val activity: Activity, private va
             })
         }
     }
-    fun close() { closed = true; handler.removeCallbacks(refreshTask); readEpoch++; detailEpoch++; scope.close(); removal.close(); sheet?.setOnDismissListener(null); sheet?.dismiss(); sheet = null }
+    fun close() { android.transition.TransitionManager.endTransitions(this); android.transition.TransitionManager.endTransitions(details); closed = true; handler.removeCallbacks(refreshTask); readEpoch++; detailEpoch++; scope.close(); removal.close(); sheet?.setOnDismissListener(null); sheet?.dismiss(); sheet = null }
 }

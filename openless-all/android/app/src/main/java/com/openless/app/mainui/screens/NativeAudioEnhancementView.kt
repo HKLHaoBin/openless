@@ -50,7 +50,7 @@ internal class NativeAudioEnhancementView(activity: Activity, private val gatewa
         toggle(t("语音增强", "Voice enhancement"), prefs.getBoolean("audioEnhancementEnabled"), "/audioEnhancementEnabled") { it }
         toggle(t("背景降噪", "Background noise reduction"), dsp.getString("noiseReduction") != "off", "/audioDsp/noiseReduction") { if (it) "rnnoise" else "off" }
         toggle(t("音量均衡", "Volume leveling"), dsp.getBoolean("agcEnabled"), "/audioDsp/agcEnabled") { it }
-        toggle(t("去回声/去混响", "Echo / reverb reduction"), dsp.getInt("dereverbLevel") > 0, "/audioDsp/dereverbLevel") { if (it) 35 else 0 }
+        toggle(t("去混响", "Dereverberation"), dsp.getInt("dereverbLevel") > 0, "/audioDsp/dereverbLevel") { if (it) 35 else 0 }
         group.addRow(MainSettingsRow(context, t("恢复默认", "Restore defaults"), theme = theme, plain = true, onClick = {
             if (!busy && !closed && !uncertain) write(JSONObject().put("/audioEnhancementEnabled", false)
                 .put("/audioDsp/noiseReduction", "rnnoise").put("/audioDsp/agcEnabled", true).put("/audioDsp/dereverbLevel", 0))
