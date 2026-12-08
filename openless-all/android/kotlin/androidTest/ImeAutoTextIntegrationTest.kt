@@ -147,21 +147,54 @@ class ImeAutoTextIntegrationTest {
         assertEquals(connection, getField<InputConnection>(service, "pinyinMutationConnection"))
     }
 
-    @Test fun queuedOlderPinyinFenceKeepsSameEditorTarget() = instrumentation.runOnMainSync {
+    @Test fun queuedOlderPinyinFenceKeepsSameKnownEditorTarget() = instrumentation.runOnMainSync {
         val (service, _) = editor("draft")
         val connection = service.currentInputConnection
         setField(service, "pinyinMutationGeneration", 2L)
         setField(service, "pinyinMutationPending", true)
         setField(service, "pinyinMutationConnection", connection)
         setField(service, "pinyinMutationSessionEpoch", 0L)
-        setField(service, "pinyinMutationSelection", null)
+        setField(service, "pinyinMutationSelection", 5)
+        setField(service, "pinyinMutationBeforeContext", "draft")
         val method = OpenLessImeService::class.java.getDeclaredMethod("pinyinEditorFence", Long::class.javaPrimitiveType)
             .apply { isAccessible = true }
         val fence = method.invoke(service, 1L) as Function0<*>
         assertTrue(fence.invoke() as Boolean)
     }
 
-    @Test fun positionOpaquePinyinCandidateBindingUsesConnectionAndCompositionOwnership() =
+    @Test fun opaquePinyinFenceRejectsChangedTextContext() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("draft", reportsPosition = false)
+        val connection = service.currentInputConnection
+        setField(service, "pinyinMutationPending", true)
+        setField(service, "pinyinMutationConnection", connection)
+        setField(service, "pinyinMutationSessionEpoch", 0L)
+        setField(service, "pinyinMutationSelection", null)
+        setField(service, "pinyinMutationBeforeContext", "draft")
+        edit.setText("other")
+        edit.setSelection(edit.length())
+        val method = OpenLessImeService::class.java.getDeclaredMethod("pinyinEditorFence", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val fence = method.invoke(service, 1L) as Function0<*>
+        assertFalse(fence.invoke() as Boolean)
+        assertFalse(getField<Boolean>(service, "pinyinMutationPending"))
+    }
+
+    @Test fun opaquePinyinFenceRejectsCachedSelectionWithoutPosition() = instrumentation.runOnMainSync {
+        val (service, _) = editor("draft", reportsPosition = false)
+        val connection = service.currentInputConnection
+        setField(service, "pinyinMutationPending", true)
+        setField(service, "pinyinMutationConnection", connection)
+        setField(service, "pinyinMutationSessionEpoch", 0L)
+        setField(service, "pinyinMutationSelection", 5)
+        setField(service, "pinyinMutationBeforeContext", "draft")
+        val method = OpenLessImeService::class.java.getDeclaredMethod("pinyinEditorFence", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val fence = method.invoke(service, 1L) as Function0<*>
+        assertFalse(fence.invoke() as Boolean)
+        assertFalse(getField<Boolean>(service, "pinyinMutationPending"))
+    }
+
+    @Test fun positionOpaquePinyinCandidateBindingFailsClosed() =
         instrumentation.runOnMainSync {
             val (service, _) = editor("draft", reportsPosition = false)
             val connection = service.currentInputConnection
@@ -178,13 +211,75 @@ class ImeAutoTextIntegrationTest {
             val method = OpenLessImeService::class.java
                 .getDeclaredMethod("isCurrentPinyinCandidateBinding", bindingClass)
                 .apply { isAccessible = true }
-            assertTrue(method.invoke(service, binding) as Boolean)
+            assertFalse(method.invoke(service, binding) as Boolean)
+        }
+
+    @Test fun unknownEnglishCandidateAnchorFailsClosed() = instrumentation.runOnMainSync {
+        val (service, _) = editor("draft")
+        val connection = service.currentInputConnection
+        getField<StringBuilder>(service, "englishComposingWord").append("draft")
+        val bindingClass = Class.forName("com.openless.app.OpenLessImeService\$EnglishCandidateBinding")
+        val constructor = bindingClass.declaredConstructors.single().apply { isAccessible = true }
+        val binding = constructor.newInstance(0L, 0L, connection, null, "draft", "draft")
+        val method = OpenLessImeService::class.java
+            .getDeclaredMethod("isCurrentEnglishCandidateBinding", bindingClass)
+            .apply { isAccessible = true }
+        assertFalse(method.invoke(service, binding) as Boolean)
+    }
+
+    @Test fun negativeExtractedStartOffsetFailsClosedForPinyinFence() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("draft")
+        val connection = object : InputConnectionWrapper(connection(edit, true), false) {
+            override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? =
+                super.getExtractedText(request, flags)?.apply { startOffset = -1 }
+        }
+        setField(service, "draftConnection", connection)
+        setField(service, "pinyinMutationPending", true)
+        setField(service, "pinyinMutationConnection", connection)
+        setField(service, "pinyinMutationSessionEpoch", 0L)
+        // A negative startOffset must never be folded into a plausible absolute caret.
+        // With the old arithmetic, startOffset=-1 and selectionStart=5 became 4.
+        setField(service, "pinyinMutationSelection", 4)
+        setField(service, "pinyinMutationBeforeContext", "draft")
+        val method = OpenLessImeService::class.java
+            .getDeclaredMethod("pinyinEditorFence", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val fence = method.invoke(service, 1L) as Function0<*>
+        assertFalse(fence.invoke() as Boolean)
+        assertFalse(getField<Boolean>(service, "pinyinMutationPending"))
+    }
+
+    @Test fun falseDeleteThatMutatesIsReconciledBeforeCandidateAbort() =
+        instrumentation.runOnMainSync {
+            val (service, edit) = editor("afoo")
+            edit.setSelection(edit.length())
+            val connection = object : InputConnectionWrapper(connection(edit, true), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    super.deleteSurroundingText(beforeLength, afterLength)
+                    return false
+                }
+            }
+            assertFalse(connection.deleteSurroundingText(3, 0))
+            val method = OpenLessImeService::class.java.getDeclaredMethod(
+                "reconcileEnglishCandidateDeleteRejection",
+                InputConnection::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+            val reconciled = method.invoke(service, connection, "foo", "afoo", "a", 1, 4) as Boolean
+            assertTrue(reconciled)
+            assertEquals("afoo", edit.text.toString())
+            assertEquals(4, edit.selectionStart)
+            assertEquals(4, edit.selectionEnd)
         }
 
     @Test fun failedCandidateRollbackRestoresTypedPrefixOnlyAfterVerifiedResidual() =
         instrumentation.runOnMainSync {
             val (service, edit) = editor("a")
-            edit.setSelection(edit.length)
+            edit.setSelection(edit.length())
             val method = OpenLessImeService::class.java.getDeclaredMethod(
                 "restoreEnglishCandidateEdit",
                 InputConnection::class.java,
@@ -192,12 +287,39 @@ class ImeAutoTextIntegrationTest {
                 String::class.java,
                 String::class.java,
                 String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
             ).apply { isAccessible = true }
             val connection = service.currentInputConnection
-            val restored = method.invoke(service, connection, "foo", "foobar ", "afoo", "a") as Boolean
+            val restored = method.invoke(service, connection, "foo", "foobar ", "afoo", "a", 1, 4) as Boolean
             assertTrue(restored)
             assertEquals("afoo", edit.text.toString())
         }
+
+    @Test fun failedCandidateRollbackRefusesWrongCaret() = instrumentation.runOnMainSync {
+        val (service, edit) = editor("a")
+        edit.setSelection(edit.length())
+        val method = OpenLessImeService::class.java.getDeclaredMethod(
+            "restoreEnglishCandidateEdit",
+            InputConnection::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val connection = object : InputConnectionWrapper(connection(edit, true), false) {
+            override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? =
+                super.getExtractedText(request, flags)?.apply {
+                    selectionStart += 1
+                    selectionEnd += 1
+                }
+        }
+        val restored = method.invoke(service, connection, "foo", "foobar ", "afoo", "a", 0, 1) as Boolean
+        assertFalse(restored)
+        assertEquals("a", edit.text.toString())
+    }
 
     private fun editor(text: String, reportsPosition: Boolean = true): Pair<OpenLessImeService, EditText> {
         val service = OpenLessImeService()

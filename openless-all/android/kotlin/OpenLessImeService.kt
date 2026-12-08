@@ -427,10 +427,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private var pinyinAdaptiveContextValid = true
     private var pinyinMutationConnection: android.view.inputmethod.InputConnection? = null
     private var pinyinMutationSelection: Int? = null
+    private var pinyinMutationBeforeContext: String? = null
     private var pinyinMutationSessionEpoch = -1L
     private var pinyinMutationEditorWriteActive = false
-    private var observedSelectionConnection: android.view.inputmethod.InputConnection? = null
-    private var observedSelectionOffset: Int? = null
+
     // Lazy, not eager: the base dictionary/trie only gets built the first
     // time the English keyboard is actually opened (see
     // EnglishCandidateProvider.ensureLoaded()), so switching to English
@@ -1294,6 +1294,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         pinyinAdaptiveContextValid = false
         pinyinMutationConnection = null
         pinyinMutationSelection = null
+        pinyinMutationBeforeContext = null
         pinyinMutationSessionEpoch = -1L
         rimePinyinController.invalidateEditorTarget()
         clearAdaptiveKeyboardPrediction()
@@ -1304,6 +1305,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (!pinyinMutationPending) {
             pinyinMutationConnection = currentInputConnection
             pinyinMutationSelection = pinyinMutationConnection?.let { currentSelectionOffset(it) }
+            pinyinMutationBeforeContext = pinyinMutationConnection?.let {
+                textBeforeCursor(it, CANDIDATE_CONTEXT_WINDOW)
+            }
             pinyinMutationSessionEpoch = sessionEpoch
         }
         pinyinMutationPending = true
@@ -1316,19 +1320,22 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         val connection = currentInputConnection ?: return
         if (pinyinMutationConnection !== connection || pinyinMutationSessionEpoch != sessionEpoch) return
         pinyinMutationSelection = postEditorWriteSelectionOffset(connection)
+        pinyinMutationBeforeContext = textBeforeCursor(connection, CANDIDATE_CONTEXT_WINDOW)
     }
 
     private fun postEditorWriteSelectionOffset(
         connection: android.view.inputmethod.InputConnection,
     ): Int? = englishEditAnchor(connection)?.offset
-        ?: observedSelectionOffset.takeIf { observedSelectionConnection === connection }
 
     private fun pinyinMutationTargetMatchesCurrent(): Boolean {
         val connection = currentInputConnection ?: return false
         if (pinyinMutationConnection !== connection || pinyinMutationSessionEpoch != sessionEpoch) return false
+        val expectedBefore = pinyinMutationBeforeContext ?: return false
+        val currentBefore = textBeforeCursor(connection, expectedBefore.length) ?: return false
+        if (currentBefore != expectedBefore) return false
         val current = currentSelectionOffset(connection)
         val expected = pinyinMutationSelection
-        return expected == null || current == null || current == expected
+        return expected != null && current != null && current == expected
     }
 
     private fun invalidatePinyinEditorContext() {
@@ -1524,17 +1531,16 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     private fun englishEditAnchor(connection: android.view.inputmethod.InputConnection): EnglishEditAnchor? {
         val extracted = connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) ?: return null
-        if (extracted.selectionStart < 0 || extracted.selectionStart != extracted.selectionEnd) return null
-        return EnglishEditAnchor(connection, extracted.startOffset + extracted.selectionStart)
+        if (extracted.startOffset < 0 || extracted.selectionStart < 0 ||
+            extracted.selectionStart != extracted.selectionEnd
+        ) return null
+        val absoluteOffset = extracted.startOffset.toLong() + extracted.selectionStart.toLong()
+        if (absoluteOffset < 0L || absoluteOffset > Int.MAX_VALUE.toLong()) return null
+        return EnglishEditAnchor(connection, absoluteOffset.toInt())
     }
 
     private fun currentSelectionOffset(connection: android.view.inputmethod.InputConnection): Int? =
-        englishEditAnchor(connection)?.offset
-            ?: if (pinyinMutationEditorWriteActive) {
-                null
-            } else {
-                observedSelectionOffset.takeIf { observedSelectionConnection === connection }
-            }
+        if (pinyinMutationEditorWriteActive) null else englishEditAnchor(connection)?.offset
 
     private fun textBeforeCursor(
         connection: android.view.inputmethod.InputConnection,
@@ -1648,7 +1654,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             pinyinComposingActive = true
             pinyinComposingConnection = connection
             pinyinComposingSelection = currentSelectionOffset(connection)
-            if (pinyinMutationPending) pinyinMutationSelection = pinyinComposingSelection
+            if (pinyinMutationPending) {
+                pinyinMutationSelection = pinyinComposingSelection
+                pinyinMutationBeforeContext = textBeforeCursor(connection, CANDIDATE_CONTEXT_WINDOW)
+            }
         } else {
             clearPinyinComposingInEditor()
         }
@@ -2150,17 +2159,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             englishCandidateCommitActive || connection !== binding.connection ||
             englishComposingWord.toString() != binding.typed || binding.typed.isEmpty()
         ) return false
+        val expectedBefore = binding.beforeContext ?: return false
         val before = runCatching {
-            connection.getTextBeforeCursor(
-                maxOf(binding.typed.length, binding.beforeContext?.length ?: 0),
-                0,
-            )?.toString()
+            connection.getTextBeforeCursor(expectedBefore.length, 0)?.toString()
         }.getOrNull() ?: return false
+        if (before != expectedBefore) return false
         if (!before.endsWith(binding.typed, ignoreCase = true)) return false
-        if (binding.beforeContext != null && !before.endsWith(binding.beforeContext)) return false
         val anchor = binding.anchor
-        if (anchor == null) return true
-        val current = englishEditAnchor(connection) ?: return true
+        if (anchor == null) return false
+        val current = englishEditAnchor(connection) ?: return false
         val composingEnd = englishComposingEnd ?: return false
         return current.offset == anchor.offset && composingEnd.connection === connection &&
             composingEnd.offset == anchor.offset
@@ -2175,23 +2182,77 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * without this, any drift between the two left the old prefix letters
      * sitting in front of the inserted word instead of being replaced by it.
      */
+    private fun restoreEnglishCandidatePrefix(
+        connection: android.view.inputmethod.InputConnection,
+        typedPrefix: String,
+        beforeWindow: String,
+        expectedResidual: String,
+        expectedResidualOffset: Int,
+        expectedBeforeOffset: Int,
+    ): Boolean {
+        val current = englishEditAnchor(connection) ?: return false
+        val residual = connection.getTextBeforeCursor(expectedResidual.length, 0)?.toString() ?: return false
+        if (residual != expectedResidual || current.offset != expectedResidualOffset) return false
+        connection.commitText(typedPrefix, 1)
+        val afterCommit = englishEditAnchor(connection) ?: return false
+        return connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow &&
+            afterCommit.offset == expectedBeforeOffset
+    }
+
+    private fun reconcileEnglishCandidateDeleteRejection(
+        connection: android.view.inputmethod.InputConnection,
+        typedPrefix: String,
+        beforeWindow: String,
+        expectedResidual: String,
+        expectedResidualOffset: Int,
+        expectedBeforeOffset: Int,
+    ): Boolean {
+        val current = englishEditAnchor(connection) ?: return false
+        val before = connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() ?: return false
+        if (before == beforeWindow && current.offset == expectedBeforeOffset) return true
+        val residual = connection.getTextBeforeCursor(expectedResidual.length, 0)?.toString() ?: return false
+        if (residual != expectedResidual || current.offset != expectedResidualOffset) return false
+        return restoreEnglishCandidatePrefix(
+            connection,
+            typedPrefix,
+            beforeWindow,
+            expectedResidual,
+            expectedResidualOffset,
+            expectedBeforeOffset,
+        )
+    }
+
     private fun restoreEnglishCandidateEdit(
         connection: android.view.inputmethod.InputConnection,
         typedPrefix: String,
         replacement: String,
         beforeWindow: String,
         expectedResidual: String,
+        expectedResidualOffset: Int,
+        expectedBeforeOffset: Int,
     ): Boolean {
-        val current = connection.getTextBeforeCursor(beforeWindow.length + replacement.length, 0)?.toString()
-        if (current == expectedResidual + replacement) {
-            if (!connection.deleteSurroundingText(replacement.length, 0)) return false
-            val afterDelete = connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString()
-            if (afterDelete != expectedResidual) return false
-        } else if (current != expectedResidual) {
+        val current = englishEditAnchor(connection) ?: return false
+        val before = connection.getTextBeforeCursor(expectedResidual.length + replacement.length, 0)?.toString()
+            ?: return false
+        if (before == expectedResidual + replacement) {
+            if (current.offset != expectedResidualOffset + replacement.length) return false
+            // A false return does not prove that the replacement was untouched.
+            // Observe text and caret before deciding whether rollback can continue.
+            connection.deleteSurroundingText(replacement.length, 0)
+            val afterDelete = englishEditAnchor(connection) ?: return false
+            val residual = connection.getTextBeforeCursor(expectedResidual.length, 0)?.toString()
+            if (residual != expectedResidual || afterDelete.offset != expectedResidualOffset) return false
+        } else if (before == expectedResidual) {
+            if (current.offset != expectedResidualOffset) return false
+        } else {
             return false
         }
-        if (!connection.commitText(typedPrefix, 1)) return false
-        return connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow
+        // A false return can still be a mutating outcome. Verify the
+        // compensating write instead of treating the acknowledgement as truth.
+        connection.commitText(typedPrefix, 1)
+        val afterCommit = englishEditAnchor(connection) ?: return false
+        return connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow &&
+            afterCommit.offset == expectedBeforeOffset
     }
 
     private fun selectEnglishCandidate(word: String, binding: EnglishCandidateBinding) {
@@ -2204,13 +2265,24 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         try {
             val typedPrefix = connection.getTextBeforeCursor(typed.length, 0)?.toString()
             if (typedPrefix == null || !typedPrefix.equals(typed, ignoreCase = true)) return
-            val beforeWindow = binding.beforeContext
-                ?: connection.getTextBeforeCursor(typed.length + 1, 0)?.toString()
-                ?: return
+            val beforeWindow = binding.beforeContext ?: return
             if (!beforeWindow.endsWith(typedPrefix, ignoreCase = true)) return
             val expectedResidual = beforeWindow.dropLast(typedPrefix.length)
-            val expectedAfterDelete = binding.anchor?.offset?.minus(typed.length)
+            val anchorOffset = binding.anchor?.offset ?: return
+            val expectedAfterDelete = anchorOffset - typed.length
+            if (expectedAfterDelete < 0) return
             if (!connection.deleteSurroundingText(typed.length, 0)) {
+                val reconciled = reconcileEnglishCandidateDeleteRejection(
+                    connection,
+                    typedPrefix,
+                    beforeWindow,
+                    expectedResidual,
+                    expectedAfterDelete,
+                    anchorOffset,
+                )
+                if (!reconciled) {
+                    android.util.Log.w("OpenLessImeService", "English candidate delete rejection could not be reconciled")
+                }
                 englishComposingWord.clear()
                 englishComposingEnd = null
                 invalidateEnglishCandidates()
@@ -2218,16 +2290,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 return
             }
             val afterDelete = englishEditAnchor(connection)
-            val deleteTextVerified = connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString()
-                ?.endsWith(expectedResidual) == true
-            val deleteCaretVerified = binding.anchor == null ||
-                (afterDelete != null && afterDelete.offset == expectedAfterDelete)
+            val deleteTextVerified = connection.getTextBeforeCursor(expectedResidual.length, 0)?.toString() == expectedResidual
+            val deleteCaretVerified = afterDelete != null && afterDelete.offset == expectedAfterDelete
             if (!deleteTextVerified || !deleteCaretVerified) {
-                if (deleteTextVerified) {
-                    runCatching {
-                        connection.commitText(typedPrefix, 1)
-                        connection.getTextBeforeCursor(beforeWindow.length, 0)?.toString() == beforeWindow
-                    }
+                val restored = deleteTextVerified && restoreEnglishCandidatePrefix(
+                    connection,
+                    typedPrefix,
+                    beforeWindow,
+                    expectedResidual,
+                    expectedAfterDelete,
+                    anchorOffset,
+                )
+                if (!restored) {
+                    android.util.Log.w("OpenLessImeService", "English candidate rollback refused after delete verification failure")
                 }
                 englishComposingWord.clear()
                 englishComposingEnd = null
@@ -2239,13 +2314,18 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             val replacement = "$candidate "
             clearEnglishAutoText()
             if (!connection.commitText(replacement, 1)) {
-                restoreEnglishCandidateEdit(
+                val restored = restoreEnglishCandidateEdit(
                     connection,
                     typedPrefix,
                     replacement,
                     beforeWindow,
                     expectedResidual,
+                    expectedAfterDelete,
+                    anchorOffset,
                 )
+                if (!restored) {
+                    android.util.Log.w("OpenLessImeService", "English candidate rollback failed after commit rejection")
+                }
                 englishComposingWord.clear()
                 englishComposingEnd = null
                 invalidateEnglishCandidates()
@@ -2256,19 +2336,23 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             val commitTextVerified = connection.getTextBeforeCursor(
                 expectedResidual.length + replacement.length,
                 0,
-            )?.toString()?.endsWith(expectedResidual + replacement) == true
-            val commitCaretVerified = binding.anchor == null ||
-                (expectedAfterDelete != null && afterCommit != null &&
-                    afterCommit.offset == expectedAfterDelete + replacement.length)
+            )?.toString() == expectedResidual + replacement
+            val commitCaretVerified = afterCommit != null &&
+                afterCommit.offset == expectedAfterDelete + replacement.length
             val commitVerified = commitTextVerified && commitCaretVerified
             if (!commitVerified) {
-                restoreEnglishCandidateEdit(
+                val restored = restoreEnglishCandidateEdit(
                     connection,
                     typedPrefix,
                     replacement,
                     beforeWindow,
                     expectedResidual,
+                    expectedAfterDelete,
+                    anchorOffset,
                 )
+                if (!restored) {
+                    android.util.Log.w("OpenLessImeService", "English candidate rollback failed after commit verification")
+                }
                 englishComposingWord.clear()
                 englishComposingEnd = null
                 invalidateEnglishCandidates()
@@ -2365,18 +2449,14 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (binding.generation != pinyinMutationGeneration || binding.session != sessionEpoch ||
             pinyinMutationPending || !pinyinComposingActive ||
             pinyinComposingConnection !== connection ||
-            binding.selection != null && pinyinComposingSelection != null &&
-                pinyinComposingSelection != binding.selection ||
             currentInputConnection !== connection
         ) return false
-        if (binding.beforeContext != null &&
-            textBeforeCursor(connection, binding.beforeContext.length)?.endsWith(binding.beforeContext) != true
-        ) return false
-        val current = currentSelectionOffset(connection)
-        return when {
-            binding.selection != null && current != null -> current == binding.selection
-            else -> true
-        }
+        val expectedBefore = binding.beforeContext ?: return false
+        if (textBeforeCursor(connection, expectedBefore.length) != expectedBefore) return false
+        val expectedSelection = binding.selection ?: return false
+        if (pinyinComposingSelection != expectedSelection) return false
+        val current = currentSelectionOffset(connection) ?: return false
+        return current == expectedSelection
     }
 
     private fun forgetPinyinCandidate(word: String, binding: PinyinCandidateBinding) {
@@ -2669,8 +2749,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        observedSelectionConnection = currentInputConnection
-        observedSelectionOffset = if (newSelStart >= 0 && newSelStart == newSelEnd) newSelStart else null
         if (draftEdit == null) invalidateEnglishAutoTextSelection(newSelStart, newSelEnd)
         validateEnglishCompositionSelection(newSelStart, newSelEnd)
         validatePinyinCompositionSelection(newSelStart, newSelEnd)
@@ -3370,8 +3448,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         draftEdit = object : android.widget.EditText(this) {
             override fun onSelectionChanged(selStart: Int, selEnd: Int) {
                 super.onSelectionChanged(selStart, selEnd)
-                observedSelectionConnection = currentInputConnection
-                observedSelectionOffset = if (selStart >= 0 && selStart == selEnd) selStart else null
                 invalidateEnglishAutoTextSelection(selStart, selEnd)
                 if (!englishCandidateCommitActive && !pinyinMutationEditorWriteActive) {
                     validateEnglishCompositionSelection(selStart, selEnd)
