@@ -739,51 +739,78 @@ export function CloudSyncSection() {
       const tryCancelOauthFlow = async () => {
         if (!signOut || oauthFlowCancelled) return;
         try {
-          if (!oauthFlowKnown) {
-            const ownerCurrent = await githubDeviceFlowCurrent('cloud-sync');
-            oauthFlowKnown = true;
-            if (!ownerCurrent) {
+          for (let pass = 0; pass < 3; pass += 1) {
+            if (!oauthFlowKnown) {
+              const ownerCurrent = await githubDeviceFlowCurrent('cloud-sync');
+              oauthFlowKnown = true;
+              if (!ownerCurrent) {
+                oauthFlowCancelled = true;
+                return;
+              }
+              if (ownerCurrent.completed && ownerCurrent.authorized) {
+                // The credential is already persisted; custom-token sign-out must
+                // not log out the unrelated Marketplace identity.
+                oauthFlowCancelled = true;
+                return;
+              }
+              if (ownerCurrent.attemptId == null) return;
+              oauthFlowId = ownerCurrent.flowId;
+              oauthAttemptId = ownerCurrent.attemptId;
+              continue;
+            }
+            if (!oauthFlowId || oauthAttemptId == null) return;
+            const exactCurrent = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
+            const exactMatches =
+              exactCurrent?.flowId === oauthFlowId &&
+              exactCurrent.attemptId === oauthAttemptId;
+            if (exactMatches && exactCurrent.completed && exactCurrent.authorized) {
+              // The credential is already persisted; custom-token sign-out must
+              // not log out the unrelated Marketplace identity.
               oauthFlowCancelled = true;
               return;
             }
-            oauthFlowId = ownerCurrent.flowId;
-            oauthAttemptId = ownerCurrent.attemptId;
+            if (!exactMatches) {
+              const successor = await githubDeviceFlowCurrent('cloud-sync');
+              if (!successor) {
+                oauthFlowCancelled = true;
+                return;
+              }
+              if (successor.attemptId !== oauthAttemptId) return;
+              if (successor.flowId === oauthFlowId) return;
+              oauthFlowId = successor.flowId;
+              continue;
+            }
+            await githubDeviceFlowCancel(oauthFlowId, 'cloud-sync', oauthAttemptId);
+            const remaining = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
+            if (
+              remaining &&
+              remaining.attemptId === oauthAttemptId &&
+              remaining.flowId === oauthFlowId
+            ) {
+              return;
+            }
+            const successor = await githubDeviceFlowCurrent('cloud-sync');
+            if (!successor) {
+              oauthFlowCancelled = true;
+              return;
+            }
+            if (successor.attemptId !== oauthAttemptId) return;
+            if (successor.flowId === oauthFlowId) return;
+            oauthFlowId = successor.flowId;
           }
-          if (!oauthFlowId) {
-            oauthFlowCancelled = true;
-            return;
-          }
-          const exactCurrent = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
-          if (
-            !exactCurrent ||
-            exactCurrent.flowId !== oauthFlowId ||
-            (oauthAttemptId != null && exactCurrent.attemptId !== oauthAttemptId)
-          ) {
-            oauthFlowCancelled = true;
-            return;
-          }
-          if (exactCurrent.completed && exactCurrent.authorized) {
-            // The credential is already persisted; custom-token sign-out must
-            // not log out the unrelated Marketplace identity.
-            oauthFlowCancelled = true;
-            return;
-          }
-          await githubDeviceFlowCancel(oauthFlowId);
-          const remaining = await githubDeviceFlowCurrent('cloud-sync', oauthAttemptId);
-          oauthFlowCancelled =
-            !remaining ||
-            remaining.flowId !== oauthFlowId ||
-            (oauthAttemptId != null && remaining.attemptId !== oauthAttemptId);
         } catch {
           // Preserve the marker so a later mount can retry exact cancellation.
         }
       };
       await tryCancelOauthFlow();
+      if (signOut && !oauthFlowCancelled) {
+        throw new Error('Cloud Sync OAuth cancellation was not confirmed.');
+      }
       let returned: EncryptedSyncStatus;
       try {
         returned = await request();
       } finally {
-        if (signOut && !oauthFlowCancelled) await tryCancelOauthFlow();
+        if (signOut) await tryCancelOauthFlow();
         if (oauthFlowCancelled) {
           if (oauthPending) clearGithubPendingDeviceFlow(oauthPending.flowId, oauthPending.owner);
           if (oauthFlowId && oauthFlowId !== oauthPending?.flowId) {

@@ -13,6 +13,7 @@ struct AccountSettingsTests {
     var url = AccountAuthorization.trustedVerificationURL
     var pollResult: [String: Any] = ["status": "pending", "slowDown": false]
     let session = "01234567-89ab-4cde-8fab-0123456789ab"
+    let attemptId: UInt64 = 12345
     func data(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
     func state(_ auth: String? = nil) -> [String: Any] {
       let auth = auth ?? self.auth
@@ -23,7 +24,7 @@ struct AccountSettingsTests {
                        "allowedDocuments": ["confirmedVocabulary", "modeStyleReferences"]]]
     }
     func authorization() -> [String: Any] {
-      ["authorizationSessionID": session, "userCode": "ABCD-EFGH", "verificationURL": url, "expiresIn": 30, "interval": 5]
+      ["authorizationSessionID": session, "attemptId": attemptId, "userCode": "ABCD-EFGH", "verificationURL": url, "expiresIn": 30, "interval": 5]
     }
     func respond(_ action: [String: Any]) async throws -> Data {
       requests.append(action)
@@ -33,8 +34,12 @@ struct AccountSettingsTests {
       commands.append(command)
       #expect(Set(action.keys) == ["action", "request"])
       if command == "pollSignIn" || command == "cancelSignIn" {
-        #expect(Set(payload.keys) == ["command", "authorizationSessionID"])
+        let hasAttempt = payload["attemptId"] != nil
+        #expect(Set(payload.keys) == (hasAttempt
+          ? ["command", "authorizationSessionID", "attemptId"]
+          : ["command", "authorizationSessionID"]))
         #expect(payload["authorizationSessionID"] as? String == session)
+        if hasAttempt { #expect(payload["attemptId"] as? UInt64 == attemptId) }
       } else { #expect(Set(payload.keys) == ["command"]) }
       if command == fail { throw NSError(domain: "SECRET device_code token upstream body", code: 1) }
       switch command {
@@ -139,7 +144,17 @@ struct AccountSettingsTests {
     #expect(fixture.commands.last == "pollSignIn")
     model.connect(nil); fixture.time = 110; await model.tick(); await model.beginSignIn()
     #expect(!model.ready && model.status == nil && model.userCode == nil)
-    #expect(fixture.commands.count == 2)
+    #expect(fixture.commands.count == 3)
+  }
+
+  @Test func terminalAuthorizationFailureClearsTheLocalFlowForAFreshLogin() async {
+    let fixture = Fixture(), model: AccountSettings
+    model = fixture.model(); fixture.activate(model); await model.beginSignIn()
+    fixture.pollResult = ["status": "failed"]
+    fixture.time = 105; await model.tick()
+    #expect(!model.hasFlow)
+    #expect(model.notice == "GitHub 授权已失效，请重新登录。")
+    #expect(!model.needsPollRetry)
   }
 
   @Test func pollErrorPausesAndExplicitRetryNeverShortensIntervalOrLeaksErrorText() async {

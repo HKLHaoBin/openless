@@ -47,6 +47,8 @@ pub struct SyncAccount {
 #[serde(rename_all = "camelCase")]
 pub struct EncryptedSyncSignIn {
     pub authorization_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<u64>,
     pub user_code: String,
     pub verification_uri: String,
     pub expires_at: String,

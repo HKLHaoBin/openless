@@ -18,10 +18,12 @@ final class AccountSettings: ObservableObject {
   @Published private(set) var signOutRequested = false
   private struct Flow {
     let id: String
+    let attemptId: UInt64?
     let code: String
     let expiresAt: TimeInterval
     var interval: Int
     var nextPollAt: TimeInterval
+    var urgentPollUsed: Bool
   }
   private var flow: Flow?
   private var request: Request?
@@ -79,10 +81,11 @@ final class AccountSettings: ObservableObject {
   private func clearFlow() {
     flow = nil; userCode = nil; secondsRemaining = 0; pollingInterval = 0; pollFailed = false
   }
-  private func call(_ command: String, id: UUID, session: String? = nil) async throws -> Data {
+  private func call(_ command: String, id: UUID, session: String? = nil, attemptId: UInt64? = nil) async throws -> Data {
     guard connectionID == id, let request else { throw CancellationError() }
     var payload: [String: Any] = ["command": command]
     if let session { payload["authorizationSessionID"] = session }
+    if let attemptId { payload["attemptId"] = attemptId }
     let data = try await request(["action": "accountSync", "request": payload])
     // Never claim Task cancellation interrupts Core's in-flight HTTP/persistence.
     // Its result still reconciles this connection; an old Core can never publish.
@@ -114,9 +117,10 @@ final class AccountSettings: ObservableObject {
       let completed = response.completed == true || response.authorized == true
       let interval = completed ? 1 : min(response.interval, max(1, response.expiresIn))
       let pollImmediately = completed || response.expiresIn <= response.interval
-      flow = Flow(id: response.authorizationSessionID, code: response.userCode,
+      flow = Flow(id: response.authorizationSessionID, attemptId: response.attemptId, code: response.userCode,
                   expiresAt: time + Double(response.expiresIn), interval: interval,
-                  nextPollAt: pollImmediately ? time : time + Double(interval))
+                  nextPollAt: pollImmediately ? time : time + Double(interval),
+                  urgentPollUsed: pollImmediately)
       pollingInterval = interval; secondsRemaining = response.expiresIn
       userCode = cancelRequested || signOutRequested ? nil : response.userCode
       pollFailed = false
@@ -130,7 +134,7 @@ final class AccountSettings: ObservableObject {
     guard !blocked, visible, foreground, !pollFailed, let flow, now() >= flow.nextPollAt else { return }
     let id = connectionID; operation = .polling
     do {
-      let data = try await call("pollSignIn", id: id, session: flow.id)
+      let data = try await call("pollSignIn", id: id, session: flow.id, attemptId: flow.attemptId)
       let response = try JSONDecoder().decode(AccountPollResponse.self, from: data)
       switch response.status {
       case "pending":
@@ -139,7 +143,20 @@ final class AccountSettings: ObservableObject {
         var next = flow
         if slowDown { next.interval = min(3600, next.interval + 5) }
         let nextTime = now()
-        next.nextPollAt = nextTime + (next.expiresAt <= nextTime + Double(next.interval) ? 0 : Double(next.interval))
+        let nearExpiry = next.expiresAt <= nextTime + Double(next.interval)
+        let delay: TimeInterval
+        if nearExpiry {
+          if next.urgentPollUsed {
+            delay = Double(next.interval)
+          } else {
+            next.urgentPollUsed = true
+            delay = 0
+          }
+        } else {
+          next.urgentPollUsed = false
+          delay = Double(next.interval)
+        }
+        next.nextPollAt = nextTime + delay
         self.flow = next; pollingInterval = next.interval
       case "signed_in":
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -149,6 +166,7 @@ final class AccountSettings: ObservableObject {
         status = state; cancelRequested = false; clearFlow()
         notice = "已登录 GitHub"
       case "expired": clearFlow(); notice = "登录代码已过期，请重新登录。"
+      case "failed": clearFlow(); notice = "GitHub 授权已失效，请重新登录。"
       default: throw AccountResponseError.invalid
       }
     } catch {
@@ -165,9 +183,15 @@ final class AccountSettings: ObservableObject {
     // Keep the server interval unless waiting would pass the native expiry deadline.
     let retryTime = now()
     var next = flow
-    next.nextPollAt = flow.expiresAt <= retryTime + Double(flow.interval)
-      ? retryTime
-      : max(flow.nextPollAt, retryTime + Double(flow.interval))
+    let nearExpiry = flow.expiresAt <= retryTime + Double(flow.interval)
+    if nearExpiry && !flow.urgentPollUsed {
+      next.urgentPollUsed = true
+      next.nextPollAt = retryTime
+    } else {
+      next.nextPollAt = nearExpiry
+        ? retryTime + Double(flow.interval)
+        : max(flow.nextPollAt, retryTime + Double(flow.interval))
+    }
     self.flow = next
   }
   func cancelSignIn() async {
@@ -203,9 +227,20 @@ final class AccountSettings: ObservableObject {
       operation = .cancelling
       do {
         let result = try JSONDecoder().decode(AccountCancelResponse.self,
-          from: await call("cancelSignIn", id: id, session: flow?.id))
+          from: await call("cancelSignIn", id: id, session: flow?.id, attemptId: flow?.attemptId))
         guard result.cancelled else { throw AccountResponseError.invalid }
-        clearFlow(); notice = "已取消登录检查"
+        clearFlow()
+        if result.authorized == true {
+          if let reconciled = try? decodeStatus(await call("status", id: id)),
+             case .verifiedLogin = reconciled.authentication {
+            status = reconciled
+            notice = "已登录 GitHub"
+          } else {
+            notice = "授权已完成，请刷新账户状态。"
+          }
+        } else {
+          notice = "已取消登录检查"
+        }
       } catch {
         if connectionID == id { pollFailed = true; notice = nil }
         failure("取消未确认，轮询保持暂停。请重试取消或刷新账户状态。", id: id)

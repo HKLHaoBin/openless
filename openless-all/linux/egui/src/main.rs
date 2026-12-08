@@ -153,6 +153,7 @@ mod linux_app {
         MarketplaceOAuthCancelled {
             generation: u64,
             flow_id: Option<String>,
+            successor: Option<openless_core::OAuthCurrentDeviceFlow>,
             result: Result<(), String>,
         },
         MarketplaceOAuthPoll {
@@ -723,6 +724,7 @@ mod linux_app {
         marketplace_oauth_poll_deadline: Option<std::time::Instant>,
         marketplace_oauth_expires_at: Option<std::time::Instant>,
         marketplace_oauth_poll_in_flight: Option<String>,
+        marketplace_oauth_attempt_id: Option<u64>,
         marketplace_oauth_urgent_poll_used: bool,
         marketplace_oauth_cancel_in_flight: bool,
         marketplace_oauth_start_after_cancel: bool,
@@ -940,6 +942,7 @@ mod linux_app {
                         marketplace_oauth_poll_deadline: None,
                         marketplace_oauth_expires_at: None,
                         marketplace_oauth_poll_in_flight: None,
+                        marketplace_oauth_attempt_id: None,
                         marketplace_oauth_urgent_poll_used: false,
                         marketplace_oauth_cancel_in_flight: false,
                         marketplace_oauth_start_after_cancel: false,
@@ -1064,6 +1067,7 @@ mod linux_app {
                     marketplace_oauth_poll_deadline: None,
                     marketplace_oauth_expires_at: None,
                     marketplace_oauth_poll_in_flight: None,
+                    marketplace_oauth_attempt_id: None,
                     marketplace_oauth_urgent_poll_used: false,
                     marketplace_oauth_cancel_in_flight: false,
                     marketplace_oauth_start_after_cancel: false,
@@ -2965,27 +2969,53 @@ mod linux_app {
             self.frontend_vm.marketplace_oauth_error = None;
             let tx = self.tx.clone();
             let existing_flow_id = self.frontend_vm.marketplace_oauth_flow_id.clone();
+            let existing_attempt_id = self.marketplace_oauth_attempt_id;
+            let new_attempt_id = loop {
+                let candidate = (uuid::Uuid::new_v4().as_u128() as u64) & ((1u64 << 53) - 1);
+                if candidate != 0 {
+                    break candidate;
+                }
+            };
             self.tokio.spawn(async move {
-                let result = match backend
-                    .services()
-                    .marketplace
-                    .current_device_flow(Some("linux-marketplace".into()), None)
-                    .await
-                {
-                    Ok(Some(current))
-                        if existing_flow_id.is_none()
-                            || existing_flow_id.as_deref() == Some(current.flow_id.as_str()) =>
-                    {
-                        Ok(current)
-                    }
-                    Ok(_) | Err(_) => backend
+                let current = if let Some(attempt_id) = existing_attempt_id {
+                    match backend
                         .services()
                         .marketplace
-                        .start_device_flow(Some("linux-marketplace".into()), Some(generation))
+                        .current_device_flow(Some("linux-marketplace".into()), Some(attempt_id))
+                        .await
+                        .map_err(|error| error.to_string())
+                    {
+                        Ok(Some(current)) => Ok(Some(current)),
+                        Ok(None) => backend
+                            .services()
+                            .marketplace
+                            .current_device_flow(Some("linux-marketplace".into()), None)
+                            .await
+                            .map_err(|error| error.to_string()),
+                        Err(error) => Err(error),
+                    }
+                } else if existing_flow_id.is_some() {
+                    backend
+                        .services()
+                        .marketplace
+                        .current_device_flow(Some("linux-marketplace".into()), None)
+                        .await
+                        .map_err(|error| error.to_string())
+                } else {
+                    Ok(None)
+                };
+                let start_new = || async {
+                    backend
+                        .services()
+                        .marketplace
+                        .start_device_flow(
+                            Some("linux-marketplace".into()),
+                            Some(new_attempt_id),
+                        )
                         .await
                         .map(|flow| openless_core::OAuthCurrentDeviceFlow {
                             flow_id: flow.flow_id,
-                            attempt_id: Some(generation),
+                            attempt_id: Some(new_attempt_id),
                             user_code: flow.user_code,
                             verification_uri: flow.verification_uri,
                             expires_in_secs: flow.expires_in_secs,
@@ -2993,7 +3023,23 @@ mod linux_app {
                             completed: false,
                             authorized: false,
                         })
-                        .map_err(|error| error.to_string()),
+                        .map_err(|error| error.to_string())
+                };
+                let result = match current {
+                    Ok(Some(current)) => {
+                        let same_attempt = existing_attempt_id
+                            .is_some_and(|attempt_id| current.attempt_id == Some(attempt_id));
+                        let same_flow = existing_flow_id
+                            .as_deref()
+                            .is_some_and(|flow_id| current.flow_id == flow_id);
+                        if !(same_attempt || (existing_attempt_id.is_none() && same_flow)) {
+                            Err("GitHub authorization belongs to a different flow.".into())
+                        } else {
+                            Ok(current)
+                        }
+                    }
+                    Ok(None) => start_new().await,
+                    Err(error) => Err(error),
                 };
                 let _ = tx.send(UiResult::MarketplaceOAuthStarted { generation, result });
             });
@@ -3039,7 +3085,7 @@ mod linux_app {
             let delay_secs = if immediate {
                 0
             } else if urgent && self.marketplace_oauth_urgent_poll_used {
-                1
+                self.marketplace_oauth_interval_secs.max(1)
             } else if urgent {
                 self.marketplace_oauth_urgent_poll_used = true;
                 0
@@ -5068,16 +5114,74 @@ mod linux_app {
                                     self.marketplace_oauth_restart_after_start = false;
                                     let tx = self.tx.clone();
                                     let cancel_flow_id = flow.flow_id.clone();
+                                    let cancel_attempt_id = flow.attempt_id;
                                     self.tokio.spawn(async move {
-                                        let result = backend
-                                            .services()
-                                            .marketplace
-                                            .cancel_device_flow(Some(cancel_flow_id))
-                                            .await
-                                            .map_err(|error| error.to_string());
+                                        let (result, successor) = async {
+                                            let Some(cancel_attempt_id) = cancel_attempt_id else {
+                                                return (
+                                                    Err("OAuth flow attempt identity is unavailable".into()),
+                                                    None,
+                                                );
+                                            };
+                                            match backend
+                                                .services()
+                                                .marketplace
+                                                .cancel_device_flow_exact(
+                                                    "linux-marketplace".into(),
+                                                    cancel_attempt_id,
+                                                    cancel_flow_id.clone(),
+                                                )
+                                                .await
+                                            {
+                                                Ok(()) => {}
+                                                Err(error) => {
+                                                    let remaining = backend
+                                                        .services()
+                                                        .marketplace
+                                                        .current_device_flow(
+                                                            Some("linux-marketplace".into()),
+                                                            Some(cancel_attempt_id),
+                                                        )
+                                                        .await;
+                                                    let remaining = match remaining {
+                                                        Ok(remaining) => remaining,
+                                                        Err(lookup_error) => {
+                                                            return (Err(lookup_error.to_string()), None);
+                                                        }
+                                                    };
+                                                    let Some(remaining) = remaining else {
+                                                        return (Err(error.to_string()), None);
+                                                    };
+                                                    if remaining.attempt_id != Some(cancel_attempt_id) {
+                                                        return (
+                                                            Err("A different OAuth authorization remains active".into()),
+                                                            None,
+                                                        );
+                                                    }
+                                                    if remaining.flow_id == cancel_flow_id
+                                                        && remaining.completed
+                                                        && remaining.authorized
+                                                    {
+                                                        return (Ok(()), Some(remaining));
+                                                    }
+                                                    let is_successor = remaining.flow_id != cancel_flow_id;
+                                                    let message = if is_successor {
+                                                        "A successor OAuth flow remains active"
+                                                    } else {
+                                                        "OAuth flow cancellation was not confirmed"
+                                                    };
+                                                    return (
+                                                        Err(message.into()),
+                                                        is_successor.then_some(remaining),
+                                                    );
+                                            }
+                                            (Ok(()), None)
+                                        }
+                                        .await;
                                         let _ = tx.send(UiResult::MarketplaceOAuthCancelled {
                                             generation: cancel_generation,
                                             flow_id: Some(flow.flow_id),
+                                            successor,
                                             result,
                                         });
                                     });
@@ -5095,6 +5199,7 @@ mod linux_app {
                         Ok(flow) => {
                             self.marketplace_oauth_poll_in_flight = None;
                             self.marketplace_oauth_urgent_poll_used = false;
+                            self.marketplace_oauth_attempt_id = flow.attempt_id;
                             self.frontend_vm.marketplace_oauth_loading = false;
                             self.frontend_vm.marketplace_oauth_open = true;
                             self.frontend_vm.marketplace_oauth_flow_id = Some(flow.flow_id);
@@ -5123,24 +5228,59 @@ mod linux_app {
                         }
                     }
                     }
-                    UiResult::MarketplaceOAuthCancelled { generation, flow_id, result } => {
+                    UiResult::MarketplaceOAuthCancelled {
+                        generation,
+                        flow_id,
+                        successor,
+                        result,
+                    } => {
                         if generation != self.marketplace_oauth_cancel_generation {
                             continue;
                         }
                         self.marketplace_oauth_cancel_in_flight = false;
                         let cancelled = result.is_ok();
-                        if let Err(error) = result {
+                        let error = result.err();
+                        let resumed_flow = successor.is_some();
+                        if let Some(successor) = successor {
+                            self.marketplace_oauth_attempt_id = successor.attempt_id;
+                            self.frontend_vm.marketplace_oauth_flow_id = Some(successor.flow_id);
+                            self.frontend_vm.marketplace_oauth_user_code = successor.user_code;
+                            self.frontend_vm.marketplace_oauth_uri = successor.verification_uri;
+                            self.frontend_vm.marketplace_oauth_open = true;
+                            self.frontend_vm.marketplace_oauth_loading = false;
+                            self.frontend_vm.marketplace_oauth_error = error;
+                            self.marketplace_oauth_interval_secs = successor
+                                .interval_secs
+                                .max(1)
+                                .min(successor.expires_in_secs.max(1));
+                            self.marketplace_oauth_expires_at = Some(
+                                std::time::Instant::now()
+                                    + Duration::from_secs(successor.expires_in_secs.max(1)),
+                            );
+                            self.marketplace_oauth_urgent_poll_used = false;
+                            let poll_immediately = successor.completed
+                                || successor.authorized
+                                || successor.expires_in_secs <= successor.interval_secs;
+                            self.schedule_marketplace_oauth_poll(poll_immediately);
+                        } else if let Some(error) = error {
                             self.marketplace_oauth_start_after_cancel = false;
                             self.frontend_vm.marketplace_oauth_flow_id = flow_id;
                             self.frontend_vm.marketplace_oauth_open = true;
                             self.frontend_vm.marketplace_oauth_loading = false;
                             self.frontend_vm.marketplace_oauth_error = Some(error);
                         }
-                        if cancelled && self.marketplace_oauth_start_after_cancel {
+                        if cancelled && !resumed_flow {
+                            self.marketplace_oauth_attempt_id = None;
+                            self.frontend_vm.marketplace_mine_loading = true;
+                            self.load_marketplace_mine();
+                        }
+                        if cancelled && !resumed_flow && self.marketplace_oauth_start_after_cancel {
                             self.marketplace_oauth_start_after_cancel = false;
                             self.frontend_vm.marketplace_oauth_open = true;
                             self.frontend_vm.marketplace_oauth_loading = true;
                             self.start_marketplace_oauth();
+                        } else if resumed_flow {
+                            self.marketplace_oauth_start_after_cancel = false;
                         }
                     }
                     UiResult::MarketplaceOAuthPoll { flow_id, result } => {
@@ -5158,6 +5298,7 @@ mod linux_app {
                             Ok(openless_core::OAuthPollResult::Authorized { login }) => {
                                 self.frontend_vm.marketplace_signed_in = true;
                                 self.frontend_vm.marketplace_login = login;
+                                self.marketplace_oauth_attempt_id = None;
                                 self.frontend_vm.marketplace_oauth_open = false;
                                 self.frontend_vm.marketplace_oauth_flow_id = None;
                                 self.frontend_vm.marketplace_oauth_error = None;
@@ -6568,16 +6709,74 @@ mod linux_app {
                             self.marketplace_oauth_cancel_in_flight = true;
                             let tx = self.tx.clone();
                             let cancel_flow_id = flow_id.clone();
+                            let cancel_attempt_id = self.marketplace_oauth_attempt_id;
                             self.tokio.spawn(async move {
-                                let result = backend
-                                    .services()
-                                    .marketplace
-                                    .cancel_device_flow(Some(cancel_flow_id))
-                                    .await
-                                    .map_err(|error| error.to_string());
+                                let (result, successor) = async {
+                                    let Some(cancel_attempt_id) = cancel_attempt_id else {
+                                        return (
+                                            Err("OAuth flow attempt identity is unavailable".into()),
+                                            None,
+                                        );
+                                    };
+                                    match backend
+                                        .services()
+                                        .marketplace
+                                        .cancel_device_flow_exact(
+                                            "linux-marketplace".into(),
+                                            cancel_attempt_id,
+                                            cancel_flow_id.clone(),
+                                        )
+                                        .await
+                                    {
+                                        Ok(()) => {}
+                                        Err(error) => {
+                                            let remaining = backend
+                                                .services()
+                                                .marketplace
+                                                .current_device_flow(
+                                                    Some("linux-marketplace".into()),
+                                                    Some(cancel_attempt_id),
+                                                )
+                                                .await;
+                                            let remaining = match remaining {
+                                                Ok(remaining) => remaining,
+                                                Err(lookup_error) => {
+                                                    return (Err(lookup_error.to_string()), None);
+                                                }
+                                            };
+                                            let Some(remaining) = remaining else {
+                                                return (Err(error.to_string()), None);
+                                            };
+                                            if remaining.attempt_id != Some(cancel_attempt_id) {
+                                                return (
+                                                    Err("A different OAuth authorization remains active".into()),
+                                                    None,
+                                                );
+                                            }
+                                            if remaining.flow_id == cancel_flow_id
+                                                && remaining.completed
+                                                && remaining.authorized
+                                            {
+                                                return (Ok(()), Some(remaining));
+                                            }
+                                            let is_successor = remaining.flow_id != cancel_flow_id;
+                                            let message = if is_successor {
+                                                "A successor OAuth flow remains active"
+                                            } else {
+                                                "OAuth flow cancellation was not confirmed"
+                                            };
+                                            return (
+                                                Err(message.into()),
+                                                is_successor.then_some(remaining),
+                                            );
+                                    }
+                                    (Ok(()), None)
+                                }
+                                .await;
                                 let _ = tx.send(UiResult::MarketplaceOAuthCancelled {
                                     generation,
                                     flow_id: Some(flow_id),
+                                    successor,
                                     result,
                                 });
                             });

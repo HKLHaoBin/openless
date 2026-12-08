@@ -1579,6 +1579,21 @@ pub trait MarketplaceApi: Send + Sync {
         &self,
         flow_id: Option<String>,
     ) -> BoxFuture<'static, Result<(), BackendError>>;
+    /// Cancel only when the complete owner/attempt/flow tuple still matches.
+    /// Implementations must not downgrade this to flow-ID-only cancellation.
+    fn cancel_device_flow_exact(
+        &self,
+        _owner: String,
+        _attempt_id: u64,
+        _flow_id: String,
+    ) -> BoxFuture<'static, Result<(), BackendError>> {
+        Box::pin(async {
+            Err(BackendError::new(
+                BackendErrorCode::Unsupported,
+                "exact Marketplace OAuth cancellation is unavailable",
+            ))
+        })
+    }
     fn logout(&self) -> BoxFuture<'static, Result<(), BackendError>>;
 }
 

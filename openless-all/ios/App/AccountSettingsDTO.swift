@@ -44,6 +44,7 @@ enum AccountResponseError: Error { case invalid }
 struct AccountAuthorization: Decodable {
   static let trustedVerificationURL = "https://github.com/login/device"
   let authorizationSessionID: String
+  let attemptId: UInt64?
   let userCode: String
   let verificationURL: String
   let expiresIn: Int
@@ -52,6 +53,7 @@ struct AccountAuthorization: Decodable {
   let authorized: Bool?
 
   func validate() throws {
+    if let attemptId, attemptId == 0 { throw AccountResponseError.invalid }
     guard let id = UUID(uuidString: authorizationSessionID),
           id.uuidString.lowercased() == authorizationSessionID,
           authorizationSessionID[authorizationSessionID.index(authorizationSessionID.startIndex, offsetBy: 14)] == "4",
@@ -69,6 +71,10 @@ struct AccountAuthorization: Decodable {
 struct AccountPollResponse: Decodable {
   let status: String
   let slowDown: Bool?
+  let authorization: AccountAuthorization?
 }
 
-struct AccountCancelResponse: Decodable { let cancelled: Bool }
+struct AccountCancelResponse: Decodable {
+  let cancelled: Bool
+  let authorized: Bool?
+}

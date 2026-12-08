@@ -32,12 +32,17 @@ pub(crate) type SyncResult<T> = Result<T, BackendError>;
 
 pub(crate) fn error(reason: &'static str) -> BackendError {
     let code = match reason {
-        "busy" | "stale_preview" | "revision_conflict" => BackendErrorCode::Busy,
-        "cancelled" | "account_changed" => BackendErrorCode::Cancelled,
+        "busy" | "stale_preview" | "revision_conflict" | "account_auth_in_progress" => {
+            BackendErrorCode::Busy
+        }
+        "cancelled" | "account_changed" | "account_auth_session_stale" => {
+            BackendErrorCode::Cancelled
+        }
         "sign_in_required" | "unlock_required" | "secure_storage_denied" => {
             BackendErrorCode::PermissionDenied
         }
         "service_unavailable" | "unsupported_protocol" => BackendErrorCode::Unsupported,
+        "account_credential_persistence_failed" => BackendErrorCode::Persistence,
         "outcome_unknown" => BackendErrorCode::OutcomeUnknown,
         "recovery_required" | "local_storage_unavailable" => BackendErrorCode::Persistence,
         "transport_failed" | "rate_limited" => BackendErrorCode::Provider,

@@ -700,13 +700,26 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             )
             .map_err(|e| e.to_string())?),
         "github_device_flow_cancel" => {
-            host.runtime
-                .block_on(
-                    b.services()
-                        .marketplace
-                        .cancel_device_flow(args["flowId"].as_str().map(str::to_owned)),
-                )
-                .map_err(|e| e.to_string())?;
+            let flow_id = args["flowId"].as_str().map(str::to_owned);
+            let owner = args["owner"].as_str().map(str::to_owned);
+            let attempt_id = args["attemptId"].as_u64();
+            if let (Some(flow_id), Some(owner), Some(attempt_id)) = (flow_id, owner, attempt_id) {
+                host.runtime
+                    .block_on(
+                        b.services()
+                            .marketplace
+                            .cancel_device_flow_exact(owner, attempt_id, flow_id),
+                    )
+                    .map_err(|e| e.to_string())?;
+            } else {
+                host.runtime
+                    .block_on(
+                        b.services()
+                            .marketplace
+                            .cancel_device_flow(args["flowId"].as_str().map(str::to_owned)),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
             Value::Null
         }
         "marketplace_auth_status" => json!(host

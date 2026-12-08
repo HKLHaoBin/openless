@@ -105,10 +105,18 @@ export function githubDeviceFlowPoll(flowId: string): Promise<GithubDevicePollRe
   }));
 }
 
-export function githubDeviceFlowCancel(flowId?: string): Promise<void> {
+export function githubDeviceFlowCancel(
+  flowId?: string,
+  owner?: GithubPendingDeviceFlowOwner,
+  attemptId?: number,
+): Promise<void> {
   return invokeOrMock<void>(
     'github_device_flow_cancel',
-    { flowId: flowId ?? null },
+    {
+      flowId: flowId ?? null,
+      owner: owner ?? null,
+      attemptId: attemptId ?? null,
+    },
     () => undefined,
   );
 }
@@ -133,14 +141,13 @@ export function githubPendingDeviceFlowFromStart(
   attemptId: number,
 ): GithubPendingDeviceFlow {
   const intervalMs = githubPollIntervalMs(start.interval);
-  const remainingMs = Math.max(1, start.expiresIn * 1_000);
   return {
     owner,
     attemptId,
     flowId: start.flowId,
     userCode: start.userCode,
     verificationUri: start.verificationUri,
-    intervalMs: Math.min(intervalMs, Math.max(1, Math.floor(remainingMs / 2))),
+    intervalMs,
     expiresAt: githubFlowExpiresAt(nowMs, start.expiresIn),
   };
 }
@@ -212,6 +219,7 @@ export function parseGithubPendingDeviceFlow(
     ) {
       return null;
     }
+    if (verificationUri !== 'https://github.com/login/device') return null;
     const parsedUri = new URL(verificationUri);
     if (parsedUri.protocol !== 'https:') return null;
     return { owner, attemptId, flowId, userCode, verificationUri, intervalMs, expiresAt };
@@ -321,74 +329,60 @@ export async function restoreGithubPendingDeviceFlow(
   owner: GithubPendingDeviceFlowOwner,
 ): Promise<boolean> {
   if (!isAndroid() && !isHarmonyHost && !isTauriHost()) return false;
-  let existing = readGithubPendingDeviceFlowAnyForRecovery();
-  const expectedAttemptId = existing?.owner === owner ? existing.attemptId : undefined;
-  let recoveredAfterAttemptMismatch = false;
+  const existing = readGithubPendingDeviceFlowAnyForRecovery();
+  const ownedPending = existing?.owner === owner ? existing : null;
+  const expectedAttemptId = ownedPending?.attemptId;
   let current: GithubCurrentDeviceFlowResponse | null;
   try {
     current = await githubDeviceFlowCurrent(owner, expectedAttemptId);
   } catch {
     return false;
   }
+  if (!current && expectedAttemptId != null) {
+    let ownerCurrent: GithubCurrentDeviceFlowResponse | null;
+    try {
+      ownerCurrent = await githubDeviceFlowCurrent(owner);
+    } catch {
+      return false;
+    }
+    // An owner-scoped lookup is only a successor recovery when the persisted
+    // attempt identity survives. Owner alone is not ownership proof.
+    if (ownerCurrent?.attemptId !== expectedAttemptId) return false;
+    current = ownerCurrent;
+  }
   if (!current) {
-    if (expectedAttemptId != null) {
-      const ownerCurrent = await githubDeviceFlowCurrent(owner).catch(() => null);
-      if (ownerCurrent) {
-        current = ownerCurrent;
-        recoveredAfterAttemptMismatch = true;
-      } else {
-        const stale = readGithubPendingDeviceFlowAnyForRecovery();
-        if (
-          stale?.owner === owner &&
-          stale.attemptId === expectedAttemptId
-        ) {
-          clearGithubPendingDeviceFlow(stale.flowId, stale.owner);
-        }
-        return false;
-      }
+    if (ownedPending && ownedPending.attemptId === expectedAttemptId) {
+      clearGithubPendingDeviceFlow(ownedPending.flowId, ownedPending.owner);
     }
-    if (!current) {
-      const ownerCurrent = await githubDeviceFlowCurrent(owner).catch(() => null);
-      if (ownerCurrent && !ownerCurrent.authorized) {
-        current = ownerCurrent;
-      } else {
-        const anyCurrent = await githubDeviceFlowCurrent().catch(() => null);
-        if (anyCurrent) return false;
-        const stale = readGithubPendingDeviceFlowAnyForRecovery();
-        if (stale) clearGithubPendingDeviceFlow(stale.flowId, stale.owner);
-        return false;
-      }
-    }
+    return false;
   }
-  if (existing && existing.owner !== owner) {
-    // Native current(owner) is the proof that this marker is stale; do not let
-    // an unrelated WebView's leftover marker block the current owner.
-    clearGithubPendingDeviceFlow(existing.flowId, existing.owner);
-    existing = null;
-  }
+  if (current.attemptId == null) return false;
+  const ownsCurrent =
+    current.attemptId === expectedAttemptId ||
+    (ownedPending?.flowId === current.flowId && ownedPending.attemptId === current.attemptId);
+  if (!ownsCurrent) return false;
   if (current.authorized) {
     if (
-      !recoveredAfterAttemptMismatch &&
-      (!existing || existing.flowId !== current.flowId || current.attemptId !== existing.attemptId)
+      !ownedPending ||
+      ownedPending.owner !== owner ||
+      ownedPending.attemptId !== current.attemptId
     ) {
       return false;
     }
-    const attemptId = current.attemptId;
-    if (attemptId == null) return false;
-    if (existing && (existing.flowId !== current.flowId || existing.attemptId !== attemptId)) {
-      clearGithubPendingDeviceFlow(existing.flowId, existing.owner);
-    }
     writeGithubPendingDeviceFlow(
-      githubPendingDeviceFlowFromStart(current, Date.now(), owner, attemptId),
+      githubPendingDeviceFlowFromStart(current, Date.now(), owner, current.attemptId),
     );
     return true;
   }
-  const attemptId = current.attemptId;
-  if (attemptId == null) return false;
-  if (existing && existing.flowId !== current.flowId) {
-    clearGithubPendingDeviceFlow(existing.flowId, existing.owner);
+  if (ownedPending && ownedPending.flowId !== current.flowId) {
+    clearGithubPendingDeviceFlow(ownedPending.flowId, ownedPending.owner);
   }
-  const pending = githubPendingDeviceFlowFromStart(current, Date.now(), owner, attemptId);
+  const pending = githubPendingDeviceFlowFromStart(
+    current,
+    Date.now(),
+    owner,
+    current.attemptId,
+  );
   writeGithubPendingDeviceFlow(pending);
   return true;
 }

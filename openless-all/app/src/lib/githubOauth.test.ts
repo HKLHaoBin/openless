@@ -60,6 +60,14 @@ if (
 ) {
   throw new Error('non-HTTPS pending device flow must be discarded');
 }
+if (
+  parseGithubPendingDeviceFlow(
+    JSON.stringify({ ...pending, verificationUri: 'https://attacker.invalid/login/device' }),
+    2_000,
+  ) !== null
+) {
+  throw new Error('non-GitHub pending device flow must be discarded');
+}
 
 const storageValues = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {

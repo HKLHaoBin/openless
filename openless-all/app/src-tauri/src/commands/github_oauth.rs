@@ -100,12 +100,23 @@ pub async fn github_device_flow_poll(
 pub async fn github_device_flow_cancel(
     core: CoreState<'_>,
     flow_id: Option<String>,
+    owner: Option<String>,
+    attempt_id: Option<u64>,
 ) -> Result<(), String> {
-    core.services()
-        .marketplace
-        .cancel_device_flow(flow_id)
-        .await
-        .map_err(command_error)
+    match (flow_id, owner, attempt_id) {
+        (Some(flow_id), Some(owner), Some(attempt_id)) => core
+            .services()
+            .marketplace
+            .cancel_device_flow_exact(owner, attempt_id, flow_id)
+            .await
+            .map_err(command_error),
+        (flow_id, _, _) => core
+            .services()
+            .marketplace
+            .cancel_device_flow(flow_id)
+            .await
+            .map_err(command_error),
+    }
 }
 
 #[tauri::command]

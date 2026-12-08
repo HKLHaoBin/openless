@@ -333,7 +333,7 @@ fn account_sync_rejects_untrusted_verification_url_and_redacts_oauth_error() {
                 .await
                 .unwrap_err()
                 .message,
-            "invalid_account_auth_response"
+            "account_auth_failed"
         );
         let flow = bridge
             .execute(json!({"command":"beginSignIn"}))
@@ -345,7 +345,7 @@ fn account_sync_rejects_untrusted_verification_url_and_redacts_oauth_error() {
                 .await
                 .unwrap_err()
                 .message,
-            "account_authorization_failed"
+            "account_auth_failed"
         );
         assert_eq!(
             bridge.execute(json!({"command":"status"})).await.unwrap()["authState"],
@@ -473,7 +473,7 @@ fn account_sync_current_cancel_and_failed_authorization_preserve_existing_token_
                 .await
                 .unwrap_err()
                 .message,
-            "account_authorization_failed"
+            "account_auth_failed"
         );
         assert_eq!(
             bridge.execute(json!({"command":"status"})).await.unwrap()["authState"],

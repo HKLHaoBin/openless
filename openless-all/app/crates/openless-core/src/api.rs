@@ -3693,6 +3693,23 @@ impl OpenLessBackend {
                     BackendEventPublisher::new(Arc::clone(&events)),
                     Arc::clone(&deps.task_spawner),
                 )?;
+                let invalidation_running = Arc::new(AtomicBool::new(false));
+                let service_for_invalidation = service.clone();
+                let task_spawner_for_invalidation = Arc::clone(&deps.task_spawner);
+                marketplace.set_cloud_sync_oauth_invalidator(Arc::new(move |token| {
+                    if invalidation_running
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let service = service_for_invalidation.clone();
+                    let running = invalidation_running.clone();
+                    task_spawner_for_invalidation.spawn(Box::pin(async move {
+                        let _ = service.invalidate_marketplace_oauth_for_token(token).await;
+                        running.store(false, Ordering::Release);
+                    }));
+                }));
                 encrypted_sync = Some(service);
                 encrypted_sync_store = Some(store);
             }

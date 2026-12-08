@@ -236,9 +236,10 @@ pub async fn cloud_sync_e2ee_poll_sign_in(
     window: tauri::WebviewWindow,
     core: CoreState<'_>,
     authorization_session_id: String,
+    attempt_id: Option<u64>,
 ) -> Result<EncryptedSyncSignInResult, BackendError> {
     require_settings_window(&window)?;
-    core.cloud_sync_e2ee_poll_sign_in(authorization_session_id)
+    core.cloud_sync_e2ee_poll_sign_in(authorization_session_id, attempt_id)
         .await
 }
 
@@ -247,9 +248,10 @@ pub async fn cloud_sync_e2ee_cancel_sign_in(
     window: tauri::WebviewWindow,
     core: CoreState<'_>,
     authorization_session_id: String,
+    attempt_id: Option<u64>,
 ) -> Result<(), BackendError> {
     require_settings_window(&window)?;
-    core.cloud_sync_e2ee_cancel_sign_in(authorization_session_id)
+    core.cloud_sync_e2ee_cancel_sign_in(authorization_session_id, attempt_id)
         .await
 }
 

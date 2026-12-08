@@ -278,18 +278,20 @@ impl OpenLessBackend {
     pub async fn cloud_sync_e2ee_poll_sign_in(
         &self,
         authorization_session_id: String,
+        attempt_id: Option<u64>,
     ) -> Result<EncryptedSyncSignInResult, BackendError> {
         self.encrypted_sync_service()?
-            .poll_sign_in(authorization_session_id)
+            .poll_sign_in(authorization_session_id, attempt_id)
             .await
     }
 
     pub async fn cloud_sync_e2ee_cancel_sign_in(
         &self,
         authorization_session_id: String,
+        attempt_id: Option<u64>,
     ) -> Result<(), BackendError> {
         self.encrypted_sync_service()?
-            .cancel_sign_in(authorization_session_id)
+            .cancel_sign_in(authorization_session_id, attempt_id)
             .await
     }
 
