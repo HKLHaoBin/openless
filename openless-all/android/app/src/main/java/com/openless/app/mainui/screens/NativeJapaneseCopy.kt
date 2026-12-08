@@ -890,7 +890,12 @@ Streaming speech draft (one final polish)|リアルタイム音声下書き（�
 Session personalization (normal fields only)|セッションの個人化（通常の入力欄のみ）
 Calibrate touch on raw confirmation|原文確定時にタッチ位置を補正
 Traditional output (off: simplified)|繁体字出力（オフ：簡体字）
-T9 (not supported by Wubi)|T9 配列（五筆では利用不可）
+T9|T9 配列
+No model channels configured. Tap Add provider below to get started.|モデルのチャンネルは未設定です。下の「プロバイダーを追加」から設定してください。
+Test channel|チャンネルをテスト
+Testing channel…|チャンネルをテスト中…
+Test succeeded: channel is reachable|テスト成功：チャンネルに接続できました
+Test failed: check credentials, model, endpoint and network, then retry|テスト失敗：認証情報、モデル、接続先、ネットワークを確認して再試行してください
 Weekly public dictionary updates (learning stays local)|公開辞書の週次更新（学習データは端末内のみ）
 Google cloud candidates (sends current Pinyin)|Google クラウド候補（現在のピンインを送信）
 Double-space period|スペース2回で句点を入力

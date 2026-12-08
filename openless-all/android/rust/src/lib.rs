@@ -354,6 +354,37 @@ fn credential_key(args: &Value) -> Result<openless_core::CredentialKey, String> 
     openless_core::CredentialKey::new(namespace, Some(required(args, "provider")?.into()), account)
         .map_err(|e| e.to_string())
 }
+/// Readiness is credential-based, not a cached test result: failed probes must
+/// remain visible so users can repair them. Never send secrets to the UI.
+async fn language_provider_configured(b: &OpenLessBackend, id: &str, provider: &str, omni: bool) -> Result<bool, String> {
+    use openless_core::{CredentialKey, CredentialNamespace, ProviderKind};
+    use openless_core::provider_rules::{api_key_required, llm_configured, omni_configured, CredentialConfiguration};
+    let namespace = if omni { CredentialNamespace::Omni } else { CredentialNamespace::Llm };
+    let accounts = if omni { ["omni.api_key", "omni.endpoint", "omni.model"] } else { ["ark.api_key", "ark.endpoint", "ark.model_id"] };
+    let mut values = Vec::new();
+    for account in accounts {
+        let key = CredentialKey::new(namespace, Some(id.into()), account).map_err(|_| "Invalid channel key")?;
+        values.push(b.read_credential(key).await.map_err(|_| "Could not read channel readiness")?);
+    }
+    let present = |i: usize| values[i].as_ref().is_some_and(|v| !v.expose_secret().trim().is_empty());
+    // An untouched preset must never become a configured card merely because
+    // its descriptor has defaults or permits unauthenticated access.
+    let headers_auth = if omni && openless_core::provider_rules::is_realtime_omni_provider(provider) {
+        let key = CredentialKey::new(namespace, Some(id.into()), openless_core::credentials::OMNI_REALTIME_OPTIONS_ACCOUNT).map_err(|_| "Invalid channel key")?;
+        b.read_credential(key).await.map_err(|_| "Could not read channel readiness")?
+            .is_some_and(|value| openless_core::omni::realtime_options::RealtimeOptions::parse(value.expose_secret())
+                .is_ok_and(|options| options.auth_mode == openless_core::omni::realtime_options::RealtimeAuthMode::Headers))
+    } else { false };
+    if !headers_auth && !values.iter().any(Option::is_some) { return Ok(false); }
+    let config = CredentialConfiguration {
+        llm_api_key: present(0), llm_endpoint: present(1), llm_model: present(2),
+        llm_api_key_required: api_key_required(if omni { ProviderKind::Omni } else { ProviderKind::Llm }, provider, values[1].as_ref().map(|v| v.expose_secret())),
+        omni_api_key: present(0) || headers_auth, omni_endpoint: present(1), omni_model: present(2),
+        ..Default::default()
+    };
+    Ok(if omni { omni_configured(provider, &config) } else { llm_configured(provider, &config) })
+}
+
 fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
     if command == "ime_ai" {
         let request = openless_core::ime_live_host::native_ai_work(
@@ -656,15 +687,18 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
         "list_style_packs" => json!(b
             .list_style_packs(&b.get_preferences().active_style_pack_id)
             .map_err(|e| e.to_string())?),
-        "list_channels" => json!(host
-            .runtime
-            .block_on(
-                b.list_channels(
-                    openless_core::ChannelKind::parse(required(&args, "kind")?)
-                        .map_err(|e| e.to_string())?
-                )
-            )
-            .map_err(|e| e.to_string())?),
+        "list_channels" => host.runtime.block_on(async {
+            let kind = channel_kind(&args)?;
+            let channels = b.list_channels(kind).await.map_err(|e| e.to_string())?;
+            let mut visible = Vec::new();
+            for channel in channels {
+                if kind != openless_core::ChannelKind::Llm || args["configuredOnly"] != true
+                    || language_provider_configured(b, &channel.id, &channel.provider_type, false).await? {
+                    visible.push(channel);
+                }
+            }
+            Ok::<_, String>(json!(visible))
+        })?,
         "list_provider_descriptors" => {
             let kind = match required(&args, "kind")? {
                 "asr" => openless_core::ProviderKind::Asr,
@@ -758,7 +792,13 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
         command if local_models::COMMANDS.contains(&command) => return local_models::dispatch(host, command, &args),
         "get_native_omni_status" => host.runtime.block_on(async {
             let active = b.active_provider(openless_core::ProviderSlot::Omni).await.map_err(|_| "Could not read active Omni provider")?;
-            Ok::<_, String>(json!({"activeOmniProvider":active}))
+            let mut configured = Vec::new();
+            for provider in openless_core::provider_rules::provider_descriptors(openless_core::ProviderKind::Omni) {
+                if credentials::supported_omni(provider.provider_type.as_str()) && language_provider_configured(b, provider.provider_type.as_str(), provider.provider_type.as_str(), true).await? {
+                    configured.push(provider.provider_type);
+                }
+            }
+            Ok::<_, String>(json!({"activeOmniProvider":active,"configuredProviders":configured}))
         })?,
         "set_native_omni_provider" => host.runtime.block_on(async {
             let id = required(&args, "id")?;
@@ -802,10 +842,10 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             };
             let omni = kind == openless_core::ProviderKind::Omni;
             let _guard = if omni { Some(host.omni_operations.lock().await) } else { None };
-            if omni && (!credentials::supported_omni(id) || b.active_provider(openless_core::ProviderSlot::Omni).await.map_err(|_| "Could not read active Omni provider")? != id) {
+            if omni && (!credentials::supported_omni(id) || (command == "list_provider_models" && b.active_provider(openless_core::ProviderSlot::Omni).await.map_err(|_| "Could not read active Omni provider")? != id)) {
                 return Err("Select this Omni provider before listing or testing its models".into());
             }
-            let request = openless_core::domains::ProviderRequest { kind, channel_id: (!omni).then(|| id.to_owned()), thinking_enabled: false };
+            let request = openless_core::domains::ProviderRequest { kind, channel_id: Some(id.to_owned()), thinking_enabled: false };
             if command == "list_provider_models" {
                 let result = tokio::time::timeout(std::time::Duration::from_secs(45), b.services().provider.list_remote_models(request))
                     .await.map_err(|_| "Model lookup timed out")?.map_err(|_| "Provider model lookup failed")?;
@@ -824,8 +864,8 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             };
             let start = std::time::Instant::now();
             let request = openless_core::domains::ProviderRequest { kind: provider_kind, channel_id: Some(id.clone()), thinking_enabled: false };
-            let check = b.services().provider.validate(request).await;
-            let ok = matches!(check, Ok(ref reply) if reply.ok);
+            let check = tokio::time::timeout(std::time::Duration::from_secs(45), b.services().provider.validate(request)).await;
+            let ok = matches!(check, Ok(Ok(ref reply)) if reply.ok);
             let latency = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
             b.record_channel_test(kind, id, ok, Some(latency), (!ok).then(|| "provider_check_failed".into()))
                 .await.map_err(|_| "Could not save channel validation status")?;

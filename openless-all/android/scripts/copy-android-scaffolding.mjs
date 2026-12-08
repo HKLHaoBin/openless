@@ -91,6 +91,7 @@ const KOTLIN_FILES = [
   'OpenLessImeService.kt',
   'ImeGestureSession.kt',
   'ImeKeyboardModels.kt',
+  'ImeIcons.kt',
   'ImeTypingPanel.kt',
   'ImeHandwritingView.kt',
   'ImeVoicePanel.kt',

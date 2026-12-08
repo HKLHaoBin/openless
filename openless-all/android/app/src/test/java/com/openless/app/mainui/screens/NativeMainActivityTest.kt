@@ -76,6 +76,7 @@ class UiFixtureGateway : NativeUiGateway {
     var batchBPorts = false
     var omniModelPorts = false
     var activeOmni = "custom"
+    var configuredOmni = JSONArray().put("custom")
     var modelPhase: String? = null
     var modelBytes = 0L
     var modelInstalled = false
@@ -83,6 +84,9 @@ class UiFixtureGateway : NativeUiGateway {
     var failModelRead = false
     var failModelActivationAck = false
     var channelEnabled = true
+    var channelsOverride: JSONArray? = null
+    var channelTestOk = true
+    var failChannelTest = false
     var translationWritable = true
     var marketInstalled = false
     var failStyleList = false
@@ -176,7 +180,7 @@ class UiFixtureGateway : NativeUiGateway {
                 if (failSettingMutation) error("fixture settings acknowledgement lost")
                 JSONObject().put("revision", revision).put("preferences", preferences)
             }
-            "get_native_omni_status" -> JSONObject().put("activeOmniProvider", activeOmni)
+            "get_native_omni_status" -> JSONObject().put("activeOmniProvider", activeOmni).put("configuredProviders", configuredOmni)
             "set_native_omni_provider" -> { activeOmni = args.getString("id"); JSONObject().put("activeOmniProvider", activeOmni) }
             "list_provider_models" -> JSONObject().put("models", JSONArray(listOf("remote-audio")))
             "get_native_local_models" -> { if (failModelRead) error("fixture model status unavailable"); JSONObject()
@@ -193,7 +197,7 @@ class UiFixtureGateway : NativeUiGateway {
             "disable_native_model" -> { localActive = false; JSONObject.NULL }
             "delete_native_model" -> { check(!localActive); modelInstalled = false; modelBytes = 0; modelPhase = null; JSONObject.NULL }
             "get_native_channel_fields" -> JSONObject().put("endpoint", "https://fixture.example/v1").put("model", "fixture-model")
-            "validate_native_channel" -> JSONObject().put("ok", true).put("latencyMs", 34)
+            "validate_native_channel" -> { if (failChannelTest) error("fixture test failure"); JSONObject().put("ok", channelTestOk).put("latencyMs", 34) }
             "create_channel" -> "new-fixture-channel"
             "set_credential" -> { mutationArguments.add(args); JSONObject() }
             "rename_channel", "set_channel_enabled", "reorder_channels", "delete_channel" -> {
@@ -241,7 +245,7 @@ class UiFixtureGateway : NativeUiGateway {
             "list_local_models" -> legacyModels
             "get_host_port_status" -> JSONObject().put("schemaVersion", 1).put("readyForDistribution", false).put("recorder", "fixture-recorder").put("textInsertion", "fixture-insertion").put("overlayControl", "not-implemented")
             "get_settings" -> JSONObject().put("themeMode", "system").put("historyRetentionDays", 30).put("recordAudioForDebug", false)
-            "list_channels" -> JSONArray().put(JSONObject().put("id", "channel1").put("name", "Added channel").put("providerType", "openai").put("enabled", channelEnabled))
+            "list_channels" -> channelsOverride ?: JSONArray().put(JSONObject().put("id", "channel1").put("name", "Added channel").put("providerType", "openai").put("enabled", channelEnabled))
             "add_vocab", "update_vocab", "update_native_vocabulary_entry", "remove_vocab", "set_vocab_enabled" -> {
                 mutationArguments.add(args)
                 duringMutation?.invoke()

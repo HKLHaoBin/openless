@@ -170,7 +170,7 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
         choice(defaults, t("默认打字布局", "Default typing layout"), listOf("pinyin", "english"), listOf(t("中文方案", "Chinese scheme"), t("英文", "English")),
             { prefs.getString("latin_input_mode", "pinyin") ?: "pinyin" }) { save { prefs.edit().putString("latin_input_mode", it).apply() } }
         toggle(defaults, "traditional", "繁体输出（关：简体）", "Traditional output (off: simplified)", professional = true)
-        toggle(defaults, "t9", "九宫格 T9（五笔不支持）", "T9 (not supported by Wubi)", professional = true)
+        toggle(defaults, "t9", "九宫格 T9", "T9", professional = true)
         row(defaults, t("模糊音 · 10 组", "Fuzzy Pinyin · 10 groups"), t("已开启", "Enabled") + " ${Integer.bitCount(config().optInt("fuzzy", 0) and 1023)} / 10") { open(Page.IME_FUZZY) }
         row(defaults, t("联系人本地词库管理", "Local contact dictionary"), t("授权导入 · 不上传", "Explicit import · local only")) { launch(ImeContactsActivity::class.java) }
         val schemes = group("输入方案与词库资产", "Input schemes and dictionary assets")

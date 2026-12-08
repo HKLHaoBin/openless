@@ -145,6 +145,79 @@ fn android_omni_uses_vault_selection_and_keeps_provider_credentials_separate() {
 }
 
 #[test]
+fn configured_only_hides_presets_and_partial_channels_but_keeps_failed_and_disabled_channels() {
+    let f = Fixture::new("configured-only");
+    let query = || f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap();
+    assert_eq!(query(), json!([]));
+    let blank = f.create("llm", "openai");
+    let local = f.create("llm", "lmstudio");
+    f.put(&local, "ark.endpoint", "http://127.0.0.1:1234/v1").unwrap();
+    assert_eq!(query(), json!([]));
+    f.put(&local, "ark.model_id", "local-model").unwrap();
+    let rows = query();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["id"], local);
+    f.call("set_channel_enabled", json!({"kind":"llm","id":local,"enabled":false})).unwrap();
+    f.host.runtime.block_on(f.host.backend.record_channel_test(ChannelKind::Llm, local.clone(), false, Some(1), Some("failed".into()))).unwrap();
+    assert_eq!(query()[0]["id"], local);
+    assert_eq!(query()[0]["lastTest"]["ok"], false);
+    assert!(f.call("list_channels", json!({"kind":"llm"})).unwrap().as_array().unwrap().iter().any(|c| c["id"] == blank));
+    assert!(!query().to_string().contains("local-model"));
+    assert_eq!(f.call("get_native_omni_status", json!({})).unwrap()["configuredProviders"], json!([]));
+    f.put("custom", "omni.endpoint", "http://127.0.0.1:1234/v1").unwrap();
+    f.put("custom", "omni.model", "audio-model").unwrap();
+    f.put("custom", "omni.api_key", "fixture-key").unwrap();
+    assert_eq!(f.call("get_native_omni_status", json!({})).unwrap()["configuredProviders"], json!(["custom"]));
+}
+
+#[test]
+fn channel_validation_uses_real_http_auth_and_records_success_and_failure() {
+    use std::io::{Read, Write};
+    for (status, ok) in [(200, true), (401, false)] {
+        let f = Fixture::new("llm-http-test");
+        let id = f.create("llm", "openai");
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        f.put(&id, "ark.endpoint", &format!("http://{}/v1", server.local_addr().unwrap())).unwrap();
+        f.put(&id, "ark.model_id", "fixture-model").unwrap();
+        f.put(&id, "ark.api_key", "fixture-private-token").unwrap();
+        let worker = std::thread::spawn(move || {
+            server.set_nonblocking(true).unwrap();
+            let start = std::time::Instant::now();
+            let mut stream = loop {
+                match server.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && start.elapsed().as_secs() < 10 => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    Err(e) => panic!("HTTP probe not received: {e}"),
+                }
+            };
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut request = Vec::new();
+            while request.len() < 16384 && !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0]; stream.read_exact(&mut byte).unwrap(); request.push(byte[0]);
+            }
+            let headers = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(headers.contains("authorization: bearer fixture-private-token\r\n"));
+            assert!(headers.starts_with("post /v1/chat/completions "));
+            let length: usize = headers.lines().find_map(|line| line.strip_prefix("content-length: ")).unwrap().trim().parse().unwrap();
+            let mut payload = vec![0; length];
+            stream.read_exact(&mut payload).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&payload).unwrap()["model"], "fixture-model");
+            let body = if ok { "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n" } else { r#"{"error":{"message":"fixture-private-token"}}"# };
+            let content_type = if ok { "text/event-stream" } else { "application/json" };
+            write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let result = f.call("validate_native_channel", json!({"kind":"llm","id":id})).unwrap();
+        worker.join().unwrap();
+        assert_eq!(result["ok"], ok);
+        assert!(!result.to_string().contains("fixture-private-token"));
+        let rows = f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap();
+        let row = rows.as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
+        assert_eq!(row["lastTest"]["ok"], ok);
+        assert!(!row.to_string().contains("fixture-private-token"));
+    }
+}
+
+#[test]
 fn omni_remote_discovery_uses_saved_endpoint_and_native_vault_key() {
     use std::io::{Read, Write};
     let f = Fixture::new("omni-model-list");

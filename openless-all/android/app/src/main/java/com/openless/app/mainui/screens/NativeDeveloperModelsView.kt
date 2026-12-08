@@ -24,7 +24,8 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     private var snapshot: NativeSettingsSnapshot? = null
     private var dialog: NativeSheetDialog? = null
     private var editor: NativeChannelEditorView? = null
-    val hasModal get() = dialog?.isShowing == true || editor?.hasModal == true
+    private val providerMenu = NativeSettingsMenu(activity, theme)
+    val hasModal get() = dialog?.isShowing == true || editor?.hasModal == true || providerMenu.isShowing
     private val pipeline = group(t("处理管线", "Processing pipeline"))
     private val speech = group(t("语音识别", "Speech recognition"))
     private val omni = group(t("多模态音频模型", "Multimodal audio models"))
@@ -80,16 +81,18 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     private fun reloadChannels(kind: String) {
         val group = if (kind == "asr") speech else language
         group.clearRows()
-        read("list_channels", JSONObject().put("kind", kind), group, NativeScreenData::channels) { page ->
+        read("list_channels", JSONObject().put("kind", kind).put("configuredOnly", kind == "llm"), group, NativeScreenData::channels) { page ->
+            if (kind == "llm" && page.items.isEmpty()) emptyModels(group)
             val preferred = page.items.firstOrNull { it.enabled }?.id
             page.items.forEach { channel ->
                 val nativeSpeech = channel.provider in setOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech")
                 val loginBound = channel.provider in setOf("chatgpt_siwc", "codex_oauth")
                 val detail = words.provider(channel.provider) + if (!channel.enabled) t(" · 已停用", " · Disabled") else ""
-                providerRow(group, channel.name, detail, channel.enabled && channel.id == preferred,
+                providerRow(group, channel.name.ifBlank { words.provider(channel.provider) }, detail, channel.enabled && channel.id == preferred,
                     choose = { if (nativeSpeech) open(Page.LOCAL_MODELS, null) else if (!loginBound) selectChannel(kind, channel) },
                     edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
                     delete = if (nativeSpeech || loginBound || (kind == "llm" && page.items.size <= 1)) null else ({ deleteChannel(kind, channel) }))
+                if (kind == "llm") testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) })
             }
             action(group, t("+ 添加提供商", "+ Add provider")) { editProvider(kind, null) }
             if (kind == "asr") action(group, t("管理本地语音模型", "Manage Sherpa models"),
@@ -154,11 +157,44 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
             }
         }
     }
+    private fun emptyModels(group: MainSettingsGroup) {
+        group.addControl(MainUiViews.text(activity,
+            t("尚未配置大模型渠道，点击下方添加提供商。", "No model channels configured. Tap Add provider below to get started."), 14f, theme.secondaryText))
+    }
+    private fun testAction(group: MainSettingsGroup, kind: String, id: String, name: String) {
+        if ("validate_native_channel" !in caps.commands) return
+        val resultLabel = MainUiViews.text(activity, "", 13f, theme.secondaryText).apply {
+            visibility = GONE
+            setPadding(activity.dp(16), 0, activity.dp(16), activity.dp(12))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        action(group, t("测试渠道", "Test channel"), name) {
+            busy = true
+            resultLabel.visibility = VISIBLE
+            resultLabel.setTextColor(theme.secondaryText)
+            resultLabel.text = t("正在测试渠道…", "Testing channel…")
+            gateway.invoke(scope, "validate_native_channel", JSONObject().put("kind", kind).put("id", id),
+                { (it as JSONObject).getBoolean("ok") }) { result ->
+                if (!closed) {
+                    busy = false
+                    val ok = result.getOrNull() == true
+                    resultLabel.setTextColor(if (ok) theme.accent else theme.danger)
+                    resultLabel.text = name + " · " + if (ok) t("测试成功：渠道连接正常", "Test succeeded: channel is reachable")
+                        else t("测试失败：请检查凭据、模型、接口地址或网络后重试", "Test failed: check credentials, model, endpoint and network, then retry")
+                }
+            }
+        }
+        group.addControl(resultLabel)
+    }
     private fun reloadOmni() {
         omni.clearRows()
-        read("get_native_omni_status", JSONObject(), omni, { (it as JSONObject).getString("activeOmniProvider") }) { active ->
+        read("get_native_omni_status", JSONObject(), omni, { it as JSONObject }) { saved ->
+            val active = saved.getString("activeOmniProvider")
+            val configured = saved.optJSONArray("configuredProviders")
+            val ids = (0 until (configured?.length() ?: 0)).map { configured!!.getString(it) }.toSet()
             read("list_provider_descriptors", JSONObject().put("kind", "omni"), omni, NativeScreenData::providerDescriptors) { providers ->
-                providers.forEach { provider ->
+                if (ids.isEmpty()) emptyModels(omni)
+                providers.filter { it.providerType in ids }.forEach { provider ->
                     providerRow(omni, words.provider(provider.providerType), provider.defaultModel.orEmpty(), active == provider.providerType,
                         choose = {
                             if (active != provider.providerType && "set_native_omni_provider" in caps.commands) {
@@ -169,6 +205,14 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                                 }
                             }
                         }, edit = { editProvider("omni", provider.providerType) }, delete = null)
+                    testAction(omni, "omni", provider.providerType, words.provider(provider.providerType))
+                }
+                action(omni, t("+ 添加提供商", "+ Add provider")) {
+                    val choices = providers.filter { it.providerType !in ids }
+                    if (choices.isNotEmpty()) {
+                        providerMenu.show(omni, choices.map { NativeSettingsMenu.Option(words.provider(it.providerType)) }, -1, true,
+                            t("选择提供商", "Choose provider")) { index -> editProvider("omni", choices[index].providerType) }
+                    }
                 }
             }
         }
@@ -240,6 +284,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         }
     }
     fun close() {
+        providerMenu.dismiss()
         closed = true; editor?.close(); editor = null; dialog?.dismiss(); dialog = null
         scope.close(); android.transition.TransitionManager.endTransitions(this)
     }

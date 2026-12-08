@@ -66,7 +66,15 @@ being migrated. Keeping their classes/JNI names is not proof they work.
   provider editing remains unavailable. ASR/LLM/Omni editors distinguish static
   model presets from explicit remote catalog lookups. Omni's current provider
   is read and selected through the encrypted vault, not by changing the legacy
-  preference fallback. The pipeline selector persists the configured mode and
+  preference fallback. Developer LLM and Omni lists show only saved configurations
+  satisfying Core credential rules, never untouched descriptor presets or incomplete
+  drafts. Empty lists offer Add provider; failed tests and disabled configurations
+  remain visible for repair. Test channel performs a real Core provider probe with
+  a 45-second timeout and inline Chinese/English/Japanese progress and results
+  directly below the channel's test button (including accessibility announcements);
+  LLM results are recorded in channel metadata. Omni tests target the requested
+  provider without changing the active provider. No keys or raw server errors cross
+  this status UI. The pipeline selector persists the configured mode and
   multimodal enable flag in one revision-checked update.
 - On arm64 Android, the Sherpa model page exposes Core catalog and installation
   status, mirror selection for downloads, progress, cancellation, resume and

@@ -58,6 +58,15 @@ class NativeImeSettingsViewTest {
         }
     }
 
+    @Test fun t9LabelNeverShowsWubiUnsupportedWarningInAnyLocale() = fixture { a ->
+        for ((locale, expected) in listOf(Locale.US to "T9", Locale.SIMPLIFIED_CHINESE to "九宫格 T9", Locale.JAPANESE to "T9 配列")) {
+            Locale.setDefault(locale)
+            val view = mount(a, Page.IME_SCHEMES)
+            val labels = all(view).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+            assertTrue(labels.contains(expected))
+            assertFalse(labels.any { it.contains("五笔不支持") || it.contains("not supported by Wubi") || it.contains("五筆では利用不可") })
+        }
+    }
     @Test fun standaloneHostDeclaresEveryPr1544JniEntryPoint() {
         val string = String::class.java
         for ((name, parameters) in listOf(

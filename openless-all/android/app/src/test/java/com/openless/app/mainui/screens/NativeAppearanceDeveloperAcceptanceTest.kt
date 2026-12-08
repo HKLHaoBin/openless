@@ -32,6 +32,51 @@ class NativeAppearanceDeveloperAcceptanceTest {
     private fun pump(host: UiFixtureGateway) { repeat(12) { host.drainWorker(); shadowOf(Looper.getMainLooper()).idle() } }
     private fun locale(locale: Locale, run: () -> Unit) { val old = Locale.getDefault(); try { Locale.setDefault(locale); run() } finally { Locale.setDefault(old) } }
     private val caps = NativeMainCapabilities(setOf("list_channels", "list_provider_descriptors", "get_native_channel_fields", "get_settings_snapshot", "get_native_omni_status", "create_channel", "set_credential", "update_setting_fields"), true, false, false)
+    @Test fun emptyModelListOffersAddAndNeverRendersPresetProviders() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway().apply { channelsOverride = JSONArray(); configuredOmni = JSONArray() }
+            val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
+            owner.get().setContentView(page); pump(host)
+            assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("No model channels configured.") })
+            assertTrue(host.requests.single { it.first == "list_channels" && it.second.getString("kind") == "llm" }.second.getBoolean("configuredOnly"))
+            assertTrue(all(page).filterIsInstance<TextView>().any { it.text == "+ Add provider" })
+            assertFalse(all(page).filterIsInstance<TextView>().any { it.text == "Test channel" || it.text == "Custom compatible API" })
+            page.close()
+        }
+    }
+    @Test fun channelTestsShowLocalizedSuccessFailureAndRecoverFromTransportErrors() {
+        val languages = listOf(
+            Triple(Locale.US, "Test channel", "Test succeeded: channel is reachable"),
+            Triple(Locale.SIMPLIFIED_CHINESE, "测试渠道", "测试成功：渠道连接正常"),
+            Triple(Locale.JAPANESE, "チャンネルをテスト", "テスト成功：チャンネルに接続できました"))
+        for ((language, button, success) in languages) locale(language) {
+            Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+                val host = UiFixtureGateway()
+                val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "validate_native_channel"), MainUiTheme.light()) { _, _ -> }
+                owner.get().setContentView(page); pump(host)
+                val test = all(page).filterIsInstance<MainSettingsRow>().single {
+                    it.contentDescription.toString().startsWith(button) && it.contentDescription.toString().contains("Added channel")
+                }
+                fun runTest() { test.performClick(); pump(host) }
+                assertTrue(host.requests.none { it.first == "validate_native_channel" })
+                runTest()
+                assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().endsWith(success) })
+                val inline = all(page).filterIsInstance<TextView>().single { it.text.toString().endsWith(success) }
+                assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, inline.accessibilityLiveRegion)
+                assertEquals(View.VISIBLE, inline.visibility)
+                assertTrue((test.parent as ViewGroup).indexOfChild(inline) > (test.parent as ViewGroup).indexOfChild(test))
+                assertEquals("channel1", host.requests.last { it.first == "validate_native_channel" }.second.getString("id"))
+                host.channelTestOk = false; runTest()
+                val failure = all(page).filterIsInstance<TextView>().map { it.text.toString() }.single { it.startsWith("Added channel · ") }
+                assertFalse(failure.endsWith(success)); assertFalse(page.busy)
+                host.failChannelTest = true; runTest()
+                assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString() == failure })
+                host.failChannelTest = false; host.channelTestOk = true; runTest()
+                assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().endsWith(success) })
+                page.close()
+            }
+        }
+    }
     @Test fun selectedAccentNameIsLocalizedAndCanvasIsAnIndependentCard() {
         for ((language, expected) in listOf(Locale.SIMPLIFIED_CHINESE to "靛紫", Locale.US to "Indigo", Locale.JAPANESE to "インディゴ")) locale(language) {
             Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
