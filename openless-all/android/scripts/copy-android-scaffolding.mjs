@@ -55,6 +55,7 @@ const KOTLIN_FILES = [
   'ImeSystemCode.kt',
   'ImeTextCard.kt',
   'ImeToolbarConfig.kt',
+  'ImePanelMotion.kt',
   'RemoteMicrophoneActivity.kt',
   'AndroidImeLivePort.kt',
   'ImeLiveRimeDecoder.kt',

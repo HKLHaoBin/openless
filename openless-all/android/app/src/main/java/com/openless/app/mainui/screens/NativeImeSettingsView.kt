@@ -243,12 +243,17 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
         fun render() {
             content.removeAllViews()
             val order = ImeToolbarConfig.order(prefs)
+            val visible = ImeToolbarConfig.visible(prefs)
+            content.addView(MainUiViews.text(activity, "${visible.size} / ${ImeToolbarConfig.MAX_VISIBLE}", 13f, theme.secondaryText))
             order.forEachIndexed { index, id ->
                 val line = LinearLayout(activity)
                 line.addView(NativeSwitch(activity, theme).apply {
-                    text = labels[id] ?: ImeToolbarConfig.labels.getValue(id); isChecked = id in ImeToolbarConfig.visible(prefs)
+                    text = labels[id] ?: ImeToolbarConfig.labels.getValue(id); isChecked = id in visible
+                    isEnabled = isChecked || visible.size < ImeToolbarConfig.MAX_VISIBLE
+                    alpha = if(isEnabled) 1f else .45f
                     setPadding(activity.dp(12), activity.dp(8), activity.dp(8), activity.dp(8))
                     setOnCheckedChangeListener { _, enabled ->
+                        if(enabled && id !in ImeToolbarConfig.visible(prefs) && ImeToolbarConfig.visible(prefs).size >= ImeToolbarConfig.MAX_VISIBLE) return@setOnCheckedChangeListener
                         save {
                             val hidden = (ImeToolbarConfig.labels.keys - ImeToolbarConfig.visible(prefs).toSet()).toMutableSet()
                             if (enabled) hidden.remove(id) else hidden.add(id)
@@ -275,7 +280,7 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
         }
         render()
         show(NativeSheetDialog.Builder(activity, theme).asSettingsForm().setTitle(t("自定义工具栏", "Customize toolbar"))
-            .setView(content).setMessage(t("返回键盘后生效。", "Applies on return to keyboard."))
+            .setView(content).setMessage(t("即时生效；达到上限后请先移除一项。", "Applies immediately; remove a tool before adding at the limit."))
             .setNegativeButton(t("关闭", "Close"), null))
     }
     private fun launch(type: Class<*>) {

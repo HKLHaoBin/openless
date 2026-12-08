@@ -144,6 +144,20 @@ class OverlayProducerServiceRoutingTest {
     private fun setField(service:OpenLessOverlayService,name:String,value:Any?) {
         OpenLessOverlayService::class.java.getDeclaredField(name).apply { isAccessible=true }.set(service,value)
     }
+    @Test fun imeOwnedCaptureHidesOverlayControlAndRestoresItWithoutSendingStopToForeignSession() {
+        val (controller,service,fake)=bound()
+        try {
+            val root=field(service,"nativeRoot") as View
+            setField(service,"rootView",root)
+            service.onCapsuleStateChangedWithSession("recording",null,0f,external)
+            assertEquals(View.GONE,root.visibility)
+            call(service,"handleIconClick")
+            assertTrue(fake.commands.isEmpty())
+            service.onCapsuleStateChangedWithSession("done",null,0f,external)
+            assertEquals(View.VISIBLE,root.visibility)
+            assertTrue(fake.commands.isEmpty())
+        } finally { controller.destroy() }
+    }
     private fun retainedRootCannotControlReplacement(nextState:String) {
         val controller=Robolectric.buildService(OpenLessOverlayService::class.java).create()
         val service=controller.get();val fake=(service.application as TestApplication).fake

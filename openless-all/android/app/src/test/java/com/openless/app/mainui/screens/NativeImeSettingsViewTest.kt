@@ -199,8 +199,10 @@ class NativeImeSettingsViewTest {
             val index = ImeToolbarConfig.order(prefs(a)).indexOf(id)
             val control = all(sheet().window!!.decorView).filterIsInstance<NativeSwitch>()[index]
             val before = id in ImeToolbarConfig.visible(prefs(a))
+            val enabled = control.isEnabled
             touchControl(control)
-            assertEquals(!before, id in ImeToolbarConfig.visible(prefs(a)))
+            assertEquals(if(enabled) !before else before, id in ImeToolbarConfig.visible(prefs(a)))
+            assertTrue(ImeToolbarConfig.visible(prefs(a)).size <= ImeToolbarConfig.MAX_VISIBLE)
         }
         val moveDown = all(sheet().window!!.decorView).filterIsInstance<android.widget.Button>().first {
             it.contentDescription?.toString()?.endsWith("move down") == true && it.isEnabled

@@ -41,7 +41,9 @@ class ImeReferenceSurfaceTest {
             panel.findViewWithTag<View>("ime-toolbar-more").performClick()
             assertEquals(View.GONE, panel.findViewWithTag<View>("ime-tools-panel").visibility)
             panel.findViewWithTag<View>("ime-toolbar-voice").performClick(); assertEquals(1, voice)
-            panel.findViewWithTag<View>("ime-bottom-hide").performClick(); assertEquals(1, hidden)
+            assertNull(panel.findViewWithTag<View>("ime-bottom-hide"))
+            assertNull(panel.findViewWithTag<View>("ime-bottom-navigation"))
+            panel.findViewWithTag<View>("ime-toolbar-hide").performClick(); assertEquals(1, hidden)
             // Outline toolbar buttons stay in bounds even on narrow/floating surfaces.
             for (width in listOf(1080, 720, 540)) {
                 measure(panel, width)

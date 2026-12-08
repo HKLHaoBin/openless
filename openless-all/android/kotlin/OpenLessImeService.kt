@@ -171,7 +171,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 typingPanel?.setExperimentalT9(model.t9Enabled,rows.filter{it.id.startsWith("t9:")}.map{row->ImeTypingPanel.Candidate(row.text,{model.selectT9(row)})})
                 typingPanel?.submitCandidates(rows.filterNot { it.id.startsWith("suggestion:") || it.id.startsWith("t9:") || it.id.startsWith("clip") }.map { row -> ImeTypingPanel.Candidate(decoder.label(draft, row.text), {
                     when { row.id=="clear_recall" -> model.clearField(true); row.id=="delete_recall" -> model.deleteGesture(0,true,true); row.id.startsWith("clip") -> model.clipboardAction(row); row.id.startsWith("t9:") -> model.selectT9(row); row.id.startsWith("suggestion:") -> model.chooseSuggestion(row); row.id.startsWith("page:") -> model.showPage(row.id.substringAfter(":").toInt()); row.id=="glide" -> model.chooseGlide(row); row.id=="prediction" -> model.choosePrediction(row); else -> model.choose(row) }
-                }, if(row.id.toLongOrNull()?.let{it>0}==true) ({ showLiveCandidateActions(model,row) }) else null) } + if(draft.isEmpty()&&rows.any{!it.id.startsWith("suggestion:")})listOf(ImeTypingPanel.Candidate("剪贴板建议",{requestLiveSuggestions(model)}))else emptyList(), draft.takeIf { it.isNotEmpty() }, hint)
+                }, if(row.id.toLongOrNull()?.let{it>0}==true) ({ showLiveCandidateActions(model,row) }) else null) }, draft.takeIf { it.isNotEmpty() }, hint)
                 typingPanel?.submitExperimentActions(model, draft.isEmpty(), {requestLiveHistory(model)}, {requestSystemCode(model)})
                 typingPanel?.setLiveSuggestionChips(rows.filter{it.id.startsWith("suggestion:")}.map{row->ImeTypingPanel.Candidate(row.text,{if(liveIme===model)model.chooseSuggestion(row)})})
                 renderClipboardQuickChip()
@@ -986,8 +986,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         englishUi = !locale.startsWith("zh", ignoreCase = true)
     }
 
+    private var clipboardChangedAtMs = 0L
     private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager }
     private val clipboardHistoryListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+        if (!isInputViewShown || currentInputConnection == null || isSensitiveField(currentInputEditorInfo) || liveQuarantined || clipboardSourceSensitive()) return@OnPrimaryClipChangedListener
+        if (!clipboardManager.hasPrimaryClip() || clipboardManager.primaryClipDescription?.hasMimeType("text/*") != true) {
+            clipboardChangedAtMs=0; dismissQuickChip(); return@OnPrimaryClipChangedListener
+        }
+        clipboardChangedAtMs = android.os.SystemClock.elapsedRealtime()
+        val copiedAt = clipboardChangedAtMs
+        android.os.Handler(Looper.getMainLooper()).postDelayed({
+            if(clipboardChangedAtMs == copiedAt) { clipboardChangedAtMs=0; renderClipboardQuickChip() }
+        }, 120_000L)
+        if (liveIme != null && isInputViewShown && !isSensitiveField(currentInputEditorInfo)) renderClipboardQuickChip()
         // Do not even read clipboard payloads in private/unknown fields, or while
         // the experimental owner is enabled (including its quarantined state).
         if (!isInputViewShown || currentInputConnection == null || isSensitiveField(currentInputEditorInfo) || liveIme != null || liveQuarantined ||
@@ -1449,6 +1460,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             } },
             onRequestFeature = ::requestTypingFeature,
             onDimensionsChanged = { refreshInputView() },
+            onExtensionHeightChanged = { extra ->
+                var ancestor: android.view.ViewParent? = typingPanel?.parent
+                while (ancestor != null && ancestor !is RaisedKeyboardHost) ancestor = ancestor.parent
+                (ancestor as? RaisedKeyboardHost)?.let { host ->
+                    host.extensionHeight = extra
+                    host.layoutParams = host.layoutParams.apply { height = keyboardPanelHeightPx() + keyboardRaiseHeightPx() + extra }
+                    host.requestLayout()
+                }
+            },
             onLetterTouch = { key, x, y, trace ->
                 val actor = liveIme
                 if (actor == null) false else if (dictationEditingLocked()) true else {
@@ -1919,13 +1939,14 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if(liveQuarantined){panel.setClipboardSuggestion(null,{},{});return}
         liveIme?.let { model ->
             if(liveSuggestion!=null){panel.setClipboardSuggestion(null,{},{});return}
-            panel.setClipboardSuggestion("读取剪贴板建议",{requestLiveSuggestions(model)}, {panel.setClipboardSuggestion(null,{},{})})
+            val fresh = clipboardChangedAtMs > 0 && android.os.SystemClock.elapsedRealtime() - clipboardChangedAtMs < 120_000L && !isSensitiveField(currentInputEditorInfo)
+            panel.setClipboardSuggestion(if(fresh) "读取剪贴板建议" else null, { clipboardChangedAtMs=0; requestLiveSuggestions(model); renderClipboardQuickChip() }, { clipboardChangedAtMs=0; panel.setClipboardSuggestion(null,{},{}) })
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
         val payload = quickChipPayload
         val label = quickChipLabel
-        if (payload == null || label == null || now > quickChipExpiresAtMs ||
+        if (payload == null || label == null || now >= quickChipExpiresAtMs ||
             (!quickChipIsUndoDelete && isSensitiveField(currentInputEditorInfo))
         ) {
             panel.setClipboardSuggestion(null, {}, {})
@@ -3852,8 +3873,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private class RaisedKeyboardHost(
         context: android.content.Context,
     ) : LinearLayout(context) {
+        var extensionHeight = 0
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val preferredPanel = panelHeightPx(context)
+            val preferredPanel = panelHeightPx(context) + extensionHeight
             val preferredRaise = raiseHeightPx(context)
             val bound = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
                 preferredPanel + preferredRaise

@@ -208,7 +208,8 @@ internal class ImeKeyboardHeader(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 ++dispatchGeneration
-                gesture.begin(event.x, event.y, horizontal = true, down = true)
+                // Horizontal gestures belong to the scrollable toolbar, not mode switching.
+                gesture.begin(event.x, event.y, horizontal = false, down = true)
             }
             MotionEvent.ACTION_MOVE -> if (gesture.move(event.x, event.y) != ImeGestureSession.Axis.NONE) {
                 parent?.requestDisallowInterceptTouchEvent(true)

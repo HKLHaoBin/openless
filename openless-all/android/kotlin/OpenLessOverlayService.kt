@@ -194,11 +194,13 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             check(reply.opt("ok") is Boolean)
             if (!reply.getBoolean("ok")) {
                 if (command.action == "start") binding.rejected(command.requestId)
+                else if (command.action in setOf("stop", "cancel")) binding.endRejected(command.requestId)
                 showToast("语音操作未被接受，请检查 OpenLess 中的配置")
                 false
             } else true
         } catch (_: RuntimeException) {
-            showToast("语音操作确认失败，可重试取消；不会控制其他录音")
+            if (command.action in setOf("stop", "cancel")) binding.endRejected(command.requestId)
+            showToast("语音操作确认失败，可重试停止或取消；不会控制其他录音")
             false
         }
     }
@@ -228,7 +230,7 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                 processing = binding.ending
                 setArmed(!binding.ending)
                 applyVisualState(if (binding.ending) OverlayVisualState.Processing else OverlayVisualState.Armed)
-                pending?.let { sendNative(it) }
+                pending?.let { if (!sendNative(it)) restoreNativeStopControl() }
             }
             "completed", "cancelled", "error" -> {
                 if (event.opt("terminal") == false) {
@@ -266,7 +268,14 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
         recording = false
         processing = true
         applyVisualState(OverlayVisualState.Processing)
-        command?.let { sendNative(it) }
+        command?.let { if (!sendNative(it)) restoreNativeStopControl() }
+    }
+
+    private fun restoreNativeStopControl() {
+        recording = nativeBinding?.active == true
+        processing = false
+        setArmed(false)
+        applyVisualState(if(recording) OverlayVisualState.Recording else OverlayVisualState.Idle)
     }
 
     override fun onCapsuleStateChangedWithSession(state: String, message: String?, level: Float, sessionId: String?) {
@@ -293,12 +302,14 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                 if (state == "recording") {
                     if (nativeMirrorSession == sessionId && shouldIgnoreOverlayRecordingFrame(processing, message)) return
                     nativeMirrorSession = sessionId
-                    recording = true; processing = false
-                    applyVisualState(OverlayVisualState.Recording)
+                    // The IME owns this capture. Never present an unresponsive red stop control
+                    // or steal its audio/focus lease; restore this root after that session ends.
+                    rootView?.visibility = View.GONE
+                    recording = false; processing = false
                 } else if (nativeMirrorSession == sessionId) {
                     recording = false
                     processing = state == "transcribing" || state == "polishing"
-                    if (!processing) nativeMirrorSession = null
+                    if (!processing) { nativeMirrorSession = null; rootView?.visibility = View.VISIBLE }
                     applyVisualState(if (processing) OverlayVisualState.Processing else OverlayVisualState.Idle)
                 }
             }
@@ -744,7 +755,8 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
     private fun handleIconClick() {
         if (nativeCapture != null) {
             val binding = nativeBinding ?: return
-            if (nativeMirrorSession != null || binding.ending) return
+            if (nativeMirrorSession != null) { showToast("当前录音由输入法控制，请在键盘中停止"); return }
+            if (binding.ending) { endNative(cancel = true); return }
             if (binding.active) endNative() else if (isTapActivationMode()) beginNative()
             return
         }

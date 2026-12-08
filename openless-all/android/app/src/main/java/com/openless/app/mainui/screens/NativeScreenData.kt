@@ -40,7 +40,7 @@ data class NativeOverviewActivity(val today: NativeActivityDay, val week: Native
         .coerceAtLeast(0.0)).toLong()
     val averageDurationMs: Long = if (today.count == 0L) 0L else today.durationMs / today.count
 }
-data class NativeChannel(val id: String, val name: String, val provider: String, val enabled: Boolean)
+data class NativeChannel(val id: String, val name: String, val provider: String, val enabled: Boolean, val lastTestOk: Boolean? = null)
 enum class NativeChannelAction { PREFER, TOGGLE_ENABLED, RENAME, DELETE, SET_API_KEY }
 data class NativeChannelCommand(val command:String,val args:JSONObject)
 data class NativeSettings(val theme: String, val retentionDays: Int, val debugAudio: Boolean,
@@ -214,7 +214,7 @@ object NativeScreenData {
             recorded.fold(0L) { sum, day -> Math.addExact(sum, day.durationMs) })
     }
     fun channels(value: Any): NativeListPage<NativeChannel> {
-        val page = bounded(if (value is JSONObject) value.getJSONArray("items") else value) { o -> NativeChannel(o.getString("id"), o.getString("name"), o.getString("providerType"), o.getBoolean("enabled")) }
+        val page = bounded(if (value is JSONObject) value.getJSONArray("items") else value) { o -> NativeChannel(o.getString("id"), o.getString("name"), o.getString("providerType"), o.getBoolean("enabled"), o.optJSONObject("lastTest")?.let { if(it.opt("ok") is Boolean) it.getBoolean("ok") else null }) }
         val o = value as? JSONObject
         return page.copy(activeChannelId = o?.optString("activeChannelId")?.takeIf(String::isNotBlank),
             activeChannelReady = o?.optBoolean("activeChannelReady", true) ?: true)

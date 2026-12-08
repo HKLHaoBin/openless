@@ -52,6 +52,14 @@ internal class OverlayProducerBinding(val owner: CaptureProducerOwner, private v
         return command
     }
 
+    /** Transport rejection is not a terminal event: retain ownership and allow stop/cancel retry. */
+    fun endRejected(request: Long) {
+        if (revoked || !active || request != requestId) return
+        ending = false
+        pendingEnd = null
+        endSent = false
+    }
+
     fun auxiliary(action: String): Command? {
         require(action == "style" || action == "voice_edit")
         if (revoked || !active || ending || sessionId == null) return null

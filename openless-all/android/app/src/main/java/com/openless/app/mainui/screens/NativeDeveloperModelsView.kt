@@ -83,7 +83,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     private fun reloadChannels(kind: String) {
         val group = if (kind == "asr") speech else language
         group.clearRows()
-        read("list_channels", JSONObject().put("kind", kind).put("configuredOnly", kind == "llm"), group, NativeScreenData::channels) { page ->
+        read("list_channels", JSONObject().put("kind", kind).put("configuredOnly", false), group, NativeScreenData::channels) { page ->
             if (kind == "llm" && page.items.isEmpty()) emptyModels(group)
             val preferred = page.activeChannelId
             if (!page.activeChannelReady) group.addControl(MainUiViews.text(activity,
@@ -95,8 +95,8 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                 providerRow(group, channel.name.ifBlank { words.provider(channel.provider) }, detail, channel.id == preferred,
                     choose = { if (nativeSpeech) open(Page.LOCAL_MODELS, null) else if (!loginBound) selectChannel(kind, channel) },
                     edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
-                    delete = if (nativeSpeech || loginBound || (kind == "llm" && page.items.size <= 1)) null else ({ deleteChannel(kind, channel) }))
-                if (!nativeSpeech && !loginBound) testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) })
+                    delete = if (nativeSpeech || loginBound) null else ({ deleteChannel(kind, channel) }))
+                if (!nativeSpeech && !loginBound) testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) }, channel.lastTestOk)
                 if (!nativeSpeech && !loginBound && "set_channel_enabled" in caps.commands) {
                     action(group, if (channel.enabled) t("停用渠道（保留配置）", "Disable channel (keep configuration)") else t("启用渠道", "Enable channel"), channel.name) {
                         val command = NativeScreenData.channelCommand(kind, channel, NativeChannelAction.TOGGLE_ENABLED)
@@ -160,7 +160,18 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         }
     }
     private fun deleteChannel(kind: String, channel: NativeChannel) {
-        if ("delete_channel" !in caps.commands) return
+        if (!canAct() || "delete_channel" !in caps.commands) return
+        val owner = NativeSheetDialog.Builder(activity, theme).asActionSheet()
+            .setTitle(t("删除渠道？", "Delete channel?"))
+            .setMessage(channel.name + "\n" + t("将删除配置与凭据，此操作不可撤销。", "Configuration and credentials will be removed. This cannot be undone."))
+            .setNegativeButton(t("取消", "Cancel"), null)
+            .setPositiveButton(t("删除", "Delete")) { _, _ -> performDelete(kind, channel) }.create()
+        dialog = owner
+        owner.setOnDismissListener { if(dialog === owner) dialog = null }
+        owner.show()
+    }
+    private fun performDelete(kind: String, channel: NativeChannel) {
+        if (closed || busy) return
         busy = true
         gateway.invoke(scope, "delete_channel", JSONObject().put("kind", kind).put("id", channel.id), NativeScreenData::completedMutation) {
             if (!closed) {
@@ -174,10 +185,10 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         group.addControl(MainUiViews.text(activity,
             t("尚未配置大模型渠道，点击下方添加提供商。", "No model channels configured. Tap Add provider below to get started."), 14f, theme.secondaryText))
     }
-    private fun testAction(group: MainSettingsGroup, kind: String, id: String, name: String) {
+    private fun testAction(group: MainSettingsGroup, kind: String, id: String, name: String, lastTestOk: Boolean? = null) {
         if ("validate_native_channel" !in caps.commands) return
-        val resultLabel = MainUiViews.text(activity, "", 13f, theme.secondaryText).apply {
-            visibility = GONE
+        val resultLabel = MainUiViews.text(activity, if(lastTestOk == null) "" else name + " · " + if(lastTestOk) t("上次测试成功", "Last test succeeded") else t("上次测试失败，请重新测试", "Last test failed; test again"), 13f, if(lastTestOk == false) theme.danger else theme.secondaryText).apply {
+            visibility = if(lastTestOk == null) GONE else VISIBLE
             setPadding(activity.dp(16), 0, activity.dp(16), activity.dp(12))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }

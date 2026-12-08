@@ -35,13 +35,23 @@ class ImeAiPanelTest {
         }
         val model=ImeLiveSession({_,_,_->"{\"ok\":true,\"response\":\"{\\\"events\\\":[]}\"}"},port,object:ImeLiveDecoder{override fun decode(raw:String)=CompletableFuture.completedFuture(emptyList<String>())},{_,_,_->},{},proConfig="{\"ai_panel\":true}")
         try{
-            val panel=ImeTypingPanel(activity.get(),ImePalette.resolve(false),View(activity.get()),{},{},{false},{})
+            var extension=0
+            val panel=ImeTypingPanel(activity.get(),ImePalette.resolve(false),View(activity.get()),{},{},{false},{},onExtensionHeightChanged={extension=it})
+            panel.renderKeyboard(ImeKeyboardLayer.LETTERS,ImeTypingLanguage.PINYIN,ImeLetterCase.LOWER,"Enter",false)
             activity.get().setContentView(panel);panel.setStudioOwner(model)
             fun button(text:String)=views(panel).filterIsInstance<Button>().single{it.text.toString()==text}
             assertFalse(button("插入").isEnabled);assertFalse(button("替换选区").isEnabled)
             button("润色预览").performClick()
             panel.measure(View.MeasureSpec.makeMeasureSpec(400,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY));panel.layout(0,0,400,360)
             assertTrue(button("Ask").isShown)
+            assertTrue(extension>0)
+            val key=panel.findViewWithTag<View>("ime-key-space")
+            assertTrue(key.isShown)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO,(key.parent as View).importantForAccessibility)
+            val aiBounds=android.graphics.Rect(0,0,button("Ask").width,button("Ask").height)
+            val keyBounds=android.graphics.Rect(0,0,key.width,key.height)
+            panel.offsetDescendantRectToMyCoords(button("Ask"),aiBounds);panel.offsetDescendantRectToMyCoords(key,keyBounds)
+            assertTrue(aiBounds.bottom<=keyBounds.top)
             button("Ask").performClick();val consent=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(consent);consent.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();assertEquals(0,writes.get())
             val full="结果".repeat(512)
             panel.renderStudio(ImeStudioState("","zh","en",null,"",emptyList(),aiSource="草稿",aiPreview=full,aiSelection=false))

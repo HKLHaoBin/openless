@@ -323,8 +323,9 @@ class OpenLessKeyboardSettingsActivity : Activity() {
         val toolbarEditor=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};content.addView(toolbarEditor)
         fun renderToolbar(){
             toolbarEditor.removeAllViews();val order=ImeToolbarConfig.order(prefs);val visible=ImeToolbarConfig.visible(prefs)
+            toolbarEditor.addView(TextView(this).apply{text="已添加 ${visible.size} / ${ImeToolbarConfig.MAX_VISIBLE} 项；达到上限后请先移除一项"})
             order.forEachIndexed{index,id->val row=LinearLayout(this)
-                row.addView(Switch(this).apply{text=ImeToolbarConfig.labels.getValue(id);isChecked=id in visible;setOnCheckedChangeListener{_,on->val hidden=(ImeToolbarConfig.labels.keys-ImeToolbarConfig.visible(prefs).toSet()).toMutableSet();if(on)hidden.remove(id)else hidden.add(id);prefs.edit().putString("ime_toolbar_hidden",hidden.joinToString(",")).apply()}},LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+                row.addView(Switch(this).apply{text=ImeToolbarConfig.labels.getValue(id);isChecked=id in visible;isEnabled=isChecked||visible.size<ImeToolbarConfig.MAX_VISIBLE;setOnCheckedChangeListener{_,on->if(on && id !in ImeToolbarConfig.visible(prefs) && ImeToolbarConfig.visible(prefs).size>=ImeToolbarConfig.MAX_VISIBLE)return@setOnCheckedChangeListener;val hidden=(ImeToolbarConfig.labels.keys-ImeToolbarConfig.visible(prefs).toSet()).toMutableSet();if(on)hidden.remove(id)else hidden.add(id);prefs.edit().putString("ime_toolbar_hidden",hidden.joinToString(",")).apply();renderToolbar()}},LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
                 listOf(-1 to "↑",1 to "↓").forEach{(delta,label)->row.addView(Button(this).apply{text=label;isEnabled=index+delta in order.indices;setOnClickListener{val updated=order.toMutableList();java.util.Collections.swap(updated,index,index+delta);prefs.edit().putString("ime_toolbar_order",updated.joinToString(",")).apply();renderToolbar()}})}
                 toolbarEditor.addView(row)
             }

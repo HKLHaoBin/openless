@@ -449,6 +449,26 @@ export async function checkAndroid({
     },
   );
 
+  // The independent Kotlin/JNI main UI has its own Robolectric suite. Generated
+  // Tauri tests alone do not exercise its channel dialogs or producer ownership.
+  const nativeAndroidRoot = join(APP_ROOT, '..', 'android');
+  await runAndroidGradle(
+    join(nativeAndroidRoot, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew'),
+    [
+      '--project-dir',
+      nativeAndroidRoot,
+      ':app:testDebugUnitTest',
+      ':app:compileDebugAndroidTestKotlin',
+      '--no-daemon',
+    ],
+    {
+      cwd: APP_ROOT,
+      env: cargoEnv,
+      dryRun,
+      title: 'Run native Android main UI full JVM suite & compile device tests',
+    },
+  );
+
   if (runEmulator) {
     await runAndroidGradle(
       gradlew,

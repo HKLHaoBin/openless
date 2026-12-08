@@ -44,7 +44,7 @@ class ImeDeviceRefinementTest {
                 assertNull(panel.findViewWithTag<View>("ime-tools-back"))
                 assertFalse(all(panel).filterIsInstance<TextView>().any{it.isShown && it.text.toString().contains("返回键盘")})
                 // Navigation callbacks leave this view in place in this fixture.
-                if(id !in setOf("voice","clipboard")) {
+                if(id !in setOf("voice","clipboard","floating","onehand")) {
                     assertEquals("收起面板",logo.contentDescription)
                     logo.performClick();assertEquals("OpenLess 工具",logo.contentDescription)
                 }
@@ -70,7 +70,7 @@ class ImeDeviceRefinementTest {
             all(panel.findViewWithTag("ime-tools-panel")).single{it.tag=="ime-toolbar-customize"}.performClick()
             val check=all(panel).filterIsInstance<CheckBox>().first{it.text=="语音转文字"}
             check.performClick();assertNull(header.findViewWithTag<View>("ime-toolbar-voice"))
-            check.performClick();assertNotNull(header.findViewWithTag<View>("ime-toolbar-voice"))
+            all(panel).filterIsInstance<CheckBox>().first{it.text=="语音转文字"}.performClick();assertNotNull(header.findViewWithTag<View>("ime-toolbar-voice"))
             all(panel).first{it.contentDescription=="语音转文字下移"}.performClick()
             assertEquals("polish",ImeToolbarConfig.order(c.getSharedPreferences("openless_ime_ui",0)).first())
             assertEquals(1f,header.alpha)

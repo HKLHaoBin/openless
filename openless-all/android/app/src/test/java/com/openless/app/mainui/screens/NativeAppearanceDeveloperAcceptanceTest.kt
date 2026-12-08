@@ -38,7 +38,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
             val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
             owner.get().setContentView(page); pump(host)
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("No model channels configured.") })
-            assertTrue(host.requests.single { it.first == "list_channels" && it.second.getString("kind") == "llm" }.second.getBoolean("configuredOnly"))
+            assertFalse("Incomplete saved channels must remain editable after a partial save", host.requests.single { it.first == "list_channels" && it.second.getString("kind") == "llm" }.second.getBoolean("configuredOnly"))
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text == "+ Add provider" })
             assertFalse(all(page).filterIsInstance<TextView>().any { it.text == "Test channel" })
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("The active channel is not ready.") })
@@ -153,6 +153,24 @@ class NativeAppearanceDeveloperAcceptanceTest {
             assertFalse(all(page).any { it.isSelected && it.contentDescription?.toString()?.startsWith("Ready first") == true })
             assertEquals(2, all(page).count { it.isSelected && it.contentDescription?.toString()?.startsWith("Actual active") == true })
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("The active channel is not ready.") })
+            page.close()
+        }
+    }
+    @Test fun lastChannelCanBeDeletedOnlyAfterConfirmationAndPersistedTestsAreDisplayed() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host=UiFixtureGateway().apply {
+                channelsOverride=JSONArray().put(JSONObject().put("id","channel1").put("name","Only model").put("providerType","openai").put("enabled",true).put("lastTest",JSONObject().put("ok",false)))
+            }
+            val page=NativeDeveloperModelsView(owner.get(),host,caps.copy(commands=caps.commands+setOf("delete_channel","validate_native_channel")),MainUiTheme.light()){_,_->}
+            owner.get().setContentView(page);pump(host)
+            assertTrue(all(page).filterIsInstance<TextView>().any{it.text.toString().endsWith("Last test failed; test again")})
+            val remove=all(page).last{it.contentDescription=="Delete Only model"}
+            remove.performClick();assertTrue(host.requests.none{it.first=="delete_channel"})
+            val sheet=ShadowDialog.getLatestDialog() as NativeSheetDialog
+            sheet.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();pump(host)
+            assertTrue(host.requests.none{it.first=="delete_channel"})
+            remove.performClick();(ShadowDialog.getLatestDialog() as NativeSheetDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick();pump(host)
+            assertEquals("channel1",host.requests.single{it.first=="delete_channel"}.second.getString("id"))
             page.close()
         }
     }

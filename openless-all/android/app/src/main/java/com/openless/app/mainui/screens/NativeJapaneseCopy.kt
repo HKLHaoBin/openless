@@ -858,6 +858,11 @@ Chinese / English|中国語 / 英語
  move up|を上に移動
  move down|を下に移動
 Applies on return to keyboard.|キーボードに戻ると適用されます。
+Applies immediately; remove a tool before adding at the limit.|すぐに適用されます。上限に達したら、追加する前にツールを削除してください。
+Delete channel?|チャンネルを削除しますか？
+Configuration and credentials will be removed. This cannot be undone.|設定と認証情報を削除します。この操作は取り消せません。
+Last test succeeded|前回のテストは成功しました
+Last test failed; test again|前回のテストは失敗しました。再テストしてください
 Could not open page|画面を開けませんでした
 Loading providers…|プロバイダーを読み込み中…
 Could not read configuration. Nothing changed. Close and retry.|設定を読み込めませんでした。変更はしていません。閉じて再試行してください。
