@@ -41,6 +41,23 @@ class NativeImeSettingsViewTest {
         row(v, title).performClick(); val picker = sheet()
         picker.listView.performItemClick(picker.listView.adapter.getView(index, null, picker.listView), index, index.toLong())
     }
+    @Test fun everyKeyboardSwitchRespondsToTouchPersistsAndSurvivesRecreation() = fixture { a ->
+        for (page in listOf(Page.IME_SCHEMES, Page.IME_APPEARANCE, Page.IME_FEEDBACK, Page.IME_SMART, Page.IME_EXPERIMENTS, Page.IME_FUZZY)) {
+            val view = mount(a, page)
+            val controls = all(view).filterIsInstance<NativeSwitch>()
+            assertTrue(controls.isNotEmpty())
+            for (control in controls) {
+                val before = control.isChecked
+                touchControl(control)
+                assertEquals("${page}/${control.tag}", !before, control.isChecked)
+                val recreated = NativeImeSettingsView(a, MainUiTheme.light(), page)
+                assertEquals(!before, switch(recreated, control.tag as String).isChecked)
+                touchControl(control)
+                assertEquals(before, switch(NativeImeSettingsView(a, MainUiTheme.light(), page), control.tag as String).isChecked)
+            }
+        }
+    }
+
     @Test fun standaloneHostDeclaresEveryPr1544JniEntryPoint() {
         val string = String::class.java
         for ((name, parameters) in listOf(
@@ -146,11 +163,11 @@ class NativeImeSettingsViewTest {
         val lease = OpenLessMigrationState.acquire("")
         try {
             val experiments = mount(a, Page.IME_EXPERIMENTS)
-            switch(experiments, "ime_actor_enabled").performClick()
+            touchControl(switch(experiments, "ime_actor_enabled"))
             assertFalse(switch(experiments, "ime_actor_enabled").isChecked)
             assertFalse(prefs(a).contains("ime_actor_enabled"))
             val fuzzy = mount(a, Page.IME_FUZZY)
-            switch(fuzzy, "ime_fuzzy_0").performClick()
+            touchControl(switch(fuzzy, "ime_fuzzy_0"))
             assertFalse(switch(fuzzy, "ime_fuzzy_0").isChecked)
             assertFalse(prefs(a).contains("ime_actor_pro"))
         } finally { OpenLessMigrationState.finish(lease, false) }
@@ -165,6 +182,25 @@ class NativeImeSettingsViewTest {
         row(experiments, "Pair LAN remote microphone").performClick()
         assertEquals(RemoteMicrophoneActivity::class.java.name, shadowOf(a).nextStartedActivity.component!!.className)
     }
+    @Test fun toolbarVisibilityAndOrderingRespondToRealTouch() = fixture { a ->
+        val view = mount(a, Page.IME_APPEARANCE)
+        row(view, "Customize toolbar").performClick()
+        val ids = ImeToolbarConfig.order(prefs(a))
+        for (id in ids) {
+            val index = ImeToolbarConfig.order(prefs(a)).indexOf(id)
+            val control = all(sheet().window!!.decorView).filterIsInstance<NativeSwitch>()[index]
+            val before = id in ImeToolbarConfig.visible(prefs(a))
+            touchControl(control)
+            assertEquals(!before, id in ImeToolbarConfig.visible(prefs(a)))
+        }
+        val moveDown = all(sheet().window!!.decorView).filterIsInstance<android.widget.Button>().first {
+            it.contentDescription?.toString()?.endsWith("move down") == true && it.isEnabled
+        }
+        touchControl(moveDown)
+        assertEquals(ids[0], ImeToolbarConfig.order(prefs(a))[1])
+        sheet().getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+    }
+
     @Test fun leavingSubpageDismissesOwnedPhraseEditor() = fixture { a ->
         val view = mount(a, Page.IME_SMART)
         row(view, "Manage phrases").performClick()

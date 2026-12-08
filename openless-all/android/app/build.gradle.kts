@@ -128,6 +128,21 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+/** Input for scripts/update-android-licenses.py; runtime only, never test/tool dependencies. */
+tasks.register("exportRuntimeDependencies") {
+    val destination = layout.buildDirectory.file("reports/licenses/android-runtime.tsv")
+    outputs.file(destination)
+    outputs.upToDateWhen { false } // Dependency resolution may change without this report's own inputs.
+    doLast {
+        val artifacts = configurations.getByName("debugRuntimeClasspath").resolvedConfiguration.resolvedArtifacts
+        val output = destination.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(artifacts.map { it.moduleVersion.id }.distinct().sortedBy { it.toString() }
+            .joinToString("\n", postfix = "\n") { "${it.group}\t${it.name}\t${it.version}" })
+        logger.lifecycle("Android runtime dependency report: $output")
+    }
+}
+
 tasks.named("preBuild").configure { dependsOn(stageSharedKotlin) }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     dependsOn(stageSharedKotlin)

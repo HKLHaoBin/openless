@@ -594,14 +594,15 @@ class NativeMainActivityTest {
         assertFalse(texts(root(activity)).any { it.contains("fixture-recorder") || it.contains("not-implemented") || it.contains("fixture.provider") })
         assertTrue(texts(root(activity)).contains("Data service"))
         assertTrue(texts(root(activity)).contains("Connected"))
-        assertTrue(texts(root(activity)).contains("Speech configuration"))
+        assertFalse(texts(root(activity)).contains("Speech configuration"))
         assertFalse(host.commands.contains("list_provider_descriptors")) // This fixture has no Omni descriptor capability.
         assertEquals(View.GONE, dock(activity).visibility)
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         assertEquals(View.VISIBLE, dock(activity).visibility)
         tapSettingsRow(activity, "Keyboard and floating overlay")
-        assertTrue(texts(root(activity)).contains("IME status"))
+        assertFalse(texts(root(activity)).contains("IME status"))
+        assertTrue(texts(root(activity)).contains("System permissions and background"))
         assertFalse(texts(root(activity)).contains("Overlay runtime status"))
         assertTrue(host.mutationArguments.isEmpty())
         assertNull(shadowOf(activity).nextStartedActivity)
@@ -713,12 +714,16 @@ class NativeMainActivityTest {
         assertNotNull(key.transformationMethod)
         assertFalse(key.isSaveEnabled)
     }
-    @Test fun keyboardConfigurationAndSystemPickerAreReachableWithoutPersistingInTheView() {
+    @Test fun inputDiagnosticsRetainsOverlayAndPermissionsWithoutDuplicateKeyboardSettings() {
         val activity = start("settings")
         tapSettingsRow(activity, "Keyboard and floating overlay")
-        tapSettingsRow(activity, "Keyboard layout and feedback")
-        assertEquals(com.openless.app.OpenLessKeyboardSettingsActivity::class.java.name,
-            shadowOf(activity).nextStartedActivity.component!!.className)
+        val labels = texts(root(activity))
+        listOf("Keyboard and typing", "Keyboard layout and feedback", "IME status", "Switch to OpenLess keyboard").forEach {
+            assertFalse(labels.contains(it))
+        }
+        assertTrue(labels.contains("Floating overlay"))
+        tapSettingsRow(activity, "Microphone permission")
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(activity).nextStartedActivity.action)
         assertTrue(host.mutationArguments.isEmpty())
     }
     @Test fun activityResumeAndColdStartRestorePendingLoginWithoutAnAccountScreen() {
@@ -1166,9 +1171,8 @@ class NativeMainActivityTest {
         fun model(id:String,size:Long)=JSONObject().put("target",JSONObject().put("runtime","sherpa_onnx").put("modelId",id))
             .put("displayName",id).put("family","sense_voice").put("installed",false).put("downloadedBytes",0).put("sizeBytes",size)
         host.legacyModels=JSONArray().put(model("Small legacy",1024)).put(model("Large legacy",1048576))
-        val activity=start("settings");tapSettingsRow(activity,"Advanced settings")
-        assertTrue(texts(root(activity)).contains("View model catalog"))
-        tapSettingsRow(activity,"Local speech models")
+        val activity=start("settings");tapSettingsRow(activity,"Speech settings")
+        tapSettingsRow(activity,"Manage Sherpa models")
         assertTrue(all(root(activity)).any{it is NativeLocalModelsView})
         assertTrue(texts(root(activity)).contains("Small legacy"))
         assertTrue(texts(root(activity)).any{it.contains("1.0 KiB")})
@@ -1176,11 +1180,8 @@ class NativeMainActivityTest {
         assertTrue(texts(root(activity)).any{it.contains("read-only catalog")})
         assertFalse(host.commands.contains("get_native_local_models"))
         activity.onBackPressedDispatcher.onBackPressed();settle()
-        assertTrue(texts(root(activity)).contains("Speech configuration"))
+        assertTrue(texts(root(activity)).contains("Manage Sherpa models"))
         assertEquals(View.GONE, dock(activity).visibility)
-        activity.onBackPressedDispatcher.onBackPressed();settle()
-        activity.onBackPressedDispatcher.onBackPressed();settle()
-        tapSettingsRow(activity,"Speech settings")
         tapSettingsRow(activity,"Manage Sherpa models")
         assertTrue(texts(root(activity)).any{it.contains("1.0 KiB")})
         assertTrue(texts(root(activity)).any{it.contains("1.0 MiB")})
@@ -1560,12 +1561,12 @@ class NativeMainActivityTest {
         host.settingsSupported = true
         val activity = start("settings")
         tapSettingsRow(activity, "Advanced settings")
-        tapSettingsRow(activity, "Processing mode")
-        tapSettingsRow(activity, "Manage Sherpa models")
+        tapSettingsRow(activity, "Keyboard and system permissions")
+        tapSettingsRow(activity, "Shizuku status and recovery")
         controller!!.recreate(); settle()
         val recreated = controller!!.get()
         recreated.onBackPressedDispatcher.onBackPressed(); settle()
-        assertTrue(all(root(recreated)).any { it is NativeSpeechSettingsView })
+        assertTrue(all(root(recreated)).any { it is NativeInputSettingsView })
         assertEquals(View.GONE, dock(recreated).visibility)
         recreated.onBackPressedDispatcher.onBackPressed(); settle()
         assertTrue(all(root(recreated)).any { it is NativeAdvancedSettingsView })
@@ -1659,7 +1660,6 @@ class NativeMainActivityTest {
         val activity = start("settings")
         tapSettingsRow(activity, "Keyboard and floating overlay")
         val view = all(root(activity)).filterIsInstance<NativeInputSettingsView>().single()
-        val ime = all(view).filterIsInstance<MainSettingsRow>().single { it.contentDescription.toString().startsWith("IME status,") }
         val mic = all(view).filterIsInstance<MainSettingsRow>().single { it.contentDescription.toString().startsWith("Microphone permission,") }
         assertTrue(mic.contentDescription.toString().contains("Not allowed"))
         android.provider.Settings.Secure.putString(activity.contentResolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS,
@@ -1669,7 +1669,6 @@ class NativeMainActivityTest {
         shadowOf(activity.application).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         controller!!.pause().resume(); settle()
         assertSame(view, all(root(activity)).filterIsInstance<NativeInputSettingsView>().single())
-        assertTrue(ime.contentDescription.toString().contains("Enabled · Default"))
         assertTrue(mic.contentDescription.toString().contains("Allowed"))
         assertTrue(host.mutationArguments.isEmpty())
         assertTrue(host.commands.none { it.contains("start_dictation") })

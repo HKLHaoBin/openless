@@ -28,5 +28,8 @@ test('every static native Chinese/English copy pair has a Japanese translation',
       checked.add(en);
     }
   }
-  assert.ok(checked.size >= 880, 'native copy coverage unexpectedly shrank');
+  // The Android diagnostics/license rewrite retires old model/keyboard and iOS
+  // acknowledgement copy. Every remaining key is still checked individually
+  // above; this lower bound is only a smoke check that source scanning ran.
+  assert.ok(checked.size >= 850, 'native copy coverage unexpectedly shrank');
 });

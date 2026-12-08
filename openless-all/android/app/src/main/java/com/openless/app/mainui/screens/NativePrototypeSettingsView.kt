@@ -72,13 +72,7 @@ internal class NativePrototypeSettingsView(private val activity: Activity, priva
                 row(release, t("风格润色与实时翻译", "Style polishing and live translation"))
                 row(release, t("个人词典与加密同步", "Personal dictionary and encrypted sync"))
             }
-            Page.LICENSE -> {
-                val thanks = group(t("特别鸣谢", "Acknowledgements"))
-                row(thanks, "Dictus iOS", "MIT"); row(thanks, "ios-keyboard-dictation", "MIT")
-                val libs = group(t("第三方组件", "Third-party components"))
-                listOf("sherpa-onnx", "onnxruntime", "librime", "rime-ice", "SymSpell", "pinyin-simp", "marisa-trie", "yaml-cpp", "leveldb", "opencc", "rapidjson").forEach { row(libs, it) }
-                libs.footer(t("应用采用 AGPL-3.0-only。组件许可随应用资源提供；原型中的组件行没有点击处理器。", "The app is AGPL-3.0-only. Component licenses ship with resources; prototype component rows have no click handler."))
-            }
+            Page.LICENSE -> addView(NativeLicensesView(activity, theme))
             else -> Unit
         }
     }

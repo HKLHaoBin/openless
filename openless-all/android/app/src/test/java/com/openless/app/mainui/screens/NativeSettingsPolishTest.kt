@@ -34,7 +34,7 @@ class NativeSettingsPolishTest {
             val page = NativeAudioEnhancementView(owner.get(), host, MainUiTheme.light())
             owner.get().setContentView(page); pump(host)
             for (label in listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Echo / reverb reduction")) {
-                toggle(page, label).performClick()
+                touchControl(toggle(page, label))
                 assertTrue(all(page).filterIsInstance<NativeSwitch>().none { it.isEnabled })
                 pump(host)
             }

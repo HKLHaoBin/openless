@@ -9,7 +9,6 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.LinearLayout
 import com.openless.app.OpenLessAccessibilityService
-import com.openless.app.OpenLessKeyboardSettingsActivity
 import com.openless.app.mainui.components.*
 
 /** Android-only settings. Rendering and refresh read status, never grant permission or start a service. */
@@ -39,25 +38,6 @@ internal class NativeInputSettingsView(private val activity: Activity, private v
     }
     init {
         orientation = VERTICAL
-        val keyboard = group("键盘与打字", "Keyboard and typing")
-        row(keyboard, t("键盘布局与反馈", "Keyboard layout and feedback"),
-            t("高度、按键震动、拼音与学习词库", "Height, haptics, Pinyin and learned dictionaries"), SettingsGlyph.KEYBOARD) {
-            launch(Intent(activity, OpenLessKeyboardSettingsActivity::class.java))
-        }
-        row(keyboard, t("输入法状态", "IME status"), glyph = SettingsGlyph.KEYBOARD, value = {
-            val token = "${activity.packageName}/"
-            val enabled = Settings.Secure.getString(activity.contentResolver, Settings.Secure.ENABLED_INPUT_METHODS).orEmpty()
-                .split(':').any { it.startsWith(token) }
-            val selected = Settings.Secure.getString(activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty().startsWith(token)
-            listOf(if (enabled) t("已启用", "Enabled") else t("未启用", "Not enabled"),
-                if (selected) t("当前默认", "Default") else t("非默认", "Not default")).joinToString(" · ")
-        }) { launch(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        row(keyboard, t("切换至 OpenLess 键盘", "Switch to OpenLess keyboard"), glyph = SettingsGlyph.KEYBOARD) {
-            runCatching { (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker() }
-                .onFailure { NativeToast.show(activity, t("无法打开输入法选择器", "Could not open keyboard picker"), theme) }
-        }
-        keyboard.footer(t("先在系统设置启用 OpenLess，再使用系统选择器切换。键盘配置在专用页面中即时生效。",
-            "Enable OpenLess in system settings, then select it with the system picker. Keyboard preferences take effect in the dedicated settings page."))
         addGroup(overlay)
         val permissions = group("系统权限与后台运行", "System permissions and background")
         row(permissions, t("悬浮窗权限", "Overlay permission"), glyph = SettingsGlyph.SLIDERS, value = {

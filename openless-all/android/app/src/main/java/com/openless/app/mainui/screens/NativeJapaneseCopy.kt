@@ -3,6 +3,15 @@ package com.openless.app.mainui.screens
 /** Japanese native UI catalog. Keys are the canonical English copy, shared across screens. */
 internal object NativeJapaneseCopy {
     private val messages = listOf("""
+Based on actual Android runtime dependencies. Tap a project for its offline license, source and notices; original license texts are unchanged.|Android の実際の実行時依存関係に基づく一覧です。項目をタップすると、ライセンス・出典・告知をオフラインで確認できます。ライセンス原文は変更していません。
+Application license|アプリのライセンス
+Android open-source dependencies|Android のオープンソース依存関係
+Native engines and dictionaries|ネイティブエンジンと辞書
+Rust core and JNI dependencies|Rust コアと JNI の依存関係
+Proprietary SDK terms|非オープンソース SDK の利用規約
+Google Play services and ML Kit are not open-source projects; Google terms apply.|Google Play services と ML Kit はオープンソースではなく、Google の利用規約が適用されます。
+This SDK is not licensed as open source. Refer to the Google terms above.|この SDK はオープンソースとして提供されていません。上記の Google 利用規約をご確認ください。
+Unavailable; reopen this page to retry|読み取れません。このページを開き直してください。
 Traditional: transcribe speech, then process text. Multimodal: send audio directly to an audio model. Translation can still use the text model.|従来モードは音声認識の後にテキストを処理します。マルチモーダルモードは音声を直接モデルに送ります。翻訳では引き続きテキストモデルを利用できます。
 Enabled channels are used in order; the check marks the preferred channel. LM Studio connects to a language model server on a computer, not an offline speech model on this phone.|有効な接続先を順に使用し、チェックは優先接続先を示します。LM Studio はパソコン上の言語モデルサーバーに接続します。スマートフォン内のオフライン音声モデルではありません。
 Download and select on-device speech recognition models|端末内の音声認識モデルをダウンロード・選択

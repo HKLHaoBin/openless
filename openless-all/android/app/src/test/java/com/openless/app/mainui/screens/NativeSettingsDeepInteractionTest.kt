@@ -48,7 +48,7 @@ class NativeSettingsDeepInteractionTest {
             assertTrue(texts(page).containsAll(listOf("Voice enhancement", "Background noise reduction", "Volume leveling", "Echo / reverb reduction", "Restore defaults")))
             assertEquals(4, all(page).filterIsInstance<NativeSwitch>().size)
             assertTrue(all(page).filterIsInstance<NativeSwitch>().all { it.isEnabled })
-            all(page).filterIsInstance<NativeSwitch>().single { it.text == "Voice enhancement" }.performClick(); pump(host)
+            touchControl(all(page).filterIsInstance<NativeSwitch>().single { it.text == "Voice enhancement" }); pump(host)
             assertTrue(host.preferences.getBoolean("audioEnhancementEnabled"))
             assertEquals(1, host.mutationArguments.size)
             assertFalse(ShadowDialog.getLatestDialog()?.isShowing == true)
@@ -60,7 +60,7 @@ class NativeSettingsDeepInteractionTest {
             for (page in listOf(Page.HELP, Page.PRIVACY, Page.RELEASE_NOTES, Page.LICENSE)) {
                 val view = NativePrototypeSettingsView(owner.get(), MainUiTheme.dark(), page, { fail("No prototype push handler on these rows") }, {})
                 owner.get().setContentView(view)
-                all(view).filterIsInstance<MainSettingsRow>().forEach { assertFalse(it.isClickable) }
+                all(view).filterIsInstance<MainSettingsRow>().forEach { assertEquals(page == Page.LICENSE, it.isClickable) }
                 assertNull(shadowOf(owner.get()).nextStartedActivity)
                 assertTrue(all(view).none { it is EditText })
             }

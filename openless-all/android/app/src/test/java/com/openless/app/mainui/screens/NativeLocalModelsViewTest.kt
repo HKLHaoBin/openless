@@ -37,6 +37,11 @@ class NativeLocalModelsViewTest {
         val requests=mutableListOf<Pair<String,JSONObject>>()
         val work=ArrayDeque<Runnable>()
         var failLegacy=false
+        var fallbackInstalled=false
+        var fallbackEnabled=false
+        private var revision=7L
+        private fun settings()=JSONObject().put("revision",revision).put("preferences",JSONObject()
+            .put("themeMode","system").put("historyRetentionDays",30).put("recordAudioForDebug",false).put("localAsrFallbackEnabled",fallbackEnabled))
         private fun model(id:String,name:String,sources:List<String>,installed:Boolean=false,size:Long=1024)=JSONObject()
             .put("target",JSONObject().put("runtime","sherpa_onnx").put("modelId",id)).put("displayName",name)
             .put("family","sense_voice").put("installed",installed).put("downloadedBytes",0).put("sizeBytes",size)
@@ -45,10 +50,15 @@ class NativeLocalModelsViewTest {
             requests+=command to JSONObject(raw)
             val value:Any=when(command){
                 "get_native_local_models"->JSONObject().put("models",JSONArray()
-                    .put(model("sense-voice-small-zh","SenseVoice",listOf("huggingface","hf-mirror","modelscope")))
+                    .put(model("sense-voice-small-zh","SenseVoice",listOf("huggingface","hf-mirror","modelscope"),fallbackInstalled))
                     .put(model("archive-model","Archive model",listOf("github-release"))))
-                    .put("activeModel",JSONObject.NULL).put("fallbackEnabled",false).put("fallbackModel","sense-voice-small-zh")
+                    .put("activeModel",JSONObject.NULL).put("fallbackEnabled",fallbackEnabled).put("fallbackModel","sense-voice-small-zh")
                     .put("download",JSONObject.NULL)
+                "get_settings_snapshot"->settings()
+                "update_setting_fields"->{
+                    val args=JSONObject(raw); check(args.getLong("expectedRevision")==revision)
+                    fallbackEnabled=args.getJSONObject("edits").getBoolean("/localAsrFallbackEnabled"); revision++; settings()
+                }
                 "start_native_model_download"->JSONObject.NULL
                 "list_local_models"->{check(!failLegacy);JSONArray().put(model("legacy-a","Legacy installed",emptyList(),true,1024))
                     .put(model("legacy-b","Legacy missing",emptyList(),false,1048576))}
@@ -65,6 +75,24 @@ class NativeLocalModelsViewTest {
     private fun all(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList()
     private fun texts(v:View)=all(v).filterIsInstance<TextView>().map{it.text.toString()}
     private fun button(v:View,label:String)=all(v).filterIsInstance<Button>().single{it.text==label}
+    @Test fun fallbackSwitchTouchSavesRevisionBoundCoreStateAndSurvivesReopening(){
+        Robolectric.buildActivity(Activity::class.java).setup().use{owner->
+            val host=Host().apply{fallbackInstalled=true}
+            val caps=NativeMainCapabilities(setOf("get_native_local_models","get_settings_snapshot","update_setting_fields"),false,false,false)
+            fun mount()=NativeLocalModelsView(owner.get(),host,caps,MainUiTheme.light()).also{owner.get().setContentView(it);host.pump()}
+            var view=mount()
+            touchControl(all(view).filterIsInstance<NativeSwitch>().single());host.pump()
+            assertTrue(host.fallbackEnabled)
+            assertEquals(7L,host.requests.single{it.first=="update_setting_fields"}.second.getLong("expectedRevision"))
+            view.close();view=mount()
+            assertTrue(all(view).filterIsInstance<NativeSwitch>().single().isChecked)
+            touchControl(all(view).filterIsInstance<NativeSwitch>().single());host.pump()
+            assertFalse(host.fallbackEnabled)
+            assertFalse(all(view).filterIsInstance<NativeSwitch>().single().isChecked)
+            view.close()
+        }
+    }
+
     @Test fun downloadSourcesBelongToTheirModelAndUnsupportedGithubIsNeverOfferedForRepositoryModels(){
         Robolectric.buildActivity(Activity::class.java).setup().visible().use{owner->
             val activity=owner.get();val host=Host()

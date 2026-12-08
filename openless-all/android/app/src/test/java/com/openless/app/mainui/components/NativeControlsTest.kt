@@ -32,6 +32,37 @@ class NativeControlsTest {
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     private fun labels() = DockLabels("Overview longo", "Historical records", "Vocabulary list", "Preferences", "Styles", "My style library", "Marketplace", "Translation")
 
+    @Test fun switchAcceptsRealTouchAndKeyboardNotJustProgrammaticClicks() {
+        Robolectric.buildActivity(Activity::class.java).setup().visible().use { owner ->
+            val toggle = NativeSwitch(owner.get(), MainUiTheme.light())
+            owner.get().setContentView(toggle)
+            layout(toggle, 320, 56)
+            var changes = 0
+            toggle.setOnCheckedChangeListener { _, _ -> changes++ }
+            assertTrue("CompoundButton has no clickable default style", toggle.isClickable)
+            assertTrue(toggle.isFocusable)
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(0, 10, action, 285f, 28f, 0)
+                assertTrue(toggle.dispatchTouchEvent(event)); event.recycle()
+            }
+            idle(200)
+            assertTrue(toggle.isChecked); assertEquals(1, changes)
+            toggle.isEnabled = false
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(300, 310, action, 285f, 28f, 0)
+                toggle.dispatchTouchEvent(event); event.recycle()
+            }
+            idle(200)
+            assertEquals(1, changes)
+            toggle.isEnabled = true
+            toggle.requestFocus()
+            toggle.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+            toggle.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+            idle(200)
+            assertFalse(toggle.isChecked); assertEquals(2, changes)
+        }
+    }
+
     @Test fun fixedDockGeometryAtLargeFontAndAcrossAnimatedGroupSwitch() {
         Robolectric.buildActivity(Activity::class.java).setup().visible().use { owner ->
             val activity = owner.get()

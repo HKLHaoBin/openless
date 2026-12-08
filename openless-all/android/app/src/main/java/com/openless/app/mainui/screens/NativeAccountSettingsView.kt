@@ -87,7 +87,12 @@ internal class NativeAccountSettingsView(
         } else send(STATUS) { status = it as JSONObject }
     }
     private fun send(command: String, args: JSONObject = JSONObject(), done: (Any) -> Unit = {}) {
-        if (busy || closed || command !in capabilities.commands) return
+        if (busy || closed) return
+        if (command !in capabilities.commands) {
+            message.text = t("当前版本暂不支持", "Not available in this version")
+            render()
+            return
+        }
         busy = true
         message.text = t("处理中…", "Working…")
         render()
@@ -363,10 +368,16 @@ internal class NativeAccountSettingsView(
             "unlock" -> passwordSheet("unlock")
             "restore_review" -> restoreSheet()
             "ready" -> syncCommand("cloud_sync_e2ee_set_enabled", JSONObject().put("enabled", true))
+            else -> error("Unsupported encrypted sync preparation step")
         }
     }
     private fun prepareEnable() {
-        val reviewed = status ?: return
+        // GitHub login can be known while the independent E2EE status read failed.
+        // A visible enable action must retry that read, not silently do nothing.
+        val reviewed = status ?: run {
+            send(STATUS) { status = it as JSONObject; prepareEnable() }
+            return
+        }
         configDialog = NativeSheetDialog.Builder(activity, theme).asSettingsForm()
             .setTitle(t("开启端到端加密同步", "Enable end-to-end encrypted sync"))
             .setMessage(t("将加密同步设置、词典、风格、历史及提供商凭据到当前服务器。同步密码无法找回。更换服务器或账户后需重新确认。", "Encrypt and sync settings, dictionary, styles, history and provider credentials to this server. Your password cannot be recovered. Review again after changing server or account."))

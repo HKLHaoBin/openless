@@ -256,6 +256,59 @@ class NativeAccountSettingsViewTest {
             }
         }
     }
+    @Test fun enableAfterFailedStatusReadRetriesInsteadOfSilentlyReturning() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val h = Host().apply { github = true; fail = "cloud_sync_e2ee_status" }
+            val v = view(owner.get(), h); owner.get().setContentView(v); h.pump()
+            val reads = h.calls.count { it == "cloud_sync_e2ee_status" }
+            touchControl(row(v, "Set password and enable sync")); h.pump()
+            assertEquals(reads + 1, h.calls.count { it == "cloud_sync_e2ee_status" })
+            assertTrue(text(v).any { it.contains("Could not complete") })
+            h.fail = null
+            touchControl(row(v, "Set password and enable sync")); h.pump()
+            assertTrue((ShadowDialog.getLatestDialog() as NativeSheetDialog).isShowing)
+            assertFalse(h.calls.contains("cloud_sync_e2ee_prepare_enable"))
+            v.close()
+        }
+    }
+    @Test fun unknownEnableStepReportsFailureInsteadOfLeavingAnInertAction() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val h = Host().apply { github = true; nextStep = "future_step" }
+            val v = view(owner.get(), h); owner.get().setContentView(v); h.pump()
+            touchControl(row(v, "Set password and enable sync"))
+            touchControl((ShadowDialog.getLatestDialog() as NativeSheetDialog).getButton(DialogInterface.BUTTON_POSITIVE)); h.pump()
+            assertTrue(text(v).any { it.contains("Could not read") })
+            assertFalse(h.calls.contains("cloud_sync_e2ee_create"))
+            v.close()
+        }
+    }
+
+    @Test fun realTouchOnEncryptedSyncSwitchOpensConsentAndCanFinishSetup() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val h = Host().apply { github = true }; val v = view(owner.get(), h); owner.get().setContentView(v); h.pump()
+            val toggle = all(v).filterIsInstance<NativeSwitch>().single()
+            touchControl(toggle)
+            var consent = ShadowDialog.getLatestDialog() as NativeSheetDialog
+            assertTrue(consent.isShowing)
+            assertFalse(toggle.isChecked) // Do not claim enabled before Core confirms it.
+            assertFalse(h.calls.contains("cloud_sync_e2ee_prepare_enable"))
+            touchControl(consent.getButton(DialogInterface.BUTTON_NEGATIVE)); h.pump()
+            assertFalse(h.calls.contains("cloud_sync_e2ee_prepare_enable"))
+            touchControl(toggle)
+            consent = ShadowDialog.getLatestDialog() as NativeSheetDialog
+            touchControl(consent.getButton(DialogInterface.BUTTON_POSITIVE)); h.pump()
+            val password = ShadowDialog.getLatestDialog() as NativeSheetDialog
+            all(password.window!!.decorView).filterIsInstance<android.widget.EditText>().forEach { it.setText("123456") }
+            touchControl(password.getButton(DialogInterface.BUTTON_POSITIVE)); h.pump()
+            assertEquals(1, h.calls.count { it == "cloud_sync_e2ee_create" })
+            assertTrue(all(v).filterIsInstance<NativeSwitch>().single().isChecked)
+            touchControl(all(v).filterIsInstance<NativeSwitch>().single()); h.pump()
+            assertFalse(h.arguments.single { it.first == "cloud_sync_e2ee_set_enabled" }.second.getBoolean("enabled"))
+            assertFalse(all(v).filterIsInstance<NativeSwitch>().single().isChecked)
+            v.close()
+        }
+    }
+
     @Test fun setupConsentPasswordValidationAndCreateCarryExactRevisionWithoutRememberingKey() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val h = Host().apply { github = true }; val v = view(owner.get(), h); h.pump()

@@ -44,6 +44,10 @@ class NativeSwitch(context: Context, private val theme: MainUiTheme = MainUiThem
     private var slide: ValueAnimator? = null
     private var fraction = 0f
     init {
+        // CompoundButton itself has no checkbox/switch style enabling input. performClick()
+        // toggles even when not clickable, masking dead real touches in programmatic tests.
+        isClickable = true
+        isFocusable = true
         buttonDrawable = null
         background = ripple(Color.TRANSPARENT, context.dp(12f), null, theme.accent)
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
