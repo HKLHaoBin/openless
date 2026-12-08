@@ -360,7 +360,7 @@ mod sink {
     }
 
     impl HealthState {
-        fn snapshot(&self, health: &mut Health) {
+        pub(super) fn snapshot(&self, health: &mut Health) {
             health.initialized = self.initialized.load(Ordering::Relaxed);
             health.ready = self.ready.load(Ordering::Relaxed);
             health.written = self.written.load(Ordering::Relaxed);
