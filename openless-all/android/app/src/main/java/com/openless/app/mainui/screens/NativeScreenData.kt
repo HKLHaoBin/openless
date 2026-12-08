@@ -46,14 +46,16 @@ data class NativeChannelCommand(val command:String,val args:JSONObject)
 data class NativeSettings(val theme: String, val retentionDays: Int, val debugAudio: Boolean,
                           val overlayMode: String = "background", val overlayActivation: String = "tap", val overlaySize: Int = 72,
                           val pipelineMode: String = "traditional", val multimodalEnabled: Boolean = false,
-                          val localFallback: Boolean = false, val historyMaxEntries: Int? = null)
+                          val localFallback: Boolean = false, val historyMaxEntries: Int? = null,
+                          val cursorContextEnabled: Boolean = true, val polishSkipMaxChars: Int = 0,
+                          val polishContextWindowMinutes: Int = 5, val polishStrategyEnabled: Boolean = false)
 data class NativeSettingsSnapshot(val preferences:NativeSettings,val revision:Long)
 data class NativeCredentialsStatus(val activeAsrProvider:String,val activeLlmProvider:String,val pipelineMode:String,val asrConfigured:Boolean,val llmConfigured:Boolean,val omniConfigured:Boolean)
 data class NativeProviderDescriptor(val providerType:String,val labelKey:String,val authRequirement:String,val defaultEndpoint:String?, val defaultModel: String? = null, val staticModels: List<String> = emptyList(), val endpointPresets: List<String> = emptyList())
 data class NativeLocalModel(val runtime:String,val modelId:String,val displayName:String,val family:String,val mode:String?,val installed:Boolean,val downloadedBytes:Long,val sizeBytes:Long?,
                             val supportedMirrors: List<String> = listOf("huggingface", "hf-mirror"))
 data class NativeCredentialField(val account:String,val label:String,val secret:Boolean=true)
-data class NativeListPage<T>(val total: Int, val items: List<T>)
+data class NativeListPage<T>(val total: Int, val items: List<T>, val activeChannelId: String? = null, val activeChannelReady: Boolean = true)
 
 object NativeScreenData {
     fun capabilities(value: Any): NativeMainCapabilities {
@@ -211,8 +213,16 @@ object NativeScreenData {
             recorded.fold(0L) { sum, day -> Math.addExact(sum, day.count) },
             recorded.fold(0L) { sum, day -> Math.addExact(sum, day.durationMs) })
     }
-    fun channels(value: Any): NativeListPage<NativeChannel> = bounded(value) { o ->
-        NativeChannel(o.getString("id"), o.getString("name"), o.getString("providerType"), o.getBoolean("enabled"))
+    fun channels(value: Any): NativeListPage<NativeChannel> {
+        val page = bounded(if (value is JSONObject) value.getJSONArray("items") else value) { o -> NativeChannel(o.getString("id"), o.getString("name"), o.getString("providerType"), o.getBoolean("enabled")) }
+        val o = value as? JSONObject
+        return page.copy(activeChannelId = o?.optString("activeChannelId")?.takeIf(String::isNotBlank),
+            activeChannelReady = o?.optBoolean("activeChannelReady", true) ?: true)
+    }
+    fun validProviderEndpoint(value: String, provider: NativeProviderDescriptor): Boolean {
+        val schemes = listOfNotNull(provider.defaultEndpoint).plus(provider.endpointPresets)
+            .mapNotNull { runCatching { java.net.URI(it).scheme?.lowercase(java.util.Locale.ROOT) }.getOrNull() }.toSet()
+        return validProviderEndpoint(value, allowWebSocket = schemes.any { it in setOf("ws", "wss") })
     }
     fun createChannelCommand(kind:String,providerType:String,name:String):NativeChannelCommand {
         require(kind in setOf("asr","llm"));val provider=providerType.trim();require(provider.isNotEmpty());check(provider!="chatgpt_siwc")
@@ -307,7 +317,9 @@ object NativeScreenData {
             o.optString("androidOverlayTrigger", "background").let { if (it == "keyboard") "background" else it },
             o.optString("androidOverlayActivationMode", "tap"), o.optInt("androidOverlaySizeDp", 72).coerceIn(48, 120),
             o.optString("pipelineMode", "traditional"), o.optBoolean("multimodalPipelineEnabled"), o.optBoolean("localAsrFallbackEnabled"),
-            if (o.isNull("historyMaxEntries")) null else o.getInt("historyMaxEntries"))
+            if (o.isNull("historyMaxEntries")) null else o.getInt("historyMaxEntries"),
+            o.optBoolean("cursorContextEnabled", true), o.optInt("polishSkipMaxChars", 0),
+            o.optInt("polishContextWindowMinutes", 5), o.optBoolean("polishStrategyEnabled", false))
     }
     fun credentials(value: Any): NativeCredentialsStatus {
         val o=value as? JSONObject ?: error("Invalid credentials status")

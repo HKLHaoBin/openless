@@ -147,21 +147,26 @@ fn android_omni_uses_vault_selection_and_keeps_provider_credentials_separate() {
 #[test]
 fn configured_only_hides_presets_and_partial_channels_but_keeps_failed_and_disabled_channels() {
     let f = Fixture::new("configured-only");
-    let query = || f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap();
+    let query = || f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap()["items"].clone();
     assert_eq!(query(), json!([]));
     let blank = f.create("llm", "openai");
     let local = f.create("llm", "lmstudio");
     f.put(&local, "ark.endpoint", "http://127.0.0.1:1234/v1").unwrap();
-    assert_eq!(query(), json!([]));
+    assert_eq!(query().as_array().unwrap().len(), 1, "unready active channel stays visible");
+    assert_eq!(query()[0]["id"], blank);
+    let page = f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap();
+    assert_eq!(page["activeChannelId"], blank);
+    assert_eq!(page["activeChannelReady"], false);
     f.put(&local, "ark.model_id", "local-model").unwrap();
     let rows = query();
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    assert_eq!(rows[0]["id"], local);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["id"], blank);
+    assert_eq!(rows[1]["id"], local);
     f.call("set_channel_enabled", json!({"kind":"llm","id":local,"enabled":false})).unwrap();
     f.host.runtime.block_on(f.host.backend.record_channel_test(ChannelKind::Llm, local.clone(), false, Some(1), Some("failed".into()))).unwrap();
-    assert_eq!(query()[0]["id"], local);
-    assert_eq!(query()[0]["lastTest"]["ok"], false);
-    assert!(f.call("list_channels", json!({"kind":"llm"})).unwrap().as_array().unwrap().iter().any(|c| c["id"] == blank));
+    assert_eq!(query()[1]["id"], local);
+    assert_eq!(query()[1]["lastTest"]["ok"], false);
+    assert!(f.call("list_channels", json!({"kind":"llm"})).unwrap()["items"].as_array().unwrap().iter().any(|c| c["id"] == blank));
     assert!(!query().to_string().contains("local-model"));
     assert_eq!(f.call("get_native_omni_status", json!({})).unwrap()["configuredProviders"], json!([]));
     f.put("custom", "omni.endpoint", "http://127.0.0.1:1234/v1").unwrap();
@@ -211,7 +216,7 @@ fn channel_validation_uses_real_http_auth_and_records_success_and_failure() {
         assert_eq!(result["ok"], ok);
         assert!(!result.to_string().contains("fixture-private-token"));
         let rows = f.call("list_channels", json!({"kind":"llm","configuredOnly":true})).unwrap();
-        let row = rows.as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
+        let row = rows["items"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
         assert_eq!(row["lastTest"]["ok"], ok);
         assert!(!row.to_string().contains("fixture-private-token"));
     }
@@ -476,7 +481,7 @@ fn core_directory_crud_preserves_secrets_unknown_fields_and_test_metadata() {
     assert_eq!(root["providers"]["llm"][&one]["apiKey"], "secret-one");
     assert_eq!(root["providers"]["llm"][&two]["apiKey"], "secret-two");
     let rows = f.call("list_channels", json!({"kind":"llm"})).unwrap();
-    let row = rows
+    let row = rows["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -923,7 +928,7 @@ fn existing_siwc_channels_are_visible_but_unported_auth_mutations_are_rejected()
     let before = f.bytes();
     assert!(f
         .call("list_channels", json!({"kind":"llm"}))
-        .unwrap()
+        .unwrap()["items"]
         .as_array()
         .unwrap()
         .iter()

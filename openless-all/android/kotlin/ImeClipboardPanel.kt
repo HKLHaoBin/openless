@@ -25,7 +25,7 @@ internal class ImeClipboardPanel(
     data class Item(
         val text: String,
         val favorite: Boolean,
-        val inDictionary: Boolean,
+        val inDictionary: Boolean?,
         val select: () -> Unit,
         val toggleFavorite: () -> Unit,
         val remove: () -> Unit,
@@ -174,7 +174,11 @@ internal class ImeClipboardPanel(
             val actions = LinearLayout(context)
             listOf(
                 Triple(if (item.favorite) ui("★ 已收藏", "★ Saved") else ui("☆ 收藏", "☆ Save"), "favorite", item.toggleFavorite),
-                Triple(if (item.inDictionary) ui("移出词典", "Remove word") else ui("加入词典", "Add word"), "dictionary", item.toggleDictionary),
+                Triple(when (item.inDictionary) {
+                    true -> ui("移出词典", "Remove word")
+                    false -> ui("加入词典", "Add word")
+                    null -> ui("词典状态未知，请重试", "Dictionary status unknown; retry")
+                }, "dictionary", item.toggleDictionary),
                 Triple(ui("删除", "Delete"), "delete", item.remove),
             ).forEach { (label, actionId, action) ->
                 actions.addView(button(label, "ime-clip-$actionId-$index") { if (token == generation) action() }.apply {

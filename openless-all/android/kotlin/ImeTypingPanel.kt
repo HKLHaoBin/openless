@@ -936,7 +936,7 @@ internal class ImeTypingPanel(
                 else -> spec.label
             }
 
-            val secondary = if (activeOverride == null && uxPrefs.getBoolean("ime_secondary_preview",false)) spec.secondary else null
+            val secondary = if (activeOverride == null && uxPrefs.getBoolean("ime_secondary_preview", OpenLessAndroidPreferences.DEFAULT_SECONDARY_KEY_LABELS)) spec.secondary else null
             if (secondary != null && h >= dpf(28f)) {
                 secondaryPaint.color = palette.secondaryLabel
                 secondaryPaint.textSize = 28f * designScale

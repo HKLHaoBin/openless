@@ -8,6 +8,7 @@ import java.io.File
 import org.json.JSONObject
 
 object OpenLessAndroidPreferences {
+    const val DEFAULT_SECONDARY_KEY_LABELS = true
     private const val TAG = "OpenLessAndroidPrefs"
     private const val APP_DIR = "OpenLess"
     private const val PREFERENCES_FILE = "preferences.json"
@@ -97,7 +98,8 @@ object OpenLessAndroidPreferences {
         readPreferenceBoolean(context, "strokeUsageEnabled") ?: true
 
     fun cursorContextEnabled(context: Context): Boolean =
-        readPreferenceBoolean(context, "cursorContextEnabled") ?: true
+        // Privacy must not fall back to a stale legacy file or enabled default when the authoritative read fails.
+        readPreferences(context, failClosed = true)?.optBoolean("cursorContextEnabled", true) ?: false
 
     private fun readPreferenceString(context: Context, key: String): String? =
         readPreferences(context)?.optString(key, "")?.takeIf { it.isNotBlank() }
@@ -110,7 +112,7 @@ object OpenLessAndroidPreferences {
 
     // These readers also run before the native host is ready. Use a read-only
     // connection to the WAL database; never bootstrap Core on the IME thread.
-    private fun readPreferences(context: Context): JSONObject? {
+    private fun readPreferences(context: Context, failClosed: Boolean = false): JSONObject? {
         val files = preferenceFiles(context).distinctBy { it.absolutePath }
         val db = File(files.first().parentFile, "openless.sqlite3")
         val escape = System.getenv("OPENLESS_STORE_BACKEND") == "json"
@@ -124,11 +126,13 @@ object OpenLessAndroidPreferences {
             } catch (error: SQLiteException) {
                 // During initial migration the table may not exist yet.
                 Log.w(TAG, "Could not read native settings database", error)
+                if (failClosed) return null
             } catch (error: org.json.JSONException) {
                 Log.w(TAG, "Invalid native settings payload", error)
                 return null
             }
         }
+        if (!escape && db.isFile && failClosed) return null
         for (file in files) {
             val source = if (escape && !file.isFile) File(file.path + ".migrated.bak") else file
             if (!source.isFile) continue

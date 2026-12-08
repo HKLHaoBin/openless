@@ -3,6 +3,17 @@ package com.openless.app.mainui.screens
 /** Japanese native UI catalog. Keys are the canonical English copy, shared across screens. */
 internal object NativeJapaneseCopy {
     private val messages = listOf("""
+Allow cursor context|カーソル周辺の文脈の読み取りを許可
+When cursor context is off, text before and after the editor cursor is not read or sent. Debug recordings contain your voice; retain them only for troubleshooting.|カーソルの文脈をオフにすると、カーソル前後の文章は読み取られず送信されません。デバッグ録音には音声が含まれるため、問題の調査時だけ保存してください。
+The active channel is not ready. Check its configuration or select another channel.|選択中のチャネルは準備ができていません。設定を確認するか別のチャネルを選択してください。
+Disable channel (keep configuration)|チャネルを無効にする（設定を保持）
+Enable channel|チャネルを有効にする
+Advanced text processing|テキスト処理の詳細設定
+Skip polish threshold (characters; 0 disables)|文章調整をスキップする文字数（0 で無効）
+Polish context window (minutes; 0 disables)|文章調整の文脈保持時間（分、0 で無効）
+Enable polish strategy|文章調整の戦略を有効にする
+Advanced controls apply to the next request; polish strategy uses the saved strategy script.|詳細設定は次回の処理から反映されます。文章調整の戦略には保存済みのスクリプトを使用します。
+Bottom offset|下端の余白
 History is retained by entry count; debug audio is cleaned up by age. Lower limits prune older data on subsequent writes. Retain audio only for troubleshooting.|履歴は件数、デバッグ録音は日数で保存します。上限を減らすと次回の書き込み時に古いデータが削除されます。録音は問題の調査時だけ保存してください。
 The snapshot contains fields this device cannot restore losslessly. Restore did not complete. Keep your data and provide OpenLessSyncRestore logs.|この端末で情報を失わずに復元できない項目が含まれています。復元は完了していません。データを保持し、OpenLessSyncRestore のログを提供してください。
 Merge verification failed; local changes were rolled back. Preview again before retrying; nothing was replayed automatically.|マージの検証に失敗し、端末の変更を元に戻しました。再試行前に再プレビューしてください。自動再送はしません。

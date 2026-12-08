@@ -18,6 +18,46 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[29], application=Application::class, manifest=Config.NONE)
 class ImePrivacyBypassTest {
+    @Test fun disabledCursorContextNeverReadsEditorTextOrCreatesAnOutboundContext() {
+        val service = Robolectric.buildService(OpenLessImeService::class.java).get()
+        val preferences = java.io.File(java.io.File(service.filesDir, "OpenLess"), "preferences.json")
+        preferences.parentFile!!.mkdirs()
+        val original = preferences.takeIf { it.exists() }?.readBytes()
+        try {
+            preferences.writeText("{\"cursorContextEnabled\":false}")
+            InputMethodService::class.java.getDeclaredField("mInputEditorInfo").apply { isAccessible = true }
+                .set(service, EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT; packageName = "editor.fixture" })
+            var reads = 0
+            val connection = object : android.view.inputmethod.BaseInputConnection(android.view.View(service), true) {
+                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence { reads++; return "private before" }
+                override fun getTextAfterCursor(length: Int, flags: Int): CharSequence { reads++; return "private after" }
+            }
+            InputMethodService::class.java.getDeclaredField("mStartedInputConnection").apply { isAccessible = true }.set(service, connection)
+            val context = OpenLessImeService::class.java.getDeclaredMethod("captureCursorContext").apply { isAccessible = true }.invoke(service)
+            assertNull(context)
+            assertEquals(0, reads)
+        } finally {
+            if (original == null) preferences.delete() else preferences.writeBytes(original)
+        }
+    }
+    @Test fun cursorContextPermissionFailsClosedInsteadOfUsingStaleLegacyPreferences() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val directory = java.io.File(context.filesDir, "OpenLess").apply { mkdirs() }
+        val prefs = java.io.File(directory, "preferences.json")
+        val database = java.io.File(directory, "openless.sqlite3")
+        val oldPrefs = prefs.takeIf { it.exists() }?.readBytes()
+        val oldDb = database.takeIf { it.exists() }?.readBytes()
+        try {
+            prefs.delete(); database.delete()
+            assertFalse(OpenLessAndroidPreferences.cursorContextEnabled(context))
+            prefs.writeText("{\"cursorContextEnabled\":true}")
+            database.writeText("unreadable authoritative database")
+            assertFalse(OpenLessAndroidPreferences.cursorContextEnabled(context))
+        } finally {
+            if (oldPrefs == null) prefs.delete() else prefs.writeBytes(oldPrefs)
+            if (oldDb == null) database.delete() else database.writeBytes(oldDb)
+        }
+    }
     @Test fun rejectedSpeechLeaseConfirmationCopiesWithoutAnyEditorWrite() {
         val service=Robolectric.buildService(OpenLessImeService::class.java).get()
         InputMethodService::class.java.getDeclaredField("mInputEditorInfo").apply{isAccessible=true}.set(service,EditorInfo().apply{inputType=InputType.TYPE_CLASS_TEXT})

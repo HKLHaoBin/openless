@@ -2034,12 +2034,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             runCatching {
                 val array = org.json.JSONArray(OpenLessNative.nativeVocabularyPhrases())
                 (0 until array.length()).mapTo(mutableSetOf()) { array.getString(it) }
-            }.getOrDefault(emptySet())
-        } else emptySet()
+            }.getOrNull()
+        } else null
         fun item(entry: ClipboardEntry) = ImeClipboardPanel.Item(
             text = entry.text,
             favorite = entry.favorite,
-            inDictionary = entry.text in vocabulary,
+            inDictionary = vocabulary?.contains(entry.text),
             select = {
                 if (clipboardActionCurrent(epoch)) pasteClipboardHistory(entry.text)
             },
@@ -2056,7 +2056,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 }
             },
             toggleDictionary = {
-                if (clipboardActionCurrent(epoch)) toggleClipboardDictionary(entry.text, entry.text in vocabulary)
+                if (clipboardActionCurrent(epoch)) {
+                    if (vocabulary == null) {
+                        OpenLessNativeNotice.makeText(this, ui("无法读取词典，请重试", "Dictionary unavailable; please retry"), Toast.LENGTH_SHORT).show()
+                        renderClipboardPanel()
+                    } else toggleClipboardDictionary(entry.text, entry.text in vocabulary)
+                }
             },
         )
         panel.render(

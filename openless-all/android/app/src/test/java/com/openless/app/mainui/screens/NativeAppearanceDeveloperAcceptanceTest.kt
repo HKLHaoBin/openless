@@ -32,7 +32,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
     private fun pump(host: UiFixtureGateway) { repeat(12) { host.drainWorker(); shadowOf(Looper.getMainLooper()).idle() } }
     private fun locale(locale: Locale, run: () -> Unit) { val old = Locale.getDefault(); try { Locale.setDefault(locale); run() } finally { Locale.setDefault(old) } }
     private val caps = NativeMainCapabilities(setOf("list_channels", "list_provider_descriptors", "get_native_channel_fields", "get_settings_snapshot", "get_native_omni_status", "create_channel", "set_credential", "update_setting_fields"), true, false, false)
-    @Test fun emptyModelListOffersAddAndNeverRendersPresetProviders() = locale(Locale.US) {
+    @Test fun emptyModelListOffersAddAndKeepsUnreadyActiveProviderVisible() = locale(Locale.US) {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val host = UiFixtureGateway().apply { channelsOverride = JSONArray(); configuredOmni = JSONArray() }
             val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
@@ -40,7 +40,8 @@ class NativeAppearanceDeveloperAcceptanceTest {
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("No model channels configured.") })
             assertTrue(host.requests.single { it.first == "list_channels" && it.second.getString("kind") == "llm" }.second.getBoolean("configuredOnly"))
             assertTrue(all(page).filterIsInstance<TextView>().any { it.text == "+ Add provider" })
-            assertFalse(all(page).filterIsInstance<TextView>().any { it.text == "Test channel" || it.text == "Custom compatible API" })
+            assertFalse(all(page).filterIsInstance<TextView>().any { it.text == "Test channel" })
+            assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("The active channel is not ready.") })
             page.close()
         }
     }
@@ -54,7 +55,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
                 val host = UiFixtureGateway()
                 val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "validate_native_channel"), MainUiTheme.light()) { _, _ -> }
                 owner.get().setContentView(page); pump(host)
-                val test = all(page).filterIsInstance<MainSettingsRow>().single {
+                val test = all(page).filterIsInstance<MainSettingsRow>().last {
                     it.contentDescription.toString().startsWith(button) && it.contentDescription.toString().contains("Added channel")
                 }
                 fun runTest() { test.performClick(); pump(host) }
@@ -75,6 +76,47 @@ class NativeAppearanceDeveloperAcceptanceTest {
                 assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().endsWith(success) })
                 page.close()
             }
+        }
+    }
+    @Test fun disablingLanguageChannelKeepsConfigurationAndDoesNotDeleteOrPrefer() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway()
+            val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            all(page).filterIsInstance<MainSettingsRow>().single { it.contentDescription.toString().startsWith("Disable channel (keep configuration)") }.performClick()
+            pump(host)
+            val request = host.requests.single { it.first == "set_channel_enabled" }.second
+            assertEquals("llm", request.getString("kind")); assertFalse(request.getBoolean("enabled"))
+            assertTrue(host.requests.none { it.first in setOf("delete_channel", "reorder_channels", "remove_credential") })
+            assertTrue(all(page).filterIsInstance<MainSettingsRow>().any { it.contentDescription.toString().startsWith("Enable channel") })
+            page.close()
+        }
+    }
+    @Test fun cloudAsrHasARealValidationAction() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway()
+            val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "validate_native_channel"), MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            all(page).filterIsInstance<MainSettingsRow>().first { it.contentDescription.toString().startsWith("Test channel") }.performClick()
+            pump(host)
+            val request = host.requests.single { it.first == "validate_native_channel" }.second
+            assertEquals("asr", request.getString("kind")); assertEquals("channel1", request.getString("id"))
+            page.close()
+        }
+    }
+    @Test fun unreadyActiveIdentityIsMarkedInsteadOfTheFirstVisibleChannel() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway().apply {
+                activeChannelId = "second"; activeChannelReady = false
+                channelsOverride = JSONArray().put(JSONObject().put("id", "first").put("name", "Ready first").put("providerType", "openai").put("enabled", true))
+                    .put(JSONObject().put("id", "second").put("name", "Actual active").put("providerType", "openai").put("enabled", true))
+            }
+            val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            assertFalse(all(page).any { it.isSelected && it.contentDescription?.toString()?.startsWith("Ready first") == true })
+            assertEquals(2, all(page).count { it.isSelected && it.contentDescription?.toString()?.startsWith("Actual active") == true })
+            assertTrue(all(page).filterIsInstance<TextView>().any { it.text.toString().startsWith("The active channel is not ready.") })
+            page.close()
         }
     }
     @Test fun selectedAccentNameIsLocalizedAndCanvasIsAnIndependentCard() {
@@ -167,12 +209,12 @@ class NativeAppearanceDeveloperAcceptanceTest {
         assertTrue(NativeScreenData.optionalProviderKey(provider, "http://192.168.1.10:1234/v1"))
         assertFalse(NativeScreenData.optionalProviderKey(provider.copy(authRequirement = "api_key"), "http://192.168.1.10:1234/v1"))
     }
-    @Test fun developerHasNoFakePolishOrStreamingSwitchAndCancelNeverCreatesAChannel() = locale(Locale.US) {
+    @Test fun developerShowsCoreStrategyWithoutFakeStreamingSwitchAndCancelNeverCreatesAChannel() = locale(Locale.US) {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val host = UiFixtureGateway()
             val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
             owner.get().setContentView(page); pump(host)
-            assertTrue(all(page).none { it is NativeSwitch })
+            assertEquals(1, all(page).filterIsInstance<NativeSwitch>().size) // real Core polish strategy, not a fake pipeline switch
             page.editProvider("llm", null); pump(host)
             val sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
             val form = all(sheet.window!!.decorView).filterIsInstance<NativeChannelEditorView>().single()

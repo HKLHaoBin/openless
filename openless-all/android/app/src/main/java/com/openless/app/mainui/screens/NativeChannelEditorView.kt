@@ -101,7 +101,7 @@ internal class NativeChannelEditorView(private val activity: Activity, private v
             val keyOptional = NativeScreenData.optionalProviderKey(descriptor, endpoint)
             val ok = !busy && !uncertain && inputs.isNotEmpty() && inputs.all { (f, view) ->
                 val value = view.text.toString().trim()
-                when { f.secret -> channel != null || keyOptional || value.isNotEmpty(); f.account.endsWith(".endpoint") -> NativeScreenData.validProviderEndpoint(value, allowWebSocket = kind == "asr"); else -> value.isNotEmpty() }
+                when { f.secret -> channel != null || keyOptional || value.isNotEmpty(); f.account.endsWith(".endpoint") -> NativeScreenData.validProviderEndpoint(value, descriptor); else -> value.isNotEmpty() }
             }
             valid = ok; onValidityChanged?.invoke(ok)
             return ok

@@ -616,6 +616,7 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
                         key.as_str(),
                         "/themeMode" | "/historyRetentionDays" | "/historyMaxEntries" | "/recordAudioForDebug" | "/androidOverlayTrigger" | "/androidOverlayActivationMode" | "/androidOverlaySizeDp" | "/translationTargetLanguage"
                             | "/pipelineMode" | "/multimodalPipelineEnabled" | "/localAsrFallbackEnabled"
+                            | "/cursorContextEnabled" | "/polishSkipMaxChars" | "/polishContextWindowMinutes" | "/polishStrategyEnabled"
                             | "/audioEnhancementEnabled" | "/audioDsp/noiseReduction" | "/audioDsp/agcEnabled" | "/audioDsp/dereverbLevel"
                     )
                 })
@@ -645,8 +646,13 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
             if edits.get("/audioDsp/dereverbLevel").is_some_and(|v| !v.as_u64().is_some_and(|n| n <= 100)) {
                 return Err("Dereverb level must be an integer from 0 to 100".into());
             }
-            for key in ["/multimodalPipelineEnabled", "/localAsrFallbackEnabled", "/audioEnhancementEnabled", "/audioDsp/agcEnabled"] {
+            for key in ["/cursorContextEnabled", "/polishStrategyEnabled", "/multimodalPipelineEnabled", "/localAsrFallbackEnabled", "/audioEnhancementEnabled", "/audioDsp/agcEnabled"] {
                 if edits.get(key).is_some_and(|value| !value.is_boolean()) { return Err("Expected a boolean setting".into()); }
+            }
+            for (key, max) in [("/polishSkipMaxChars", 50), ("/polishContextWindowMinutes", 60)] {
+                if edits.get(key).is_some_and(|value| !value.as_u64().is_some_and(|n| n <= max)) {
+                    return Err(format!("{key} must be an integer from 0 to {max}"));
+                }
             }
             let revision = args["expectedRevision"]
                 .as_u64()
@@ -690,14 +696,20 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
         "list_channels" => host.runtime.block_on(async {
             let kind = channel_kind(&args)?;
             let channels = b.list_channels(kind).await.map_err(|e| e.to_string())?;
+            let slot = match kind { openless_core::ChannelKind::Asr => openless_core::ProviderSlot::Asr, openless_core::ChannelKind::Llm => openless_core::ProviderSlot::Llm };
+            // Match Core provider_resolution: execution uses the full enabled order, never the filtered UI list.
+            let active = if channels.is_empty() { Some(b.active_provider(slot).await.map_err(|e| e.to_string())?) }
+                else { channels.iter().find(|channel| channel.enabled).map(|channel| channel.id.clone()) };
             let mut visible = Vec::new();
+            let mut active_ready = false;
             for channel in channels {
-                if kind != openless_core::ChannelKind::Llm || args["configuredOnly"] != true
-                    || language_provider_configured(b, &channel.id, &channel.provider_type, false).await? {
+                let ready = kind != openless_core::ChannelKind::Llm || language_provider_configured(b, &channel.id, &channel.provider_type, false).await?;
+                if Some(&channel.id) == active.as_ref() { active_ready = ready && channel.enabled; }
+                if args["configuredOnly"] != true || ready || Some(&channel.id) == active.as_ref() {
                     visible.push(channel);
                 }
             }
-            Ok::<_, String>(json!(visible))
+            Ok::<_, String>(json!({"items":visible,"total":visible.len(),"activeChannelId":active,"activeChannelReady":active_ready}))
         })?,
         "list_provider_descriptors" => {
             let kind = match required(&args, "kind")? {
@@ -1175,8 +1187,6 @@ unavailable_string0!(
 );
 macro_rules! unavailable_voidstring {($($name:ident),+)=>{$(#[no_mangle]pub extern "system" fn $name(mut env:JNIEnv,_class:JClass,_value:JString){throw(&mut env,stringify!($name));})+};}
 unavailable_voidstring!(
-    Java_com_openless_app_OpenLessNative_nativeAddVocabularyWord,
-    Java_com_openless_app_OpenLessNative_nativeRemoveVocabularyWord,
     Java_com_openless_app_OpenLessNative_nativeRemoveCorrectionRule
 );
 #[no_mangle]
@@ -1189,9 +1199,48 @@ pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeAddCorrectionR
     throw(&mut env, "correction mutation");
 }
 unavailable_string0!(
-    Java_com_openless_app_OpenLessNative_nativeCorrectionRulePatterns,
-    Java_com_openless_app_OpenLessNative_nativeVocabularyPhrases
+    Java_com_openless_app_OpenLessNative_nativeCorrectionRulePatterns
 );
+fn clipboard_vocabulary(b: &OpenLessBackend, action: &str, phrase: Option<String>) -> Result<Value, String> {
+    match action {
+        "list" => Ok(json!(b.list_vocabulary().map_err(|e| e.to_string())?.into_iter().map(|entry| entry.phrase).collect::<Vec<_>>())),
+        "add" => {
+            let phrase = phrase.ok_or("Missing phrase")?;
+            if phrase.trim().is_empty() || phrase.len() > 512 || phrase.contains(['\r', '\n']) { return Err("Invalid vocabulary phrase".into()); }
+            b.add_vocabulary(phrase, None).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "remove" => {
+            let phrase = phrase.ok_or("Missing phrase")?;
+            for entry in b.list_vocabulary().map_err(|e| e.to_string())? {
+                if entry.phrase == phrase { b.remove_vocabulary(&entry.id).map_err(|e| e.to_string())?; }
+            }
+            Ok(Value::Null)
+        }
+        _ => Err("Unknown vocabulary action".into()),
+    }
+}
+#[no_mangle]
+pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeVocabularyPhrases(mut env: JNIEnv, _class: JClass) -> jstring {
+    match HOST.get().ok_or_else(|| "Core not initialized".to_owned()).and_then(|host| clipboard_vocabulary(&host.backend, "list", None)) {
+        Ok(value) => export(&mut env, &value.to_string()),
+        Err(error) => { let _ = env.throw_new("java/lang/IllegalStateException", error); std::ptr::null_mut() }
+    }
+}
+macro_rules! vocabulary_mutation {
+    ($name:ident, $action:literal) => {
+        #[no_mangle]
+        pub extern "system" fn $name(mut env: JNIEnv, _class: JClass, phrase: JString) {
+            let result = text(&mut env, &phrase).and_then(|phrase| {
+                let host = HOST.get().ok_or("Core not initialized")?;
+                clipboard_vocabulary(&host.backend, $action, Some(phrase))
+            });
+            if let Err(error) = result { let _ = env.throw_new("java/lang/IllegalStateException", error); }
+        }
+    };
+}
+vocabulary_mutation!(Java_com_openless_app_OpenLessNative_nativeAddVocabularyWord, "add");
+vocabulary_mutation!(Java_com_openless_app_OpenLessNative_nativeRemoveVocabularyWord, "remove");
 #[no_mangle]
 pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeAddLearnedVocabulary(
     mut env: JNIEnv,
@@ -1692,7 +1741,7 @@ mod tests {
                     .is_array()
             );
             assert!(dispatch(&host, "list_channels", json!({"kind":"llm"}))
-                .unwrap()
+                .unwrap()["items"]
                 .is_array());
             assert!(dispatch(&host, "list_local_models", json!({}))
                 .unwrap()
@@ -1720,6 +1769,40 @@ mod tests {
         close_preferences_fixture(host);
     }
 
+    #[test]
+    fn clipboard_vocabulary_uses_core_and_removes_by_exact_phrase() {
+        let host = preferences_fixture("clipboard-vocabulary");
+        let b = &host.backend;
+        clipboard_vocabulary(b, "add", Some("Exact phrase".into())).unwrap();
+        clipboard_vocabulary(b, "add", Some("Exact phrase extra".into())).unwrap();
+        assert_eq!(clipboard_vocabulary(b, "list", None).unwrap().as_array().unwrap().len(), 2);
+        clipboard_vocabulary(b, "remove", Some("Exact phrase".into())).unwrap();
+        assert_eq!(clipboard_vocabulary(b, "list", None).unwrap(), json!(["Exact phrase extra"]));
+        assert!(clipboard_vocabulary(b, "add", Some("".into())).is_err());
+        close_preferences_fixture(host);
+    }
+    #[test]
+    fn native_privacy_and_polish_settings_are_validated_revisioned_and_persisted() {
+        let host = preferences_fixture("privacy-polish");
+        let before = dispatch(&host, "get_settings_snapshot", json!({})).unwrap();
+        let rev = before["revision"].as_u64().unwrap();
+        for (key, invalid) in [("/cursorContextEnabled", json!(1)), ("/polishStrategyEnabled", json!("true")),
+            ("/polishSkipMaxChars", json!(51)), ("/polishSkipMaxChars", json!(-1)),
+            ("/polishContextWindowMinutes", json!(61)), ("/polishContextWindowMinutes", json!(1.5))] {
+            assert!(dispatch(&host, "update_setting_fields", json!({"edits":{key:invalid},"expectedRevision":rev})).is_err());
+        }
+        let edits = json!({"/cursorContextEnabled":false,"/polishSkipMaxChars":8,"/polishContextWindowMinutes":17,"/polishStrategyEnabled":true});
+        let saved = dispatch(&host, "update_setting_fields", json!({"edits":edits,"expectedRevision":rev})).unwrap();
+        for (key, value) in edits.as_object().unwrap() { assert_eq!(&saved["preferences"][&key[1..]], value); }
+        assert!(dispatch(&host, "update_setting_fields", json!({"edits":edits,"expectedRevision":rev})).is_err());
+        let data = host.data.clone();
+        host.runtime.block_on(host.backend.shutdown()).unwrap();
+        drop(host);
+        let reopened = build(data).unwrap();
+        let persisted = dispatch(&reopened, "get_settings_snapshot", json!({})).unwrap();
+        for (key, value) in edits.as_object().unwrap() { assert_eq!(&persisted["preferences"][&key[1..]], value); }
+        close_preferences_fixture(reopened);
+    }
     #[test]
     fn native_vocabulary_pages_filter_by_core_marker_before_offsets() {
         let host = preferences_fixture("native-vocabulary");

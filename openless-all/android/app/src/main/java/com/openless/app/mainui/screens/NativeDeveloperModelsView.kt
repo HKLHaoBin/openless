@@ -25,16 +25,18 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     private var dialog: NativeSheetDialog? = null
     private var editor: NativeChannelEditorView? = null
     private val providerMenu = NativeSettingsMenu(activity, theme)
-    val hasModal get() = dialog?.isShowing == true || editor?.hasModal == true || providerMenu.isShowing
+    val hasModal get() = dialog?.isShowing == true || editor?.hasModal == true || providerMenu.isShowing || polish.hasModal
     private val pipeline = group(t("处理管线", "Processing pipeline"))
     private val speech = group(t("语音识别", "Speech recognition"))
     private val omni = group(t("多模态音频模型", "Multimodal audio models"))
     private val language = group(t("文字处理", "Text processing"))
+    private val polish = NativePolishSettingsView(activity, gateway, caps, theme)
     private val status = MainUiViews.text(activity, "", 13f, theme.danger).apply { visibility = GONE }
     private val selector = NativeSegmentedControl(activity,
         listOf(t("传统模式", "Traditional"), t("多模态模型", "Multimodal model")), theme, ::selectPipeline)
     init {
         orientation = VERTICAL
+        addView(polish, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(24) })
         omni.visibility = GONE
         val pipelineBody = MainUiViews.column(activity, 16)
         pipelineBody.addView(selector)
@@ -83,16 +85,27 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         group.clearRows()
         read("list_channels", JSONObject().put("kind", kind).put("configuredOnly", kind == "llm"), group, NativeScreenData::channels) { page ->
             if (kind == "llm" && page.items.isEmpty()) emptyModels(group)
-            val preferred = page.items.firstOrNull { it.enabled }?.id
+            val preferred = page.activeChannelId
+            if (!page.activeChannelReady) group.addControl(MainUiViews.text(activity,
+                t("当前选中渠道尚未就绪，请检查配置或选择其他渠道", "The active channel is not ready. Check its configuration or select another channel."), 13f, theme.danger))
             page.items.forEach { channel ->
                 val nativeSpeech = channel.provider in setOf("sherpa-onnx-local", "sherpa-onnx", "apple-speech")
                 val loginBound = channel.provider in setOf("chatgpt_siwc", "codex_oauth")
                 val detail = words.provider(channel.provider) + if (!channel.enabled) t(" · 已停用", " · Disabled") else ""
-                providerRow(group, channel.name.ifBlank { words.provider(channel.provider) }, detail, channel.enabled && channel.id == preferred,
+                providerRow(group, channel.name.ifBlank { words.provider(channel.provider) }, detail, channel.id == preferred,
                     choose = { if (nativeSpeech) open(Page.LOCAL_MODELS, null) else if (!loginBound) selectChannel(kind, channel) },
                     edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
                     delete = if (nativeSpeech || loginBound || (kind == "llm" && page.items.size <= 1)) null else ({ deleteChannel(kind, channel) }))
-                if (kind == "llm") testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) })
+                if (!nativeSpeech && !loginBound) testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) })
+                if (kind == "llm" && !loginBound && "set_channel_enabled" in caps.commands) {
+                    action(group, if (channel.enabled) t("停用渠道（保留配置）", "Disable channel (keep configuration)") else t("启用渠道", "Enable channel"), channel.name) {
+                        val command = NativeScreenData.channelCommand(kind, channel, NativeChannelAction.TOGGLE_ENABLED)
+                        busy = true
+                        gateway.invoke(scope, command.command, command.args, NativeScreenData::completedMutation) {
+                            if (!closed) { busy = false; if (it.isFailure) message(t("保存未确认，请核对状态", "Save not confirmed; check status")); reloadChannels(kind) }
+                        }
+                    }
+                }
             }
             action(group, t("+ 添加提供商", "+ Add provider")) { editProvider(kind, null) }
             if (kind == "asr") action(group, t("管理本地语音模型", "Manage Sherpa models"),
@@ -194,7 +207,9 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
             val ids = (0 until (configured?.length() ?: 0)).map { configured!!.getString(it) }.toSet()
             read("list_provider_descriptors", JSONObject().put("kind", "omni"), omni, NativeScreenData::providerDescriptors) { providers ->
                 if (ids.isEmpty()) emptyModels(omni)
-                providers.filter { it.providerType in ids }.forEach { provider ->
+                if (active !in ids) omni.addControl(MainUiViews.text(activity,
+                    t("当前选中渠道尚未就绪，请检查配置或选择其他渠道", "The active channel is not ready. Check its configuration or select another channel."), 13f, theme.danger))
+                providers.filter { it.providerType in ids || it.providerType == active }.forEach { provider ->
                     providerRow(omni, words.provider(provider.providerType), provider.defaultModel.orEmpty(), active == provider.providerType,
                         choose = {
                             if (active != provider.providerType && "set_native_omni_provider" in caps.commands) {
@@ -285,7 +300,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     }
     fun close() {
         providerMenu.dismiss()
-        closed = true; editor?.close(); editor = null; dialog?.dismiss(); dialog = null
+        closed = true; polish.close(); editor?.close(); editor = null; dialog?.dismiss(); dialog = null
         scope.close(); android.transition.TransitionManager.endTransitions(this)
     }
 }

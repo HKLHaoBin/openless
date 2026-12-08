@@ -85,6 +85,8 @@ class UiFixtureGateway : NativeUiGateway {
     var failModelActivationAck = false
     var channelEnabled = true
     var channelsOverride: JSONArray? = null
+    var activeChannelId = "channel1"
+    var activeChannelReady = true
     var channelTestOk = true
     var failChannelTest = false
     var translationWritable = true
@@ -203,6 +205,7 @@ class UiFixtureGateway : NativeUiGateway {
             "rename_channel", "set_channel_enabled", "reorder_channels", "delete_channel" -> {
                 mutationArguments.add(args)
                 if (command == "reorder_channels" && args.getString("kind") == "asr") localActive = false
+                if (command == "set_channel_enabled") channelEnabled = args.getBoolean("enabled")
                 JSONObject.NULL
             }
             "get_native_account_status" -> JSONObject().put("signedIn", !loginRecovery || pendingLogin == null).put("login","fixture-user")
@@ -245,7 +248,9 @@ class UiFixtureGateway : NativeUiGateway {
             "list_local_models" -> legacyModels
             "get_host_port_status" -> JSONObject().put("schemaVersion", 1).put("readyForDistribution", false).put("recorder", "fixture-recorder").put("textInsertion", "fixture-insertion").put("overlayControl", "not-implemented")
             "get_settings" -> JSONObject().put("themeMode", "system").put("historyRetentionDays", 30).put("recordAudioForDebug", false)
-            "list_channels" -> channelsOverride ?: JSONArray().put(JSONObject().put("id", "channel1").put("name", "Added channel").put("providerType", "openai").put("enabled", channelEnabled))
+            "list_channels" -> (channelsOverride ?: JSONArray().put(JSONObject().put("id", "channel1").put("name", "Added channel").put("providerType", "openai").put("enabled", channelEnabled))).let { items ->
+                JSONObject().put("items", items).put("total", items.length()).put("activeChannelId", activeChannelId).put("activeChannelReady", activeChannelReady)
+            }
             "add_vocab", "update_vocab", "update_native_vocabulary_entry", "remove_vocab", "set_vocab_enabled" -> {
                 mutationArguments.add(args)
                 duringMutation?.invoke()
@@ -1680,7 +1685,7 @@ class NativeMainActivityTest {
         assertSame(view, all(root(activity)).filterIsInstance<NativeSpeechSettingsView>().single())
         assertTrue(button(selector, "Multimodal model").isSelected)
         assertFalse(view.busy)
-        assertEquals(2, host.commands.count { it == "get_settings_snapshot" })
+        assertEquals(3, host.commands.count { it == "get_settings_snapshot" }) // pipeline initial/readback plus independent polish controls
         assertTrue(texts(view).any { it.contains("not confirmed") })
     }
     @Test fun returningFromAndroidSettingsRefreshesTheSameRowsWithoutWritingOrStartingCapture() {
