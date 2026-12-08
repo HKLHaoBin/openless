@@ -14,6 +14,7 @@ mod credentials;
 mod host_graph;
 mod local_models;
 pub mod ime_actor;
+mod sync_diagnostics;
 pub mod insertion;
 #[path = "../../../app/shared/remote_tls/mobile_host.rs"]
 mod remote_microphone;
@@ -966,6 +967,7 @@ pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeInitialize(
     ctx: JObject,
 ) -> jstring {
     let value = guarded(|| {
+        sync_diagnostics::install();
         context::register(&mut env, ctx)?;
         context::reject_main_thread()?;
         initialize(context::files_dir()?)

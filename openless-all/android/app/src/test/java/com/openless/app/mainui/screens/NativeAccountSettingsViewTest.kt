@@ -42,6 +42,7 @@ class NativeAccountSettingsViewTest {
         val calls=mutableListOf<String>()
         val arguments=mutableListOf<Pair<String, JSONObject>>()
         var fail: String? = null
+        var failReason = "fixture failure"
         var nextStep = "create"
         var pending: JSONObject? = null
         var pollResult = "signed_in"
@@ -60,7 +61,7 @@ class NativeAccountSettingsViewTest {
             .put("canCheckBackupMetadata",consent).put("account",JSONObject().put("login","not-the-github-account"))
         private val queue=NativeCommandQueue(Executor{worker.addLast(it)},Executor{it.run()}){cmd,raw->
             calls+=cmd; arguments += cmd to JSONObject(raw)
-            if (fail == cmd) error("fixture failure")
+            if (fail == cmd) error(failReason)
             val value:Any=when(cmd){
                 "get_native_account_status"->JSONObject().put("signedIn",github).put("login",if(github)"actual-github-user" else "")
                 "cloud_sync_e2ee_status"->status()
@@ -102,6 +103,28 @@ class NativeAccountSettingsViewTest {
     private fun view(a:Activity,h:Host,flow:NativeAccountFlow=NativeAccountFlow()): NativeAccountSettingsView {
         flow.resume(h, h.commands)
         return NativeAccountSettingsView(a,h,NativeMainCapabilities(h.commands,false,false,false),flow,MainUiTheme.light())
+    }
+    @Test fun mergeFailuresExplainRecoveryAndNeverReplayTheWrite() {
+        for ((reason, expected) in listOf(
+            "sync_restore_rolled_back" to "local changes were rolled back",
+            "recovery_required" to "writes are paused",
+            "stale_preview" to "Reopen the preview",
+            "sync_conflict_choice_required" to "every conflict")) {
+            Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+                val h = Host().apply { github = true; syncState = "ready"; fail = "cloud_sync_e2ee_apply_restore"; failReason = "$reason SECRET_PAYLOAD" }
+                val v = view(owner.get(), h); h.pump()
+                row(v, "Restore and merge conflicts").performClick(); h.pump()
+                val sheet = ShadowDialog.getLatestDialog() as NativeSheetDialog
+                all(sheet.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == "Merge cloud and local data" }.performClick(); h.pump()
+                assertEquals(1, h.calls.count { it == "cloud_sync_e2ee_apply_restore" })
+                assertTrue(text(v).any { it.contains(expected) })
+                assertFalse(text(v).any { it.contains("SECRET_PAYLOAD") })
+                assertEquals("cloud_sync_e2ee_status", h.calls.last())
+                v.refresh(); h.pump()
+                assertEquals(1, h.calls.count { it == "cloud_sync_e2ee_apply_restore" })
+                v.close()
+            }
+        }
     }
     @Test fun disabledUnlockedConflictStillOffersRestoreInsteadOfPasswordSetup() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->

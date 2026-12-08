@@ -4,6 +4,11 @@ package com.openless.app.mainui.screens
 internal object NativeJapaneseCopy {
     private val messages = listOf("""
 History is retained by entry count; debug audio is cleaned up by age. Lower limits prune older data on subsequent writes. Retain audio only for troubleshooting.|履歴は件数、デバッグ録音は日数で保存します。上限を減らすと次回の書き込み時に古いデータが削除されます。録音は問題の調査時だけ保存してください。
+Merge verification failed; local changes were rolled back. Preview again before retrying; nothing was replayed automatically.|マージの検証に失敗し、端末の変更を元に戻しました。再試行前に再プレビューしてください。自動再送はしません。
+Merge needs safe recovery; writes are paused. Keep local data and refresh status.|安全な復旧が必要なため書き込みを停止しました。端末データを保持し、状態を更新してください。
+The merge preview expired or this device is busy. Reopen the preview and review choices before merging.|プレビューが期限切れか端末が使用中です。再度開き、選択を確認してからマージしてください。
+Choose a version for every conflict before merging.|すべての競合で残すバージョンを選択してください。
+Merge did not complete. Refresh status and preview again; it will not be resubmitted automatically.|マージは完了していません。状態を更新して再プレビューしてください。自動再送はしません。
 Continue enabling automatic sync|自動同期の有効化を続ける
 Check system permissions|システム権限を確認
 Retained entries (5–200)|保存件数（5～200 件）

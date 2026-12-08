@@ -211,7 +211,9 @@ pub async fn apply_sync_restore(
     )?;
     after.source_device = plan.context.target_device.clone();
     let after = validate_sync_documents(after, plan.context.observed_revision)?;
-    lease.preflight(&after).await?;
+    lease.preflight(&after).await.map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_preflight error={e:?}"); e
+    })?;
     let mut journal = Journal {
         schema_version: 1,
         scope: plan.context.scope.clone(),
@@ -533,14 +535,31 @@ async fn replace_and_verify(
     lease: &mut dyn RestoreLease,
     expected: ValidatedSyncDocuments,
 ) -> DocumentResult<()> {
-    lease.replace(expected.clone()).await?;
-    lease.reload().await?;
-    let actual = export_snapshot(lease.capture().await?)?.documents;
+    lease.replace(expected.clone()).await.map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_replace error={e:?}"); e
+    })?;
+    lease.reload().await.map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_reload error={e:?}"); e
+    })?;
+    let snapshot = lease.capture().await.map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_recapture error={e:?}"); e
+    })?;
+    let actual = export_snapshot(snapshot).map_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=reexport_encode error={e:?}"); e
+    })?.documents;
     if actual.set.documents != expected.set.documents
         || actual.set.tombstones != expected.set.tombstones
     {
+        // No values or arbitrary document IDs: preference keys are registry-defined.
+        let changed_preferences: Vec<_> = actual.set.documents.iter()
+            .filter(|doc| doc.kind == crate::cloud_sync_e2ee_protocol::types::DocumentKind::Preferences
+                && super::registry::preference_field(&doc.id).is_some()
+                && !expected.set.documents.contains(doc))
+            .map(|doc| doc.id.as_str()).collect();
+        log::warn!(target: "openless_sync_restore", "stage=reexport_verify outcome=mismatch actual_count={} expected_count={} changed_preference_keys={changed_preferences:?}", actual.set.documents.len(), expected.set.documents.len());
         return Err(DocumentError::RecoveryRequired);
     }
+    log::info!(target: "openless_sync_restore", "stage=reexport_verify outcome=verified");
     Ok(())
 }
 

@@ -102,7 +102,8 @@ internal class NativeAccountSettingsView(
             message.text = ""
             try {
                 result.fold(done) {
-                    message.text = t("操作未完成，请检查网络、密码及同步状态后重试。", "Could not complete. Check network, password and sync status before retrying.")
+                    message.text = if (command == "cloud_sync_e2ee_apply_restore") restoreFailure(it) else
+                        t("操作未完成，请检查网络、密码及同步状态后重试。", "Could not complete. Check network, password and sync status before retrying.")
                     // A failed/unknown write may have reached the server. Read status, never replay it.
                     if (command != STATUS && command != ACCOUNT) {
                         val failure = message.text
@@ -111,6 +112,18 @@ internal class NativeAccountSettingsView(
                 }
             } catch (_: Exception) { message.text = t("无法读取返回状态。", "Could not read the returned status.") }
             render()
+        }
+    }
+    private fun restoreFailure(error: Throwable): String {
+        val code = listOf("sync_restore_rolled_back", "recovery_required", "stale_preview", "sync_documents_source_changed", "runtime_busy", "sync_conflict_choice_required")
+            .firstOrNull { Regex("(?<![a-z_])$it(?![a-z_])").containsMatchIn(error.message.orEmpty()) } ?: "unclassified"
+        android.util.Log.w("OpenLessSyncRestore", "stage=ui_apply_restore outcome=failed reason=$code")
+        return when (code) {
+            "sync_restore_rolled_back" -> t("合并写入校验失败，已回滚本机更改。请重新预览后重试；未自动重放。", "Merge verification failed; local changes were rolled back. Preview again before retrying; nothing was replayed automatically.")
+            "recovery_required" -> t("合并需要安全恢复，已暂停写入。请保留本机数据并刷新状态。", "Merge needs safe recovery; writes are paused. Keep local data and refresh status.")
+            "stale_preview", "sync_documents_source_changed", "runtime_busy" -> t("合并预览已过期或本机正在使用。请重新打开预览，核对选择后再合并。", "The merge preview expired or this device is busy. Reopen the preview and review choices before merging.")
+            "sync_conflict_choice_required" -> t("请为所有冲突项选择保留版本后再合并。", "Choose a version for every conflict before merging.")
+            else -> t("合并未完成。请刷新状态并重新预览；不会自动重复提交。", "Merge did not complete. Refresh status and preview again; it will not be resubmitted automatically.")
         }
     }
     private fun action(label: String, command: String? = null, run: () -> Unit) {
@@ -428,6 +441,7 @@ internal class NativeAccountSettingsView(
             if (review != null) for (i in 0 until review.length()) form.addView(MainUiViews.text(activity,
                 if (review.getString(i) == "device_profile") t("请复核本机音频、模型路径和设备专属设置", "Review local audio, model paths and device-specific settings") else review.getString(i), 13f, theme.secondaryText))
             form.addView(MainUiViews.action(activity, t("合并云端与本机数据", "Merge cloud and local data"), theme, true) {
+                android.util.Log.i("OpenLessSyncRestore", "stage=ui_merge_click busy=$busy closed=$closed choices=${choices.length()}")
                 if (!busy && !closed) {
                     configDialog?.dismiss()
                     syncCommand("cloud_sync_e2ee_apply_restore", JSONObject().put("previewId", preview.getString("previewId"))

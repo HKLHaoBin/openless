@@ -119,7 +119,10 @@ pub async fn dispatch(b: &OpenLessBackend, command: &str, args: Value) -> Result
                 .map_err(|e| e.to_string())
         }
         "cloud_sync_e2ee_apply_restore" => {
-            let a: Restore = decode(args)?;
+            let a: Restore = decode(args).map_err(|error| {
+                log::warn!(target: "openless_sync_restore", "stage=jni_restore_decode outcome=invalid_arguments"); error
+            })?;
+            log::info!(target: "openless_sync_restore", "stage=jni_apply_restore choices={}", a.conflict_choices.len());
             b.cloud_sync_e2ee_apply_restore(a.preview_id, a.mode, a.conflict_choices)
                 .await
         }

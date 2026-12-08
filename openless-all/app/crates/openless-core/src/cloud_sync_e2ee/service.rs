@@ -2154,6 +2154,13 @@ impl EncryptedSyncService {
             self.run_once(&mut runtime).await
         }
         .await;
+        if let Err(failure) = &result {
+            let identifier = failure.message.as_str();
+            let safe = identifier.len() <= 96 && identifier.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+            log::warn!(target: "openless_sync_restore", "stage=apply_restore outcome=failed code={:?} reason={}", failure.code, if safe { identifier } else { "redacted" });
+        } else {
+            log::info!(target: "openless_sync_restore", "stage=apply_restore outcome=completed");
+        }
         self.finish(&mut runtime, &result);
         result.map(|()| self.status())
     }

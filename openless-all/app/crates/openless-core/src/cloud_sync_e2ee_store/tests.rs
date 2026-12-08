@@ -827,6 +827,85 @@ async fn complete_native_restore_keeps_all_history_order_unknown_preferences_and
 }
 
 #[tokio::test]
+async fn android_restore_optional_capsule_field_rolls_back_and_can_retry() {
+    let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-device", "android");
+    let before = fixture.export().await;
+    assert!(fixture.repo.preferences.get().capsule_display_mode_v2.is_none());
+    let mut desired = before.documents.documents().clone();
+    set_doc(&mut desired, DocumentKind::Preferences, "capsuleDisplayModeV2", json!("primaryScreen"));
+    fixture.credentials.failures.lock().unwrap().extend([true, false]);
+    let result = fixture.store.restore_scope(validate(desired.clone()), fixture.context(&before)).await;
+    assert_eq!(result.unwrap_err(), DocumentError::RestoreRolledBack);
+    assert!(fixture.repo.preferences.get().capsule_display_mode_v2.is_none());
+    let after = fixture.export().await;
+    assert_eq!(after.documents.documents().documents, before.documents.documents().documents);
+    assert!(!fixture.store.is_recovering());
+    fixture.store.restore_scope(validate(desired), fixture.context(&after)).await.unwrap();
+    assert_eq!(fixture.repo.preferences.get().capsule_display_mode_v2, Some(crate::CapsuleDisplayMode::PrimaryScreen));
+}
+
+#[tokio::test]
+async fn android_optional_capsule_crash_recovery_restores_absence() {
+    let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-device", "android");
+    let before = fixture.export().await;
+    let mut desired = before.documents.documents().clone();
+    set_doc(&mut desired, DocumentKind::Preferences, "capsuleDisplayModeV2", json!("primaryScreen"));
+    fixture.credentials.failures.lock().unwrap().extend([true, true, false]);
+    let result = fixture.store.restore_scope(validate(desired), fixture.context(&before)).await;
+    assert_eq!(result.unwrap_err(), DocumentError::RecoveryRequired);
+    assert!(fixture.store.is_recovering());
+    fixture.store.recover_registered().await.unwrap();
+    assert!(!fixture.store.is_recovering());
+    assert!(fixture.repo.preferences.get().capsule_display_mode_v2.is_none());
+    assert!(fixture.disk_preferences().get("capsuleDisplayModeV2").is_none());
+    assert_eq!(fixture.export().await.documents.documents().documents, before.documents.documents().documents);
+}
+
+#[tokio::test]
+async fn android_optional_device_preference_is_removed_on_rollback() {
+    let fixture = Fixture::with_profile(crate::PlatformProfile::android(true), "android-device", "android");
+    let before = fixture.export().await;
+    let mut desired = before.documents.documents().clone();
+    let profile = desired.documents.iter_mut().find(|d| d.kind == DocumentKind::DeviceProfile && d.id == "android-device").unwrap();
+    profile.value["preferences"]["qaShortcutBehavior"] = json!("draft");
+    fixture.credentials.failures.lock().unwrap().extend([true, false]);
+    let result = fixture.store.restore_scope(validate(desired.clone()), fixture.context(&before)).await;
+    assert_eq!(result.unwrap_err(), DocumentError::RestoreRolledBack);
+    assert!(fixture.repo.preferences.get().qa_shortcut_behavior.is_none());
+    assert!(fixture.disk_preferences().get("qaShortcutBehavior").is_none());
+    assert!(!fixture.store.is_recovering());
+    fixture.store.restore_scope(validate(desired), fixture.context(&before)).await.unwrap();
+    assert_eq!(fixture.repo.preferences.get().qa_shortcut_behavior, Some(crate::shared_types::QaShortcutBehavior::Draft));
+}
+
+#[tokio::test]
+async fn cleared_capsule_v2_merges_to_android_and_survives_reopen() {
+    let source = Fixture::with_profile(crate::PlatformProfile::linux(), "source", "linux");
+    let receiver = Fixture::with_profile(crate::PlatformProfile::android(true), "receiver", "android");
+    source.repo.preferences.update(|prefs| {
+        prefs.capsule_display_mode = crate::CapsuleDisplayMode::PrimaryScreen;
+        prefs.capsule_display_mode_v2 = Some(crate::CapsuleDisplayMode::PrimaryScreen);
+    }).unwrap();
+    let baseline = establish_shared_baseline(&source, &receiver).await;
+    source.repo.preferences.update(|prefs| {
+        prefs.capsule_display_mode = crate::CapsuleDisplayMode::CursorScreen;
+        prefs.capsule_display_mode_v2 = None;
+    }).unwrap();
+    let cleared = source.export().await;
+    let current = receiver.export().await;
+    let merge = diff_sync_documents(Some(&baseline), &cleared.documents, &current.documents).unwrap();
+    assert!(merge.conflicts().is_empty());
+    receiver.store.restore_scope(merge.resolve(&[]).unwrap(), receiver.context(&current)).await.unwrap();
+    assert!(receiver.repo.preferences.get().capsule_display_mode_v2.is_none());
+    assert!(receiver.disk_preferences().get("capsuleDisplayModeV2").is_none());
+    let receiver = receiver.reopened();
+    assert!(receiver.repo.preferences.get().capsule_display_mode_v2.is_none());
+    let exported = receiver.export().await;
+    assert!(!exported.documents.documents().documents.iter().any(|d| d.kind == DocumentKind::Preferences && d.id == "capsuleDisplayModeV2"));
+    assert!(!receiver.store.is_recovering());
+}
+
+#[tokio::test]
 async fn real_files_roll_back_after_credential_failure_and_recover_if_rollback_also_fails() {
     for failures in [vec![true, false], vec![true, true, false]] {
         let fixture = Fixture::new();

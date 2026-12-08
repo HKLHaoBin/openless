@@ -33,7 +33,13 @@ pub(crate) use validate::{identifier, validate_scope};
 pub use validate::{validate_credential_set, validate_icon, validate_sync_documents};
 
 pub(crate) fn is_optional_portable_preference(id: &str) -> bool {
-    id == "translationShiftTapCount"
+    // These fields intentionally disappear when cleared. A complete native image
+    // must clear them before replacement/rollback, not retain the previous value.
+    matches!(id, "translationShiftTapCount" | "capsuleDisplayModeV2")
+}
+
+pub(crate) fn is_optional_native_preference(id: &str) -> bool {
+    is_optional_portable_preference(id) || id == "qaShortcutBehavior"
 }
 
 pub fn parse_redacted_sync_documents(

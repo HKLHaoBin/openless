@@ -287,7 +287,7 @@ impl CoreSyncStore {
         // them from this complete image so a tombstone or an absent rollback value clears them.
         let profile = store.platform_profile();
         map.retain(|key, _| {
-            preference_field(key).is_some() && !is_optional_portable_preference(key)
+            preference_field(key).is_some() && !is_optional_native_preference(key)
         });
         let mut retained = Vec::new();
         let mut ui = serde_json::Map::new();
