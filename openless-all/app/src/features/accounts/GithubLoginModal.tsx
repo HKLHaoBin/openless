@@ -960,6 +960,24 @@ export function GithubLoginModal({
     }
   };
 
+  const openBrowser = useCallback(async () => {
+    if (phase.kind !== 'pending') return;
+    const flow = phase;
+    const generation = beginGenerationRef.current;
+    await copyPendingCode(flow, false, generation);
+    if (
+      cancelledRef.current ||
+      beginGenerationRef.current !== generation ||
+      activeFlowIdRef.current !== flow.flowId
+    )
+      return;
+    try {
+      await openExternal(flow.verificationUri);
+    } catch {
+      /* manual fallback remains available */
+    }
+  }, [copyPendingCode, phase]);
+
   return (
     <Modal
       onClose={close}
@@ -1034,7 +1052,7 @@ export function GithubLoginModal({
               <Btn
                 variant="primary"
                 size="sm"
-                onClick={() => void openExternal(phase.verificationUri)}
+                onClick={() => void openBrowser()}
               >
                 <Icon name="external" size={14} />
                 <span>{t('marketplace.oauth.openBrowserBtn')}</span>
