@@ -129,6 +129,10 @@ internal class ImeStrokePanel(
         refreshStrip()
     }
 
+    fun setCandidateHint(text: String?) {
+        strip.setStatusHint(text)
+    }
+
     fun applyInteractionPolicy(policy: ImeInteractionPolicy) {
         if (policy == this.policy) return
         cancelInteractions()

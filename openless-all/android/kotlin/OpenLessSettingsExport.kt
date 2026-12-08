@@ -122,6 +122,11 @@ internal object OpenLessSettingsExport {
         if (values.has("hapticDurationMs")) require(values.getLong("hapticDurationMs") in 1L..1000L)
         require(root.getJSONObject("strokeFrequency").length() <= 20000)
         require(root.getJSONObject("pinyinLearnedPhrases").length() <= 20000)
+        val strokeEntries = root.getJSONObject("strokeFrequency").toStringMap()
+        // Portable schemaVersion 1 predates explicit stroke/association namespaces.
+        // Accept only unambiguous legacy entries; normalization still rejects malformed
+        // keys and legacy/canonical collisions before any store is changed.
+        StrokeUserFrequency.validateCombinedEntries(strokeEntries, allowLegacy = true)
         for (key in listOf("strokeFrequency", "pinyinLearnedPhrases")) {
             val entries = root.getJSONObject(key).toStringMap()
             require(entries.keys.all { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 })

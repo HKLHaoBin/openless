@@ -56,6 +56,7 @@ internal class ImeCandidateStrip(
     private var items: List<Item> = emptyList()
     private var preedit: CharSequence? = null
     private var emptyHintText: String? = null
+    private var statusHintText: String? = null
     private var quickChipLabel: String? = null
     private var quickChipPaste: (() -> Unit)? = null
     private var quickChipDismiss: (() -> Unit)? = null
@@ -158,6 +159,12 @@ internal class ImeCandidateStrip(
     fun setEmptyHint(text: String) {
         emptyHintText = text
         if (items.isEmpty() && preedit.isNullOrEmpty()) updateHint()
+    }
+
+    /** Shows a failure/status hint even while the input preedit remains visible. */
+    fun setStatusHint(text: String?) {
+        statusHintText = text?.takeIf { it.isNotBlank() }
+        if (items.isEmpty()) updateHint()
     }
 
     fun setQuickChip(label: String?, onPaste: () -> Unit, onDismiss: () -> Unit) {
@@ -276,7 +283,7 @@ internal class ImeCandidateStrip(
     }
 
     private fun updateHint() {
-        val show = items.isEmpty() && preedit.isNullOrEmpty()
+        val show = items.isEmpty() && (preedit.isNullOrEmpty() || statusHintText != null)
         if (!show) {
             hintView?.let { row.removeView(it) }
             hintView = null
@@ -285,7 +292,7 @@ internal class ImeCandidateStrip(
             return
         }
         val chipLabel = quickChipLabel
-        if (chipLabel != null) {
+        if (statusHintText == null && chipLabel != null) {
             hintView?.let { row.removeView(it) }
             hintView = null
             chipContainer?.let { row.removeView(it) }
@@ -296,7 +303,7 @@ internal class ImeCandidateStrip(
         }
         chipContainer?.let { row.removeView(it) }
         chipContainer = null
-        val text = emptyHintText ?: defaultHint()
+        val text = statusHintText ?: emptyHintText ?: defaultHint()
         val existing = hintView
         if (existing == null) {
             val view = hintTextView(text)

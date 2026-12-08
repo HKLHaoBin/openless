@@ -29,12 +29,20 @@ internal class RimePinyinController(context: Context) {
     @Volatile private var learning = false
     @Volatile private var learningEpoch = 0L
     @Volatile private var associationEpoch = 0L
+    private val associationFence = Any()
     @Volatile private var encoding = ""
     @Volatile private var preeditText = ""
     @Volatile private var statusHint: String? = null
     @Volatile private var candidates: List<String> = emptyList()
+    @Volatile private var personalChoices: Set<String> = emptySet()
     @Volatile private var cloudChoices: Set<String> = emptySet()
     @Volatile private var candidateRevision = 0L
+    private data class AssociationAdmission(
+        val context: String,
+        val learningEpoch: Long,
+        val associationEpoch: Long,
+        val policyEpoch: Long,
+    )
     private var session = ""
     private var sessionGeneration = 0L
     private var pending = ""
@@ -48,10 +56,16 @@ internal class RimePinyinController(context: Context) {
     fun isEmpty(): Boolean = encoding.isEmpty()
     fun preload() { OpenLessRime.preloadAsync(context) }
     fun setLearningAllowed(allowed: Boolean) {
-        if (learning != allowed) learningEpoch++
-        learning = allowed
+        // Rebinding an already-allowed controller must not invalidate queued learning.
+        synchronized(associationFence) {
+            if (learning == allowed) return
+            learningEpoch++
+            learning = allowed
+            associationEpoch++
+            predictionContext = ""
+            personalChoices = emptySet()
+        }
         clear()
-        resetAssociationContext()
     }
     fun refresh(update: (List<String>) -> Unit) { submit("state", "", update) }
     private fun deliver(text: String, epoch: Long): Boolean = onEditor(epoch) { commit(text) }
@@ -74,6 +88,8 @@ internal class RimePinyinController(context: Context) {
     private fun submit(operation: String, argument: String, update: (List<String>) -> Unit, emptyAction: (() -> Unit)? = null) {
         val epoch = generation
         val revision = ++requestId
+        personalChoices = emptySet()
+        cloudChoices = emptySet()
         if (!OpenLessRime.isReady && operation != "state") {
             statusHint = "词库初始化中…"
             main.post {
@@ -142,30 +158,56 @@ internal class RimePinyinController(context: Context) {
                 }
                 if (epoch != generation || revision != requestId) return@execute
                 state = imeStage("OL.ime.candidates") { OpenLessRime.request("candidates", session) }
+                val nativeCandidateRevision = state.optLong("revision")
                 val input = state.optString("input")
                 val preedit = state.optString("preedit").ifEmpty { input }
                 val rows = state.optJSONArray("candidates")
                 val result = if (rows == null) emptyList() else (0 until rows.length()).map { rows.getString(it) }
                 val contextForPrediction = predictionContext
+                val associationEnabledAtQuery = OpenLessAndroidPreferences.strokeAssociationEnabled(context)
                 val personalPicks = if (input.isNotEmpty() && learning &&
-                    OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
+                    associationEnabledAtQuery) {
                     associationFrequency.picksFor(contextForPrediction)
                 } else emptyList()
+                val candidateUniverse = if (input.isNotEmpty() && learning &&
+                    associationEnabledAtQuery && personalPicks.isNotEmpty()) {
+                    collectCandidateUniverse(state, session)
+                } else result.toSet()
+                val associationEnabledAtRender = input.isNotEmpty() && learning &&
+                    associationEnabledAtQuery && OpenLessAndroidPreferences.strokeAssociationEnabled(context)
                 val ranked = if (input.isNotEmpty() && learning &&
-                    OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
-                    RimePrediction.rank(result, contextForPrediction, personalPicks)
+                    associationEnabledAtRender) {
+                    RimePrediction.rank(
+                        result,
+                        contextForPrediction,
+                        personalPicks,
+                        candidateUniverse = candidateUniverse,
+                    )
                 } else result
                 main.post {
                     if (epoch != generation || revision != requestId) return@post
-                    val displayed = if (predictionContext == contextForPrediction) ranked else result
+                    val contextMatches = predictionContext == contextForPrediction
+                    val displayed = if (contextMatches) ranked else result
+                    personalChoices = if (contextMatches) ranked.filterNot(result::contains).toSet() else emptySet()
                     statusHint = null
                     // Keep the native order for selection indices; only reorder the visible list.
                     encoding = input; preeditText = preedit; candidates = result; cloudChoices = emptySet()
-                    candidateRevision = state.optLong("revision")
+                    candidateRevision = nativeCandidateRevision
                     imeStage("OL.ime.renderCandidates") { update(displayed) }
                     scheduleCloud(input, displayed, epoch, revision, update)
                 }
             } catch (error: Throwable) {
+                if (error is StrokeCandidatePaginationException) {
+                    main.post {
+                        if (epoch == generation && revision == requestId) {
+                            statusHint = "拼音候选分页不可用"
+                            personalChoices = emptySet()
+                            cloudChoices = emptySet()
+                            update(emptyList())
+                        }
+                    }
+                    return@execute
+                }
                 Log.e("OpenLessRime", "engine request failed: ${error.javaClass.simpleName}: ${error.message}", error)
                 // Retain the native composition on a rejected stale selection or
                 // failed editor write, rather than presenting an empty candidate bar.
@@ -178,6 +220,8 @@ internal class RimePinyinController(context: Context) {
                     main.post {
                         if (epoch == generation && revision == requestId) {
                             statusHint = null
+                            personalChoices = emptySet()
+                            cloudChoices = emptySet()
                             encoding = input; preeditText = preedit; candidates = result
                             candidateRevision = state.optLong("revision"); update(result)
                         }
@@ -195,6 +239,32 @@ internal class RimePinyinController(context: Context) {
             }
         }
     }
+
+    private fun collectCandidateUniverse(initial: org.json.JSONObject, session: String): Set<String> {
+        val revision = initial.optLong("revision")
+        val initialOffset = initial.optInt("candidateOffset", 0)
+        var state = if (initialOffset == 0) {
+            initial
+        } else {
+            try {
+                OpenLessRime.request("candidates", session, "0@$revision")
+            } catch (error: Throwable) {
+                throw StrokeCandidatePaginationException("Candidate offset reset failed", error)
+            }
+        }
+        val first = parseStrokeCandidatePageOrThrow(state)
+        return collectStrokeCandidatePages(first) { offset ->
+            try {
+                state = OpenLessRime.request("candidates", session, "$offset@$revision")
+                parseStrokeCandidatePageOrThrow(state)
+            } catch (error: StrokeCandidatePaginationException) {
+                throw error
+            } catch (error: Throwable) {
+                throw StrokeCandidatePaginationException("Candidate continuation request failed", error)
+            }
+        }.toSet()
+    }
+
     fun appendLetter(letter: Char, update: (List<String>) -> Unit) {
         submit("key", letter.code.toString(), update)
     }
@@ -203,6 +273,10 @@ internal class RimePinyinController(context: Context) {
         submit("backspace", "", update, deleteFromEditor)
     }
     fun selectCandidate(text: String, update: (List<String>) -> Unit) {
+        if (personalChoices.contains(text)) {
+            submit("external", "$candidateRevision@$text", update)
+            return
+        }
         if (cloudChoices.contains(text)) {
             submit("external", "$candidateRevision@$text", update)
             return
@@ -211,6 +285,7 @@ internal class RimePinyinController(context: Context) {
         if (index >= 0) submit("select_absolute", "$index@$candidateRevision", update)
     }
     fun deleteCandidate(text: String, update: (List<String>) -> Unit, onResult: (Boolean) -> Unit = {}) {
+        if (personalChoices.contains(text)) { onResult(false); return }
         if (cloudChoices.contains(text)) { onResult(false); return }
         val index = candidates.indexOf(text)
         if (index < 0) { onResult(false); return }
@@ -232,6 +307,8 @@ internal class RimePinyinController(context: Context) {
                     val preedit = refreshed.optString("preedit").ifEmpty { input }
                     val rows = refreshed.optJSONArray("candidates")
                     val result = if (rows == null) emptyList() else (0 until rows.length()).map { rows.getString(it) }
+                    personalChoices = emptySet()
+                    cloudChoices = emptySet()
                     encoding = input; preeditText = preedit; candidates = result
                     candidateRevision = refreshed.optLong("revision"); update(result)
                 }
@@ -248,14 +325,24 @@ internal class RimePinyinController(context: Context) {
     }
     fun insertLiteral(text: String, update: (List<String>) -> Unit) { submit("literal", text, update) }
     fun clear() {
-        generation++; requestId++; encoding = ""; preeditText = ""; candidates = emptyList(); cloudChoices = emptySet()
+        generation++; requestId++; encoding = ""; preeditText = ""; candidates = emptyList(); personalChoices = emptySet(); cloudChoices = emptySet(); statusHint = null
         worker.execute {
             try { if (session.isNotEmpty()) OpenLessRime.request("destroy", session) }
             catch (_: Throwable) {} finally { session = ""; pending = ""; pendingLiteral = "" }
         }
     }
     // The input queue also belongs to other controllers and dictionary maintenance.
-    fun shutdown() { clear(); cloudWorker.shutdownNow() }
+    fun shutdown() {
+        synchronized(associationFence) {
+            learningEpoch++
+            associationEpoch++
+            learning = false
+            predictionContext = ""
+            personalChoices = emptySet()
+        }
+        clear()
+        cloudWorker.shutdownNow()
+    }
     private fun cloudEnabled(): Boolean = learning && context.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
         .getBoolean("cloud_pinyin_enabled", false)
 
@@ -263,40 +350,72 @@ internal class RimePinyinController(context: Context) {
         if (!cloudEnabled() || !input.matches(Regex("[a-z']{2,64}"))) return
         main.postDelayed({
             if (!cloudEnabled() || epoch != generation || revision != requestId) return@postDelayed
-            cloudWorker.execute {
-                if (!cloudEnabled() || epoch != generation || revision != requestId) return@execute
-                val rows = runCatching {
-                    val json = org.json.JSONArray(OpenLessNative.nativeCloudPinyin(input))
-                    (0 until json.length()).map { json.getString(it) }.filterNot(local::contains)
-                }.getOrDefault(emptyList())
-                main.post {
-                    if (!cloudEnabled() || epoch != generation || revision != requestId || encoding != input) return@post
-                    cloudChoices = rows.toSet()
-                    update(local.take(1) + rows + local.drop(1))
+            runCatching {
+                cloudWorker.execute {
+                    if (!cloudEnabled() || epoch != generation || revision != requestId) return@execute
+                    val rows = runCatching {
+                        val json = org.json.JSONArray(OpenLessNative.nativeCloudPinyin(input))
+                        (0 until json.length()).map { json.getString(it) }.filterNot(local::contains)
+                    }.getOrDefault(emptyList())
+                    main.post {
+                        if (!cloudEnabled() || epoch != generation || revision != requestId || encoding != input) return@post
+                        cloudChoices = rows.toSet()
+                        update(local.take(1) + rows + local.drop(1))
+                    }
                 }
             }
         }, 180)
     }
     fun recordCommittedText(text: String) {
-        if (!learning) return
-        val contextBefore = predictionContext
-        predictionContext = RimePrediction.append(predictionContext, text)
-        if (!RimePrediction.shouldLearn(contextBefore, text)) return
-        val learningEpochAtCommit = learningEpoch
-        val associationEpochAtCommit = associationEpoch
+        val admission = synchronized(associationFence) {
+            if (!learning) return
+            val policyEpochAtCommit = OpenLessAndroidPreferences.learningPolicyEpoch(context)
+            if (!OpenLessAndroidPreferences.strokeAssociationEnabled(context)) {
+                associationEpoch++
+                predictionContext = ""
+                personalChoices = emptySet()
+                return
+            }
+            val contextBefore = predictionContext
+            predictionContext = RimePrediction.append(predictionContext, text)
+            if (!RimePrediction.shouldLearn(contextBefore, text)) return
+            AssociationAdmission(contextBefore, learningEpoch, associationEpoch, policyEpochAtCommit)
+        }
+        val contextBefore = admission.context
+        val learningEpochAtCommit = admission.learningEpoch
+        val associationEpochAtCommit = admission.associationEpoch
+        val policyEpochAtCommit = admission.policyEpoch
         worker.execute {
-            if (learning &&
-                learningEpochAtCommit == learningEpoch &&
-                associationEpochAtCommit == associationEpoch &&
-                OpenLessAndroidPreferences.strokeAssociationEnabled(context)
-            ) {
-                runCatching { associationFrequency.record(contextBefore, text) }
+            val gate = {
+                val open = learning &&
+                    learningEpochAtCommit == learningEpoch &&
+                    associationEpochAtCommit == associationEpoch &&
+                    policyEpochAtCommit == OpenLessAndroidPreferences.learningPolicyEpoch(context) &&
+                    OpenLessAndroidPreferences.strokeAssociationEnabled(context)
+                if (!open) invalidateAssociationIfCurrent(learningEpochAtCommit, associationEpochAtCommit)
+                open
+            }
+            if (!gate()) return@execute
+            runCatching {
+                associationFrequency.record(contextBefore, text, gate, associationFence)
+            }
+        }
+    }
+    private fun invalidateAssociationIfCurrent(learningEpochAtCommit: Long, associationEpochAtCommit: Long) {
+        synchronized(associationFence) {
+            if (learningEpochAtCommit == learningEpoch && associationEpochAtCommit == associationEpoch) {
+                associationEpoch++
+                predictionContext = ""
+                personalChoices = emptySet()
             }
         }
     }
     fun associationContext(): String = predictionContext
     fun resetAssociationContext() {
-        associationEpoch++
-        predictionContext = ""
+        synchronized(associationFence) {
+            associationEpoch++
+            predictionContext = ""
+            personalChoices = emptySet()
+        }
     }
 }

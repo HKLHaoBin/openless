@@ -59,6 +59,16 @@ class InputLearningRulesTest {
         assertNull(FrequencyStampCache.parseStamp("3,abc"))
     }
 
+    @Test fun boundedLearningImportKeepsTheNewestValidEntries() {
+        val entries = (0..5000).associate { index ->
+            "entry$index" to "1,${index.toLong()}"
+        }
+        val retained = retainNewestLearningEntries(entries, 5000)
+        assertEquals(5000, retained.size)
+        assertFalse(retained.containsKey("entry0"))
+        assertTrue(retained.containsKey("entry5000"))
+    }
+
     @Test fun strokePickIsRecordedWhenCorrectedOrAlreadyLearned() {
         assertTrue(shouldRecordStrokePick(wasTop = false, alreadyLearned = false))
         assertTrue(shouldRecordStrokePick(wasTop = false, alreadyLearned = true))

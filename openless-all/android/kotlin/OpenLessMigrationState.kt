@@ -45,9 +45,14 @@ object OpenLessMigrationState {
         true
     }
 
-    fun learn(write: () -> Unit) = synchronized(lock) {
-        if (token != null || recoveryRequired) learning.addLast(write)
-        else {
+    fun learn(write: () -> Unit) = learnIf({ true }, write)
+
+    /** Defers a learning write, rechecking its lifecycle/privacy fence at drain time. */
+    fun learnIf(allowed: () -> Boolean, write: () -> Unit) = synchronized(lock) {
+        if (!permits(allowed)) return@synchronized
+        if (token != null || recoveryRequired) {
+            learning.addLast { if (permits(allowed)) write() }
+        } else {
             try { write() } finally { revision = UUID.randomUUID().toString() }
         }
     }
@@ -118,4 +123,6 @@ object OpenLessMigrationState {
             revision = UUID.randomUUID().toString()
         }
     }
+
+    private fun permits(allowed: () -> Boolean): Boolean = runCatching { allowed() }.getOrDefault(false)
 }

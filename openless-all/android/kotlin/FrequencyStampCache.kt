@@ -2,6 +2,8 @@ package com.openless.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /** Shared in-memory cache of "count,lastUsedMs" usage stamps kept synced via preference listener. */
@@ -60,7 +62,9 @@ internal class FrequencyStampCache private constructor(
     @Synchronized
     private fun refresh(key: String) {
         if (!loaded) return
-        val stamp = parseStamp(preferences.getString(key, null))
+        // SharedPreferences values are externally mutable; a malformed non-String
+        // value must invalidate the cache entry instead of throwing from the listener.
+        val stamp = parseStamp(runCatching { preferences.all[key] as? String }.getOrNull())
         if (stamp == null) {
             stamps.remove(key)
             groupOf?.invoke(key)?.let { group -> groups[group]?.remove(key) }
@@ -75,14 +79,15 @@ internal class FrequencyStampCache private constructor(
     }
 
     companion object {
-        private val registry = HashMap<String, FrequencyStampCache>()
+        private val registry = WeakHashMap<SharedPreferences, WeakReference<FrequencyStampCache>>()
 
-        /** The process-wide cache for [store]; [groupOf] only takes effect for whoever opens it first. */
+        /** The process-wide cache for one preference object; isolated test contexts stay isolated. */
         fun of(context: Context, store: String, groupOf: ((String) -> String?)? = null): FrequencyStampCache =
             synchronized(registry) {
-                registry.getOrPut(store) {
-                    FrequencyStampCache(context.applicationContext.getSharedPreferences(store, Context.MODE_PRIVATE), groupOf)
-                }
+                val preferences = context.applicationContext.getSharedPreferences(store, Context.MODE_PRIVATE)
+                val existing = registry[preferences]?.get()
+                if (existing != null) existing
+                else FrequencyStampCache(preferences, groupOf).also { registry[preferences] = WeakReference(it) }
             }
 
         /** "count,lastUsedMs" -> Stamp, or null for anything else. */

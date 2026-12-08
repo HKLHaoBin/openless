@@ -32,7 +32,7 @@ class OpenLessMigrationBundleInstrumentedTest {
         val before = capture.getJSONObject("value").toString()
         val next = JSONObject(before).apply {
             getJSONObject("preferences").put("locale", "zh-CN").put("themeMode", "dark")
-            getJSONObject("strokeFrequency").put("new-word", "1,2")
+            getJSONObject("strokeFrequency").put("\u0003h\u0001new-word", "1,2")
         }.toString()
         for (stage in listOf("preferences", "strokeFrequency")) {
             val lease = OpenLessMigrationState.acquire(JSONObject(OpenLessMigrationState.capture(context)).getString("revision"))
@@ -72,6 +72,85 @@ class OpenLessMigrationBundleInstrumentedTest {
     }
 
     @Test
+    fun captureLockedNormalizesLegacyAssociationsBeforeDeferredMigrationRuns() {
+        val context = isolatedContext()
+        OpenLessMigrationState.initialize(context, false)
+        context.getSharedPreferences("openless_stroke_frequency", Context.MODE_PRIVATE)
+            .edit().putString("天气\u0001预报", "2,10").commit()
+        val captured = JSONObject(OpenLessMigrationState.capture(context))
+        val lease = OpenLessMigrationState.acquire(captured.getString("revision"))
+        try {
+            val locked = JSONObject(OpenLessMigrationState.captureLocked(context, lease))
+                .getJSONObject("strokeFrequency")
+            assertTrue(locked.has("\u0002天气\u0001预报"))
+        } finally {
+            OpenLessMigrationState.finish(lease, false)
+        }
+    }
+
+    @Test
+    fun keyboardDataExportPartitionsLegacyAssociationsWhileMigrationIsLocked() {
+        val context = isolatedContext()
+        OpenLessMigrationState.initialize(context, false)
+        context.getSharedPreferences("openless_stroke_frequency", Context.MODE_PRIVATE)
+            .edit().putString("天气\u0001预报", "2,10").commit()
+        val snapshot = JSONObject(OpenLessMigrationState.capture(context))
+        val lease = OpenLessMigrationState.acquire(snapshot.getString("revision"))
+        try {
+            val contents = KeyboardDataFile.read(
+                KeyboardDataFile.export(
+                    context,
+                    setOf(KeyboardDataFile.Section.STROKE, KeyboardDataFile.Section.ASSOCIATION),
+                ),
+            )
+            assertTrue(contents.strokeCodes.isEmpty())
+            assertEquals("2,10", contents.associations["\u0002天气\u0001预报"])
+        } finally {
+            OpenLessMigrationState.finish(lease, false)
+        }
+    }
+
+    @Test
+    fun rawStrokeEntriesAreNotRejectedAsAmbiguousLegacyAssociations() {
+        val context = isolatedContext()
+        OpenLessMigrationState.initialize(context, false)
+        context.getSharedPreferences("openless_stroke_frequency", Context.MODE_PRIVATE)
+            .edit().putString("hsp\u0001王", "2,10").commit()
+        assertEquals(1, StrokeUserFrequency.strokeCodes(context).size())
+        val snapshot = JSONObject(OpenLessMigrationState.capture(context))
+        val lease = OpenLessMigrationState.acquire(snapshot.getString("revision"))
+        try {
+            val contents = KeyboardDataFile.read(
+                KeyboardDataFile.export(
+                    context,
+                    setOf(KeyboardDataFile.Section.STROKE, KeyboardDataFile.Section.ASSOCIATION),
+                ),
+            )
+            assertEquals("2,10", contents.strokeCodes["hsp\u0001王"])
+            assertTrue(contents.associations.isEmpty())
+        } finally {
+            OpenLessMigrationState.finish(lease, false)
+        }
+    }
+
+    @Test
+    fun deferredLearningRechecksItsFenceBeforeMigrationDrain() {
+        val context = isolatedContext()
+        OpenLessMigrationState.initialize(context, false)
+        val captured = JSONObject(OpenLessMigrationState.capture(context))
+        val lease = OpenLessMigrationState.acquire(captured.getString("revision"))
+        var allowed = true
+        try {
+            StrokeUserFrequency.associations(context).record("keep", "word") { allowed }
+            allowed = false
+        } finally {
+            OpenLessMigrationState.finish(lease, false)
+        }
+        val value = JSONObject(OpenLessMigrationState.capture(context)).getJSONObject("value")
+        assertFalse(value.getJSONObject("strokeFrequency").keys().asSequence().any { it.endsWith("\u0001word") })
+    }
+
+    @Test
     fun failedRecoveryKeepsWritersFencedUntilRecoveryFinishes() {
         val context = isolatedContext()
         OpenLessMigrationState.initialize(context, false)
@@ -96,6 +175,42 @@ class OpenLessMigrationBundleInstrumentedTest {
             assertFalse(OpenLessSettingsExport.validatePortable(invalid.toString()))
         }
         assertFalse(OpenLessSettingsExport.validatePortable(JSONObject(valid).put("learningPrivacyVersion", 0).toString()))
+    }
+
+    @Test
+    fun portableSchemaOneLegacyLearningEntriesRejectAmbiguousLegacyKeys() {
+        val context = isolatedContext()
+        OpenLessMigrationState.initialize(context, false)
+        val before = JSONObject(OpenLessMigrationState.capture(context))
+        val current = before.getJSONObject("value")
+        val legacy = JSONObject(current.toString()).apply {
+            getJSONObject("strokeFrequency").put("天气\u0001预报", "3,20")
+        }
+        assertTrue(OpenLessSettingsExport.validatePortable(legacy.toString()))
+        val ambiguous = JSONObject(current.toString()).apply {
+            getJSONObject("strokeFrequency").put("hsp\u0001王", "2,10")
+        }
+        assertFalse(OpenLessSettingsExport.validatePortable(ambiguous.toString()))
+        val lease = OpenLessMigrationState.acquire(before.getString("revision"))
+        try {
+            OpenLessMigrationState.replace(context, lease, legacy.toString())
+        } finally {
+            OpenLessMigrationState.finish(lease, false)
+        }
+        val restored = JSONObject(OpenLessMigrationState.capture(context))
+            .getJSONObject("value")
+            .getJSONObject("strokeFrequency")
+        assertTrue(restored.has("\u0003hsp\u0001王"))
+        assertTrue(restored.has("\u0002天气\u0001预报"))
+    }
+
+    @Test
+    fun packagedStrokeDictionaryIsPresentAndParsable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val count = context.assets.open("rime/stroke.dict.yaml").bufferedReader().useLines {
+            parseStrokeDictionary(it).size
+        }
+        assertTrue("The packaged stroke dictionary must contain real rows", count > 1_000)
     }
 
     @Test

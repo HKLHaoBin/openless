@@ -86,6 +86,9 @@ internal object KeyboardDataFile {
                 if (OpenLessRime.exportUserDictionary(app, scratch)) scratch.readText() else null
             } finally { scratch.delete() }
         }
+        val learningSections = if (Section.STROKE in sections || Section.ASSOCIATION in sections) {
+            StrokeUserFrequency.exportKeyboardSections(app)
+        } else null
         return JSONObject().apply {
             put("openlessKeyboardDataVersion", VERSION)
             put(
@@ -101,8 +104,8 @@ internal object KeyboardDataFile {
                 })
             }
             pinyin?.let { put(Section.PINYIN.key, it) }
-            if (Section.STROKE in sections) put(Section.STROKE.key, JSONObject(StrokeUserFrequency.strokeCodes(app).exportAll()))
-            if (Section.ASSOCIATION in sections) put(Section.ASSOCIATION.key, JSONObject(StrokeUserFrequency.associations(app).exportAll()))
+            if (Section.STROKE in sections) put(Section.STROKE.key, JSONObject(learningSections!!.first))
+            if (Section.ASSOCIATION in sections) put(Section.ASSOCIATION.key, JSONObject(learningSections!!.second))
             if (Section.CLOUD_NOTES in sections) {
                 put(Section.CLOUD_NOTES.key, JSONObject().apply {
                     put("webhookUrl", prefs.getString("key_cloud_note_webhook_url", "") ?: "")
@@ -153,14 +156,14 @@ internal object KeyboardDataFile {
         val entries = mutableMapOf<String, String>()
         for (key in value.keys()) {
             val stamp = value.get(key)
-            require(
-                stamp is String && StrokeUserFrequency.isValidEntry(key, stamp) &&
-                    (if (strokeKeys) StrokeUserFrequency.isStrokeCodeKey(key)
-                    else StrokeUserFrequency.isAssociationKey(key)),
-            ) { "Invalid ${section.key} entry" }
+            require(stamp is String && (if (strokeKeys) {
+                StrokeUserFrequency.isValidStrokeStoreEntry(key, stamp)
+            } else {
+                StrokeUserFrequency.isValidAssociationImportEntry(key, stamp)
+            })) { "Invalid ${section.key} entry" }
             entries[key] = stamp
         }
-        return entries
+        return if (strokeKeys) entries else StrokeUserFrequency.normalizeAssociationEntries(entries)
     }
 
     fun import(context: Context, contents: Contents, sections: Set<Section>) {

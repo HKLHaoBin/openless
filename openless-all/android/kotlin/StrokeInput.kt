@@ -3,8 +3,122 @@ package com.openless.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+
+internal class StrokeDictionaryUnavailableException(cause: Throwable? = null) :
+    IllegalStateException("Stroke dictionary asset unavailable", cause)
+
+internal class StrokeCandidatePaginationException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
+
+internal data class StrokeSearchResult(
+    val candidates: List<String>,
+    val dictionaryUnavailable: Boolean = false,
+    val paginationUnavailable: Boolean = false,
+)
+
+internal data class StrokeCandidatePage(
+    val offset: Int,
+    val candidates: List<String>,
+    val hasNext: Boolean,
+)
+
+internal fun parseStrokeCandidatePage(state: JSONObject): StrokeCandidatePage {
+    val rawOffset = state.get("candidateOffset")
+    val offset = when (rawOffset) {
+        is Int -> rawOffset
+        is Long -> rawOffset.toInt().also {
+            require(rawOffset >= Int.MIN_VALUE.toLong() && rawOffset <= Int.MAX_VALUE.toLong())
+        }
+        else -> error("Invalid candidate offset type")
+    }
+    val rawHasNext = state.get("candidateHasNext")
+    require(rawHasNext is Boolean) { "Invalid candidate continuation flag" }
+    val rows = state.get("candidates")
+    require(rows is org.json.JSONArray) { "Invalid candidate page" }
+    val candidates = (0 until rows.length()).map {
+        val candidate = rows.get(it)
+        require(candidate is String && candidate.isNotEmpty()) { "Invalid candidate value" }
+        candidate
+    }
+    return StrokeCandidatePage(offset, candidates, rawHasNext)
+}
+
+internal fun parseStrokeCandidatePageOrThrow(state: JSONObject): StrokeCandidatePage =
+    try {
+        parseStrokeCandidatePage(state)
+    } catch (error: StrokeCandidatePaginationException) {
+        throw error
+    } catch (error: Throwable) {
+        throw StrokeCandidatePaginationException("Malformed candidate page", error)
+    }
+
+internal fun collectStrokeCandidatePages(
+    initial: StrokeCandidatePage,
+    fetch: (Int) -> StrokeCandidatePage,
+): List<String> {
+    if (initial.offset != 0) throw StrokeCandidatePaginationException("Invalid initial candidate offset")
+    val result = initial.candidates.toMutableList()
+    val initialEnd = initial.offset.toLong() + initial.candidates.size.toLong()
+    if (initialEnd > Int.MAX_VALUE.toLong()) {
+        throw StrokeCandidatePaginationException("Initial candidate offset overflow")
+    }
+    if (initial.hasNext && initial.candidates.isEmpty()) {
+        throw StrokeCandidatePaginationException("Empty candidate page with continuation")
+    }
+    var page = initial
+    val requestedOffsets = mutableSetOf<Int>()
+    while (page.hasNext) {
+        if (page.candidates.isEmpty()) {
+            throw StrokeCandidatePaginationException("Empty candidate page with continuation")
+        }
+        val nextOffsetLong = page.offset.toLong() + page.candidates.size.toLong()
+        if (nextOffsetLong > Int.MAX_VALUE.toLong()) {
+            throw StrokeCandidatePaginationException("Candidate offset overflow")
+        }
+        val nextOffset = nextOffsetLong.toInt()
+        if (!requestedOffsets.add(nextOffset)) {
+            throw StrokeCandidatePaginationException("Repeated candidate offset")
+        }
+        val next = fetch(nextOffset)
+        // The backend must honor the exact requested offset. Accepting a gap
+        // would silently drop candidates between the two pages.
+        if (next.candidates.isEmpty() || next.offset != nextOffset) {
+            throw StrokeCandidatePaginationException("Candidate page offset mismatch")
+        }
+        val nextEndLong = next.offset.toLong() + next.candidates.size.toLong()
+        if (nextEndLong <= nextOffsetLong || nextEndLong > Int.MAX_VALUE.toLong()) {
+            throw StrokeCandidatePaginationException("Candidate page offset stalled or overflowed")
+        }
+        result += next.candidates
+        page = next
+    }
+    return result
+}
+
+internal fun parseStrokeDictionary(lines: Sequence<String>): List<Pair<String, String>> {
+    var dataStarted = false
+    val entries = mutableListOf<Pair<String, String>>()
+    lines.forEach { sourceLine ->
+        val line = sourceLine.removePrefix("\uFEFF")
+        val trimmed = line.trim()
+        if (!dataStarted) {
+            if (trimmed == "...") dataStarted = true
+            return@forEach
+        }
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+        val fields = line.split('\t', limit = 2)
+        require(fields.size == 2 && fields[0].isNotEmpty() && fields[1].isNotEmpty()) {
+            "Malformed stroke dictionary row"
+        }
+        require(fields[1].all { it in "hspnz" }) { "Malformed stroke dictionary code" }
+        entries += fields[0] to fields[1]
+    }
+    require(dataStarted && entries.isNotEmpty()) { "Stroke dictionary asset unavailable" }
+    return entries
+}
 
 /** Five-stroke lookup backed by Rime's stroke schema with host-side wildcard and pick ranking. */
 internal class StrokeInputRepository(context: Context) {
@@ -31,59 +145,88 @@ internal class StrokeInputRepository(context: Context) {
     private val queryEpoch = AtomicInteger(0)
 
     fun preloadAsync() {
-        executor.execute { runCatching { ensureSession() } }
+        submit { runCatching { ensureSession() } }
     }
 
     fun searchAsync(
         pattern: String,
         predictionContext: String,
-        learningAllowed: Boolean,
-        callback: (List<String>) -> Unit,
+        learningAllowed: () -> Boolean,
+        callback: (StrokeSearchResult) -> Unit,
     ) {
         val epoch = queryEpoch.incrementAndGet()
-        executor.execute {
-            val associationEnabled = learningAllowed && OpenLessAndroidPreferences.strokeAssociationEnabled(appContext)
+        submit {
+            val learningAllowedNow = runCatching { learningAllowed() }.getOrDefault(false)
+            val associationEnabled = learningAllowedNow && OpenLessAndroidPreferences.strokeAssociationEnabled(appContext)
             val context = if (associationEnabled) predictionContext else ""
             val personalPicks = if (context.isNotEmpty()) associationFrequency.picksFor(context) else emptyList()
+            var dictionaryUnavailable = false
+            var paginationUnavailable = false
             val result = if (pattern.isEmpty()) emptyList() else runCatching {
-                rankWithUserPicks(
-                    pattern,
-                    RimePrediction.rank(queryRime(pattern), context, personalPicks),
-                )
+                rankWithUserPicks(pattern, queryRime(pattern), personalPicks)
             }.getOrElse { failure ->
+                if (failure is StrokeDictionaryUnavailableException) {
+                    // A bounded fallback would silently omit valid wildcard matches;
+                    // report the unavailable dictionary instead of pretending the result is complete.
+                    dictionaryUnavailable = true
+                    return@getOrElse emptyList()
+                }
+                if (failure is StrokeCandidatePaginationException) {
+                    paginationUnavailable = true
+                    return@getOrElse emptyList()
+                }
                 android.util.Log.w("OpenLessStroke", "rime stroke query failed: ${failure.javaClass.simpleName}")
-                rankWithUserPicks(pattern, fallbackCandidates(pattern))
+                val fallback = if ('*' in pattern) emptyList() else fallbackCandidates(pattern)
+                rankWithUserPicks(pattern, fallback, personalPicks)
             }
-            main.post { if (epoch == queryEpoch.get()) callback(result) }
-        }
-    }
-
-    fun recordPick(pattern: String, candidate: String, wasTop: Boolean) {
-        executor.execute {
-            if (shouldRecordStrokePick(wasTop, userFrequency.score(pattern, candidate) > 0.0)) {
-                userFrequency.record(pattern, candidate)
+            main.post {
+                if (epoch == queryEpoch.get()) {
+                    callback(StrokeSearchResult(result, dictionaryUnavailable, paginationUnavailable))
+                }
             }
         }
     }
 
-    fun recordAssociation(context: String, candidate: String, allowed: () -> Boolean) {
+    fun recordPick(
+        pattern: String,
+        candidate: String,
+        wasTop: Boolean,
+        learningAllowed: () -> Boolean,
+        writeLock: Any? = null,
+    ) {
+        submit {
+            val allowed = {
+                runCatching { learningAllowed() }.getOrDefault(false) &&
+                    OpenLessAndroidPreferences.strokeUsageEnabled(appContext)
+            }
+            if (allowed() && shouldRecordStrokePick(wasTop, userFrequency.score(pattern, candidate) > 0.0)) {
+                userFrequency.record(pattern, candidate, allowed, writeLock)
+            }
+        }
+    }
+
+    fun recordAssociation(context: String, candidate: String, allowed: () -> Boolean, writeLock: Any? = null) {
         if (!RimePrediction.shouldLearn(context, candidate)) return
-        executor.execute {
+        submit {
             if (runCatching { allowed() }.getOrDefault(false)) {
-                runCatching { associationFrequency.record(context, candidate) }
+                runCatching { associationFrequency.record(context, candidate, allowed, writeLock) }
             }
         }
     }
 
     fun shutdown() {
         queryEpoch.incrementAndGet()
-        executor.execute {
+        submit {
             if (session.isNotEmpty()) {
                 runCatching { RimeTaskQueue.run { OpenLessRime.request("destroy", session) } }
             }
             session = ""
         }
         executor.shutdown()
+    }
+
+    private fun submit(task: () -> Unit) {
+        runCatching { executor.execute(Runnable { task() }) }
     }
 
     private fun ensureSession() {
@@ -106,29 +249,9 @@ internal class StrokeInputRepository(context: Context) {
     }
 
     private fun wildcardCandidates(pattern: String): List<String> = synchronized(wildcardLoading) {
-        if (strokeEntries == null) {
-            strokeEntries = runCatching {
-                appContext.assets.open("rime/stroke.dict.yaml").bufferedReader().useLines { lines ->
-                    lines.mapNotNull { line ->
-                        val fields = line.split('	', limit = 2)
-                        val code = fields.getOrNull(1)
-                        if (fields.size == 2 && fields[0].isNotEmpty() &&
-                            !fields[0].startsWith("#") && code != null &&
-                            code.isNotEmpty() && code.all { it in STROKE_KEYS }) {
-                            fields[0] to code
-                        } else null
-                    }.toList()
-                }
-            }.getOrDefault(emptyList())
-        }
-        val entries = strokeEntries.orEmpty()
+        val entries = allStrokeEntries()
         if (entries.isEmpty()) {
-            return@synchronized RimeTaskQueue.run {
-                ensureSession()
-                val merged = LinkedHashSet<String>()
-                for (code in expandStrokePattern(pattern)) merged += queryCode(code)
-                merged.toList()
-            }
+            throw IllegalStateException("Stroke dictionary asset unavailable")
         }
         // Do not sample the dictionary before ranking. The presentation limit
         // belongs to rankStrokeCandidates, otherwise a learned match that
@@ -143,25 +266,54 @@ internal class StrokeInputRepository(context: Context) {
             OpenLessRime.request("key", session, stroke.code.toString())
         }
         var state = OpenLessRime.request("candidates", session)
-        val rows = mutableListOf<String>()
-        rows += strings(state)
         val revision = state.optLong("revision")
-        if (state.optBoolean("candidateHasNext")) {
-            state = OpenLessRime.request("candidates", session, "8@$revision")
-            rows += strings(state)
+        val first = parseStrokeCandidatePageOrThrow(state)
+        return collectStrokeCandidatePages(first) { offset ->
+            try {
+                state = OpenLessRime.request("candidates", session, "$offset@$revision")
+                parseStrokeCandidatePageOrThrow(state)
+            } catch (error: StrokeCandidatePaginationException) {
+                throw error
+            } catch (error: Throwable) {
+                throw StrokeCandidatePaginationException("Candidate continuation request failed", error)
+            }
         }
-        return rows
     }
 
-    private fun strings(state: org.json.JSONObject): List<String> {
-        val rows = state.optJSONArray("candidates") ?: return emptyList()
-        return (0 until rows.length()).mapNotNull { rows.optString(it).takeIf(String::isNotEmpty) }
-    }
-
-    private fun rankWithUserPicks(pattern: String, candidates: List<String>): List<String> {
-        val entries = candidates.map { it to pattern }
+    private fun rankWithUserPicks(
+        pattern: String,
+        candidates: List<String>,
+        personalPicks: List<Pair<String, Double>> = emptyList(),
+    ): List<String> {
+        val learnedPicks = (userFrequency.picksFor(pattern) + personalPicks)
+            .groupBy { it.first }
+            .map { (candidate, scores) -> candidate to scores.maxOf { it.second } }
+        val dictionaryEntries = if (learnedPicks.isEmpty()) {
+            emptyList()
+        } else {
+            runCatching { allStrokeEntries() }.getOrDefault(emptyList())
+        }
+        val entries = mergeStrokePersonalPicks(
+            pattern,
+            candidates.map { it to pattern },
+            learnedPicks,
+            dictionaryEntries,
+        )
         val limit = if ('*' in pattern) Int.MAX_VALUE else MAX_CANDIDATES
-        return rankStrokeCandidates(entries, pattern, userFrequency.picksFor(pattern), limit) { 0L }
+        return rankStrokeCandidates(entries, pattern, learnedPicks, limit) { 0L }
+    }
+
+    private fun allStrokeEntries(): List<Pair<String, String>> = synchronized(wildcardLoading) {
+        if (strokeEntries == null) {
+            strokeEntries = try {
+                appContext.assets.open("rime/stroke.dict.yaml").bufferedReader().useLines(::parseStrokeDictionary)
+            } catch (error: Throwable) {
+                throw StrokeDictionaryUnavailableException(error)
+            }
+        }
+        strokeEntries.orEmpty().also {
+            if (it.isEmpty()) throw StrokeDictionaryUnavailableException()
+        }
     }
 
     private fun fallbackCandidates(pattern: String): List<String> =
@@ -177,6 +329,7 @@ internal fun filterStrokeEntries(
     entries: List<Pair<String, String>>,
     limit: Int,
 ): List<String> {
+    if (limit <= 0) return emptyList()
     val merged = LinkedHashSet<String>()
     for ((character, code) in entries) {
         if (strokeCodeMatches(pattern, code)) {
@@ -185,6 +338,24 @@ internal fun filterStrokeEntries(
         }
     }
     return merged.toList()
+}
+
+internal fun mergeStrokePersonalPicks(
+    pattern: String,
+    candidates: List<Pair<String, String>>,
+    personalPicks: List<Pair<String, Double>>,
+    dictionaryEntries: List<Pair<String, String>>,
+): List<Pair<String, String>> {
+    if (personalPicks.isEmpty() || dictionaryEntries.isEmpty()) return candidates
+    val available = candidates.mapTo(mutableSetOf()) { it.first }
+    val learned = personalPicks
+        .filter { it.second > 0.0 && it.first !in available }
+        .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { it.first })
+        .mapNotNull { pick ->
+            dictionaryEntries.firstOrNull { it.first == pick.first && strokeCodeMatches(pattern, it.second) }
+        }
+    val uniqueLearned = learned.filter { available.add(it.first) }
+    return candidates + uniqueLearned
 }
 
 private val STROKE_KEYS = listOf('h', 's', 'p', 'n', 'z')

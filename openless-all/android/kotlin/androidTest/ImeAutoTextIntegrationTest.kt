@@ -1,5 +1,6 @@
 package com.openless.app
 
+import android.content.Context
 import android.content.ContextWrapper
 import android.text.Editable
 import android.view.inputmethod.BaseInputConnection
@@ -16,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -137,17 +139,29 @@ class ImeAutoTextIntegrationTest {
     @Test fun queuedAssociationSurvivesAnAllowedToAllowedRestart() {
         val store = StrokeUserFrequency.associations(instrumentation.targetContext)
         val controller = RimePinyinController(instrumentation.targetContext)
+        awaitRimeQueueIdle()
         store.clear()
+        val queueStarted = CountDownLatch(1)
+        val queueRelease = CountDownLatch(1)
         try {
             instrumentation.runOnMainSync {
                 controller.setLearningAllowed(true)
+                RimeTaskQueue.executor.execute {
+                    queueStarted.countDown()
+                    queueRelease.await(20, TimeUnit.SECONDS)
+                }
+                assertTrue(queueStarted.await(20, TimeUnit.SECONDS))
                 controller.recordCommittedText("天气")
                 controller.recordCommittedText("预")
                 controller.setLearningAllowed(true)
             }
-            assertTrue(waitFor { store.picksFor("天气").any { it.first == "预" } })
+            queueRelease.countDown()
+            awaitRimeQueueIdle()
+            assertTrue(store.picksFor("天气").any { it.first == "预" })
         } finally {
+            queueRelease.countDown()
             controller.shutdown()
+            awaitRimeQueueIdle()
             store.clear()
         }
     }
@@ -155,29 +169,88 @@ class ImeAutoTextIntegrationTest {
     @Test fun queuedAssociationIsDroppedWhenTheContextResets() {
         val store = StrokeUserFrequency.associations(instrumentation.targetContext)
         val controller = RimePinyinController(instrumentation.targetContext)
+        awaitRimeQueueIdle()
         store.clear()
+        val queueStarted = CountDownLatch(1)
+        val queueRelease = CountDownLatch(1)
         try {
             instrumentation.runOnMainSync {
                 controller.setLearningAllowed(true)
+                RimeTaskQueue.executor.execute {
+                    queueStarted.countDown()
+                    queueRelease.await(20, TimeUnit.SECONDS)
+                }
+                assertTrue(queueStarted.await(20, TimeUnit.SECONDS))
                 controller.recordCommittedText("天气")
                 controller.recordCommittedText("预")
                 controller.resetAssociationContext()
             }
-            Thread.sleep(250)
+            queueRelease.countDown()
+            awaitRimeQueueIdle()
             assertTrue(store.picksFor("天气").none { it.first == "预" })
         } finally {
+            queueRelease.countDown()
             controller.shutdown()
+            awaitRimeQueueIdle()
             store.clear()
         }
     }
 
-    private fun waitFor(condition: () -> Boolean): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return true
-            Thread.sleep(25)
+    @Test fun associationDisabledAtCommitDoesNotLearnAfterReenable() {
+        val preferenceRoot = File(instrumentation.targetContext.cacheDir, "ime-learning-prefs-${java.util.UUID.randomUUID()}")
+        val preferenceContext = object : ContextWrapper(instrumentation.targetContext) {
+            override fun getFilesDir(): File = preferenceRoot
+            override fun getApplicationContext(): Context = this
         }
-        return condition()
+        val preferenceFile = File(File(preferenceContext.filesDir, "OpenLess"), "preferences.json")
+        val previousPreferences = preferenceFile.takeIf { it.isFile }?.readText()
+        val store = StrokeUserFrequency.associations(preferenceContext)
+        val controller = RimePinyinController(preferenceContext)
+        awaitRimeQueueIdle()
+        store.clear()
+        val queueStarted = CountDownLatch(1)
+        val queueRelease = CountDownLatch(1)
+        try {
+            writePreferenceBoolean(preferenceFile, "strokeAssociationEnabled", false)
+            instrumentation.runOnMainSync {
+                controller.setLearningAllowed(true)
+                RimeTaskQueue.executor.execute {
+                    queueStarted.countDown()
+                    queueRelease.await(20, TimeUnit.SECONDS)
+                }
+                assertTrue(queueStarted.await(20, TimeUnit.SECONDS))
+                controller.recordCommittedText("天气")
+                controller.recordCommittedText("预")
+                writePreferenceBoolean(preferenceFile, "strokeAssociationEnabled", true)
+            }
+            queueRelease.countDown()
+            awaitRimeQueueIdle()
+            assertTrue(store.picksFor("天气").none { it.first == "预" })
+        } finally {
+            queueRelease.countDown()
+            controller.shutdown()
+            awaitRimeQueueIdle()
+            store.clear()
+            if (previousPreferences == null) preferenceFile.delete()
+            else {
+                preferenceFile.parentFile?.mkdirs()
+                preferenceFile.writeText(previousPreferences)
+            }
+            preferenceRoot.deleteRecursively()
+        }
+    }
+
+    private fun writePreferenceBoolean(file: File, key: String, value: Boolean?) {
+        val json = if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        if (value == null) json.remove(key) else json.put(key, value)
+        file.parentFile?.mkdirs()
+        file.writeText(json.toString())
+    }
+
+    private fun awaitRimeQueueIdle() {
+        val done = CountDownLatch(1)
+        RimeTaskQueue.executor.execute { done.countDown() }
+        assertTrue("Rime task queue did not drain", done.await(20, TimeUnit.SECONDS))
     }
 
     private fun editor(text: String, reportsPosition: Boolean = true): Pair<OpenLessImeService, EditText> {

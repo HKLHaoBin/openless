@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,12 +29,8 @@ class FrequencyStampCacheTest {
         assertNull(cache.get("word"))
     }
 
-    private fun afterConcurrentRefresh(
-        change: (MutableMap<String, String>, FrequencyStampCache) -> Unit,
-    ): FrequencyStampCache {
-        val values = ConcurrentHashMap<String, String>().apply { put("word", "1,1000") }
-        val snapshotRead = CountDownLatch(1)
-        val resumeRefresh = CountDownLatch(1)
+    @Test fun aMalformedNonStringPreferenceInvalidatesWithoutCrashingTheListener() {
+        val values = ConcurrentHashMap<String, Any>().apply { put("word", "1,1000") }
         var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
         val preferences = Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader,
@@ -41,10 +38,42 @@ class FrequencyStampCacheTest {
         ) { _, method, args ->
             when (method.name) {
                 "getAll" -> HashMap(values)
-                "getString" -> {
-                    val snapshot = values[args!![0] as String]
-                    snapshotRead.countDown()
-                    check(resumeRefresh.await(5, TimeUnit.SECONDS))
+                "registerOnSharedPreferenceChangeListener" -> {
+                    listener = args!![0] as SharedPreferences.OnSharedPreferenceChangeListener
+                    null
+                }
+                else -> error(method.name)
+            }
+        } as SharedPreferences
+
+        val constructor = FrequencyStampCache::class.java.declaredConstructors
+            .single { it.parameterCount == 2 }.apply { isAccessible = true }
+        val cache = constructor.newInstance(preferences, null) as FrequencyStampCache
+        assertEquals(FrequencyStampCache.Stamp(1, 1000), cache.get("word"))
+        values["word"] = 42
+        listener!!.onSharedPreferenceChanged(preferences, "word")
+        assertNull(cache.get("word"))
+    }
+
+    private fun afterConcurrentRefresh(
+        change: (MutableMap<String, String>, FrequencyStampCache) -> Unit,
+    ): FrequencyStampCache {
+        val values = ConcurrentHashMap<String, String>().apply { put("word", "1,1000") }
+        val snapshotRead = CountDownLatch(1)
+        val resumeRefresh = CountDownLatch(1)
+        val getAllCalls = AtomicInteger(0)
+        var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+        val preferences = Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getAll" -> {
+                    val snapshot = HashMap(values)
+                    if (getAllCalls.incrementAndGet() > 1) {
+                        snapshotRead.countDown()
+                        check(resumeRefresh.await(5, TimeUnit.SECONDS))
+                    }
                     snapshot
                 }
                 "registerOnSharedPreferenceChangeListener" -> {

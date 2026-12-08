@@ -4,6 +4,7 @@ internal object RimePrediction {
     private const val CONTEXT_LENGTH = 8
     private const val MAX_LEARNED_TEXT_CODE_POINTS = 64
     private const val MAX_LEARNED_ENTRY_BYTES = 256
+    private const val MAX_MISSING_PERSONAL_CANDIDATES = 64
 
     fun append(context: String, committed: String): String {
         val text = context + committed
@@ -15,13 +16,36 @@ internal object RimePrediction {
         rows: List<String>,
         context: String,
         personalPicks: List<Pair<String, Double>> = emptyList(),
+        includeMissingPersonal: Boolean = true,
+        candidateUniverse: Set<String> = rows.toSet(),
     ): List<String> {
-        if (rows.isEmpty()) return rows
+        val candidates = if (includeMissingPersonal) {
+            mergePersonalPicks(rows, personalPicks, candidateUniverse)
+        } else rows
+        if (candidates.isEmpty()) return candidates
         val predictions = if (context.isEmpty()) emptyMap() else runCatching {
             val values = OpenLessRime.request("predict", "", context).getJSONArray("candidates")
             (0 until values.length()).associate { values.getString(it) to it }
         }.getOrDefault(emptyMap())
-        return promote(rows, predictions, personalPicks)
+        return promote(candidates, predictions, personalPicks)
+    }
+
+    /** Adds learned continuations that the native candidate page did not return. */
+    fun mergePersonalPicks(
+        rows: List<String>,
+        personalPicks: List<Pair<String, Double>>,
+        candidateUniverse: Set<String> = rows.toSet(),
+    ): List<String> {
+        if (personalPicks.isEmpty()) return rows
+        val missing = personalPicks
+            .filter { it.second > 0.0 && it.first.isNotBlank() }
+            .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { it.first })
+            .map { it.first }
+            .filter(candidateUniverse::contains)
+            .distinct()
+            .filterNot(rows::contains)
+            .take(MAX_MISSING_PERSONAL_CANDIDATES)
+        return rows + missing
     }
 
     /** Keeps the native first candidate, then applies personal and static ranking to the rest. */
@@ -31,7 +55,7 @@ internal object RimePrediction {
         personalPicks: List<Pair<String, Double>> = emptyList(),
     ): List<String> {
         if (rows.size <= 1) return rows
-        val personalScores = personalPicks.toMap()
+        val personalScores = personalPicks.filter { it.second > 0.0 }.toMap()
         val tail = rows.drop(1)
         val learned = tail.withIndex()
             .filter { it.value in personalScores }
@@ -62,6 +86,9 @@ internal object RimePrediction {
     /** Rejects oversized or empty data before it reaches the bounded local association store. */
     fun shouldLearn(context: String, committed: String): Boolean {
         if (context.isEmpty() || committed.isBlank()) return false
+        if (context.any { it.code < 0x20 || it.code in 0x7f..0x9f } ||
+            committed.any { it.code < 0x20 || it.code in 0x7f..0x9f }
+        ) return false
         if (context.codePointCount(0, context.length) > CONTEXT_LENGTH) return false
         if (committed.codePointCount(0, committed.length) > MAX_LEARNED_TEXT_CODE_POINTS) return false
         return StrokeUserFrequency.serializedAssociationEntryBytes(context, committed) <= MAX_LEARNED_ENTRY_BYTES

@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import java.io.File
+import java.util.WeakHashMap
 import org.json.JSONObject
 
 object OpenLessAndroidPreferences {
@@ -27,6 +28,9 @@ object OpenLessAndroidPreferences {
     private val VALID_OVERLAY_CANCEL_SWIPE_DIRECTIONS = setOf("up", "down")
     private val VALID_OVERLAY_GESTURE_ACTIONS =
         setOf("none", "quick_note", "translation", "style_pack", "cancel", "voice_edit")
+    private data class PolicyEpochState(var fingerprint: String, var epoch: Long)
+    private val policyEpochLock = Any()
+    private val policyEpochs = WeakHashMap<Context, PolicyEpochState>()
 
     fun overlayTriggerMode(context: Context): String? {
         val value = readPreferenceString(context, KEY_OVERLAY_TRIGGER) ?: return null
@@ -96,6 +100,29 @@ object OpenLessAndroidPreferences {
     fun strokeUsageEnabled(context: Context): Boolean =
         readPreferenceBoolean(context, "strokeUsageEnabled") ?: true
 
+    /**
+     * Returns a process-local token for the settings store revision. The token
+     * changes even when a setting is disabled and re-enabled before a queued
+     * learning task drains, so the task cannot mistake the final state for the
+     * state that admitted the old write.
+     */
+    fun learningPolicyEpoch(context: Context): Long {
+        val app = context.applicationContext
+        val fingerprint = policyFingerprint(app)
+        synchronized(policyEpochLock) {
+            val state = policyEpochs[app]
+            if (state == null) {
+                policyEpochs[app] = PolicyEpochState(fingerprint, 0L)
+                return 0L
+            }
+            if (state.fingerprint != fingerprint) {
+                state.fingerprint = fingerprint
+                state.epoch++
+            }
+            return state.epoch
+        }
+    }
+
     fun cursorContextEnabled(context: Context): Boolean =
         readPreferenceBoolean(context, "cursorContextEnabled") ?: true
 
@@ -107,6 +134,39 @@ object OpenLessAndroidPreferences {
 
     private fun readPreferenceBoolean(context: Context, key: String): Boolean? =
         readPreferences(context)?.takeIf { it.has(key) }?.optBoolean(key)
+
+    private fun policyFingerprint(context: Context): String {
+        val files = preferenceFiles(context).distinctBy { it.absolutePath }
+        val escape = System.getenv("OPENLESS_STORE_BACKEND") == "json"
+        if (!escape) {
+            val db = File(files.first().parentFile, "openless.sqlite3")
+            if (db.isFile) {
+                val version = runCatching {
+                    SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READONLY).use { connection ->
+                        runCatching {
+                            connection.rawQuery(
+                                "SELECT revision FROM store_document WHERE name=?",
+                                arrayOf(PREFERENCES_FILE),
+                            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else -1L }
+                        }.getOrElse {
+                            connection.rawQuery("PRAGMA data_version", null).use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                            }
+                        }
+                    }
+                }.getOrDefault(-1L)
+                return "sqlite:$version:${fileFingerprint(db)}:${fileFingerprint(File(db.path + "-wal"))}:${fileFingerprint(File(db.path + "-shm"))}"
+            }
+        }
+        val source = files.asSequence()
+            .map { if (escape && !it.isFile) File(it.path + ".migrated.bak") else it }
+            .firstOrNull { it.isFile }
+        if (source == null) return "missing"
+        val payloadHash = runCatching { source.readText().hashCode() }.getOrDefault(0)
+        return "file:${source.absolutePath}:${fileFingerprint(source)}:$payloadHash"
+    }
+
+    private fun fileFingerprint(file: File): String = "${file.lastModified()}:${file.length()}"
 
     // These readers also run before the native host is ready. Use a read-only
     // connection to the WAL database; never bootstrap Core on the IME thread.

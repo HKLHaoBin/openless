@@ -348,6 +348,17 @@ class ImeRemainingPanelsInstrumentedTest {
     }
 
     @Test
+    fun statusHintRemainsVisibleWithStrokePreedit() {
+        onMain {
+            buildStrokePanel()
+            strokeRender(preedit = "***")
+            strokePanel.setCandidateHint("笔画词库不可用")
+            strokePanel.submitCandidates(emptyList())
+            findTextMatching(strokePanel, Regex("笔画词库不可用"))
+        }
+    }
+
+    @Test
     fun punctuationPageFlipUsesLatestValues() {
         val firstPage = listOf("、", "。", "，")
         val secondPage = listOf("〈", "〉", "「")
