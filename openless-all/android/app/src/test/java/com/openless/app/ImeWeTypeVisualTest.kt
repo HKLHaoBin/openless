@@ -20,11 +20,11 @@ import org.robolectric.annotation.GraphicsMode
 class ImeWeTypeVisualTest {
     @Test fun evidencePaletteAndGeometryAreIndependentOfDensity() {
         val light = ImePalette.resolve(false); val dark = ImePalette.resolve(true)
-        assertEquals(0xFFFCFCFC.toInt(), light.key); assertEquals(0xFF5F5F5F.toInt(), dark.key)
-        assertEquals(0xFFB7BCC4.toInt(), light.pressed); assertEquals(0xFF414141.toInt(), dark.pressed)
+        assertEquals(0xFFFCFDFD.toInt(), light.key); assertEquals(0xFF5F5F5F.toInt(), dark.key)
+        assertEquals(0xFFB5BAC2.toInt(), light.pressed); assertEquals(0xFF414141.toInt(), dark.pressed)
         assertEquals(light.pressed, light.auxiliary); assertEquals(dark.pressed, dark.auxiliary)
-        assertEquals(0xFF23C891.toInt(), light.accent); assertEquals(light.accent, dark.accent)
-        assertEquals(0xFFD5D7DD.toInt(), light.gradientEnd); assertEquals(0xFF202020.toInt(), dark.gradientEnd)
+        assertEquals(0xFF1CC58E.toInt(), light.accent); assertEquals(0xFF23C891.toInt(), dark.accent)
+        assertEquals(0xFFD7D9DD.toInt(), light.gradientEnd); assertEquals(0xFF202020.toInt(), dark.gradientEnd)
         assertEquals(0x4D000000, light.secondaryLabel); assertEquals(0x4DFFFFFF, dark.secondaryLabel)
         assertEquals(16f, light.keyRadius(1080f, 628f), 0f)
         assertEquals(8f, light.keyRadius(540f, 628f), 0f)

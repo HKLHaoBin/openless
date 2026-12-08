@@ -50,7 +50,9 @@ class ImeKeyboardModelsTest {
 
     @Test
     fun everyLayoutHasExactlyOneSpaceEnterAndLanguageKey() {
-        for (layer in ImeKeyboardLayer.entries) {
+        // The full symbol sheet uses a category navigation row, like the reference;
+        // Space/Enter/language remain one tap away on the numeric/letter keyboard.
+        for (layer in listOf(ImeKeyboardLayer.LETTERS, ImeKeyboardLayer.NUMBERS)) {
             for (language in ImeTypingLanguage.entries) {
                 val keys = allKeys(layer = layer, language = language)
                 assertEquals(1, keys.count { it.action == ImeKeyAction.Space })

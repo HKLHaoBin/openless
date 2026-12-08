@@ -76,9 +76,10 @@ internal class ImeCandidateStrip(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.surface, palette.candidateEnd))
-        setPadding(dp(6), 0, dp(2), 0)
-        minimumHeight = dp(40)
+        setBackgroundColor(Color.TRANSPARENT)
+        tag = "ime-candidate-strip"
+        setPadding(dp(14), 0, dp(12), 0)
+        minimumHeight = dp(36)
         clipChildren = false
         clipToPadding = false
 

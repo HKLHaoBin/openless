@@ -43,6 +43,7 @@ internal class ImeTypingPanel(
     private val onSystemInputMethod: () -> Unit = {},
     private val onToolbarVoice: () -> Unit = {},
     private val onToolbarSettings: () -> Unit = {},
+    private val onHideKeyboard: () -> Unit = {},
     private val onLiteral: (String) -> Boolean = { false },
     private val onPreeditCursor: (Int) -> Boolean = { false },
 ) : LinearLayout(context) {
@@ -175,10 +176,23 @@ internal class ImeTypingPanel(
     private fun sendSymbol(channel:String,symbol:String){val owner=studioOwner?:return;owner.symbolInput(channel,symbol){updateSymbols(channel,it,owner)}}
     private fun updateSymbols(channel:String,values:List<String>,owner:ImeLiveSession){post{if(studioOwner!==owner)return@post;if(channel=="page"){pageSymbols=values;paintPageSymbols()}else{sidebarSymbols=values;if(t9Panel.visibility==VISIBLE)setExperimentalT9(true,lastT9Syllables)}}}
     private fun paintPageSymbols(){
-        if(!symbolsVisible||studioOwner==null){symbolQuickRow.visibility=GONE;return}
+        if(!symbolsVisible){symbolQuickRow.visibility=GONE;return}
         if(grid.pointerIsActive()||symbolHeld)return
         symbolQuickRow.removeAllViews();symbolQuickRow.visibility=VISIBLE
-        pageSymbols.forEach{symbol->symbolQuickRow.addView(label(symbol,18f).apply{gravity=Gravity.CENTER;setOnTouchListener{v,e->symbolTouch(v,e)};setOnClickListener{if(!listening&&!processing)sendSymbol("page",symbol)}},LayoutParams(0,dp(34),1f))}
+        val values = if (studioOwner == null) listOf("?", "'", "×", ":", ".", "-", "/") else pageSymbols
+        values.take(8).forEach { symbol ->
+            symbolQuickRow.addView(label(symbol,19f).apply {
+                gravity=Gravity.CENTER; setOnTouchListener{v,e->symbolTouch(v,e)}
+                setOnClickListener { if(!listening&&!processing) {
+                    if(studioOwner == null) onAction(ImeKeyAction.Text(symbol)) else sendSymbol("page",symbol)
+                } }
+            }, LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
+        }
+        symbolQuickRow.addView(label("×", 25f).apply {
+            tag="ime-symbols-close"; contentDescription="返回字母键盘"
+            setTextColor(palette.secondaryText)
+            setOnClickListener { if(!listening&&!processing) onAction(ImeKeyAction.ToggleNumbers) }
+        }, LayoutParams(dp(38),LayoutParams.MATCH_PARENT))
     }
     private val t9Panel = LinearLayout(context).apply { orientation=HORIZONTAL; visibility=GONE; setBackgroundColor(palette.surface) }
     fun setExperimentalT9(enabled:Boolean, syllables:List<Candidate>) {
@@ -244,6 +258,7 @@ internal class ImeTypingPanel(
     private val preeditClear = label("✕", 14f)
     private val preview = PreviewBubble(context)
     private val body = FrameLayout(context)
+    private val toolsPanel = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE; isClickable = true; background = keyboardBackground(); tag = "ime-tools-panel" }
     private val grid = KeyGrid(context)
     private val letterInk=ImeHandwritingView(context,true){points->studioOwner?.recognizeInk(points)}
     private var inkPointer=false
@@ -274,6 +289,9 @@ internal class ImeTypingPanel(
         preeditLabel.text=raw.substring(0,index)+"│"+raw.substring(index)
     }
     private var english = interfaceEnglish
+    private var symbolCategory = "常用"
+    private var lastEnterLabel = "Enter"
+    private var currentLayer = ImeKeyboardLayer.LETTERS
     private var currentLanguage = ImeTypingLanguage.ENGLISH
     private var currentLetterCase = ImeLetterCase.LOWER
     private var listening = false
@@ -337,35 +355,74 @@ internal class ImeTypingPanel(
         }
         topSlot.addView(preeditBar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         topSlot.addView(liveSuggestionStrip, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(topSlot, LayoutParams(LayoutParams.MATCH_PARENT, dp(40)))
+        topSlot.addView(symbolQuickRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        symbolQuickRow.setPadding(dp(12), 0, dp(12), 0)
+        symbolQuickRow.setBackgroundColor(palette.surface)
+        addView(topSlot, LayoutParams(LayoutParams.MATCH_PARENT, dp(54)))
 
-        val utilities=LinearLayout(context).apply { orientation=HORIZONTAL }
-        val toolbarActions:Map<String,()->Unit> = mapOf("system" to onSystemInputMethod,"voice" to onToolbarVoice,"settings" to onToolbarSettings,"numbers" to {onAction(ImeKeyAction.ToggleNumbers)},"language" to {onAction(ImeKeyAction.Language)},"kaomoji" to {
-            body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) }
-            val panel=ImeKaomojiPanel(context,palette,onLiteral) { body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) } }.apply { tag="ime-kaomoji-panel" }
-            body.addView(panel,FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
-        })
-        ImeToolbarConfig.visible(uxPrefs).forEach { id -> val title=ImeToolbarConfig.labels.getValue(id);val action=toolbarActions.getValue(id);val shortTitle = mapOf("system" to "切换", "kaomoji" to "表情", "voice" to "语音", "settings" to "设置", "numbers" to "123", "language" to "中/EN").getValue(id);utilities.addView(label(shortTitle,13f).apply {
-            tag="ime-toolbar-$id";gravity=Gravity.CENTER;isClickable=true;isFocusable=true;contentDescription=title
-            setOnClickListener { if(!listening&&!processing)action() }
-        },LayoutParams(0,dp(30),1f)) }
-        utilities.addView(label("⋯", 22f).apply {
-            tag = "ime-toolbar-more"; contentDescription = if (english) "More keyboard tools" else "更多键盘工具"
-            isClickable = true; isFocusable = true
-            setOnClickListener {
-                if (!listening && !processing) {
+        val toolbarActions:Map<String,()->Unit> = mapOf("system" to onSystemInputMethod,"voice" to onToolbarVoice,"settings" to onToolbarSettings,"numbers" to {onAction(ImeKeyAction.ToggleNumbers)},"language" to {onAction(ImeKeyAction.Language)},"kaomoji" to ::openEmojiPanel)
+        val compactHeader = header as? ImeKeyboardHeader
+        fun closeTools() { toolsPanel.visibility = GONE; updateGridAccessibility() }
+        fun openStudio(ai: Boolean) {
+            if (listening || processing) return
+            closeTools()
+            val owner = studioOwner
+            if (owner == null || (if (ai) !owner.aiEnabled else !owner.translationEnabled)) {
+                onToolbarSettings(); return
+            }
+            toolsExpanded = true
+            studioControls.visibility = VISIBLE
+            if (ai) aiPanelFrame.visibility = VISIBLE
+        }
+        compactHeader?.onAi = { openStudio(true) }
+        compactHeader?.onTranslation = { openStudio(false) }
+        compactHeader?.onTools = {
+            if (!listening && !processing) {
+                grid.cancelTouch(); candidateStrip.closeExpanded()
+                toolsPanel.visibility = if (toolsPanel.visibility == VISIBLE) GONE else VISIBLE
+                updateGridAccessibility()
+            }
+        }
+        val toolItems = ImeToolbarConfig.visible(uxPrefs)
+            .map { id -> Triple(id, ImeToolbarConfig.labels.getValue(id), toolbarActions.getValue(id)) } + listOf(
+                Triple("modes", "键盘选择") { compactHeader?.showModeMenu(); Unit },
+                Triple("advanced", "更多工具") {
                     toolsExpanded = !toolsExpanded
                     experimentActions.visibility = if (toolsExpanded && studioOwner != null) VISIBLE else GONE
                     studioControls.visibility = if (toolsExpanded && studioOwner != null) VISIBLE else GONE
-                }
+                },
+            )
+        val toolRows = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(18), dp(12), dp(18), dp(8)) }
+        val glyphs = mapOf("voice" to "♩", "kaomoji" to "☺", "system" to "⌨", "settings" to "⚙", "numbers" to "123", "language" to "中英", "modes" to "▦", "advanced" to "⋯")
+        toolItems.chunked(4).forEach { items ->
+            val row = LinearLayout(context)
+            items.forEach { (id, title, action) ->
+                row.addView(LinearLayout(context).apply {
+                    orientation = VERTICAL; gravity = Gravity.CENTER
+                    tag = "ime-toolbar-$id"; contentDescription = title; isFocusable = true
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(palette.key) }
+                    val icon = if (id == "voice" || id == "kaomoji") object : View(context) {
+                        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                        override fun onDraw(canvas: Canvas) {
+                            paint.color = palette.text
+                            val size = minOf(width * .42f, height * .72f)
+                            if (id == "voice") ImeIcons.microphone(canvas, paint, width/2f, height/2f, size)
+                            else ImeIcons.smile(canvas, paint, width/2f, height/2f, size)
+                        }
+                    } else label(glyphs.getValue(id), 25f)
+                    addView(icon, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+                    addView(label(if (id == "language") title else title.substringBefore(" /"), 11f).apply { setTextColor(palette.secondaryText) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
+                    setOnClickListener { if (!listening && !processing) { closeTools(); action() } }
+                }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
             }
-        }, LayoutParams(dp(44), dp(36)))
-        addView(utilities)
-        addView(candidateStrip, LayoutParams(LayoutParams.MATCH_PARENT, dp(42)))
-        addView(symbolQuickRow,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
+            toolRows.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        toolsPanel.addView(toolRows, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        toolsPanel.addView(label("⌃  返回键盘", 14f).apply { tag = "ime-tools-back"; setOnClickListener { closeTools() } }, LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
+        candidateStrip.visibility = GONE
+        addView(candidateStrip, LayoutParams(LayoutParams.MATCH_PARENT, dp(38)))
         addView(experimentActions, LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
         addView(studioControls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(View(context).apply { setBackgroundColor(palette.separator) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
 
         body.addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.addView(letterInk, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -374,6 +431,7 @@ internal class ImeTypingPanel(
         body.addView(candidateStrip.expandedView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.addView(studioInkFrame, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.addView(aiPanelFrame, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(toolsPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         voiceSheet.apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER
@@ -399,6 +457,35 @@ internal class ImeTypingPanel(
         preview.visibility = GONE
         body.addView(preview, FrameLayout.LayoutParams(dp(54), dp(64)))
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), 0, dp(22), 0)
+            tag = "ime-bottom-navigation"
+            addView(label("⌄", 18f).apply {
+                tag = "ime-bottom-hide"; contentDescription = "收起键盘"; isFocusable = true
+                setOnClickListener { if (!listening && !processing) onHideKeyboard() }
+            }, LayoutParams(dp(36), LayoutParams.MATCH_PARENT))
+            addView(View(context), LayoutParams(0, 1, 1f))
+            addView(label("⌨", 16f).apply {
+                contentDescription = "选择输入法"; isFocusable = true
+                setOnClickListener { if (!listening && !processing) onSystemInputMethod() }
+            }, LayoutParams(dp(36), LayoutParams.MATCH_PARENT))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
+    }
+
+    private fun openEmojiPanel() {
+        if (listening || processing) return
+        grid.cancelTouch(); candidateStrip.closeExpanded()
+        body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) }
+        val panel = ImeKaomojiPanel(context, palette, { value -> if (!listening && !processing) onLiteral(value) else false }) {
+            body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) }
+            topSlot.visibility = VISIBLE
+            candidateStrip.visibility = if(candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()) VISIBLE else GONE
+            updateGridAccessibility()
+        }.apply { tag = "ime-kaomoji-panel" }
+        topSlot.visibility = GONE; candidateStrip.visibility = GONE
+        body.addView(panel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        updateGridAccessibility()
     }
 
     fun applyInteractionPolicy(policy: ImeInteractionPolicy) {
@@ -415,12 +502,14 @@ internal class ImeTypingPanel(
         englishUi: Boolean,
     ) {
         english = englishUi
-        val pageVisible=layer==ImeKeyboardLayer.SYMBOLS
+        val pageVisible=layer!=ImeKeyboardLayer.LETTERS
         if(pageVisible!=symbolsVisible){symbolsVisible=pageVisible;if(pageVisible){val owner=studioOwner;owner?.symbolLayout("page"){rows->post{if(studioOwner===owner){pageSymbols=rows;paintPageSymbols()}}}};paintPageSymbols()}
         currentLanguage = language
         currentLetterCase = letterCase
         preeditClear.contentDescription = if (english) "Clear pinyin" else "清除编码"
-        val baseLayout = ImeKeyboardLayouts.rows(layer, language, letterCase, enterLabel)
+        currentLayer = layer
+        lastEnterLabel = enterLabel
+        val baseLayout = if (layer == ImeKeyboardLayer.SYMBOLS) ImeKeyboardLayouts.symbolPage(symbolCategory) else ImeKeyboardLayouts.rows(layer, language, letterCase, enterLabel)
         val layout = if(layer==ImeKeyboardLayer.LETTERS && uxPrefs.getBoolean("ime_number_row",false)) listOf("1234567890".mapIndexed { i,c -> ImeKeySpec("top_number_$i",c.toString(),ImeKeyAction.Text(c.toString())) })+baseLayout else baseLayout
         if (layout != lastLayout) {
             lastLayout = layout
@@ -451,11 +540,13 @@ internal class ImeTypingPanel(
             preedit = if(hasPreedit && uxPrefs.getBoolean("ime_preedit_candidates",false))preeditLabel.text else null,
             emptyHint = statusHint ?: if (english) "Hold space to speak" else "按住空格说话",
         )
+        candidateStrip.visibility = if (items.isNotEmpty() || hasPreedit || !statusHint.isNullOrBlank()) VISIBLE else GONE
         candidateStrip.setBlocked(listening || processing)
     }
 
     fun setClipboardSuggestion(label: String?, onPaste: () -> Unit, onDismiss: () -> Unit) {
         candidateStrip.setQuickChip(label, onPaste, onDismiss)
+        if (!label.isNullOrBlank()) candidateStrip.visibility = VISIBLE
     }
 
     fun renderVoice(message: String, recording: Boolean, busy: Boolean, level: Float? = null, cancellable: Boolean = recording || busy) {
@@ -467,7 +558,11 @@ internal class ImeTypingPanel(
         voiceMessage.text = message
         if (!recording && !busy && !holdingVoice && message.isNotBlank() && candidates.isEmpty() && candidatePreedit.isNullOrEmpty()) {
             candidateStrip.setEmptyHint(message)
+            // Idle instructions live in the voice capsule; actionable errors/status must
+            // remain visible even when no composition or candidate row is present.
+            if (message !in setOf("点击开始说话", "Tap to start speaking", "按住空格说话", "Hold space to speak")) candidateStrip.visibility = VISIBLE
         }
+        if (recording || busy) toolsPanel.visibility = GONE
         voiceSheet.visibility = if (holdingVoice || recording || busy) VISIBLE else GONE
         voiceHint.text = when {
             holdingVoice && voiceCancelled -> if (english) "Release to cancel" else "松开取消"
@@ -484,12 +579,13 @@ internal class ImeTypingPanel(
 
     fun closeTransientUi() {
         body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) }
+        toolsPanel.visibility = GONE
         grid.cancelTouch()
         candidateStrip.cancelInteractions()
     }
 
     private fun updateGridAccessibility() {
-        grid.importantForAccessibility = if (candidateExpanded || holdingVoice || listening || processing) {
+        grid.importantForAccessibility = if (candidateExpanded || toolsPanel.visibility == VISIBLE || body.findViewWithTag<View>("ime-kaomoji-panel") != null || holdingVoice || listening || processing) {
             IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
@@ -645,7 +741,20 @@ internal class ImeTypingPanel(
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
-            val isEnter = spec.action == ImeKeyAction.Enter && spec.label.lowercase() !in setOf("换行", "回车", "return", "enter", "↵")
+            val categoryIndex = spec.id.removePrefix("symbol_category_").toIntOrNull()
+            if (spec.id.startsWith("symbol_category_") && categoryIndex != null) {
+                if (ImeKeyboardLayouts.symbolCategories.getOrNull(categoryIndex) == symbolCategory) {
+                    fillPaint.color = palette.separator
+                    canvas.drawCircle(w/2f, h/2f, minOf(w,h)*.46f, fillPaint)
+                }
+                primaryPaint.color = palette.secondaryText
+                primaryPaint.typeface = displayTypeface()
+                primaryPaint.textSize = minOf(w*.48f, h*.48f)
+                canvas.drawText(spec.label, w/2f, h/2f-(primaryPaint.fontMetrics.ascent+primaryPaint.fontMetrics.descent)/2f, primaryPaint)
+                return
+            }
+            val isReturnToLetters = spec.id == "mode_numbers" && currentLayer != ImeKeyboardLayer.LETTERS
+            val isEnter = isReturnToLetters || (spec.action == ImeKeyAction.Enter && spec.label.lowercase() !in setOf("换行", "回车", "return", "enter", "↵"))
             val isFunction = spec.auxiliary || spec.action == ImeKeyAction.Enter
             val isShiftActive = spec.action == ImeKeyAction.Shift && currentLetterCase != ImeLetterCase.LOWER
             val designScale = minOf(grid.width / 1080f, grid.height / 628f).coerceAtLeast(0.1f)
@@ -676,6 +785,11 @@ internal class ImeTypingPanel(
             val cx = w / 2f
             val cy = rect.centerY()
 
+            if (spec.id == "numeric_emoji") {
+                iconPaint.color = palette.text
+                ImeIcons.smile(canvas, iconPaint, cx, cy, minOf(w,h)*.55f)
+                return
+            }
             when (spec.action) {
                 ImeKeyAction.Backspace -> {
                     drawBackspaceIcon(canvas, cx, cy, minOf(w, h))
@@ -689,17 +803,22 @@ internal class ImeTypingPanel(
                     drawLanguageBadge(canvas, cx, cy, w, h)
                     return
                 }
+                ImeKeyAction.Space -> if (!cursorSlideActive && activeOverride == null) {
+                    iconPaint.color = palette.secondaryText
+                    ImeIcons.microphone(canvas, iconPaint, cx, cy, minOf(w * .16f, h * .34f))
+                    return
+                }
                 else -> Unit
             }
 
             val displayText = when {
                 cursorSlideActive && spec.action == ImeKeyAction.Space -> if (english) "◀ Cursor ▶" else "◀ 移动光标 ▶"
                 activeOverride != null -> activeOverride!!
-                spec.action == ImeKeyAction.Space -> if (english) "Space" else "空格"
+                spec.action == ImeKeyAction.Space -> "♩"
                 else -> spec.label
             }
 
-            val secondary = if (activeOverride == null && uxPrefs.getBoolean("ime_secondary_preview",true)) spec.secondary else null
+            val secondary = if (activeOverride == null && uxPrefs.getBoolean("ime_secondary_preview",false)) spec.secondary else null
             if (secondary != null && h >= dpf(28f)) {
                 secondaryPaint.color = palette.secondaryLabel
                 secondaryPaint.textSize = 28f * designScale
@@ -709,14 +828,14 @@ internal class ImeTypingPanel(
 
             primaryPaint.color = when {
                 isEnter && !isPressed -> if (palette.dark) Color.BLACK else Color.WHITE
-                cursorSlideActive && spec.action == ImeKeyAction.Space -> palette.accent
+                spec.action == ImeKeyAction.Space -> if (cursorSlideActive) palette.accent else palette.secondaryText
                 else -> palette.text
             }
             primaryPaint.typeface = displayTypeface()
             secondaryPaint.typeface = displayTypeface()
             val isSingleChar = displayText.length == 1 && !spec.auxiliary && spec.action !is ImeKeyAction.Space
             val baseSize = when {
-                isSingleChar -> 60f * designScale
+                isSingleChar -> 56f * designScale
                 else -> 44f * designScale
             }.coerceAtLeast(dpf(10.5f))
             primaryPaint.textSize = baseSize
@@ -817,7 +936,9 @@ internal class ImeTypingPanel(
         }
     }
 
-    private fun accessibilityLabel(spec: ImeKeySpec): String = when (spec.action) {
+    private fun accessibilityLabel(spec: ImeKeySpec): String = if (spec.id.startsWith("symbol_category_")) {
+        "符号分类：" + ImeKeyboardLayouts.symbolCategories.getOrNull(spec.id.removePrefix("symbol_category_").toIntOrNull() ?: -1).orEmpty()
+    } else when (spec.action) {
         ImeKeyAction.Backspace -> if (english) "Backspace" else "退格"
         ImeKeyAction.Shift -> if (spec.label == "⇪") {
             if (english) "Caps lock" else "大写锁定"
@@ -952,7 +1073,7 @@ internal class ImeTypingPanel(
             val height = MeasureSpec.getSize(heightMeasureSpec)
             val heights = rowDesignHeights()
             val verticalScale = height.toFloat() / heights.sum().coerceAtLeast(1)
-            val usableWidth = width - if(keyboardForm==ImeKeyboardForm.Split)width/7 else 0
+            val usableWidth = width - (90f * width / 1080f).toInt() - if(keyboardForm==ImeKeyboardForm.Split)width/7 else 0
             var index = 0
             rows.forEachIndexed { rowIndex, row ->
                 val unit = usableWidth.toFloat() / (row.sumOf { it.weight.toDouble() }.toFloat() + if (insetSecondRow && rowIndex == 1) 1f else 0f)
@@ -974,12 +1095,13 @@ internal class ImeTypingPanel(
             val heights = rowDesignHeights()
             val verticalScale = height.toFloat() / heights.sum().coerceAtLeast(1)
             val splitGap=if(keyboardForm==ImeKeyboardForm.Split)width/7 else 0
-            val usableWidth=width-splitGap
+            val edgeInset = (45f * width / 1080f).toInt()
+            val usableWidth=width-splitGap-2*edgeInset
             var index = 0
             rows.forEachIndexed { rowIndex, row ->
                 val inset = insetSecondRow && rowIndex == 1
                 val unit = usableWidth.toFloat() / (row.sumOf { it.weight.toDouble() }.toFloat() + if (inset) 1f else 0f)
-                var x = if (inset) unit / 2 else 0f
+                var x = edgeInset + if (inset) unit / 2 else 0f
                 row.forEachIndexed { column,spec ->
                     if(column==row.size/2)x+=splitGap
                     val key = getChildAt(index++)
@@ -1161,6 +1283,15 @@ internal class ImeTypingPanel(
 
         private fun holdDelay():Long=uxPrefs.getInt("ime_hold_delay",ViewConfiguration.getLongPressTimeout()).coerceIn(200,1000).toLong()
         private fun completeKey(spec: ImeKeySpec, secondary: Boolean, point: Pair<Float, Float>?, path: List<Pair<Float, Float>>) {
+            if (spec.id == "numeric_emoji") { openEmojiPanel(); return }
+            if (spec.id.startsWith("symbol_category_")) {
+                if (listening || processing) return
+                val index = spec.id.removePrefix("symbol_category_").toIntOrNull() ?: return
+                symbolCategory = ImeKeyboardLayouts.symbolCategories.getOrNull(index) ?: return
+                renderKeyboard(ImeKeyboardLayer.SYMBOLS, currentLanguage, currentLetterCase, lastEnterLabel, english)
+                onFeedback()
+                return
+            }
             val action = if (secondary && spec.secondary != null) ImeKeyAction.Text(spec.secondary) else spec.action
             val text = action as? ImeKeyAction.Text
             if(symbolsVisible&&text!=null&&studioOwner!=null){sendSymbol("page",text.value);return}

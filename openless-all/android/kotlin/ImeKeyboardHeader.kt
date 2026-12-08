@@ -5,7 +5,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -13,7 +12,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -26,6 +24,7 @@ internal class ImeKeyboardHeader(
     onKeyboardSettings: () -> Unit,
     private val onModeStep: (Int) -> Unit,
     private val onHide: () -> Unit,
+    private val onVoice: () -> Unit = {},
 ) : LinearLayout(context) {
     val indicator: View
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -34,39 +33,107 @@ internal class ImeKeyboardHeader(
     private var pulse: ObjectAnimator? = null
     private var ready = true
 
+    var onTools: (() -> Unit)? = null
+    var onAi: (() -> Unit)? = null
+    var onTranslation: (() -> Unit)? = null
+    private var toolsPopup: android.widget.PopupWindow? = null
+
+    private fun roundButton(symbol: String, description: String, action: () -> Unit) = object : TextView(context) {
+        private val iconPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            iconPaint.color = currentTextColor
+            when {
+                symbol.startsWith("♩") -> {
+                    val scale = width / 256f
+                    ImeIcons.microphone(canvas, iconPaint, 42f * scale, height / 2f, 45f * scale)
+                    iconPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    iconPaint.textSize = textSize
+                    canvas.drawText("语音输入", 77f * scale, height/2f-(iconPaint.fontMetrics.ascent+iconPaint.fontMetrics.descent)/2f, iconPaint)
+                }
+                symbol == "⌄" -> ImeIcons.chevron(canvas, iconPaint, width/2f, height/2f, width*.52f)
+                symbol == "⌘" -> {
+                    val unit = width * .12f
+                    for (row in 0..2) for (column in 0..2) {
+                        val left = width*.27f + column*unit*1.5f
+                        val top = height*.27f + row*unit*1.5f
+                        canvas.drawRoundRect(left, top, left+unit, top+unit, unit*.2f, unit*.2f, iconPaint)
+                    }
+                }
+                else -> super.onDraw(canvas)
+            }
+        }
+    }.apply {
+        text = symbol
+        textSize = 23f
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setTextColor(palette.secondaryText)
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(palette.key) }
+        contentDescription = description
+        isFocusable = true
+        setOnClickListener { action() }
+    }
+
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(10), dp(1), dp(6), dp(1))
-        val brand = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            isFocusable = true
-            contentDescription = "OpenLess 设置 / OpenLess settings"
-            setOnClickListener { onSettings() }
-            setOnLongClickListener { onKeyboardSettings(); true }
+        setPadding(dp(22), dp(8), dp(22), dp(8))
+        tag = "ime-compact-toolbar"
+        // Modes remain available on demand, never as a permanent second header row.
+        val menu = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(palette.surface) }
+            addView(modeBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+            addView(TextView(context).apply {
+                text = "输入法设置"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(palette.text)
+                setOnClickListener { toolsPopup?.dismiss(); onKeyboardSettings() }
+                setOnLongClickListener { toolsPopup?.dismiss(); onSettings(); true }
+            }, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         }
-        if (bitmap != null) {
-            val height = dp(19)
-            brand.addView(ImageView(context).apply {
-                setImageBitmap(bitmap)
-                setColorFilter(palette.text, PorterDuff.Mode.SRC_IN)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }, LayoutParams((height.toFloat() * bitmap.width / bitmap.height.coerceAtLeast(1)).toInt(), height))
-        } else {
-            brand.addView(TextView(context).apply {
-                text = "OpenLess"
-                textSize = 16f
-                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                setTextColor(palette.text)
-            })
+        val menuButton = roundButton("⌘", "键盘工具 / Keyboard tools") {
+            if (onTools != null) onTools?.invoke() else showModeMenu()
+        }.apply { tag = "ime-toolbar-more"; setTextColor(palette.accent) }
+        toolsPopup = android.widget.PopupWindow(menu, dp(310), LayoutParams.WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(8).toFloat()
+            isOutsideTouchable = true
         }
+        addView(menuButton, LayoutParams(dp(30), dp(30)))
         indicator = View(context).apply {
+            visibility = GONE
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         }
-        brand.addView(indicator, LayoutParams(dp(9), dp(9)).apply { marginStart = dp(5) })
-        addView(brand, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply { marginEnd = dp(8) })
-        addView(modeBar, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        addView(indicator, LayoutParams(0, 0))
+        addView(View(context), LayoutParams(0, 1, 1f))
+        addView(roundButton("♩ 语音输入", "语音输入 / Voice input", onVoice).apply {
+            tag = "ime-toolbar-voice"; textSize = 15f; setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(palette.key) }
+        }, LayoutParams(dp(88), dp(30)))
+        addView(roundButton("✧", "AI 面板") { onAi?.invoke() ?: onKeyboardSettings() }, LayoutParams(dp(30), dp(30)).apply { marginStart = dp(10) })
+        addView(roundButton("文ᴬ", "翻译输入") { onTranslation?.invoke() ?: onKeyboardSettings() }.apply { textSize = 15f }, LayoutParams(dp(30), dp(30)).apply { marginStart = dp(10) })
+        addView(roundButton("⌄", "收起键盘 / Hide keyboard", onHide).apply { tag = "ime-toolbar-hide" }, LayoutParams(dp(30), dp(30)).apply { marginStart = dp(10) })
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val scale = View.MeasureSpec.getSize(widthMeasureSpec) / 1080f
+        setPadding((68 * scale).toInt(), 0, (68 * scale).toInt(), 0)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            val params = child.layoutParams as LayoutParams
+            if (child is TextView) {
+                params.width = ((if (child.tag == "ime-toolbar-voice") 256 else 90) * scale).toInt()
+                params.height = (90 * scale).toInt()
+                params.marginStart = (if (i > 3) 36 * scale else 0f).toInt()
+                child.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, (if (child.tag == "ime-toolbar-voice") 37f else 48f) * scale)
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    fun showModeMenu() {
+        if (isAttachedToWindow) toolsPopup?.showAsDropDown(this)
     }
 
     fun renderLink(color: Int, healthy: Boolean) {
@@ -80,7 +147,7 @@ internal class ImeKeyboardHeader(
     }
 
     private fun ensurePulse() {
-        if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
+        if (indicator.visibility != VISIBLE || !isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
             pulse?.cancel()
             pulse = null
             indicator.alpha = 1f
@@ -139,6 +206,7 @@ internal class ImeKeyboardHeader(
 
     fun cancelInteractions() {
         ++dispatchGeneration
+        toolsPopup?.dismiss()
         gesture.cancel()
         pulse?.cancel()
         pulse = null

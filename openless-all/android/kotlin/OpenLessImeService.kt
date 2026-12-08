@@ -1263,6 +1263,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         onKeyboardSettings = ::openKeyboardSettings,
         onModeStep = ::swipeInputMode,
         onHide = ::hideKeyboardPanel,
+        onVoice = { if (!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
     ).also {
         keyboardHeader = it
         backendLinkIndicator = it.indicator
@@ -1445,6 +1446,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             preferGlide = { liveIme?.blocked == false && (ImeLetterGestureMode.read(getSharedPreferences("openless_ime_ui", MODE_PRIVATE))==ImeLetterGestureMode.Glide) },
             onToolbarVoice = { if(!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
             onToolbarSettings = ::openKeyboardSettings,
+            onHideKeyboard = ::hideKeyboardPanel,
             onSystemInputMethod = { if(!dictationEditingLocked()) (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker() },
             onLiteral = { value -> val actor=liveIme
                 if(actor!=null && !actor.blocked && !actor.hasDraft()){actor.insertLiteral(value);true}
