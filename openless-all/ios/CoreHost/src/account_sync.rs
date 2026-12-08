@@ -779,7 +779,7 @@ impl AccountSync {
                 let polled = match self.marketplace.poll_device_flow(id).await {
                     Ok(result) => result,
                     Err(_) => {
-                        match self.reconcile_poll_failure(&mut state, flow).await? {
+                        match self.reconcile_poll_failure(&mut state, &flow).await? {
                             PollFailureOutcome::Pending(authorization) => {
                                 return Ok(json!({
                                     "status":"pending",
@@ -836,7 +836,7 @@ impl AccountSync {
                         ))
                     }
                     OAuthPollResult::Error { .. } => {
-                        match self.reconcile_poll_failure(&mut state, flow).await? {
+                        match self.reconcile_poll_failure(&mut state, &flow).await? {
                             PollFailureOutcome::Pending(authorization) => Ok(json!({
                                 "status":"pending",
                                 "slowDown":false,
