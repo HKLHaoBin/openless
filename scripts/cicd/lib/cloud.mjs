@@ -72,6 +72,7 @@ export async function triggerCloudBuild({
   mode = 'fast',
   androidAbis = 'aarch64',
   macosRunner = '',
+  diagnostics1534 = false,
   smoke = false,
   wait = false,
   reuse = false,
@@ -119,6 +120,9 @@ export async function triggerCloudBuild({
   }
   if (macosRunner && (platform === 'macos' || platform === 'macos-aarch64' || platform === 'all')) {
     args.push('-f', `macos_arm_runner=${macosRunner}`);
+  }
+  if (diagnostics1534 && (platform === 'windows' || platform === 'all')) {
+    args.push('-f', 'windows_issue1534_diagnostics=true');
   }
   if (smoke) {
     args.push('-f', 'smoke=true');

@@ -30,6 +30,8 @@ mod hotkey;
 mod insertion;
 mod dictation_references;
 mod issue1266_debug;
+#[cfg(feature = "issue-1534-diagnostics")]
+mod issue1534_debug;
 mod llm_gemini;
 mod macos_mic_mode;
 mod mouse_dictation;
@@ -105,6 +107,8 @@ pub fn run() {
         std::process::exit(code);
     }
     issue1266_debug::initialize();
+    #[cfg(feature = "issue-1534-diagnostics")]
+    issue1534_debug::initialize();
     tls_crypto::install_tls_crypto_provider();
     // Explicit acceptance in a debug bundle bypasses UI, microphone and the
     // system credential vault, but exercises the actual shared/native engines.
@@ -422,6 +426,8 @@ macro_rules! app_invoke_handler_desktop {
             log_client_error,
             #[cfg(feature = "issue-1266-diagnostics")]
             issue1266_health,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            issue1534_health,
             set_windows_caption_theme,
         ]
     };
@@ -431,6 +437,12 @@ macro_rules! app_invoke_handler_desktop {
 #[tauri::command]
 fn issue1266_health() -> issue1266_debug::Health {
     issue1266_debug::health()
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+#[tauri::command]
+fn issue1534_health() -> issue1534_debug::Health {
+    issue1534_debug::health()
 }
 
 fn single_instance_callback<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, _cwd: String) {

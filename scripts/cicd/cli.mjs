@@ -89,6 +89,8 @@ Common Options:
   --wait                        Wait for --cloud run completion
   --reuse                       Reuse available verified Linux cloud packages for the same branch and commit
   --download <dir>              Download artifacts after --cloud run finishes
+  --diagnostics                 Enable the Windows issue-1266 diagnostics feature
+  --diagnostics-1534            Enable the Windows issue-1534 diagnostics feature
   --dry-run                     Print resolved commands without executing them
 `);
 }
@@ -102,6 +104,7 @@ async function handlePlatformBuild(platformArg, flags) {
       mode: typeof flags.mode === 'string' ? flags.mode : 'fast',
       androidAbis: String(flags.abis || flags.abi || 'aarch64'),
       macosRunner: typeof flags['macos-runner'] === 'string' ? flags['macos-runner'] : '',
+      diagnostics1534: asBool(flags['diagnostics-1534']),
       smoke: asBool(flags.smoke),
       wait: asBool(flags.wait),
       reuse: asBool(flags.reuse),
@@ -150,6 +153,7 @@ async function handlePlatformBuild(platformArg, flags) {
         mode,
         bundles: typeof flags.bundles === 'string' ? flags.bundles : 'all',
         diagnostics: asBool(flags.diagnostics),
+        diagnostics1534: asBool(flags['diagnostics-1534']),
         smoke,
         prebuiltDist,
         dryRun,
@@ -483,6 +487,7 @@ async function main() {
         mode: typeof flags.mode === 'string' ? flags.mode : 'fast',
         androidAbis: String(flags.abis || flags.abi || 'aarch64'),
         macosRunner: typeof flags['macos-runner'] === 'string' ? flags['macos-runner'] : '',
+        diagnostics1534: asBool(flags['diagnostics-1534']),
         smoke: asBool(flags.smoke),
         wait: asBool(flags.wait),
         reuse: asBool(flags.reuse),

@@ -4965,7 +4965,7 @@ impl TauriTextInsertionSession {
                     let params = self.frozen_params.clone();
                     let target = self.insertion_target.clone();
                     let status = tauri::async_runtime::spawn_blocking(move || {
-                        windows_unicode_fallback(&params, &target, &text)
+                        windows_unicode_fallback(&params, &target, &text, None)
                     })
                     .await
                     .map_err(|error| {
@@ -5054,7 +5054,7 @@ impl TauriTextInsertionSession {
                         let params = self.frozen_params.clone();
                         let target = self.insertion_target.clone();
                         tauri::async_runtime::spawn_blocking(move || {
-                            windows_unicode_fallback(&params, &target, &text)
+                            windows_unicode_fallback(&params, &target, &text, None)
                         })
                         .await
                         .map_err(|error| {
@@ -5067,8 +5067,14 @@ impl TauriTextInsertionSession {
                 openless_core::shared_types::WindowsInsertionMode::SendInput => {
                     let params = self.frozen_params.clone();
                     let target = self.insertion_target.clone();
+                    let target_name = issue1534_target_name(&target);
                     tauri::async_runtime::spawn_blocking(move || {
-                        windows_unicode_fallback(&params, &target, &text)
+                        windows_unicode_fallback(
+                            &params,
+                            &target,
+                            &text,
+                            target_name.as_deref(),
+                        )
                     })
                     .await
                     .map_err(|error| {
@@ -5340,11 +5346,50 @@ fn windows_clipboard_paste_fallback_guarded(
     }
 }
 
+#[cfg(feature = "issue-1534-diagnostics")]
+fn issue1534_target_name(target: &crate::selection::SelectionInsertionTarget) -> Option<String> {
+    crate::selection::front_app_for_target(target)
+}
+
+#[cfg(not(feature = "issue-1534-diagnostics"))]
+fn issue1534_target_name(_target: &crate::selection::SelectionInsertionTarget) -> Option<String> {
+    None
+}
+
 fn windows_unicode_fallback(
     params: &FrozenNativeInsertionParams,
     target: &crate::selection::SelectionInsertionTarget,
     text: &str,
+    target_name: Option<&str>,
 ) -> crate::types::InsertStatus {
+    #[cfg(feature = "issue-1534-diagnostics")]
+    let diagnostic_route = if params.windows_insertion_mode
+        == openless_core::shared_types::WindowsInsertionMode::SendInput
+    {
+        crate::issue1534_debug::Route::SendInput
+    } else {
+        crate::issue1534_debug::Route::TsfFallback
+    };
+    #[cfg(feature = "issue-1534-diagnostics")]
+    let operation = crate::issue1534_debug::begin(
+        target_name,
+        diagnostic_route,
+        text.chars().count(),
+        crate::selection::selection_insertion_target_is_captured(target),
+    );
+
+    #[cfg(not(feature = "issue-1534-diagnostics"))]
+    let _ = target_name;
+
+    #[cfg(feature = "issue-1534-diagnostics")]
+    crate::issue1534_debug::foreground_checked(
+        operation,
+        target_name,
+        diagnostic_route,
+        crate::selection::windows_foreground_window_matches(target),
+        crate::selection::selection_insertion_target_is_captured(target),
+    );
+
     // When TSF fails on a long or multiline prompt, prefer an atomic clipboard paste over slow
     // char-by-char SendInput (which can drop characters or turn newlines into premature Enter).
     if params.windows_insertion_mode == openless_core::shared_types::WindowsInsertionMode::Tsf
@@ -5355,9 +5400,22 @@ fn windows_unicode_fallback(
             "[core-adapter] Windows TSF failed on long/multiline text ({} chars); using guarded clipboard paste fallback",
             text.chars().count()
         );
-        return windows_clipboard_paste_fallback_guarded(params, text, || {
+        let status = windows_clipboard_paste_fallback_guarded(params, text, || {
             windows_paste_target_allows(params.insert_at_current_cursor, target)
         });
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::terminal(
+            operation,
+            target_name,
+            crate::issue1534_debug::Route::ClipboardPaste,
+            match status {
+                crate::types::InsertStatus::Inserted => crate::issue1534_debug::TerminalStatus::Inserted,
+                crate::types::InsertStatus::PasteSent => crate::issue1534_debug::TerminalStatus::PasteSent,
+                crate::types::InsertStatus::CopiedFallback => crate::issue1534_debug::TerminalStatus::CopiedFallback,
+                crate::types::InsertStatus::Failed | crate::types::InsertStatus::NotRequested => crate::issue1534_debug::TerminalStatus::Error,
+            },
+        );
+        return status;
     }
 
     let inserter = crate::insertion::TextInserter::new();
@@ -5367,16 +5425,55 @@ fn windows_unicode_fallback(
             newline_mode: params.windows_sendinput_newline_mode,
         },
     );
+    #[cfg(feature = "issue-1534-diagnostics")]
+    {
+        let typed = matches!(status, crate::types::InsertStatus::Inserted)
+            .then_some(text.chars().count());
+        crate::issue1534_debug::delivery_returned(
+            operation,
+            target_name,
+            crate::issue1534_debug::Route::SendInput,
+            text.chars().count(),
+            typed,
+            matches!(status, crate::types::InsertStatus::Inserted),
+            matches!(status, crate::types::InsertStatus::PasteSent),
+        );
+    }
     if matches!(
         status,
         crate::types::InsertStatus::Inserted | crate::types::InsertStatus::PasteSent
     ) || !params.allow_non_tsf_fallback
     {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::terminal(
+            operation,
+            target_name,
+            crate::issue1534_debug::Route::SendInput,
+            match status {
+                crate::types::InsertStatus::Inserted => crate::issue1534_debug::TerminalStatus::Inserted,
+                crate::types::InsertStatus::PasteSent => crate::issue1534_debug::TerminalStatus::PasteSent,
+                crate::types::InsertStatus::CopiedFallback => crate::issue1534_debug::TerminalStatus::CopiedFallback,
+                crate::types::InsertStatus::Failed | crate::types::InsertStatus::NotRequested => crate::issue1534_debug::TerminalStatus::Error,
+            },
+        );
         status
     } else {
-        windows_clipboard_paste_fallback_guarded(params, text, || {
+        let fallback = windows_clipboard_paste_fallback_guarded(params, text, || {
             windows_paste_target_allows(params.insert_at_current_cursor, target)
-        })
+        });
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::terminal(
+            operation,
+            target_name,
+            crate::issue1534_debug::Route::ClipboardPaste,
+            match fallback {
+                crate::types::InsertStatus::Inserted => crate::issue1534_debug::TerminalStatus::Inserted,
+                crate::types::InsertStatus::PasteSent => crate::issue1534_debug::TerminalStatus::PasteSent,
+                crate::types::InsertStatus::CopiedFallback => crate::issue1534_debug::TerminalStatus::CopiedFallback,
+                crate::types::InsertStatus::Failed | crate::types::InsertStatus::NotRequested => crate::issue1534_debug::TerminalStatus::Error,
+            },
+        );
+        fallback
     }
 }
 

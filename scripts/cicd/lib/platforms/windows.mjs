@@ -229,7 +229,7 @@ function repairMsiWithLight({ version, env, dryRun }) {
   return msiPath;
 }
 
-function writeWindowsProvenanceAndSymbols({ version, diagnostics, dryRun, env }) {
+function writeWindowsProvenanceAndSymbols({ version, diagnostics, diagnostics1534, dryRun, env }) {
   if (dryRun) return;
   const bundleRoot = join(WINDOWS_TAURI_ROOT, 'target', 'release', 'bundle');
   const provDir = join(bundleRoot, 'provenance');
@@ -246,6 +246,7 @@ function writeWindowsProvenanceAndSymbols({ version, diagnostics, dryRun, env })
     platform: 'windows',
     protocol_revision: PROTOCOL_REVISION,
     issue_1266_diagnostics: Boolean(diagnostics),
+    issue_1534_diagnostics: Boolean(diagnostics1534),
   };
   writeFileSync(
     join(provDir, 'openless-provenance.json'),
@@ -330,6 +331,7 @@ export function buildWindows({
   mode = 'release',
   bundles = 'all',
   diagnostics = false,
+  diagnostics1534 = false,
   smoke = false,
   prebuiltDist = process.env.OPENLESS_PREBUILT_DIST || '',
   dryRun = false,
@@ -381,7 +383,13 @@ export function buildWindows({
       });
 
   const tauriCli = resolveTauriCliInvocation(APP_ROOT);
-  const featureArgs = diagnostics ? ['--features', 'issue-1266-diagnostics'] : [];
+  // Each issue-specific diagnostic feature is opt-in. Keep the feature list
+  // explicit so a #1534 artifact does not also start the #1266 writer.
+  const featureNames = [
+    diagnostics && 'issue-1266-diagnostics',
+    diagnostics1534 && 'issue-1534-diagnostics',
+  ].filter(Boolean);
+  const featureArgs = featureNames.length > 0 ? ['--features', featureNames.join(',')] : [];
   const wantNsis = bundles === 'all' || bundles.includes('nsis');
   const wantMsi =
     (bundles === 'all' || bundles.includes('msi')) &&
@@ -469,6 +477,7 @@ export function buildWindows({
   writeWindowsProvenanceAndSymbols({
     version: parsed.version,
     diagnostics,
+    diagnostics1534,
     dryRun,
     env: buildEnv,
   });
@@ -550,7 +559,7 @@ export function checkWindows({
       '--lib',
       '--bins',
       '--features',
-      'issue-1266-diagnostics',
+      'issue-1266-diagnostics,issue-1534-diagnostics',
       '--timings',
     ],
     {

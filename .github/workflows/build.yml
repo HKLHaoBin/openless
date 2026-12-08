@@ -48,7 +48,12 @@ on:
         required: false
         default: false
       windows_diagnostics:
-        description: Enable Windows issue-1266 hang diagnostics feature (branch builds only)
+        description: Enable the opt-in Windows issue-1266 hang diagnostics feature (branch builds only)
+        type: boolean
+        required: false
+        default: false
+      windows_issue1534_diagnostics:
+        description: Enable only the issue-1534 Windows insertion diagnostics feature (branch builds only)
         type: boolean
         required: false
         default: false
@@ -394,11 +399,13 @@ jobs:
           BUILD_MODE: ${{ needs.plan.outputs.mode }}
           SMOKE_FLAG: ${{ inputs.smoke && '--smoke' || '' }}
           DIAG_FLAG: ${{ (needs.plan.outputs.release_signing != 'true' && github.event_name == 'workflow_dispatch' && inputs.windows_diagnostics) && '--diagnostics' || '' }}
+          DIAG1534_FLAG: ${{ (needs.plan.outputs.release_signing != 'true' && github.event_name == 'workflow_dispatch' && inputs.windows_issue1534_diagnostics) && '--diagnostics-1534' || '' }}
         run: |
           set -euo pipefail
           args=(windows --mode "$BUILD_MODE" --prebuilt-dist openless-all/app/dist)
           [ -n "$SMOKE_FLAG" ] && args+=("$SMOKE_FLAG")
           [ -n "$DIAG_FLAG" ] && args+=("$DIAG_FLAG")
+          [ -n "$DIAG1534_FLAG" ] && args+=("$DIAG1534_FLAG")
           node scripts/cicd/cli.mjs "${args[@]}"
 
       - name: Upload Windows Cargo timings

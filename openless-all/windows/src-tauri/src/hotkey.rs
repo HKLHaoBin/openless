@@ -844,14 +844,30 @@ mod platform {
                     if (down || matches!(wparam.0, WM_KEYUP | WM_SYSKEYUP))
                         && !(down && vk_code == VK_ESCAPE && super::capsule_menu_open())
                     {
-                        match keyboard_edge(vk_code as u16, down, false, disabled) {
+                        let ask_disposition = keyboard_edge(vk_code as u16, down, false, disabled);
+                        #[cfg(feature = "issue-1534-diagnostics")]
+                        crate::issue1534_debug::hotkey_edge(
+                            vk_code,
+                            !matches!(ask_disposition, Disposition::Stock),
+                            matches!(ask_disposition, Disposition::Consume),
+                            keyboard.flags.0 & INJECTED != 0,
+                        );
+                        match ask_disposition {
                             Disposition::Consume => return LRESULT(1),
                             Disposition::Pass => return CallNextHookEx(None, code, wparam, lparam),
                             Disposition::Stock => {}
                         }
                     }
                 }
-                if dispatch_keyboard_event(ctx, vk_code, wparam.0) {
+                let consumed = dispatch_keyboard_event(ctx, vk_code, wparam.0);
+                #[cfg(feature = "issue-1534-diagnostics")]
+                crate::issue1534_debug::hotkey_edge(
+                    vk_code,
+                    consumed,
+                    consumed,
+                    keyboard.flags.0 & INJECTED != 0,
+                );
+                if consumed {
                     return LRESULT(1);
                 }
             }
