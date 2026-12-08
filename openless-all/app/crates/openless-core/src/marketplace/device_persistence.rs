@@ -109,7 +109,7 @@ impl MarketplaceService {
                 && r.token_endpoint == self.config.github_access_token_url.as_str()
                 && r.user_endpoint == self.config.github_user_url.as_str()
                 && r.expires_at_ms > now
-                && r.expires_at_ms - now <= 1800_000
+                && r.expires_at_ms - now <= 1_800_000
                 && (1..=300).contains(&r.interval)
                 && !r.device_code.is_empty()
                 && r.device_code.len() <= 4096
@@ -155,7 +155,6 @@ impl MarketplaceService {
         let generation = flows.begin_start();
         flows.activate(
             generation,
-            r.flow_id.clone(),
             SecretDeviceCode(std::mem::take(&mut r.device_code)),
             Instant::now() + Duration::from_millis((r.expires_at_ms - now) as u64),
             Duration::from_secs(r.interval),

@@ -149,7 +149,6 @@ impl DeviceFlowRegistry {
     fn activate(
         &mut self,
         generation: u64,
-        flow_id: String,
         device_code: SecretDeviceCode,
         expires_at: Instant,
         interval: Duration,
@@ -163,7 +162,7 @@ impl DeviceFlowRegistry {
             ));
         }
         self.active = Some(ActiveDeviceFlow {
-            flow_id,
+            flow_id: public.flow_id.clone(),
             generation,
             device_code,
             expires_at,
@@ -783,7 +782,6 @@ impl MarketplaceService {
             };
             self.device_flows.lock().await.activate(
                 generation,
-                flow_id.clone(),
                 device_code,
                 Instant::now() + Duration::from_secs(expires_in_secs),
                 Duration::from_secs(interval_secs),
