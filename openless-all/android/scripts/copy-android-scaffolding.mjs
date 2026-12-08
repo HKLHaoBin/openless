@@ -183,7 +183,6 @@ const KOTLIN_TEST_FILES = [
   'OpenLessAccessibilityComponentIdsTest.kt',
 ];
 const KOTLIN_ANDROID_TEST_FILES = [
-  'ImeDeviceCrashRegressionTest.kt',
   'ImeTypingPanelInstrumentedTest.kt',
   'ImeVoicePanelInstrumentedTest.kt',
   'ImeRemainingPanelsInstrumentedTest.kt',
@@ -611,6 +610,11 @@ function main() {
   const retiredTests = join(kotlinTestDest, 'StrokePhraseSuffixTest.kt');
   if (dryRun) console.log(`[dry-run] Would remove retired test ${retiredTests}`);
   else rmSync(retiredTests, { force: true });
+  // This regression exercises the independent native capture service, not Tauri.
+  // Also remove copies left behind by older scaffolding runs.
+  const nativeOnlyTest = join(kotlinAndroidTestDest, 'ImeDeviceCrashRegressionTest.kt');
+  if (dryRun) console.log(`[dry-run] Would remove native-only test ${nativeOnlyTest}`);
+  else rmSync(nativeOnlyTest, { force: true });
   for (const name of [
     'stroke.dict.tsv',
     'stroke-frequency.tsv',

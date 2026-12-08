@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   copyFileSync,
   cpSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -123,6 +124,9 @@ try {
     { recursive: true },
   );
   const app = join(fixture, 'src-tauri/gen/android/app');
+  const nativeOnlyCopy = join(app, 'src/androidTest/java/com/openless/app/ImeDeviceCrashRegressionTest.kt');
+  mkdirSync(join(app, 'src/androidTest/java/com/openless/app'), { recursive: true });
+  writeFileSync(nativeOnlyCopy, 'stale native-only instrumentation from an earlier scaffolding run');
   mkdirSync(join(app, 'src/debug'), { recursive: true });
   writeFileSync(join(app, 'build.gradle.kts'), 'android {\n    defaultConfig {\n    }\n}\n');
   const manifestPath = join(app, 'src/debug/AndroidManifest.xml');
@@ -138,7 +142,10 @@ try {
   const originalGradle = readFileSync(gradlePath, 'utf8');
   assert.equal(run(['--dry-run']), original);
   assert.equal(readFileSync(gradlePath, 'utf8'), originalGradle);
+  assert.ok(existsSync(nativeOnlyCopy), 'dry-run must not remove stale files');
   const first = run();
+  assert.ok(!existsSync(nativeOnlyCopy), 'native-only device test must not reach the Tauri host');
+  assert.ok(existsSync(join(fixture, '../android/app/src/androidTest/java/com/openless/app/ImeDeviceCrashRegressionTest.kt')), 'native host must retain its device crash regression');
   const firstGradle = readFileSync(gradlePath, 'utf8');
   for (const dependency of [
     'com.google.android.gms:play-services-auth-api-phone:18.2.0',
@@ -153,6 +160,7 @@ try {
   ]) {
     const source = join(fixture, '../android/kotlin', sourceSet);
     for (const file of readdirSync(source).filter((name) => name.endsWith('.kt'))) {
+      assert.doesNotMatch(readFileSync(join(source, file), 'utf8'), /import com\.openless\.app\.mainui\./, 'shared scaffolding cannot depend on the independent native main UI');
       assert.equal(
         readFileSync(join(app, `src/${destination}/java/com/openless/app`, file), 'utf8'),
         readFileSync(join(source, file), 'utf8'),
