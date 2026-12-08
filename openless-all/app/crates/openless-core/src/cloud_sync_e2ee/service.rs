@@ -2088,8 +2088,8 @@ impl EncryptedSyncService {
                 desired_sync.documents().clone(),
                 &local_raw_docs,
                 remote.observed_revision(),
-            ).map_err(|e| {
-                log::warn!(target: "openless_sync_restore", "stage=attach_local_history code={:?}", e.code); e
+            ).inspect_err(|e| {
+                log::warn!(target: "openless_sync_restore", "stage=attach_local_history code={:?}", e.code);
             })?;
             let context = RestoreContext {
                 scope: scope.clone(),

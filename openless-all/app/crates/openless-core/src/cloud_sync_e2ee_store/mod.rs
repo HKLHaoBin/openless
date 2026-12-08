@@ -341,8 +341,8 @@ impl CoreSyncStore {
             desired.set.clone(),
             desired.revision,
         )?;
-        native::canonicalize_native_documents_for_platform(desired, self.inner.device.os == "android").map_err(|e| {
-            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize error={e:?}"); e
+        native::canonicalize_native_documents_for_platform(desired, self.inner.device.os == "android").inspect_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize error={e:?}");
         })
     }
 
@@ -354,8 +354,8 @@ impl CoreSyncStore {
     ) -> DocumentResult<ExportedDocuments> {
         self.validate_local_scope(&context.scope)?;
         let scope = context.scope.clone();
-        let desired = self.normalize_receiver_documents(desired).map_err(|e| {
-            log::warn!(target: "openless_sync_restore", "stage=receiver_normalize error={e:?}"); e
+        let desired = self.normalize_receiver_documents(desired).inspect_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=receiver_normalize error={e:?}");
         })?;
         let plan = crate::cloud_sync_e2ee_documents::prepare_sync_restore(desired, context)?
             .with_android_revision(android_revision);

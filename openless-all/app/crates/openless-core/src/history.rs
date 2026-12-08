@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(rows.len(), 5);
         assert!(!rows.iter().any(|row| row.id == "old"));
         drop(store);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

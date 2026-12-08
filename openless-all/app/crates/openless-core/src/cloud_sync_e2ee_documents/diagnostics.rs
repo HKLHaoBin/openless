@@ -25,6 +25,13 @@ pub(crate) fn mismatch_path(raw: &Value, canonical: &Value, additions: bool) -> 
         _ => Some("value".into()),
     }
 }
+pub(crate) fn failed(stage: &str, domain: DocumentKind, raw: &Value, canonical: &Value, additions: bool) {
+    let path = mismatch_path(raw, canonical, additions).unwrap_or_else(|| "record".into());
+    log::warn!(target: "openless_sync_restore", "stage={stage} domain={domain:?} field=record path={path}");
+    #[cfg(test)]
+    eprintln!("stage={stage} domain={domain:?} field=record path={path}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,11 +44,4 @@ mod tests {
         assert!(mismatch_path(&json!({}), &json!({"configuration":{}}), true).is_none());
         assert!(mismatch_path(&json!({}), &json!({"configuration":{}}), false).is_some());
     }
-}
-
-pub(crate) fn failed(stage: &str, domain: DocumentKind, raw: &Value, canonical: &Value, additions: bool) {
-    let path = mismatch_path(raw, canonical, additions).unwrap_or_else(|| "record".into());
-    log::warn!(target: "openless_sync_restore", "stage={stage} domain={domain:?} field=record path={path}");
-    #[cfg(test)]
-    eprintln!("stage={stage} domain={domain:?} field=record path={path}");
 }

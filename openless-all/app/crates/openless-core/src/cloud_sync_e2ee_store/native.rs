@@ -82,7 +82,7 @@ pub(super) fn canonicalize_native_documents_for_platform(
         if doc.kind == DocumentKind::StylePacks && original["pack"].get("enabled") == Some(&Value::Null) {
             original["pack"].as_object_mut().unwrap().remove("enabled");
         }
-        let mut canonical = (|| -> DocumentResult<Value> { Ok(match doc.kind {
+        let mut canonical = (|| -> DocumentResult<Value> { match doc.kind {
             DocumentKind::Dictionary => serde_json::to_value(typed::<DictionaryEntry>(&original)?),
             DocumentKind::Corrections => serde_json::to_value(typed::<CorrectionRule>(&original)?),
             DocumentKind::History => {
@@ -120,8 +120,8 @@ pub(super) fn canonicalize_native_documents_for_platform(
             }
             DocumentKind::Preferences | DocumentKind::UiPreferences => unreachable!(),
         }
-        .map_err(|_| DocumentError::InvalidDocument)?) })().map_err(|e| {
-            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize domain={:?} field=record path=decode error={e:?}", doc.kind); e
+        .map_err(|_| DocumentError::InvalidDocument) })().inspect_err(|e| {
+            log::warn!(target: "openless_sync_restore", "stage=native_canonicalize domain={:?} field=record path=decode error={e:?}", doc.kind);
         })?;
         // Empty references serialize as absence; both mean no references. This is
         // the sole omitted native collection, not permission to drop unknown data.

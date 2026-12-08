@@ -180,8 +180,8 @@ pub async fn apply_sync_restore(
             Some(plan.context.local_generation),
         )
         .await?;
-    lease.prepare_target(&plan.desired, plan.android_revision.as_deref()).map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=prepare_target error={e:?}"); e
+    lease.prepare_target(&plan.desired, plan.android_revision.as_deref()).inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=prepare_target error={e:?}");
     })?;
     let before = export_snapshot(lease.capture().await?)?;
     if before.generation != plan.context.local_generation {
@@ -213,8 +213,8 @@ pub async fn apply_sync_restore(
     )?;
     after.source_device = plan.context.target_device.clone();
     let after = validate_sync_documents(after, plan.context.observed_revision)?;
-    lease.preflight(&after).await.map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=native_preflight error={e:?}"); e
+    lease.preflight(&after).await.inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_preflight error={e:?}");
     })?;
     let mut journal = Journal {
         schema_version: 1,
@@ -540,17 +540,17 @@ async fn replace_and_verify(
     lease: &mut dyn RestoreLease,
     expected: ValidatedSyncDocuments,
 ) -> DocumentResult<()> {
-    lease.replace(expected.clone()).await.map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=native_replace error={e:?}"); e
+    lease.replace(expected.clone()).await.inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_replace error={e:?}");
     })?;
-    lease.reload().await.map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=native_reload error={e:?}"); e
+    lease.reload().await.inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_reload error={e:?}");
     })?;
-    let snapshot = lease.capture().await.map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=native_recapture error={e:?}"); e
+    let snapshot = lease.capture().await.inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=native_recapture error={e:?}");
     })?;
-    let actual = export_snapshot(snapshot).map_err(|e| {
-        log::warn!(target: "openless_sync_restore", "stage=reexport_encode error={e:?}"); e
+    let actual = export_snapshot(snapshot).inspect_err(|e| {
+        log::warn!(target: "openless_sync_restore", "stage=reexport_encode error={e:?}");
     })?.documents;
     if actual.set.documents != expected.set.documents
         || actual.set.tombstones != expected.set.tombstones

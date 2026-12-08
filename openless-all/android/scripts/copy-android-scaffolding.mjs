@@ -35,6 +35,7 @@ const aidlDest = join(genRoot, 'aidl');
 const assetsDest = join(genRoot, 'assets');
 
 const KOTLIN_FILES = [
+  'ImeAssetTree.kt',
   'OpenLessAppContext.kt',
   'OpenLessNative.kt',
   'ImeActorBridge.kt',
@@ -143,6 +144,7 @@ const KOTLIN_FILES = [
 ];
 
 const KOTLIN_TEST_FILES = [
+  'ImeAssetTreeTest.kt',
   'ImeActorBridgeTest.kt',
   'ImeBackendExecutorTest.kt',
   'ImeLiveSessionTest.kt',
@@ -180,6 +182,7 @@ const KOTLIN_TEST_FILES = [
   'OpenLessAccessibilityComponentIdsTest.kt',
 ];
 const KOTLIN_ANDROID_TEST_FILES = [
+  'ImeDeviceCrashRegressionTest.kt',
   'ImeTypingPanelInstrumentedTest.kt',
   'ImeVoicePanelInstrumentedTest.kt',
   'ImeRemainingPanelsInstrumentedTest.kt',
