@@ -78,7 +78,8 @@ class ImeUxParityReplayTest {
             var picker=0;val actions=mutableListOf<ImeKeyAction>();val inserted=mutableListOf<String>()
             val panel=ImeTypingPanel(activity.get(),ImePalette.resolve(false),View(activity.get()),onAction={actions.add(it)},onFeedback={},onVoiceStart={false},onVoiceEnd={},onSystemInputMethod={picker++},onLiteral={inserted.add(it)})
             activity.get().setContentView(panel)
-            panel.findViewWithTag<View>("ime-toolbar-system").performClick()
+            panel.findViewWithTag<View>("ime-toolbar-modes").performClick()
+            descendants(panel).filterIsInstance<TextView>().first{it.text=="系统输入法"}.performClick()
             assertEquals(1,picker);assertTrue(actions.isEmpty())
             panel.findViewWithTag<View>("ime-toolbar-kaomoji").performClick()
             assertNotNull(panel.findViewWithTag<View>("ime-kaomoji-panel"))
@@ -91,7 +92,7 @@ class ImeUxParityReplayTest {
             assertTrue(descendants(panel).filterIsInstance<TextView>().any{it.text=="Σ(°ロ°)"})
         }finally{activity.pause().stop().destroy()}
     }
-    @Test fun preeditIsEditableAndPositionPreferenceMovesItOutOfHeader() {
+    @Test fun preeditAlwaysSharesCandidateSlotRegardlessOfOldPositionPreference() {
         val activity=Robolectric.buildActivity(Activity::class.java).setup()
         try {
             var cursor=-1;val context=activity.get()
@@ -101,6 +102,7 @@ class ImeUxParityReplayTest {
             context.getSharedPreferences("openless_ime_ui",0).edit().putBoolean("ime_preedit_candidates",true).commit();panel.submitCandidates(emptyList(),"nihao",null)
             assertEquals(View.GONE,(preedit.parent.parent as View).visibility)
             assertTrue(descendants(panel).filterIsInstance<TextView>().any{it!==preedit&&it.text=="ni│hao"})
+            assertEquals(View.VISIBLE,panel.findViewWithTag<View>("ime-candidate-strip").visibility)
         }finally{activity.pause().stop().destroy()}
     }
 }

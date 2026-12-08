@@ -39,7 +39,7 @@ class ImeAiPanelTest {
             activity.get().setContentView(panel);panel.setStudioOwner(model)
             fun button(text:String)=views(panel).filterIsInstance<Button>().single{it.text.toString()==text}
             assertFalse(button("插入").isEnabled);assertFalse(button("替换选区").isEnabled)
-            button("AI 面板 / 返回键盘").performClick()
+            button("润色预览").performClick()
             panel.measure(View.MeasureSpec.makeMeasureSpec(400,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY));panel.layout(0,0,400,360)
             assertTrue(button("Ask").isShown)
             button("Ask").performClick();val consent=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(consent);consent.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();assertEquals(0,writes.get())

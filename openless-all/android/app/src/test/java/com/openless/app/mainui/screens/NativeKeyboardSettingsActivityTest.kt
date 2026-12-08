@@ -24,7 +24,7 @@ class NativeKeyboardSettingsActivityTest {
         try {
             val owner = Robolectric.buildActivity(NativeKeyboardSettingsActivity::class.java).setup()
             val a = owner.get()
-            assertEquals(5, rows(a).size)
+            assertEquals(3, rows(a).size)
             rows(a).single { it.contentDescription.toString().startsWith("Input schemes") }.performClick()
             rows(a).single { it.contentDescription.toString().startsWith("Fuzzy Pinyin") }.performClick()
             assertTrue(all(a.window.decorView).any { it.tag == "ime_fuzzy_9" })
@@ -35,7 +35,7 @@ class NativeKeyboardSettingsActivityTest {
                 activity.onBackPressed()
                 assertTrue(rows(activity).any { it.contentDescription.toString().startsWith("Chinese scheme") })
                 all(activity.window.decorView).single { it.contentDescription == "Back to parent" }.performClick()
-                assertEquals(5, rows(activity).size)
+                assertEquals(3, rows(activity).size)
                 assertFalse(activity.isFinishing)
                 activity.onBackPressed(); assertTrue(activity.isFinishing)
             }

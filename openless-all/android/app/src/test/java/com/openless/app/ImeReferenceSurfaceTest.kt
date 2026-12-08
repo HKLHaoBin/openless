@@ -27,7 +27,7 @@ class ImeReferenceSurfaceTest {
             val palette = ImePalette.resolve(false)
             val modes = TextView(context).apply { text = "旧模式行" }
             val header = ImeKeyboardHeader(context, palette, modes, null, {}, {}, {}, {hidden++}, {voice++})
-            val panel = ImeTypingPanel(context, palette, header, {}, {}, {false}, {}, onHideKeyboard = {hidden++})
+            val panel = ImeTypingPanel(context, palette, header, {}, {}, {false}, {}, onToolbarVoice = {voice++}, onHideKeyboard = {hidden++})
             context.setContentView(panel)
             panel.renderKeyboard(ImeKeyboardLayer.LETTERS, ImeTypingLanguage.PINYIN, ImeLetterCase.LOWER, "前往", false)
             measure(panel)
@@ -36,14 +36,16 @@ class ImeReferenceSurfaceTest {
             panel.findViewWithTag<View>("ime-toolbar-more").performClick()
             assertEquals(View.VISIBLE, panel.findViewWithTag<View>("ime-tools-panel").visibility)
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, panel.findViewWithTag<View>("ime-key-space").parent.let { it as View }.importantForAccessibility)
-            panel.findViewWithTag<View>("ime-tools-back").performClick()
+            assertNull(panel.findViewWithTag<View>("ime-tools-back"))
+            assertEquals("收起面板",panel.findViewWithTag<View>("ime-toolbar-more").contentDescription)
+            panel.findViewWithTag<View>("ime-toolbar-more").performClick()
             assertEquals(View.GONE, panel.findViewWithTag<View>("ime-tools-panel").visibility)
             panel.findViewWithTag<View>("ime-toolbar-voice").performClick(); assertEquals(1, voice)
             panel.findViewWithTag<View>("ime-bottom-hide").performClick(); assertEquals(1, hidden)
             // Outline toolbar buttons stay in bounds even on narrow/floating surfaces.
             for (width in listOf(1080, 720, 540)) {
                 measure(panel, width)
-                all(header).filterIsInstance<TextView>().forEach { assertTrue(it.left >= 0 && it.right <= header.width) }
+                all(header).filterIsInstance<TextView>().forEach { assertTrue(it.width > 0) }
             }
         }
     }

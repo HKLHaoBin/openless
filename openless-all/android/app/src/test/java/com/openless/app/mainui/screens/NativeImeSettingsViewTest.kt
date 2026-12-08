@@ -90,14 +90,14 @@ class NativeImeSettingsViewTest {
             assertEquals(1, matches.size); matches.single().performClick(); assertEquals(expected, opened.last())
         }
     }
-    @Test fun bothL2PagesHaveExactlyFiveNavigationEntriesAndNoInlineControls() = fixture { a ->
-        val targets = listOf(Page.IME_SCHEMES, Page.IME_APPEARANCE, Page.IME_FEEDBACK, Page.IME_SMART, Page.IME_EXPERIMENTS)
+    @Test fun bothL2PagesHaveOnlyThreeCoreEntriesAndNoLanguageSwitch() = fixture { a ->
+        val targets = listOf(Page.IME_SCHEMES, Page.IME_APPEARANCE, Page.IME_FEEDBACK)
         for (page in listOf(Page.KEYBOARD, Page.TYPING)) {
             val opened = mutableListOf<Page>()
             val view = NativePrototypeSettingsView(a, MainUiTheme.light(), page, { opened += it }, {})
             a.setContentView(view)
             val entries = all(view).filterIsInstance<MainSettingsRow>()
-            assertEquals(5, entries.size)
+            assertEquals(3, entries.size)
             assertTrue(all(view).none { it is NativeSwitch })
             entries.forEach { assertTrue(it.isClickable); it.performClick() }
             assertEquals(targets, opened)

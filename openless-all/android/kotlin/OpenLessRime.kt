@@ -59,16 +59,10 @@ internal object OpenLessRime {
         // An app built without the opt-in model must not reuse a prior opt-in copy.
         if ("wanxiang-lts-zh-hans.gram" !in files) File(shared, "wanxiang-lts-zh-hans.gram").delete()
         var maxSourceMtime = 0L
-        for (name in files.sortedBy { it == assetMarker }) {
-            require(!name.contains('/') && !name.contains(".."))
-            val target = File(shared, name)
-            if (!target.exists()) {
-                val temporary = File(shared, "$name.tmp")
-                context.assets.open("rime/$name").use { input -> temporary.outputStream().use { input.copyTo(it) } }
-                check(temporary.renameTo(target))
-            }
-            if (target.lastModified() > maxSourceMtime) maxSourceMtime = target.lastModified()
-        }
+        // AssetManager.list includes directories (notably en_dicts and cn_dicts).
+        // Stage every leaf atomically, including into an existing partial installation.
+        maxSourceMtime = ImeAssetTree.copy(context.assets, "rime", shared, assetMarker)
+
         var selected = runCatching { JSONObject(OpenLessNative.nativePublicDictionary(shared.absolutePath, "select")).optString("data_path", shared.absolutePath) }
             .getOrDefault(shared.absolutePath)
         val profileDir = File(context.filesDir, "rime-user").apply { mkdirs() }
@@ -130,7 +124,11 @@ internal object OpenLessRime {
         if (prebuilt.isNullOrEmpty()) return
         val buildDir = File(profileDir, "build").apply { mkdirs() }
         val stamp = File(buildDir, ".openless-prebuilt-stamp")
-        if (stamp.exists() && runCatching { stamp.readText().trim() }.getOrNull() == version) return
+        // A repaired/expanded source tree can retain the same bundle marker.
+        // Its newly copied dictionaries are newer than an older prebuilt seed;
+        // skipping here forces a huge on-device dictionary rebuild on startup.
+        val seedIdentity = ImeAssetTree.prebuiltStamp(version,maxSourceMtime)
+        if (stamp.exists() && runCatching { stamp.readText().trim() }.getOrNull() == seedIdentity) return
         val hasCustomPatch = File(profileDir, "openless_pinyin_learning.custom.yaml").exists() ||
             File(profileDir, "openless_pinyin_private.custom.yaml").exists()
         val freshMtime = maxOf(System.currentTimeMillis(), maxSourceMtime + 2000L)
@@ -146,7 +144,7 @@ internal object OpenLessRime {
                 check(temporary.renameTo(target))
                 target.setLastModified(freshMtime)
             }
-            stamp.writeText(version)
+            stamp.writeText(seedIdentity)
         }.onFailure { error ->
             android.util.Log.w("OpenLessRime", "prebuilt seed skipped: ${error.message}")
         }

@@ -25,9 +25,10 @@ class ImeGesturesModesReplayTest {
             val c=activity.get();val prefs=c.getSharedPreferences("openless_ime_ui",0)
             prefs.edit().putBoolean("ime_number_row",true).putString("ime_toolbar_order","voice,system,kaomoji").putString("ime_toolbar_hidden","kaomoji,settings,numbers,language").commit()
             var voice=0
-            val panel=ImeTypingPanel(c,ImePalette.resolve(false),View(c),{}, {},{false},{},onToolbarVoice={voice++})
+            val header=ImeKeyboardHeader(c,ImePalette.resolve(false),View(c),null,{},{},{},{})
+            val panel=ImeTypingPanel(c,ImePalette.resolve(false),header,{}, {},{false},{},onToolbarVoice={voice++})
             c.setContentView(panel);panel.renderKeyboard(ImeKeyboardLayer.LETTERS,ImeTypingLanguage.ENGLISH,ImeLetterCase.LOWER,"Enter",false)
-            assertNotNull(panel.findViewWithTag<View>("ime-key-top_number_0"));assertNull(panel.findViewWithTag<View>("ime-toolbar-kaomoji"))
+            assertNotNull(panel.findViewWithTag<View>("ime-key-top_number_0"));assertNull(header.findViewWithTag<View>("ime-toolbar-kaomoji"))
             val button=panel.findViewWithTag<View>("ime-toolbar-voice");assertEquals(0,(button.parent as android.view.ViewGroup).indexOfChild(button));button.performClick();assertEquals(1,voice)
             prefs.edit().putBoolean("ime_number_row",false).commit();panel.renderKeyboard(ImeKeyboardLayer.LETTERS,ImeTypingLanguage.ENGLISH,ImeLetterCase.LOWER,"Enter",false);assertNull(panel.findViewWithTag<View>("ime-key-top_number_0"))
         }finally{activity.pause().stop().destroy()}

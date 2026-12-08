@@ -35,6 +35,21 @@ class MicrophoneCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Satisfy Android's foreground-launch deadline BEFORE consulting the
+        // asynchronous admission gateway. A retired/rejected request still owes
+        // the OS this promotion; stopSelfResult alone is not sufficient on OEMs.
+        // This notification does not admit capture or acknowledge the gateway.
+        if(intent?.action == CaptureServiceIntents.PROMOTE && !platformPromoted &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            try { promotePlatform(notification(null)) }
+            catch(error: RuntimeException) {
+                android.util.Log.e("OpenLessCapture", "Microphone foreground promotion rejected", error)
+                CaptureServiceIntents.request(intent)?.let { request ->
+                    runCatching { gateway?.promotionFailed(CaptureServiceLease(request,serviceGeneration),CapturePromotionFailure.PLATFORM_PROMOTION_REJECTED) }
+                }
+                stopSelf(); return START_NOT_STICKY
+            }
+        }
         when (intent?.action) {
             CaptureServiceIntents.PROMOTE -> promote(intent, startId)
             CaptureServiceIntents.STOP, CaptureServiceIntents.CANCEL -> endRequest(intent, startId)
@@ -68,12 +83,7 @@ class MicrophoneCaptureService : Service() {
         state = accepted
         try {
             val notification = notification(accepted)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            platformPromoted = true
+            if(!platformPromoted)promotePlatform(notification)
         } catch (_: RuntimeException) {
             failBeforeAdmission(lease, CapturePromotionFailure.PLATFORM_PROMOTION_REJECTED, startId)
             return
@@ -146,9 +156,19 @@ class MicrophoneCaptureService : Service() {
         stopSelf()
     }
 
-    private fun stopIfIdle(startId: Int) { if (state == null && !platformPromoted) stopSelfResult(startId) }
+    private fun promotePlatform(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        else startForeground(NOTIFICATION_ID, notification)
+        platformPromoted=true
+    }
+    private fun stopIfIdle(startId: Int) {
+        if (state != null)return
+        if(platformPromoted)stopForeground(STOP_FOREGROUND_REMOVE)
+        platformPromoted=false
+        stopSelfResult(startId)
+    }
 
-    private fun notification(current: CaptureServiceState): Notification {
+    private fun notification(current: CaptureServiceState?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "OpenLess microphone", NotificationManager.IMPORTANCE_LOW))
@@ -157,14 +177,15 @@ class MicrophoneCaptureService : Service() {
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("OpenLess")
             .setContentText(when {
+                current == null -> "Preparing voice input"
                 current.quarantined || current.endRequested -> "Waiting for microphone release confirmation"
                 current.sessionId == null -> "Preparing voice input"
                 else -> "Microphone session active"
             })
             .setOngoing(true).setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-        val session = current.sessionId
-        if (session != null && !current.quarantined && !current.released && !current.endRequested) {
+        val session = current?.sessionId
+        if (current != null && session != null && !current.quarantined && !current.released && !current.endRequested) {
             builder.addAction(Notification.Action.Builder(null, "Stop", actionIntent(current.lease, session, CaptureEndAction.STOP)).build())
             builder.addAction(Notification.Action.Builder(null, "Cancel", actionIntent(current.lease, session, CaptureEndAction.CANCEL)).build())
         }

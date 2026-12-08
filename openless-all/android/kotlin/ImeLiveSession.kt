@@ -376,9 +376,10 @@ class ImeLiveSession(
         call("state",capture().state.toString())
         command(JSONObject().put("command","candidate_action").put("revision",row.revision).put("candidate",row.id).put("action",action),tolerate=true)
     } }
-    fun toggleScript() { if(blocked)return;val event=invalidate();enqueue {
+    fun toggleScript(onChanged: (Boolean) -> Unit = {}) { if(blocked)return;val event=invalidate();enqueue {
         call("state",capture().state.toString());traditional=!traditional
         command(JSONObject().put("command","set_script").put("traditional",traditional),paint=false)
+        onChanged(traditional)
         refresh(capture());query(event)
     } }
     fun selectT9(row:ImeLiveRow) {if(blocked)return;val event=invalidate();enqueue {

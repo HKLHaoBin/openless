@@ -8,7 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 
 /** A separate native panel, not Unicode Emoji suggestions. Recent selections are bounded. */
-internal class ImeKaomojiPanel(context: Context, private val palette: ImePalette, private val insert: (String) -> Boolean, close: () -> Unit) : LinearLayout(context) {
+internal class ImeKaomojiPanel(context: Context, private val palette: ImePalette, private val insert: (String) -> Boolean, close: () -> Unit, showBack: Boolean = true) : LinearLayout(context) {
     private val prefs = context.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
     private val groups = linkedMapOf(
         "常用" to listOf("😀", "🥹", "😊", "😉", "😘", "😝", "🤓", "😎", "😅", "😌", "🥰", "😂", "😇", "😍", "🤪", "🥸", "🤣", "🙂", "😋", "🤩", "😭", "😳", "🥳", "❤️", "👍", "🙏", "🎉", "🌹", "☀️", "🍰", "⚽", "🚩", "🤗", "😚", "😜", "🤔", "😢", "😮", "😛", "🥲"),
@@ -29,7 +29,7 @@ internal class ImeKaomojiPanel(context: Context, private val palette: ImePalette
         addView(heading,LayoutParams(LayoutParams.MATCH_PARENT,dp(30)))
         addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(values) }, LayoutParams(LayoutParams.MATCH_PARENT,0,1f))
         val tabs = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        (listOf("返回", "最近") + groups.keys).forEach { category ->
+        ((if(showBack) listOf("返回", "最近") else listOf("最近")) + groups.keys).forEach { category ->
             tabs.addView(android.widget.TextView(context).apply {
                 text = if (category == "返回") "←" else if (category == "最近") "◷" else category
                 gravity = Gravity.CENTER; textSize = if (category == "返回") 23f else 13f

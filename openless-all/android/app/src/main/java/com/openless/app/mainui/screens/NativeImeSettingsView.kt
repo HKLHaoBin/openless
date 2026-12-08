@@ -97,9 +97,7 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
                 ImeLetterGestureMode.OverlayHandwriting -> "叠加手写"
                 ImeLetterGestureMode.SwipeCursor -> "滑动光标"
             }, mode.name) })
-        entry(Page.IME_SMART, "智能辅助与快捷", "Smart assistance and shortcuts", t("常用语 · 剪贴板 · AI", "Phrases · Clipboard · AI"))
-        entry(Page.IME_EXPERIMENTS, "跨端与实验能力", "Cross-device and experiments",
-            t("LAN 麦克风", "LAN microphone") + " · " + t(if (prefs.getBoolean("ime_actor_enabled", false)) "实验开启" else "实验关闭", if (prefs.getBoolean("ime_actor_enabled", false)) "Experiments on" else "Experiments off"))
+
     }
     private fun appearance() {
         val feedback = group("显示与排版", "Display and typography")
@@ -107,7 +105,8 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
         toggle(feedback, "ime_number_row", "顶部独立数字行", "Dedicated number row")
         intChoice(feedback, "ime_candidate_size", "候选字号", "Candidate size", listOf(0, 1, 2), 1,
             listOf(t("小", "Small"), t("中", "Medium"), t("大", "Large")))
-        toggle(feedback, "ime_preedit_candidates", "拼音显示在候选栏（关：独立编码栏）", "Pinyin in candidate bar (off: preedit row)")
+        intChoice(feedback,"keyboard_height_dp","键盘高度","Keyboard height",listOf(220,260,300,340,380,420),300)
+        intChoice(feedback,"keyboard_raise_dp","底部抬高","Bottom offset",listOf(0,20,40,60,80,100,120),0)
         val form = group("键盘形态与字体", "Keyboard form and font")
         presentation(form)
     }
@@ -167,8 +166,6 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
     }
     private fun schemes() {
         val defaults = group("默认输入", "Default input")
-        choice(defaults, t("默认打字布局", "Default typing layout"), listOf("pinyin", "english"), listOf(t("中文方案", "Chinese scheme"), t("英文", "English")),
-            { prefs.getString("latin_input_mode", "pinyin") ?: "pinyin" }) { save { prefs.edit().putString("latin_input_mode", it).apply() } }
         toggle(defaults, "traditional", "繁体输出（关：简体）", "Traditional output (off: simplified)", professional = true)
         toggle(defaults, "t9", "九宫格 T9", "T9", professional = true)
         row(defaults, t("模糊音 · 10 组", "Fuzzy Pinyin · 10 groups"), t("已开启", "Enabled") + " ${Integer.bitCount(config().optInt("fuzzy", 0) and 1023)} / 10") { open(Page.IME_FUZZY) }
@@ -249,7 +246,7 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
             order.forEachIndexed { index, id ->
                 val line = LinearLayout(activity)
                 line.addView(NativeSwitch(activity, theme).apply {
-                    text = labels.getValue(id); isChecked = id in ImeToolbarConfig.visible(prefs)
+                    text = labels[id] ?: ImeToolbarConfig.labels.getValue(id); isChecked = id in ImeToolbarConfig.visible(prefs)
                     setPadding(activity.dp(12), activity.dp(8), activity.dp(8), activity.dp(8))
                     setOnCheckedChangeListener { _, enabled ->
                         save {
@@ -269,7 +266,7 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
                             prefs.edit().putString("ime_toolbar_order", updated.joinToString(",")).apply()
                         }) render()
                     }.apply {
-                        contentDescription = labels.getValue(id) + if (delta < 0) t("上移", " move up") else t("下移", " move down")
+                        contentDescription = (labels[id] ?: ImeToolbarConfig.labels.getValue(id)) + if (delta < 0) t("上移", " move up") else t("下移", " move down")
                         isEnabled = index + delta in order.indices; minimumWidth = activity.dp(48); minWidth = minimumWidth
                     }, LayoutParams(activity.dp(48), -2))
                 }

@@ -134,7 +134,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (liveQuarantined) return false
         val active = liveIme ?: return true
         if (!active.handoffIdle()) { updateStatus("请先确认事务草稿或检查目标文本"); return false }
-        liveIme = null; liveImePort = null; typingPanel?.clearExperiment(preservePresentation&&getSharedPreferences("openless_ime_ui",MODE_PRIVATE).getBoolean("ime_speech_draft",false)); liveImeDecoder?.close(); liveImeDecoder = null;liveSuggestion=null
+        liveIme = null; liveImePort = null; typingPanel?.clearExperiment(preservePresentation=preservePresentation,preserveTouch=preservePresentation); liveImeDecoder?.close(); liveImeDecoder = null;liveSuggestion=null
         typingPanel?.setLiveSuggestionChips(emptyList());typingPanel?.setClipboardSuggestion(null,{},{})
         return true
     }
@@ -1266,6 +1266,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         onVoice = { if (!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
     ).also {
         keyboardHeader = it
+        if(inputMode != InputMode.ENGLISH) {
+            it.setPanelExpanded(true)
+            it.onTools={selectInputMode(InputMode.ENGLISH)}
+        }
         backendLinkIndicator = it.indicator
         updateBackendLinkIndicator()
     }
@@ -1431,15 +1435,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             interfaceEnglish = englishUi,
             interactionPolicy = interactionPolicy(),
             onClearPreedit = ::clearPinyinEncoding,
-            onClearField = { if(!dictationEditingLocked()) liveIme?.clearField() },
+            onClearField = ::clearTypingField,
             onCommitRawPreedit = ::commitRawPinyinInput,
             onCursorMove = ::handleTypingCursorMove,
             onDeleteWord = ::handleTypingDeleteWord,
             onDeleteGesture = { steps, finished, recall ->
-                val actor=liveIme
-                if(actor==null) false else {
-                    if(!dictationEditingLocked()) actor.deleteGesture(steps,finished,recall)
-                    true
+                if(dictationEditingLocked()) true else {
+                    val actor=liveIme
+                    if(actor!=null) { actor.deleteGesture(steps,finished,recall);true }
+                    else legacyDeleteGesture(steps,finished,recall)
                 }
             },
             collectLetterTrace = { liveIme?.blocked == false && !liveQuarantined && !recording && !processing },
@@ -1450,9 +1454,17 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             onSystemInputMethod = { if(!dictationEditingLocked()) (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker() },
             onLiteral = { value -> val actor=liveIme
                 if(actor!=null && !actor.blocked && !actor.hasDraft()){actor.insertLiteral(value);true}
-                else {updateStatus("请先启用事务输入并确认草稿");false}
+                else if(actor!=null || liveQuarantined || dictationEditingLocked()) false
+                else { finalizeEnglishComposingWord(); currentInputConnection?.commitText(value,1) == true }
             },
             onPreeditCursor = { position -> val actor=liveIme;if(actor!=null){actor.setDraftCursor(position);true}else false },
+            onClipboard = { if(!dictationEditingLocked()) selectInputMode(InputMode.CLIPBOARD) },
+            onKeyboardChoice = { choice -> if(!dictationEditingLocked()) {
+                if(choice=="stroke")selectInputMode(InputMode.STROKE)
+                else if((choice=="pinyin") != (latinInputMode==LatinInputMode.PINYIN))toggleLatinInputMode()
+            } },
+            onRequestFeature = ::requestTypingFeature,
+            onDimensionsChanged = { refreshInputView() },
             onLetterTouch = { key, x, y, trace ->
                 val actor = liveIme
                 if (actor == null) false else if (dictationEditingLocked()) true else {
@@ -1476,10 +1488,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         typingPanel?.renderKeyboard(
             ImeKeyboardLayer.valueOf(englishLayer.name),
             if (latinInputMode == LatinInputMode.PINYIN) ImeTypingLanguage.PINYIN else ImeTypingLanguage.ENGLISH,
-            when (shiftState) {
-                ShiftState.OFF -> ImeLetterCase.LOWER
-                ShiftState.SHIFT_ONCE -> ImeLetterCase.SHIFT
-                ShiftState.CAPS_LOCK -> ImeLetterCase.CAPS_LOCK
+            when {
+                latinInputMode == LatinInputMode.PINYIN -> ImeLetterCase.LOWER
+                shiftState == ShiftState.OFF -> ImeLetterCase.LOWER
+                shiftState == ShiftState.SHIFT_ONCE -> ImeLetterCase.SHIFT
+                else -> ImeLetterCase.CAPS_LOCK
             },
             editorActionLabel(),
             englishUi,
@@ -1731,7 +1744,69 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (latinInputMode == LatinInputMode.PINYIN && !rimePinyinController.isEmpty()) return
         finalizeEnglishComposingWord()
         val key = if (delta > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
-        sendClipboardCursorKey(key)
+        repeat(kotlin.math.abs(delta).coerceAtMost(128)) { sendClipboardCursorKey(key) }
+    }
+
+    private var deleteGestureConnection: android.view.inputmethod.InputConnection? = null
+    private var deleteGestureText: String? = null
+    private var deleteGestureEnd = 0
+    private fun legacyDeleteGesture(steps: Int, finished: Boolean, recall: Boolean): Boolean {
+        try {
+            if (liveQuarantined) return true
+            val connection = currentInputConnection ?: return true
+            // A held pointer belongs to its original editor. Never reinterpret its
+            // release/cancel as a new deletion after focus has moved elsewhere.
+            if (deleteGestureConnection != null && deleteGestureConnection !== connection) return true
+            if (latinInputMode == LatinInputMode.PINYIN && !rimePinyinController.isEmpty()) {
+                if (finished && !recall) repeat(steps.coerceIn(0, 128)) {
+                    rimePinyinController.backspace({ renderPinyinCandidates(it) }, {})
+                }
+                return true
+            }
+            val extracted = connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) ?: return false
+            if (extracted.startOffset != 0 || extracted.partialStartOffset >= 0) return false
+            val text = extracted.text?.toString() ?: return false
+            if (deleteGestureText == null) {
+                deleteGestureConnection = connection
+                deleteGestureText = text
+                deleteGestureEnd = maxOf(extracted.selectionStart, extracted.selectionEnd).coerceIn(0, text.length)
+            }
+            // Keep the old snapshot until release, so a changed document cannot
+            // accidentally become a fresh deletion on the next MOVE/UP event.
+            if (deleteGestureText != text) return true
+            var start = deleteGestureEnd
+            if (!recall) repeat(steps.coerceIn(0, 128)) { start -= computeWordDeleteLength(text.take(start)) }
+            start = start.coerceIn(0, text.length)
+            if (!connection.setSelection(start, deleteGestureEnd)) return true
+            if (finished && !recall && start < deleteGestureEnd) connection.commitText("", 1)
+            return true
+        } finally {
+            if (finished) { deleteGestureConnection = null; deleteGestureText = null }
+        }
+    }
+    private fun clearTypingField() {
+        if(dictationEditingLocked() || liveQuarantined)return
+        liveIme?.let {it.clearField();return}
+        clearPinyinEncoding();finalizeEnglishComposingWord()
+        val connection=currentInputConnection ?: return
+        val text=connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(),0) ?: return
+        if(text.startOffset!=0 || text.partialStartOffset>=0)return
+        if(connection.setSelection(0,text.text?.length ?: 0))connection.commitText("",1)
+    }
+    private fun requestTypingFeature(id:String):ImeLiveSession? {
+        if(dictationEditingLocked() || liveQuarantined)return null
+        val key=when(id){"polish"->"ai_panel";"handwriting"->"handwriting";"translation"->"translation";else->null}
+        val existing=liveIme
+        if(existing!=null && when(id){"polish"->existing.aiEnabled;"translation"->existing.translationEnabled;"handwriting"->existing.handwritingEnabled;else->true})return existing
+        if(!liveHandoff(true))return null
+        val prefs=getSharedPreferences("openless_ime_ui",MODE_PRIVATE)
+        if(!OpenLessMigrationState.settings {
+            val config=runCatching{org.json.JSONObject(prefs.getString("ime_actor_pro","{}") ?: "{}")}.getOrElse{org.json.JSONObject()}
+            if(key!=null)config.put(key,true)
+            prefs.edit().putBoolean("ime_actor_enabled",true).putString("ime_actor_pro",config.toString()).apply()
+        })return null
+        startLiveImeIfAllowed()
+        return liveIme
     }
 
     private fun handleTypingDeleteWord() {
@@ -1774,7 +1849,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 chars++
             }
         } else {
-            idx--
+            idx -= Character.charCount(before.codePointBefore(idx))
         }
         return (before.length - idx).coerceAtLeast(1)
     }

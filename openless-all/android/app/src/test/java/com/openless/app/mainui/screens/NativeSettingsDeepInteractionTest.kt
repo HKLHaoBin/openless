@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import com.openless.app.*
 import com.openless.app.mainui.components.*
 import com.openless.app.mainui.navigation.NativeSettingsRoute
 import com.openless.app.mainui.navigation.NativeSettingsRoute.Page
@@ -76,14 +77,13 @@ class NativeSettingsDeepInteractionTest {
             assertFalse(ShadowDialog.getLatestDialog()?.isShowing == true)
         }
     }
-    @Test fun typingDefaultLayoutWritesTheActualImePreferenceAndNoCloudCalls() = english {
+    @Test fun languageSwitchIsOnlyOnKeyboardNotInSettings() = english {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val page = NativePrototypeSettingsView(owner.get(), MainUiTheme.light(), Page.IME_SCHEMES, {}, {})
             owner.get().setContentView(page)
-            all(page).filterIsInstance<MainSettingsRow>().single { it.contentDescription.toString().startsWith("Default typing layout") }.performClick()
-            val picker = ShadowDialog.getLatestDialog() as NativeSheetDialog
-            picker.listView.performItemClick(picker.listView.adapter.getView(1, null, picker.listView), 1, 1)
-            assertEquals("english", owner.get().getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE).getString("latin_input_mode", null))
+            assertFalse(all(page).filterIsInstance<MainSettingsRow>().any { it.contentDescription.toString().startsWith("Default typing layout") })
+            assertFalse(owner.get().getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE).contains("latin_input_mode"))
+            assertTrue(ImeKeyboardLayouts.rows(ImeKeyboardLayer.LETTERS,ImeTypingLanguage.PINYIN,ImeLetterCase.LOWER,"Enter").flatten().any{it.action==ImeKeyAction.Language})
         }
     }
     @Test fun settingsFormHasBottomEdgeGeometryHeaderActionsAndCancelNeverSubmits() = english {

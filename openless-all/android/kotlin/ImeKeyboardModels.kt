@@ -54,7 +54,7 @@ internal object ImeKeyboardLayouts {
         enterLabel: String,
     ): List<List<ImeKeySpec>> {
         val content = when (layer) {
-            ImeKeyboardLayer.LETTERS -> lettersRows(letterCase)
+            ImeKeyboardLayer.LETTERS -> lettersRows(if(language == ImeTypingLanguage.PINYIN) ImeLetterCase.LOWER else letterCase)
             ImeKeyboardLayer.NUMBERS -> numbersRows()
             ImeKeyboardLayer.SYMBOLS -> symbolsRows()
         }
