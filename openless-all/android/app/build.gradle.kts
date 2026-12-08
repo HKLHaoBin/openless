@@ -151,7 +151,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     maxHeapSize = providers.gradleProperty("openlessTestMaxHeap").orElse("1024m").get()
     maxParallelForks = 1
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
     systemProperty("maven.repo.local", File(gradle.gradleUserHomeDir, "robolectric-m2").absolutePath)
 }
 

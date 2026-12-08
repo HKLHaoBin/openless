@@ -9,6 +9,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Large Robolectric native-runtime artifacts are regularly rate-limited
+        // on shared CI IPs. Google's official Central mirror serves identical coordinates.
+        maven("https://maven-central.storage-download.googleapis.com/maven2") {
+            content { includeGroup("org.robolectric") }
+        }
         google()
         mavenCentral()
     }
