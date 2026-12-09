@@ -183,8 +183,11 @@ class NativeImeSettingsViewTest {
     }
     @Test fun optionalAssetsAndExplicitPairingRemainHonest() = fixture { a ->
         val schemes = mount(a, Page.IME_SCHEMES)
-        assertTrue(row(schemes, "Optional Wanxiang").contentDescription.toString().contains("Not packaged"))
-        assertFalse(row(schemes, "Optional Wanxiang").isClickable)
+        assertNotNull(all(schemes).single { it.tag == "wanxiang_model_card" })
+        val labels = all(schemes).filterIsInstance<android.widget.TextView>().joinToString("\n") { it.text }
+        assertTrue(labels.contains("Basic offline input works without downloading it"))
+        assertTrue(labels.contains(WanxiangModelStore.URL))
+        assertNotNull(all(schemes).single { it.tag == "wanxiang_download" })
         row(schemes, "Local contact dictionary").performClick()
         assertEquals(ImeContactsActivity::class.java.name, shadowOf(a).nextStartedActivity.component!!.className)
         val experiments = mount(a, Page.IME_EXPERIMENTS)

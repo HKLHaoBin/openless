@@ -135,6 +135,19 @@ std::string request(const std::string& op, const std::string& handle, const std:
         rime_require_module_levers();
         return "{\"ok\":true}";
     }
+    if (op == "reload_model") {
+        // Octagram caches memory-mapped GramDb instances in the component registry.
+        // A schema-only redeploy would retain deleted models (and their disk space).
+        if (api) {
+            destroy_all_sessions();
+            api->finalize();
+            api = nullptr;
+        }
+        exact_ready = false;
+        const auto shared = shared_dir;
+        const auto user = user_dir;
+        return request("initialize", shared, user);
+    }
     if (!api) throw std::runtime_error("Rime is not initialized");
 #if defined(OPENLESS_PREDICT) || defined(OPENLESS_PREDICT_DB)
     if (op == "predict") {

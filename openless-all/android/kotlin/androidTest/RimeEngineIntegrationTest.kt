@@ -18,6 +18,52 @@ class RimeEngineIntegrationTest {
             .getSharedPreferences("openless_ime_ui", android.content.Context.MODE_PRIVATE)
             .edit().putBoolean("public_dictionary_updates", false).commit()
     }
+    /** Explicit opt-in only: downloads 384 MB from the real official Release on the device. */
+    @Test fun wanxiangOfficialDownloadInstallDecodeDelete() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("wanxiang_download") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = WanxiangModels.get(context)
+        fun awaitIdle() {
+            val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(5)
+            while (manager.state.phase in setOf(WanxiangModelDownload.Phase.CHECKING, WanxiangModelDownload.Phase.DOWNLOADING,
+                    WanxiangModelDownload.Phase.INSTALLING, WanxiangModelDownload.Phase.DELETING)) {
+                check(System.nanoTime() < deadline) { "Model operation timed out: ${manager.state}" }
+                Thread.sleep(100)
+            }
+        }
+        awaitIdle()
+        org.junit.Assume.assumeFalse("Do not delete an existing user's model", manager.state.installed)
+        val decoder = ImeLiveRimeDecoder(context)
+        try {
+            manager.download(); awaitIdle()
+            assertEquals(manager.state.toString(), WanxiangModelDownload.Phase.INSTALLED, manager.state.phase)
+            val store = WanxiangModels.store(context)
+            assertTrue(store.valid())
+            assertTrue(decoder.decode("nihao").get(30, TimeUnit.SECONDS).contains("你好"))
+            manager.delete(); awaitIdle()
+            assertEquals(WanxiangModelDownload.Phase.ABSENT, manager.state.phase)
+            assertFalse(store.model.exists())
+            assertTrue(decoder.decode("nihao").get(30, TimeUnit.SECONDS).contains("你好"))
+        } finally {
+            if (manager.state.installed) { manager.delete(); awaitIdle() }
+            decoder.close()
+        }
+    }
+
+    @Test fun modelReloadRecreatesLiveSessionsAndKeepsBaseInputAvailable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val decoder = ImeLiveRimeDecoder(context)
+        try {
+            assertTrue(decoder.decode("nihao").get(30, TimeUnit.SECONDS).contains("你好"))
+            repeat(2) {
+                val generation = OpenLessRime.sessionGeneration
+                OpenLessRime.changeWanxiangModel(context) {} // Reload without changing the user's model.
+                assertTrue(OpenLessRime.sessionGeneration > generation)
+                assertTrue(decoder.decode("nihao").get(30, TimeUnit.SECONDS).contains("你好"))
+            }
+        } finally { decoder.close() }
+    }
+
     @Test fun bundledPredictionDbFindsSimplifiedContinuationByContextSuffix() {
         OpenLessRime.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
         val rows = OpenLessRime.request("predict", "", "今天天气").getJSONArray("candidates")

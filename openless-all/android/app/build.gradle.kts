@@ -377,11 +377,12 @@ fun verifyNativePayloadContents(localDebug: Boolean) {
         }
         val forbidden = listOf(stage.resolve("generatedAssets"), rootProject.file("assets")).flatMap { directory ->
             if (!directory.isDirectory) emptyList() else directory.walkTopDown().filter { entry ->
-                entry.isFile && (entry.extension.lowercase() in setOf("html", "js", "mjs") ||
+                entry.isFile && (entry.name == "wanxiang-lts-zh-hans.gram" ||
+                    entry.extension.lowercase() in setOf("html", "js", "mjs") ||
                     entry.relativeTo(directory).invariantSeparatorsPath.startsWith("web/"))
             }.map { it.path }.toList()
         }
-        if (forbidden.isNotEmpty()) failures += "Web payload forbidden in native APK: ${forbidden.joinToString()}"
+        if (forbidden.isNotEmpty()) failures += "Web payload / optional Wanxiang model forbidden in native APK: ${forbidden.joinToString()}"
         check(failures.isEmpty()) { failures.joinToString("\n") }
 }
 

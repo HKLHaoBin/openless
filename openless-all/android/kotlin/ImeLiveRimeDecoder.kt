@@ -14,6 +14,7 @@ class ImeLiveRimeDecoder(context: Context, private val pinyin: Boolean = true, p
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private var session = ""
+    private var sessionGeneration = -1L
     private val isWubi = scheme == "wubi86" || scheme == "wubi98"
     @Volatile private var hints: Map<String, String> = emptyMap()
     fun label(raw: String, text: String): String = if (isWubi) hints["$raw\u0000$text"]?.let { "$text $it" } ?: text else text
@@ -45,7 +46,11 @@ class ImeLiveRimeDecoder(context: Context, private val pinyin: Boolean = true, p
                     val job = pending.getAndSet(null) ?: break
                     try {
                         OpenLessRime.initialize(app)
-                        if (session.isEmpty()) session = OpenLessRime.request(if (isWubi) "create_wubi" else "create_exact", "", if (isWubi) scheme else "").getString("session")
+                        if (sessionGeneration != OpenLessRime.sessionGeneration) session = ""
+                        if (session.isEmpty()) {
+                            session = OpenLessRime.request(if (isWubi) "create_wubi" else "create_exact", "", if (isWubi) scheme else "").getString("session")
+                            sessionGeneration = OpenLessRime.sessionGeneration
+                        }
                         val input = job.raw.takeWhile { it in 'a'..'z' || it=='\'' }; val suffix = job.raw.substring(input.length)
                         fun replay(): org.json.JSONObject? {
                             OpenLessRime.request("clear", session)
@@ -70,17 +75,17 @@ class ImeLiveRimeDecoder(context: Context, private val pinyin: Boolean = true, p
                         }
                         hints = codes
                         job.future.complete(ImeContactNames.complete(job.raw,valid,ImeContactNames.names(app)))
-                    } catch (_: Exception) { if (session.isNotEmpty()) runCatching { OpenLessRime.request("destroy",session) }; session = ""; job.future.complete(emptyList()) }
+                    } catch (_: Exception) { if (session.isNotEmpty() && sessionGeneration == OpenLessRime.sessionGeneration) runCatching { OpenLessRime.request("destroy",session) }; session = ""; job.future.complete(emptyList()) }
                 }
             } finally {
                 running.set(false)
                 if (pending.get() != null && !closed.get()) schedule()
-                if (closed.get() && session.isNotEmpty()) { runCatching { OpenLessRime.request("destroy", session) }; session = "" }
+                if (closed.get() && session.isNotEmpty() && sessionGeneration == OpenLessRime.sessionGeneration) { runCatching { OpenLessRime.request("destroy", session) }; session = "" }
             }
         }
     }
     fun close() {
         closed.set(true); pending.getAndSet(null)?.future?.complete(emptyList())
-        if (!running.get()) RimeTaskQueue.executor.execute { if (session.isNotEmpty()) { runCatching { OpenLessRime.request("destroy", session) }; session = "" } }
+        if (!running.get()) RimeTaskQueue.executor.execute { if (session.isNotEmpty() && sessionGeneration == OpenLessRime.sessionGeneration) { runCatching { OpenLessRime.request("destroy", session) }; session = "" } }
     }
 }
