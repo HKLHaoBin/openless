@@ -1,0 +1,23 @@
+name: Android APK (android-native-main-ui)
+
+on:
+  push:
+    branches:
+      - android-native-main-ui
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Build signed Android arm64 APK
+    uses: ./.github/workflows/build.yml
+    with:
+      platform: android
+      mode: release
+      android_abis: aarch64
+      smoke: false
+      source_ref: ${{ github.sha }}
+      release_signing: true
+    secrets: inherit
