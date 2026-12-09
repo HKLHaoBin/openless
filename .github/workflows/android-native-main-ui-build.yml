@@ -274,6 +274,8 @@ jobs:
           actual_cert="$(sed -n -E 's/.*certificate SHA-256 digest:[[:space:]]*//p' "$RUNNER_TEMP/apksigner.txt" | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
           test -n "$expected_cert" && test -n "$actual_cert"
           test "$actual_cert" = "$expected_cert"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$(printf '%s' "${{ inputs.source_sha || github.sha }}" | tr '[:upper:]' '[:lower:]')"
+          echo "artifact_source_sha=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           echo 'Verified APK certificate matches the fork release keystore (fingerprint redacted).' >> "$GITHUB_STEP_SUMMARY"
           python3 - "$apk" <<'PY'
           import json, sys, zipfile
