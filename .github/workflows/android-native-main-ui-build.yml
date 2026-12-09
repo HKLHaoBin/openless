@@ -27,7 +27,7 @@ permissions:
 env:
   CI: true
   JAVA_VERSION: "21"
-  ANDROID_PLATFORM: "37"
+  ANDROID_PLATFORM: "37.0"
   ANDROID_BUILD_TOOLS: "36.0.0"
   ANDROID_NDK_VERSION: "26.1.10909125"
   CARGO_TERM_COLOR: always
@@ -98,7 +98,13 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager "platforms;android-${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" "ndk;${ANDROID_NDK_VERSION}"
+          # Ubuntu 24.04 runner images publish API 37 under android-37.0,
+          # while compileSdk 37 resolves the SDK platform as android-37.
+          if [ ! -e "$ANDROID_HOME/platforms/android-37" ] && [ -d "$ANDROID_HOME/platforms/android-37.0" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
           test -d "$ANDROID_HOME/platforms/android-${ANDROID_PLATFORM}"
+          test -d "$ANDROID_HOME/platforms/android-37"
           ndk_dir="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
           test -d "$ndk_dir"
           echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
