@@ -69,11 +69,10 @@ class ImeDeviceRefinementTest {
             assertEquals(View.VISIBLE,header.findViewWithTag<View>("ime-toolbar-voice").parent.let{it as View}.visibility)
             panel.findViewWithTag<View>("ime-toolbar-more").performClick()
             all(panel.findViewWithTag("ime-tools-panel")).single{it.tag=="ime-toolbar-customize"}.performClick()
-            val check=all(panel).filterIsInstance<CheckBox>().first{it.text=="语音转文字"}
-            check.performClick();assertNull(header.findViewWithTag<View>("ime-toolbar-voice"))
-            all(panel).filterIsInstance<CheckBox>().first{it.text=="语音转文字"}.performClick();assertNotNull(header.findViewWithTag<View>("ime-toolbar-voice"))
-            all(panel).first{it.contentDescription=="语音转文字下移"}.performClick()
-            assertEquals("polish",ImeToolbarConfig.order(c.getSharedPreferences("openless_ime_ui",0)).first())
+            panel.findViewWithTag<View>("ime-toolbar-delete-voice").performClick();assertNull(header.findViewWithTag<View>("ime-toolbar-voice"))
+            panel.findViewWithTag<View>("ime-toolbar-option-voice").performClick();assertNotNull(header.findViewWithTag<View>("ime-toolbar-voice"))
+            panel.findViewWithTag<View>("ime-toolbar-move-left").performClick()
+            assertEquals(listOf("polish","translation","voice","settings"),ImeToolbarConfig.visible(c.getSharedPreferences("openless_ime_ui",0)))
             assertEquals(1f,header.alpha)
         }
     }

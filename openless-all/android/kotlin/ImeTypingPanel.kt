@@ -98,7 +98,7 @@ internal class ImeTypingPanel(
         body.findViewWithTag<View>("ime-kaomoji-panel") != null || experimentHistory.visibility == VISIBLE
     internal data class Presentation(val tools:Boolean, val feature:Boolean, val ai:Boolean, val ink:Boolean, val position:Boolean, val scroll:Int)
     fun presentation() = Presentation(toolsExpanded,featureOpen,aiPanelFrame.visibility==VISIBLE,studioInkFrame.visibility==VISIBLE,
-        localPanel?.tag=="ime-position-editor",localPanel?.scrollY ?: 0)
+        localPanel?.tag=="ime-position-editor",(localPanel as? ViewGroup)?.getChildAt(0)?.scrollY ?: 0)
     /** Retire a renderer without ending the model's tool ownership. */
     private var rendererDetached=false
     fun detachRenderer() { rendererDetached=true;featureOpen=false;cancelInteractions() }
@@ -114,7 +114,7 @@ internal class ImeTypingPanel(
                 panel.addOnLayoutChangeListener(object:View.OnLayoutChangeListener {
                     override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,oldL:Int,oldT:Int,oldR:Int,oldB:Int) {
                         v.removeOnLayoutChangeListener(this)
-                        if(localPanel===v)v.scrollTo(0,state.scroll)
+                        if(localPanel===v)(v as? ViewGroup)?.getChildAt(0)?.scrollTo(0,state.scroll)
                     }
                 })
             }
@@ -145,8 +145,23 @@ internal class ImeTypingPanel(
         }
     }, { cancelled -> holdingVoice=false; onVoiceEnd(cancelled); renderVoice(voiceMessage.text.toString(),listening,processing) }) }
     private fun showLocal(content: View) {
-        closePanels(); localPanel=content
-        body.addView(content,FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
+        closePanels()
+        if (content is android.widget.ScrollView) {
+            content.isFillViewport = true
+            content.overScrollMode = View.OVER_SCROLL_NEVER
+            content.setBackgroundColor(palette.surface)
+        }
+        // The stationary, opaque viewport must outlive the scrolling child.
+        // Painting only the list leaves empty/overscrolled portions transparent.
+        val viewport = FrameLayout(context).apply {
+            tag = content.tag
+            isClickable = true
+            setBackgroundColor(palette.surface)
+            clipChildren = true; clipToPadding = true
+            addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        localPanel=viewport
+        body.addView(viewport,FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         candidateStrip.visibility=GONE; compactHeader?.visibility=VISIBLE; updateGridAccessibility()
     }
     fun openTool(id: String) {
@@ -187,35 +202,11 @@ internal class ImeTypingPanel(
         showLocal(android.widget.ScrollView(context).apply { addView(list) })
     }
     private fun showToolbarEditor() {
-        val list=LinearLayout(context).apply {orientation=VERTICAL;setBackgroundColor(palette.surface)}
-        val visible = ImeToolbarConfig.visible(uxPrefs)
-        list.addView(label("已添加 ${visible.size} / ${ImeToolbarConfig.MAX_VISIBLE} 项；达到上限后请先移除一项", 13f))
-        ImeToolbarConfig.order(uxPrefs).forEachIndexed { index,id ->
-            val row=LinearLayout(context)
-            row.addView(android.widget.CheckBox(context).apply {
-                text=ImeToolbarConfig.labels.getValue(id);setTextColor(palette.text);isChecked=id in visible
-                isEnabled=isChecked || visible.size < ImeToolbarConfig.MAX_VISIBLE
-                alpha=if(isEnabled)1f else .45f
-                setOnCheckedChangeListener{_,enabled ->
-                    if(enabled && id !in ImeToolbarConfig.visible(uxPrefs) && ImeToolbarConfig.visible(uxPrefs).size >= ImeToolbarConfig.MAX_VISIBLE) return@setOnCheckedChangeListener
-                    val hidden=(ImeToolbarConfig.labels.keys-ImeToolbarConfig.visible(uxPrefs).toSet()).toMutableSet()
-                    if(enabled)hidden.remove(id) else hidden.add(id)
-                    uxPrefs.edit().putString("ime_toolbar_hidden",hidden.joinToString(",")).apply()
-                    compactHeader?.refreshToolbar();bindHeaderVoice();showToolbarEditor()
-                }
-            },LayoutParams(0,dp(44),1f))
-            listOf(-1 to "↑",1 to "↓").forEach { (delta,symbol) -> row.addView(label(symbol,22f).apply {
-                contentDescription=ImeToolbarConfig.labels.getValue(id)+if(delta<0)"上移" else "下移"
-                isEnabled=index+delta in ImeToolbarConfig.order(uxPrefs).indices
-                setOnClickListener {
-                    val order=ImeToolbarConfig.order(uxPrefs).toMutableList(); java.util.Collections.swap(order,index,index+delta)
-                    uxPrefs.edit().putString("ime_toolbar_order",order.joinToString(",")).apply()
-                    compactHeader?.refreshToolbar();bindHeaderVoice();showToolbarEditor()
-                }
-            },LayoutParams(dp(44),dp(44))) }
-            list.addView(row)
-        }
-        showLocal(android.widget.ScrollView(context).apply {tag="ime-toolbar-editor";addView(list)})
+        showLocal(ImeToolbarEditor(context, palette, uxPrefs, onClose = { closePanels() }) {
+            compactHeader?.refreshToolbar(); bindHeaderVoice()
+        })
+        // The selected-slot row replaces, rather than duplicates, the toolbar.
+        topSlot.visibility = GONE
     }
     private fun showPositionEditor() {
         val list=LinearLayout(context).apply{orientation=VERTICAL;setBackgroundColor(palette.surface)}
@@ -233,11 +224,17 @@ internal class ImeTypingPanel(
         }
         slider("键盘高度","keyboard_height_dp",220,420,300)
         slider("底部抬高","keyboard_raise_dp",0,120,0)
+        slider("悬浮宽度","ime_floating_width_dp",240,(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt().coerceAtLeast(240), (resources.displayMetrics.widthPixels/resources.displayMetrics.density*.8f).toInt().coerceAtLeast(240))
+        slider("悬浮高度","ime_floating_height_dp",220,520,300)
         slider("悬浮水平位置","ime_floating_x",0,100,50){floatingOffset=it/100f;setKeyboardForm(keyboardForm)}
         slider("悬浮离底距离","ime_floating_y",0,(resources.displayMetrics.heightPixels/resources.displayMetrics.density).toInt(),0){floatingTop=dp(it);setKeyboardForm(keyboardForm)}
-        list.addView(label("恢复默认",15f).apply {setOnClickListener{uxPrefs.edit().remove("keyboard_height_dp").remove("keyboard_raise_dp").remove("ime_floating_x").remove("ime_floating_y").apply();floatingOffset=.5f;floatingTop=0;saveForm(ImeKeyboardForm.Normal);showPositionEditor();onDimensionsChanged()}},LayoutParams(LayoutParams.MATCH_PARENT,dp(40)))
+        list.addView(label("恢复默认",15f).apply {setOnClickListener{uxPrefs.edit().remove("keyboard_height_dp").remove("keyboard_raise_dp").remove("ime_floating_x").remove("ime_floating_y").remove("ime_floating_width_dp").remove("ime_floating_height_dp").apply();floatingOffset=.5f;floatingTop=0;saveForm(ImeKeyboardForm.Normal);showPositionEditor();onDimensionsChanged()}},LayoutParams(LayoutParams.MATCH_PARENT,dp(40)))
         showLocal(android.widget.ScrollView(context).apply {tag="ime-position-editor";addView(list)})
     }
+    internal fun bottomBackgroundColor(): Int = if (isFloatingForm || candidateExpanded || localPanel != null ||
+        body.findViewWithTag<View>("ime-kaomoji-panel") != null || studioInkFrame.visibility == VISIBLE ||
+        experimentHistory.visibility == VISIBLE || t9Panel.visibility == VISIBLE || voiceSheet.visibility == VISIBLE
+    ) palette.surface else palette.gradientEnd
     private fun keyboardBackground() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.surface, palette.gradientEnd))
     private val studioControls=LinearLayout(context).apply{orientation=VERTICAL;visibility=GONE}
     private val aiPanelFrame=FrameLayout(context).apply{visibility=GONE;isClickable=true;setBackgroundColor(palette.surface)}
@@ -442,7 +439,7 @@ internal class ImeTypingPanel(
     private val preeditLabel = label("", 15f)
     private val preeditClear = label("✕", 14f)
     private val preview = PreviewBubble(context)
-    private val body = FrameLayout(context)
+    private val body = FrameLayout(context).apply { tag="ime-keyboard-body" }
     private val handControls = LinearLayout(context).apply {
         orientation=VERTICAL; gravity=Gravity.CENTER; visibility=GONE; tag="ime-onehand-controls"
         addView(label("⇄\n切换手位",12f).apply { gravity=Gravity.CENTER; maxLines=2; contentDescription="切换左手或右手"; setOnClickListener { saveForm(if(keyboardForm==ImeKeyboardForm.Right)ImeKeyboardForm.Left else ImeKeyboardForm.Right) } }, LayoutParams(-1,dp(64)))
@@ -810,7 +807,19 @@ internal class ImeTypingPanel(
         candidateStrip.visibility=if(!coversCandidates() && (quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()))VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)
         val coversKeys = toolsPanel.visibility==VISIBLE || localPanel!=null || body.findViewWithTag<View>("ime-kaomoji-panel")!=null || studioInkFrame.visibility==VISIBLE || experimentHistory.visibility==VISIBLE
-        grid.importantForAccessibility = if (candidateExpanded || coversKeys || holdingVoice || listening || processing) {
+        // Never leave key pixels behind a scrollable replacement page. INVISIBLE
+        // preserves geometry, unlike GONE, and the body supplies an opaque fallback.
+        val hidden = candidateExpanded || coversKeys || holdingVoice || listening || processing
+        val replacement = candidateExpanded || coversKeys
+        body.setBackgroundColor(if (replacement) palette.surface else Color.TRANSPARENT)
+        // Voice hold still owns its original pointer stream; its opaque voice
+        // sheet covers keys without cancelling that stream via visibility.
+        grid.visibility = if (replacement) INVISIBLE else VISIBLE
+        t9Panel.alpha = if (replacement) 0f else 1f
+        t9Panel.importantForAccessibility = if (replacement) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        letterInk.visibility = if (replacement) INVISIBLE else VISIBLE
+        if (hidden) preview.visibility=GONE
+        grid.importantForAccessibility = if (hidden) {
             IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }

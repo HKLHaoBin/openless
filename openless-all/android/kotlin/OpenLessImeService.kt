@@ -1115,7 +1115,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             )
             addView(
                 View(this@OpenLessImeService).apply {
-                    setBackgroundColor(keyboardPalette().surface)
+                    tag = "ime-keyboard-raise-spacer"
+                    setBackgroundColor(ImeSurfaceBackground.bottomColor(content, keyboardPalette()))
                     visibility = if (raisePx > 0) View.VISIBLE else View.GONE
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, raisePx),
@@ -4001,14 +4002,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             val bound = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
                 preferredPanel + preferredRaise
             } else View.MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(0)
-            val panel = minOf(preferredPanel, bound)
-            val raise = minOf(preferredRaise, (bound - panel).coerceAtLeast(0))
+            // Floating resize supplies an exact content height; docked measurement
+            // remains preference-sized. Keep the lift spacer below either form.
+            val exact = View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY
+            val raise = minOf(preferredRaise, bound)
+            val panel = if (exact) (bound - raise).coerceAtLeast(0) else minOf(preferredPanel, (bound - raise).coerceAtLeast(0))
             if (childCount >= 1) {
                 val keys = getChildAt(0)
                 if (keys.layoutParams.height != panel) keys.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, panel)
             }
             if (childCount >= 2) {
                 val spacer = getChildAt(1)
+                spacer.setBackgroundColor(ImeSurfaceBackground.bottomColor(getChildAt(0),
+                    (context as? OpenLessImeService)?.keyboardPalette() ?: ImePalette.resolve(false)))
                 if (spacer.layoutParams.height != raise) spacer.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, raise)
                 spacer.visibility = if (raise > 0) View.VISIBLE else View.GONE
             }

@@ -28,12 +28,14 @@ class ImeRealDeviceFeedbackTest {
             val panel=ImeTypingPanel(c,ImePalette.resolve(false),header,{},{},{false},{})
             c.setContentView(panel);layout(panel);tool(panel,"customize")
             repeat(20) {
-                all(panel).filterIsInstance<CheckBox>().firstOrNull{!it.isChecked&&it.isEnabled}?.performClick()
+                val visible=ImeToolbarConfig.visible(prefs)
+                all(panel).firstOrNull{it.tag?.toString()?.startsWith("ime-toolbar-option-")==true && it.tag.toString().removePrefix("ime-toolbar-option-") !in visible && it.isEnabled}?.performClick()
             }
             assertEquals(ImeToolbarConfig.MAX_VISIBLE,ImeToolbarConfig.visible(prefs).size)
-            assertTrue(all(panel).filterIsInstance<CheckBox>().filter{!it.isChecked}.all{!it.isEnabled})
-            all(panel).filterIsInstance<CheckBox>().first{it.isChecked}.performClick()
-            assertTrue(all(panel).filterIsInstance<CheckBox>().any{!it.isChecked&&it.isEnabled})
+            val visible=ImeToolbarConfig.visible(prefs)
+            assertTrue(all(panel).filter{it.tag?.toString()?.startsWith("ime-toolbar-option-")==true && it.tag.toString().removePrefix("ime-toolbar-option-") !in visible}.all{!it.isEnabled})
+            panel.findViewWithTag<View>("ime-toolbar-delete-${visible.first()}").performClick()
+            assertTrue(panel.findViewWithTag<View>("ime-toolbar-option-${visible.first()}").isEnabled)
             prefs.edit().putString("ime_toolbar_hidden","").apply()
             assertEquals(ImeToolbarConfig.MAX_VISIBLE,ImeToolbarConfig.visible(prefs).size)
         }

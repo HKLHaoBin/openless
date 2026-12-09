@@ -4,6 +4,22 @@ internal data class ImeSurfaceSize(val keyboard: Int, val draft: Int) {
     val total: Int get() = keyboard + draft
 }
 
+/** Resolve the rendered page's bottom, not the palette's gradient start.
+ * Solid stroke/clipboard/voice pages and expanded typing pages use surface;
+ * ordinary typing and tools use the actual gradient endpoint. */
+internal object ImeSurfaceBackground {
+    fun bottomColor(view: android.view.View, palette: ImePalette): Int {
+        fun typing(v: android.view.View): ImeTypingPanel? {
+            if (v is ImeTypingPanel) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) {
+                typing(v.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        return typing(view)?.bottomBackgroundColor() ?: palette.surface
+    }
+}
+
 internal object ImeSurfaceLayout {
     fun resolve(
         preferredKeyboard: Int,
