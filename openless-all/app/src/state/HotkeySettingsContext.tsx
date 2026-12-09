@@ -1,3 +1,4 @@
+import { isHarmonyHost } from '../lib/harmonyBridge';
 import {
   createContext,
   useCallback,
@@ -8,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { getHotkeyCapability, getSettings, isTauri, setSettings } from '../lib/ipc';
+import { getHotkeyCapability, getSettingsSnapshot, isTauri, updateSettingFields } from '../lib/ipc';
 import type { HotkeyBinding, HotkeyCapability, UserPreferences } from '../lib/types';
 import { applyThemeFromPreference } from '../lib/themeMode';
 import { applyStackedLayoutFromPrefs } from '../lib/stackedLayout';
@@ -32,206 +33,111 @@ const HotkeySettingsContext = createContext<HotkeySettingsContextValue | null>(n
 
 const errorMessage = (error: unknown) => String(error instanceof Error ? error.message : error);
 
-type PreferenceKey = keyof UserPreferences;
-
-const changedPreferenceEntries = (previous: UserPreferences, next: UserPreferences) => {
-  const changes = new Map<PreferenceKey, UserPreferences[PreferenceKey]>();
-  for (const key of Object.keys(next) as PreferenceKey[]) {
-    if (!Object.is(previous[key], next[key])) {
-      changes.set(key, next[key]);
-    }
-  }
-  return changes;
-};
-
-const samePreferences = (left: UserPreferences, right: UserPreferences) =>
-  JSON.stringify(left) === JSON.stringify(right);
-
 export function HotkeySettingsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [capability, setCapability] = useState<HotkeyCapability | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const latestPrefsRef = useRef<UserPreferences | null>(null);
-  const persistedPrefsRef = useRef<UserPreferences | null>(null);
-  const writeGateRef = useRef(new PreferencesWriteGate<UserPreferences>(samePreferences));
-  const prefsChangeVersionRef = useRef(0);
-  const pendingLocalChangesRef = useRef(new Map<PreferenceKey, UserPreferences[PreferenceKey]>());
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const gate = useRef(new PreferencesWriteGate<UserPreferences>());
+  const readRequest = useRef<Promise<void> | null>(null);
+  const readAgain = useRef(false);
 
-  const applyIncomingPrefs = useCallback(
-    (nextPrefs: UserPreferences, persistedPrefs = nextPrefs) => {
-      prefsChangeVersionRef.current += 1;
-      latestPrefsRef.current = nextPrefs;
-      persistedPrefsRef.current = persistedPrefs;
-      setPrefs(nextPrefs);
-      applyThemeFromPreference(nextPrefs.themeMode ?? 'system');
-      applyStackedLayoutFromPrefs(nextPrefs.stackedRowLayout);
-      applyConservativeLayout(nextPrefs.conservativeLayout === true);
-    },
-    [],
-  );
-
-  const mergePendingLocalChanges = useCallback((incoming: UserPreferences) => {
-    const merged = { ...incoming };
-    for (const [key, value] of pendingLocalChangesRef.current) {
-      Object.assign(merged, { [key]: value });
-    }
-    return merged;
+  const applyPrefs = useCallback((value: UserPreferences) => {
+    latestPrefsRef.current = value;
+    setPrefs(value);
+    applyThemeFromPreference(value.themeMode ?? 'system');
+    applyStackedLayoutFromPrefs(value.stackedRowLayout);
+    applyConservativeLayout(value.conservativeLayout === true);
   }, []);
 
-  const waitForPersistence = useCallback(async () => {
-    while (true) {
-      const observedQueue = persistQueueRef.current;
-      await observedQueue.catch(() => undefined);
-      if (observedQueue === persistQueueRef.current) return;
-    }
-  }, []);
+  // Events invalidate the snapshot; values alone cannot identify who wrote them.
+  const reloadPreferences = useCallback((): Promise<void> => {
+    readAgain.current = true;
+    if (readRequest.current) return readRequest.current;
+    const task = (async () => {
+      do {
+        readAgain.current = false;
+        applyPrefs(gate.current.receiveIncoming(await getSettingsSnapshot()));
+      } while (readAgain.current);
+    })().finally(() => {
+      readRequest.current = null;
+    });
+    readRequest.current = task;
+    return task;
+  }, [applyPrefs]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      await waitForPersistence();
-      const readVersion = prefsChangeVersionRef.current;
-      const [prefsResult, capabilityResult] = await Promise.allSettled([
-        getSettings(),
-        getHotkeyCapability(),
-      ]);
-      let nextError: string | null = null;
-      if (prefsResult.status === 'fulfilled') {
-        if (prefsChangeVersionRef.current === readVersion) {
-          const mergedPrefs = mergePendingLocalChanges(prefsResult.value);
-          applyIncomingPrefs(mergedPrefs, prefsResult.value);
-        }
-      } else {
-        console.error('[hotkey-settings] failed to load preferences', prefsResult.reason);
-        nextError = errorMessage(prefsResult.reason);
-      }
-      if (capabilityResult.status === 'fulfilled') {
-        setCapability(capabilityResult.value);
-      } else {
-        console.error(
-          '[hotkey-settings] failed to load hotkey capability',
-          capabilityResult.reason,
-        );
-        nextError = errorMessage(capabilityResult.reason);
-      }
-      setError(nextError);
+      const [, nextCapability] = await Promise.all([reloadPreferences(), getHotkeyCapability()]);
+      setCapability(nextCapability);
     } catch (error) {
-      console.error('[hotkey-settings] failed to refresh hotkey settings', error);
       setError(errorMessage(error));
     } finally {
       setLoading(false);
     }
-  }, [applyIncomingPrefs, mergePendingLocalChanges, waitForPersistence]);
-
-  const queueSetSettings = useCallback(
-    (
-      resolved: UserPreferences,
-      previous: UserPreferences | null = latestPrefsRef.current,
-      trackLocalChanges = true,
-    ) => {
-      if (trackLocalChanges && previous) {
-        for (const [key, value] of changedPreferenceEntries(previous, resolved)) {
-          pendingLocalChangesRef.current.set(key, value);
-        }
-      }
-      const finishWrite = writeGateRef.current.beginWrite(resolved);
-      let savedPrefs: UserPreferences | null = null;
-      const task = persistQueueRef.current
-        .catch(() => undefined)
-        .then(async () => {
-          savedPrefs = await setSettings(resolved);
-        })
-        .then(() => {
-          persistedPrefsRef.current = savedPrefs;
-        })
-        .finally(() => {
-          if (finishWrite(savedPrefs ?? undefined)) {
-            pendingLocalChangesRef.current.clear();
-            if (savedPrefs) applyIncomingPrefs(savedPrefs);
-          }
-        });
-      persistQueueRef.current = task;
-      return task;
-    },
-    [applyIncomingPrefs],
-  );
+  }, [reloadPreferences]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
   useEffect(() => {
+    if (isHarmonyHost) {
+      const refresh = () => { void reloadPreferences().catch((error) => setError(errorMessage(error))); };
+      window.addEventListener('openless:harmony-backend-change', refresh);
+      return () => window.removeEventListener('openless:harmony-backend-change', refresh);
+    }
     if (!isTauri) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     void (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const handle = await listen<UserPreferences>('prefs:changed', (event) => {
-          const nextPrefs = event.payload;
-          if (!nextPrefs) return;
-          // 一次保存的广播先于其 IPC promise resolve 到达。若不拦截，较旧的
-          // 排队保存会覆盖较新的乐观点击，让开关看起来「弹回去」。
-          const incoming = writeGateRef.current.receiveIncoming(nextPrefs);
-          if (incoming.isOwnWrite) return;
-
-          const mergedPrefs = mergePendingLocalChanges(nextPrefs);
-          applyIncomingPrefs(mergedPrefs, nextPrefs);
-          if (incoming.wasPending) {
-            // The queued full snapshot may still overwrite fields changed by
-            // another window. Re-save the reconciled snapshot after it drains.
-            void queueSetSettings(mergedPrefs, null, false).catch((error) => {
-              console.warn('[settings] reconcile external preference change failed', error);
-            });
-          }
+        const stop = await listen('prefs:changed', () => {
+          void reloadPreferences().catch((error) => setError(errorMessage(error)));
         });
-        if (cancelled) {
-          handle();
-        } else {
-          unlisten = handle;
-        }
+        if (cancelled) stop();
+        else unlisten = stop;
       } catch (error) {
-        console.warn('[settings] prefs:changed listener setup failed', error);
+        setError(errorMessage(error));
       }
     })();
     return () => {
       cancelled = true;
       unlisten?.();
     };
-  }, [applyIncomingPrefs, mergePendingLocalChanges, queueSetSettings]);
-
-  useEffect(() => {
-    latestPrefsRef.current = prefs;
-  }, [prefs]);
+  }, [reloadPreferences]);
 
   const updatePrefs = useCallback(
     async (next: UserPreferences | ((current: UserPreferences) => UserPreferences)) => {
-      const current = latestPrefsRef.current;
-      if (!current) return;
-      const resolved = typeof next === 'function' ? next(current) : next;
-      if (resolved === current) return;
-      setPrefs(resolved);
-      prefsChangeVersionRef.current += 1;
-      latestPrefsRef.current = resolved;
-      applyStackedLayoutFromPrefs(resolved.stackedRowLayout);
-      applyConservativeLayout(resolved.conservativeLayout === true);
-      try {
-        await queueSetSettings(resolved, current);
-      } catch (error) {
-        // 兜底（#904）：保存失败必须回滚乐观状态并可见，
-        // 不能出现界面显示已切换、重启后回退的“假保存”。
-        const fallback = persistedPrefsRef.current ?? current;
-        latestPrefsRef.current = fallback;
-        setPrefs(fallback);
-        console.error('[hotkey-settings] save failed, rolled back', error);
-        emitSaved('failed', errorMessage(error));
-        throw error;
+      const previous = latestPrefsRef.current;
+      if (!previous) return;
+      const resolved = typeof next === 'function' ? next(previous) : next;
+      const write = gate.current.beginWrite(previous, resolved);
+      if (Object.keys(write.edits).length === 0) {
+        gate.current.finishWrite(write.id);
+        return;
       }
+      applyPrefs(gate.current.current());
+      const task = persistQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const saved = await updateSettingFields(write.edits);
+            applyPrefs(gate.current.finishWrite(write.id, saved));
+          } catch (error) {
+            applyPrefs(gate.current.finishWrite(write.id));
+            emitSaved('failed', errorMessage(error));
+            throw error;
+          }
+        });
+      persistQueueRef.current = task;
+      await task;
     },
-    [queueSetSettings],
+    [applyPrefs],
   );
 
   const value = useMemo<HotkeySettingsContextValue>(

@@ -2,6 +2,7 @@ import {
   searchSettingsSections,
   visibleSettingsSections,
   availableServiceViews,
+  isServiceViewInactive,
   resolveServiceView,
   visibleAdvancedPages,
 } from './navigation';
@@ -69,6 +70,16 @@ assert.equal(
   'desktop retains shortcuts',
 );
 assert.equal(
+  visibleSettingsSections(false, 'android').some((item) => item.id === 'inputMethod'),
+  true,
+  'Android exposes input method settings',
+);
+assert.equal(
+  visibleSettingsSections(true, 'desktop').some((item) => item.id === 'inputMethod'),
+  false,
+  'desktop hides Android input method settings',
+);
+assert.equal(
   visibleAdvancedPages('desktop', 'win').some((item) => item.id === 'lessComputer'),
   true,
   'Windows retains Less Computer configuration',
@@ -80,40 +91,90 @@ assert.equal(
 );
 assert.deepEqual(
   visibleAdvancedPages('android', 'android').map((item) => item.id),
-  ['multimodal', 'debug'],
-  'Android keeps its experimental switch and diagnostics without desktop agents',
+  ['vocabularyLearning', 'debug'],
+  'the pipeline switch lives in Services on every platform',
 );
 console.log('settings navigation tests passed');
 
-const omniViews = availableServiceViews(true, true);
+assert.equal(
+  visibleAdvancedPages('mobile', 'mac').some((item) => item.id === 'vocabularyLearning'),
+  false,
+  'generic mobile hosts without a native observer do not expose learning configuration',
+);
+assert.equal(
+  visibleAdvancedPages('desktop', 'mac').some((item) => item.id === 'vocabularyLearning'),
+  true,
+  'macOS retains its native correction observer settings',
+);
+
+const serviceViews = availableServiceViews(true);
 assert.deepEqual(
-  omniViews,
-  ['omni', 'models', 'connections'],
-  'multimodal exposes its real service configuration instead of empty LLM/ASR pages',
+  serviceViews,
+  ['llm', 'asr', 'omni', 'models', 'connections'],
+  'both pipeline configurations remain visible in the same order',
 );
 assert.equal(
-  resolveServiceView('llm', omniViews),
+  resolveServiceView('llm', serviceViews, true),
   'omni',
-  'switching to Omni mode keeps the service editor reachable',
+  'switching to multimodal leaves the disabled traditional editor',
 );
 assert.equal(
-  resolveServiceView('models', omniViews),
-  'models',
-  'pipeline changes do not redirect a user managing local models',
+  resolveServiceView('omni', serviceViews, false),
+  'llm',
+  'switching to traditional leaves the disabled multimodal editor',
 );
-const phoneViews = availableServiceViews(false, false);
+assert.equal(
+  resolveServiceView('models', serviceViews, true),
+  'omni',
+  'multimodal mode cannot retain a previously selected local model page',
+);
+assert.equal(
+  resolveServiceView('models', serviceViews, false),
+  'models',
+  'traditional mode retains local model management on supported platforms',
+);
+assert.deepEqual(
+  serviceViews.filter((view) => isServiceViewInactive(view, true)),
+  ['llm', 'asr', 'models'],
+  'multimodal mode disables traditional services and local models',
+);
+assert.deepEqual(
+  serviceViews.filter((view) => isServiceViewInactive(view, false)),
+  ['omni'],
+  'traditional mode only disables the multimodal page',
+);
+assert.equal(
+  resolveServiceView('connections', serviceViews, true),
+  'connections',
+  'connection settings remain reachable in multimodal mode',
+);
+const phoneViews = availableServiceViews(false);
 assert.equal(
   phoneViews.includes('models'),
   false,
   'unsupported local model management is not exposed',
 );
 assert.equal(
-  resolveServiceView('models', phoneViews),
+  phoneViews.includes('omni'),
+  true,
+  'the multimodal configuration remains reachable on mobile',
+);
+assert.equal(
+  resolveServiceView('models', phoneViews, false),
   'llm',
   'a no-longer-available page falls back to a working editor',
 );
 assert.equal(
-  resolveServiceView('omni', phoneViews),
-  'llm',
-  'leaving Omni returns to a traditional service',
+  resolveServiceView('models', phoneViews, true),
+  'omni',
+  'unsupported local model navigation falls back to the active multimodal page',
 );
+assert.deepEqual(
+  phoneViews,
+  ['llm', 'asr', 'omni', 'connections'],
+  'mobile service tabs stay stable',
+);
+console.log('settings service view tests passed');
+
+assert.equal(visibleSettingsSections(false, 'harmony').some((item) => item.id === 'inputMethod'), false, 'Harmony wiring does not add an Android input-method navigation entry');
+assert.deepEqual(visibleAdvancedPages('harmony', 'harmony').map((item) => item.id), ['vocabularyLearning', 'debug'], 'Harmony retains shared utility settings without desktop coding-agent controls');

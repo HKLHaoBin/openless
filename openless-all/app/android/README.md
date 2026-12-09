@@ -40,6 +40,14 @@ Manifest 合并脚本：
 - [`scripts/merge-android-shizuku-manifest.mjs`](../scripts/merge-android-shizuku-manifest.mjs) — Shizuku Provider / 授权 Activity
 - [`scripts/patch-android-shizuku-deps.mjs`](../scripts/patch-android-shizuku-deps.mjs) — Shizuku Gradle 依赖
 
+### Rime 拼音输入（Pinyin，可选模式）
+
+英文键盘长按空格可在英文 / 拼音之间切换。拼音路径已改为 `RimePinyinController` → `OpenLessRime` JNI → 与鸿蒙共用的 `mobile-ime/rime_engine.cpp` / librime 1.17.0，不引入 Fcitx5。编码和候选由 Rime 生成，空格确认候选，确认后由 InputConnection 提交。密码框不进入拼音，禁止学习时使用禁用用户词典的独立方案。
+
+`npm run tauri:android:build` 会在 Tauri 构建之前按目标 ABI 编译 Rime、生成 JNI 库并复制离线词库到生成的 Android 工程。需要 `ANDROID_NDK_HOME`；缓存默认 `/data-win/openless-cache/mobile-rime`。单独验证 arm64 引擎：`python3 scripts/build-mobile-rime.py android --ndk /path/to/ndk`。直接 Gradle 构建前需带 `--stage` 执行该脚本。
+
+旧 `LitePinyin*` 源码和词库暂时保留，当前拼音入口不再调用它们；旧个人选词频率与简拼学习文件没有删除，也尚未导入 Rime 用户词典。迁移及 Android APK 真机验收仍需完成，不能将 JNI 编译成功视为完整 APK 已验证。
+
 ## 前端（`android/frontend/`，别名 `@android`）
 
 | 路径 | 职责 |
@@ -50,6 +58,22 @@ Manifest 合并脚本：
 | `components/AndroidPermissionsPanel.tsx` | 设置页 Android 权限与 overlay 配置 |
 
 `src/lib/types.ts` 与 `src/lib/ipc.ts` 保留 re-export，现有 import 路径仍可用。
+
+## 笔画输入法 IME 最近更新（`OpenLessImeService.kt`）
+
+面板高度固定为 300dp（`SwipeModeContainer.onMeasure()` 强制），笔画面板内编码区 24dp + 候选区 36dp（合计 60dp）与下方按键区共同瓜分剩余高度，任何输入状态下都不重新布局。
+
+| 功能 | 说明 |
+|------|------|
+| 手势 | 左右切换面板滑动阈值 72dp→100dp；新增下滑 ≥120dp 收起键盘（`hideKeyboardPanel()`）；面板切换带滑入动画（`refreshInputView(slideDirection)`） |
+| 编码区/候选区 | 固定高度、扁平背景 + 分隔线（`buildEncodeAreaBackground()`），选中/首选候选字改为编码文字同款浅蓝 + 加粗（`strokeEncodeAccentColor`），不再用红色；候选区超出部分用 `showCandidateOverlay()` 悬浮层展开，不推挤按键 |
+| 中间 3×4 笔画键 | 间距收紧到 ~2dp（键位 `setMargins(dp(1)...)`），并与右侧红色功能键列、左侧标点列的行边距对齐一致 |
+| 键盘设置 | 长按 Logo 打开全屏原生设置页 `OpenLessKeyboardSettingsActivity`（先实现震动强度/时长，后续可继续加项） |
+| 语言同步修复 | `OpenLessApplication` 原来按精确类型判断 `MainActivity`，实际设置页跑在子类 `OpenLessBackendWarmupActivity` 上从未触发，改成 `is` 判断 |
+| 剪贴板 | 新增历史持久化 `OpenLessClipboardHistory.kt`，按钮配色与笔画面板统一 |
+| 语音纠错联动 | `native_bridge.rs` 新增 `nativeAddCorrectionRule`，手动改过的听写结果自动写入纠错词典 |
+
+开发流程：每次改动后用 `npm run copy:android-scaffolding` 同步 → `gradlew app:assembleArm64Debug -x app:rustBuildArm64Debug`（Kotlin-only 改动跳过 Rust 重编译）→ `adb install -r` 装机 → 通过 `adb exec-out screencap` 或用户反馈截图核对真机效果；涉及尺寸争议时用 `adb shell wm density` + 实测 px 反推 dp，避免凭空猜测布局问题。
 
 ## 构建与 CI
 
@@ -67,7 +91,7 @@ node scripts/patch-android-shizuku-deps.mjs
 CI=true npm run tauri:android:build
 ```
 
-Workflow： [`.github/workflows/android-apk.yml`](../../.github/workflows/android-apk.yml)
+Workflow： [`.github/workflows/android-apk.yml`](../../../.github/workflows/android-apk.yml)
 
 **本地 overlay / 无障碍开发（v3）** — 与 CI 相同的 manifest 合并链，使用本地 init / copy 脚本：
 
@@ -84,5 +108,4 @@ npm run tauri:android:build
 
 ## 相关文档
 
-- [AGENTS.md](../../AGENTS.md) — 真机闪退排查
-- [docs/android-mobile-apk-overlay-plan.md](../../docs/android-mobile-apk-overlay-plan.md) — 分阶段产品计划
+- [docs/android-mobile-apk-overlay-plan.md](../../../docs/android-mobile-apk-overlay-plan.md) — 分阶段产品计划

@@ -2,12 +2,19 @@ import type { OS } from '../../components/WindowChrome';
 import type { PlatformKind } from '../../lib/types';
 
 export type SettingsSectionId =
-  'general' | 'shortcuts' | 'appearance' | 'services' | 'privacy' | 'advanced' | 'about';
+  | 'general'
+  | 'inputMethod'
+  | 'shortcuts'
+  | 'appearance'
+  | 'services'
+  | 'privacy'
+  | 'advanced'
+  | 'about';
 
 export const ADVANCED_PAGES = [
   { id: 'lessComputer', icon: 'mac', titleKey: 'settings.codingAgent.title' },
   { id: 'claudeConsole', icon: 'chevLR', titleKey: 'settings.codingConsole.title' },
-  { id: 'multimodal', icon: 'sparkle', titleKey: 'settings.advanced.multimodalPipelineTitle' },
+  { id: 'vocabularyLearning', icon: 'sparkle', titleKey: 'settings.vocabularyLearning.title' },
   { id: 'debug', icon: 'bolt', titleKey: 'settings.debug.title' },
 ] as const;
 
@@ -18,7 +25,14 @@ export function visibleAdvancedPages(platform: PlatformKind | undefined, os: OS)
   return ADVANCED_PAGES.filter((page) => {
     if (page.id === 'lessComputer') return platform === 'desktop' && (os === 'mac' || os === 'win');
     if (page.id === 'claudeConsole') return platform === 'desktop' && os === 'mac';
-    if (page.id === 'debug') return platform === 'desktop' || platform === 'android';
+    if (page.id === 'vocabularyLearning')
+      return (
+        platform === 'android' ||
+        platform === 'harmony' ||
+        (platform === 'desktop' && (os === 'win' || os === 'mac'))
+      );
+    if (page.id === 'debug')
+      return platform === 'desktop' || platform === 'android' || platform === 'harmony';
     return true;
   });
 }
@@ -30,6 +44,7 @@ export interface SettingsNavigationItem {
 
 export const SETTINGS_SECTIONS: SettingsNavigationItem[] = [
   { id: 'general', icon: 'mic' },
+  { id: 'inputMethod', icon: 'keyboard' },
   { id: 'shortcuts', icon: 'bolt' },
   { id: 'services', icon: 'cloud' },
   { id: 'appearance', icon: 'settings' },
@@ -38,8 +53,15 @@ export const SETTINGS_SECTIONS: SettingsNavigationItem[] = [
   { id: 'about', icon: 'info' },
 ];
 
-export function visibleSettingsSections(supportsDesktopHotkey: boolean): SettingsNavigationItem[] {
-  return SETTINGS_SECTIONS.filter((item) => item.id !== 'shortcuts' || supportsDesktopHotkey);
+export function visibleSettingsSections(
+  supportsDesktopHotkey: boolean,
+  platform?: PlatformKind,
+): SettingsNavigationItem[] {
+  return SETTINGS_SECTIONS.filter((item) => {
+    if (item.id === 'shortcuts') return supportsDesktopHotkey;
+    if (item.id === 'inputMethod') return platform === 'android';
+    return true;
+  });
 }
 
 export interface SearchableSettingsSection extends SettingsNavigationItem {
@@ -62,17 +84,19 @@ export function searchSettingsSections<T extends SearchableSettingsSection>(
 
 export type ServiceViewId = 'llm' | 'asr' | 'omni' | 'models' | 'connections';
 
-export function availableServiceViews(multimodal: boolean, localModels: boolean): ServiceViewId[] {
-  return [
-    ...(multimodal ? ['omni' as const] : ['llm' as const, 'asr' as const]),
-    ...(localModels ? ['models' as const] : []),
-    'connections',
-  ];
+export function availableServiceViews(localModels: boolean): ServiceViewId[] {
+  return ['llm', 'asr', 'omni', ...(localModels ? (['models'] as const) : []), 'connections'];
+}
+
+export function isServiceViewInactive(view: ServiceViewId, multimodal: boolean): boolean {
+  return multimodal ? view !== 'omni' && view !== 'connections' : view === 'omni';
 }
 
 export function resolveServiceView(
   requested: ServiceViewId,
   available: ServiceViewId[],
+  multimodal: boolean,
 ): ServiceViewId {
-  return available.includes(requested) ? requested : available[0];
+  const enabled = available.filter((view) => !isServiceViewInactive(view, multimodal));
+  return enabled.includes(requested) ? requested : enabled[0];
 }

@@ -1,3 +1,4 @@
+import { isHarmonyHost } from '../harmonyBridge';
 import type { CredentialsStatus } from '../types';
 import { invokeOrMock, isTauri } from './shared';
 import { mockCredentialsStatus, mockCredentialValues } from './mock-data';
@@ -76,7 +77,8 @@ export function readCredential(account: string, provider?: string): Promise<stri
   );
 }
 
-/** `channelId` 省略时测当前生效的渠道；卡片上的「测试连通」会带上那张卡片的 id。 */
+/** When `channelId` is omitted, tests the currently active channel; the card's "test
+    connection" button passes that card's id. */
 export function validateProviderCredentials(
   kind: 'llm' | 'asr' | 'omni',
   channelId?: string,
@@ -91,13 +93,18 @@ export async function listProviderModels(
   channelId?: string,
   providerType?: string,
 ): Promise<ProviderModelsResult> {
-  if (!isTauri) {
+  if (!isTauri && !isHarmonyHost) {
     const descriptor = (await listProviderDescriptors(kind)).find(
       (item) => item.providerType === providerType,
     );
     if (descriptor?.staticModels.length) return { models: descriptor.staticModels };
   }
-  if (!isTauri && providerType === 'orcarouter' && (kind === 'llm' || kind === 'asr')) {
+  if (
+    !isTauri &&
+    !isHarmonyHost &&
+    providerType === 'orcarouter' &&
+    (kind === 'llm' || kind === 'asr')
+  ) {
     const endpointAccount = kind === 'llm' ? 'ark.endpoint' : 'asr.endpoint';
     const endpoint = mockCredentialValues.get(`${channelId ?? ''}:${endpointAccount}`);
     if (endpoint && new URL(endpoint).hostname.toLowerCase() === 'api.orcarouter.ai') {
