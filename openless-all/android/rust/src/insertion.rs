@@ -25,6 +25,7 @@ trait TargetBridge: Send + Sync {
     fn capture(&self) -> Result<String, BackendError>;
     fn finish(&self, token: &str, text: &str) -> Result<(), BackendError>;
     fn abort(&self, token: &str);
+    fn copy_fallback(&self, _text: &str) -> Result<(), BackendError> { Err(unavailable()) }
 }
 struct JavaBridge;
 impl JavaBridge {
@@ -37,7 +38,10 @@ impl JavaBridge {
                 loader,
                 "com.openless.app.mainui.capture.NativeCapturedInsertion",
             )?;
-            let value = if let Some(token) = token {
+            let value = if method == "copyFallback" {
+                let text = env.new_string(text.ok_or("missing fallback text")?).map_err(|_| "fallback text unavailable")?;
+                env.call_static_method(class, method, "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(text.as_ref())])
+            } else if let Some(token) = token {
                 let jt = env
                     .new_string(token)
                     .map_err(|_| "insertion token unavailable")?;
@@ -102,6 +106,9 @@ impl TargetBridge for JavaBridge {
     }
     fn abort(&self, token: &str) {
         let _ = Self::call("abort", Some(token), None);
+    }
+    fn copy_fallback(&self, text: &str) -> Result<(), BackendError> {
+        if Self::call("copyFallback", None, Some(text))? == "copied" { Ok(()) } else { Err(unavailable()) }
     }
 }
 
@@ -211,7 +218,42 @@ impl TextInserter for NativeInserter {
                     .ok_or_else(rejected)
             })
             .and_then(|result| result);
-        begin_captured(token)
+        match token {
+            // No target existed at capture time. Do not fail transcription or
+            // recapture a later editor: explicitly return a clipboard outcome.
+            Err(error) if self.captured.is_some() && error.code == BackendErrorCode::Unsupported => {
+                let session = ClipboardInsertionSession { bridge: self.bridge.clone(), state: AtomicU8::new(0) };
+                Box::pin(async move { Ok(Arc::new(session) as Arc<dyn TextInsertionSession>) })
+            }
+            other => begin_captured(other),
+        }
+    }
+}
+struct ClipboardInsertionSession {
+    bridge: Arc<dyn TargetBridge>,
+    state: AtomicU8,
+}
+impl TextInsertionSession for ClipboardInsertionSession {
+    fn supports_streaming(&self) -> bool { false }
+    fn write(&self, _text: String) -> BoxFuture<'static, Result<InsertWriteResult, BackendError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+    fn copy(&self, _text: String) -> BoxFuture<'static, Result<(), BackendError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+    fn finish(&self, text: String) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
+        if text.is_empty() || text.encode_utf16().count() > 131072 || self.state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Box::pin(async { Err(rejected()) });
+        }
+        let bridge = self.bridge.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || bridge.copy_fallback(&text)).await.map_err(|_| rejected())??;
+            Ok(InsertOutcome::CopiedFallback)
+        })
+    }
+    fn cancel(&self) -> BoxFuture<'static, Result<(), BackendError>> {
+        let _ = self.state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+        Box::pin(async { Ok(()) })
     }
 }
 struct InsertionSession {

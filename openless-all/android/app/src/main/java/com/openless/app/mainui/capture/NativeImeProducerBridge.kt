@@ -117,6 +117,7 @@ class NativeImeProducerBridge(
     }
     private fun confirmed(p:Pending,lease:CaptureServiceLease){
         if(p.cancelled||p.terminal||p.lease!=null)return
+        android.util.Log.i("OpenLessCapture", "source=$source stage=promoted requestId=${p.id}")
         p.lease=lease;p.promotion?.close();p.promotion=null
         p.observer=capture.observe(lease){event->
             if(p.terminal)return@observe
@@ -124,6 +125,7 @@ class NativeImeProducerBridge(
                 is CaptureServiceEvent.SessionBound->{
                     if(p.sid!=null)return@observe
                     p.sid=event.sessionId
+                    android.util.Log.i("OpenLessCapture", "source=$source stage=bound requestId=${p.id}")
                     if(p.cancelled){capture.cancelAdmission(p.request);return@observe}
                     emit(p,JSONObject().put("kind","started").put("requestId",p.id).put("sessionId",event.sessionId))
                     p.desiredCloud?.let{p.desiredCloud=null;cloud(p,it);return@observe}
@@ -143,7 +145,7 @@ class NativeImeProducerBridge(
             val sid=value as? String?:error("Missing Core session");check(sid.length==36 && java.util.UUID.fromString(sid).toString()==sid);sid
         }){result->
             if(p.terminal||p.cancelled)return@invoke
-            result.fold({sid->if(p.sid!=null&&p.sid!=sid)error(p,"SessionMismatch")},{error(p,"CaptureStartFailed")})
+            result.fold({sid->if(p.sid!=null&&p.sid!=sid)error(p,"SessionMismatch")},{error(p,CaptureFailureNotice.category(it,"CaptureStartFailed"))})
         }
     }
     private fun leaseArgs(p:Pending):JSONObject {
@@ -156,6 +158,7 @@ class NativeImeProducerBridge(
     private fun finish(p:Pending,args:JSONObject){
         if(p.cancelled||p.terminal||p.finishQueued)return
         p.finishQueued=true
+        android.util.Log.i("OpenLessCapture", "source=$source stage=finish requestId=${p.id}")
         val flags=leaseArgs(p)
         for(key in listOf("raw","quickNote","translation")) {
             if(args.has(key)) {check(args.opt(key) is Boolean);flags.put(key,args.getBoolean(key));p.args.put(key,args.getBoolean(key))}
@@ -163,7 +166,7 @@ class NativeImeProducerBridge(
         if(p.args.optBoolean("cloud"))flags.remove("quickNote")
         ui.invoke(scope,"capture_finish",flags,{it as? JSONObject?:error("Missing dictation result")}){result->
             if(p.terminal||p.cancelled)return@invoke
-            result.fold({completed(p,it)},{error(p,"CaptureFinishFailed")})
+            result.fold({completed(p,it)},{error(p,CaptureFailureNotice.category(it,"CaptureFinishFailed"))})
         }
     }
     private fun cloud(p:Pending,enabled:Boolean){
@@ -196,16 +199,21 @@ class NativeImeProducerBridge(
     }
     private fun completed(p:Pending,result:JSONObject){
         if(p.terminal||p.cancelled||result.optString("sessionId")!=p.sid)return
-        if(!p.stopRequested){error(p,"ExternalStop");return}
+        // The microphone notification can finish this exact overlay session.
+        // IME still needs its explicit commit to avoid injecting into an editor.
+        if(!p.stopRequested && source!=CaptureProducerSource.OVERLAY){error(p,"ExternalStop");return}
         val text=result.optString("polishedText")
+        val output=result.optString("inserted").takeIf { it in setOf("inserted","pasteSent","copiedFallback","notRequested") } ?: "unknown"
+        android.util.Log.i("OpenLessCapture", "source=$source stage=completed output=$output requestId=${p.id}")
         p.terminal=true;close(p)
         emit(p,JSONObject().put("kind","completed").put("requestId",p.id).put("sessionId",p.sid)
-            .put("text",text).put("cloud",p.args.optBoolean("cloud"))
+            .put("text",text).put("inserted",result.optString("inserted")).put("cloud",p.args.optBoolean("cloud"))
             .put("quickNote",p.pendingStop?.optBoolean("quickNote")?:p.args.optBoolean("quickNote")))
     }
     private fun error(p:Pending,reason:String){
         if(p.terminal)return;p.terminal=true;close(p)
-        emit(p,JSONObject().put("kind","error").put("requestId",p.id).put("sessionId",p.sid).put("error",reason))
+        android.util.Log.w("OpenLessCapture", "source=$source stage=terminal reason=$reason requestId=${p.id}")
+        emit(p,JSONObject().put("kind",if(reason=="Cancelled" && source==CaptureProducerSource.OVERLAY)"cancelled" else "error").put("requestId",p.id).put("sessionId",p.sid).put("error",reason))
     }
     private fun close(p:Pending){p.promotion?.close();p.promotion=null;p.observer?.close();p.observer=null}
     override fun onCoreEvent(kind:String,payloadJson:String){
@@ -221,7 +229,10 @@ class NativeImeProducerBridge(
                 val state=when(phase){"starting"->"starting";"recording"->if(data.optBoolean("recordingReady"))"recording" else "starting";"transcribing"->"transcribing";"polishing"->"polishing";"cancelled"->"cancelled";"failed"->"error";else->return}
                 val level=data.optDouble("level",0.0).takeIf{it.isFinite()}?.coerceIn(0.0,1.0)?.toFloat()?:0f
                 frame(state,data.optString("message").takeIf{it!="null"},level,sid)
-                if(phase=="cancelled"||phase=="failed")error(p,if(phase=="cancelled")"Cancelled" else "CaptureFailed")
+                // A failed frame contains only a coarse Core code. The queued finish
+                // reply carries the actual stage error; do not retire it first.
+                if(phase=="cancelled")error(p,"Cancelled")
+                else if(phase=="failed" && !p.finishQueued)error(p,"CaptureFailed")
             }
         }
     }

@@ -151,7 +151,8 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                     view.removeOnAttachStateChangeListener(this)
                 }
             })
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Native overlay owner binding failed: ${error.javaClass.simpleName}")
             revokeNativeRoot()
             showToast("语音控制未就绪，请返回 OpenLess 重试")
         }
@@ -193,12 +194,14 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             val reply = JSONObject(bridge.command(binding.owner, request.toString()))
             check(reply.opt("ok") is Boolean)
             if (!reply.getBoolean("ok")) {
+                Log.e(TAG, "Native overlay ${command.action} rejected")
                 if (command.action == "start") binding.rejected(command.requestId)
                 else if (command.action in setOf("stop", "cancel")) binding.endRejected(command.requestId)
                 showToast("语音操作未被接受，请检查 OpenLess 中的配置")
                 false
             } else true
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Native overlay ${command.action} transport failed: ${error.javaClass.simpleName}")
             if (command.action in setOf("stop", "cancel")) binding.endRejected(command.requestId)
             showToast("语音操作确认失败，可重试停止或取消；不会控制其他录音")
             false
@@ -242,7 +245,9 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                 setArmed(false)
                 if (event.optString("kind") == "error") {
                     applyVisualState(OverlayVisualState.Error)
-                    showToast("语音输入失败，请检查 OpenLess 中的配置")
+                    showToast(CaptureFailureNotice.message(event.optString("error")))
+                } else if (event.optString("kind") == "completed" && event.optString("inserted") == "copiedFallback") {
+                    showToast("识别结果已复制，可粘贴到输入框")
                 }
             }
         }

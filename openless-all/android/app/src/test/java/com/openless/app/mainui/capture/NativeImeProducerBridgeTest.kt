@@ -36,11 +36,13 @@ class NativeImeProducerBridgeTest {
         var finishReply = JSONObject().put("sessionId", startReply).put("polishedText", "result")
         var beforeStartReply: (() -> Unit)? = null
         var cloudFailure = false
+        var finishFailure: String? = null
+        var beforeFinishReply: (() -> Unit)? = null
         private val queue = NativeCommandQueue(worker, delivery) { command, raw ->
             calls += command to JSONObject(raw)
             when (command) {
                 "capture_start" -> { beforeStartReply?.invoke(); JSONObject.quote(startReply) }
-                "capture_finish" -> finishReply.toString()
+                "capture_finish" -> { beforeFinishReply?.invoke(); finishFailure?.let { error(it) }; finishReply.toString() }
                 "capture_cloud" -> { check(!cloudFailure) { "marker persistence failure" }; "null" }
                 "capture_previous_style" -> "null"
                 else -> error("Unexpected IME business command: $command")
@@ -194,6 +196,35 @@ class NativeImeProducerBridgeTest {
         quick.close()
     }
 
+    @Test fun failedCoreFrameDoesNotSwallowPreciseFinishFailure() {
+        val f = Fixture(); f.attach(); f.command("start"); f.promote(); f.ui.pump(); f.bound()
+        f.ui.beforeFinishReply = { f.core("dictation_state_changed", JSONObject().put("sessionId",sid).put("phase","failed").put("message","Unsupported")) }
+        f.ui.finishFailure = "captured insertion target changed, rejected or outcome unconfirmed"
+        f.command("stop", session=sid); f.ui.pump()
+        val failure = f.events.single { it.optString("kind")=="error" }
+        assertEquals("InsertionTargetChanged",failure.getString("error"))
+        assertTrue(f.events.none { it.optString("kind")=="completed" })
+        f.close()
+    }
+
+    @Test fun clipboardResultIsExplicitAndCancellationIsNotAnError() {
+        val f = Fixture(); f.attach(); f.command("start"); f.promote(); f.ui.pump(); f.bound()
+        f.ui.finishReply.put("inserted","copiedFallback")
+        f.command("stop",session=sid); f.ui.pump()
+        val completed = f.events.single { it.optString("kind")=="completed" }
+        assertEquals("copiedFallback",completed.getString("inserted"))
+        assertEquals("result",completed.getString("text"))
+        f.close()
+        val cancel = Fixture(CaptureProducerSource.OVERLAY)
+        val overlay=owner.copy(source=CaptureProducerSource.OVERLAY)
+        cancel.attach(candidate=overlay)
+        val observation=cancel.bridge.observe(overlay){cancel.events+=JSONObject(it)}
+        cancel.command("start",candidate=overlay); cancel.command("cancel",candidate=overlay)
+        assertEquals("cancelled",cancel.events.single().getString("kind"))
+        assertTrue(cancel.events.none { it.optString("kind")=="error" })
+        observation.close();cancel.bridge.revokeOwner(overlay);cancel.capture.close()
+    }
+
     @Test fun cancellationBeforeBindingUsesExactAdmissionAndLateAcknowledgementCannotRevive() {
         val f = Fixture(); f.attach(); f.command("start"); f.promote()
         f.command("cancel")
@@ -296,6 +327,20 @@ class NativeImeProducerBridgeTest {
         assertEquals(2,f.control.calls.count{it.getString("op")=="cancel_admission"})
         assertEquals(0,f.ui.count("capture_finish"))
         f.close()
+    }
+
+    @Test fun overlayNotificationStopDeliversOwnedResultButCannotAcceptAnotherSession() {
+        val f=Fixture(CaptureProducerSource.OVERLAY)
+        val overlay=owner.copy(source=CaptureProducerSource.OVERLAY)
+        f.attach(candidate=overlay)
+        val observation=f.bridge.observe(overlay){f.events+=JSONObject(it)}
+        f.command("start",candidate=overlay);f.promote();f.ui.pump();f.bound()
+        f.core("dictation_completed",JSONObject().put("sessionId",otherSid).put("polishedText","foreign"))
+        assertTrue(f.events.none{it.optString("kind")=="completed"})
+        f.core("dictation_completed",JSONObject().put("sessionId",sid).put("polishedText","result").put("inserted","copiedFallback"))
+        assertEquals("copiedFallback",f.events.single{it.optString("kind")=="completed"}.getString("inserted"))
+        assertTrue(f.events.none{it.optString("kind")=="error"})
+        observation.close();f.bridge.revokeOwner(overlay);f.capture.close()
     }
 
     @Test fun overlayStyleGestureIsScopedAuxiliaryAndDoesNotFinalizeCapture() {

@@ -20,6 +20,22 @@ object NativeCapturedInsertion {
     @JvmStatic fun capture(): String = call("capture", "", "")
     @JvmStatic fun finish(token: String, text: String): String = call("finish", token, text)
     @JvmStatic fun abort(token: String) { call("abort", token, "") }
+    /** No editor was captured: never look up current focus or claim insertion. */
+    @JvmStatic fun copyFallback(text: String): String {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Captured insertion IPC requires a worker" }
+        if (text.isEmpty() || text.length > 131072) return "unavailable"
+        val context = OpenLessAppContext.context ?: return "unavailable"
+        return try {
+            val clip = android.content.ClipData.newPlainText("OpenLess", text)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+            "copied"
+        } catch (_: RuntimeException) { "unavailable" }
+    }
     private fun call(op: String, token: String, text: String): String {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Captured insertion IPC requires a worker" }
         val context=OpenLessAppContext.context ?: return "unavailable"
