@@ -34,6 +34,49 @@ class ImeEditingSafetyInstrumentedTest {
     }
     private fun base(edit: EditText) = object : BaseInputConnection(edit, true) {
         override fun getEditable() = edit.text
+        override fun getSelectedText(flags: Int): CharSequence =
+            edit.text.subSequence(
+                minOf(edit.selectionStart, edit.selectionEnd).coerceAtLeast(0),
+                maxOf(edit.selectionStart, edit.selectionEnd).coerceAtLeast(0),
+            )
+        override fun getSurroundingText(
+            beforeLength: Int,
+            afterLength: Int,
+            flags: Int,
+        ): android.view.inputmethod.SurroundingText {
+            val start = edit.selectionStart.coerceAtLeast(0)
+            val end = edit.selectionEnd.coerceAtLeast(0)
+            val from = (minOf(start, end) - beforeLength).coerceAtLeast(0)
+            val to = (maxOf(start, end) + afterLength).coerceAtMost(edit.length())
+            return android.view.inputmethod.SurroundingText(
+                edit.text.subSequence(from, to),
+                start - from,
+                end - from,
+                from,
+            )
+        }
+    }
+
+
+    @Test fun backspaceUsesTheFastUtf16PathForKnownBmpText() {
+        val calls = mutableListOf<String>()
+        onMain {
+            val edit = EditText(context).apply { setText("abc"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16:$beforeLength:$afterLength"
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+
+                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "codepoint:$beforeLength:$afterLength"
+                    return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+                }
+            }
+            service(edit, connection).deleteBackward()
+            assertEquals("ab", edit.text.toString())
+        }
+        assertEquals(listOf("utf16:1:0"), calls)
     }
 
     @Test fun backspaceDeletesAnEntireSupplementaryCodepoint() {
@@ -71,12 +114,63 @@ class ImeEditingSafetyInstrumentedTest {
         assertEquals("ac", text)
     }
 
-    @Test fun unsupportedCodepointDeletionFallsBackToCapturedConnectionKeyEvents() {
+    @Test fun englishSelectionDeleteClearsTrackedPrefix() {
+        var text = ""
+        var tracked = ""
+        onMain {
+            val edit = EditText(context).apply { setText("abcd"); setSelection(1, 3) }
+            val ime = service(edit, base(edit))
+            set(ime, "latinInputMode", OpenLessImeService.LatinInputMode.ENGLISH)
+            val bufferField = OpenLessImeService::class.java
+                .getDeclaredField("englishComposingWord")
+                .apply { isAccessible = true }
+            (bufferField.get(ime) as StringBuilder).append("bc")
+            OpenLessImeService::class.java
+                .getDeclaredMethod("englishDeleteBackward")
+                .apply { isAccessible = true }
+                .invoke(ime)
+            text = edit.text.toString()
+            tracked = (bufferField.get(ime) as StringBuilder).toString()
+        }
+        assertEquals("ad", text)
+        assertEquals("", tracked)
+    }
+
+    @Test fun movedSelectionIsUnknownAndDoesNotRetryDelete() {
+        val calls = mutableListOf<String>()
+        var mutation: OpenLessImeService.ImeEditorMutation? = null
+        onMain {
+            val edit = EditText(context).apply { setText("abc"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    edit.setSelection(2)
+                    return false
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    calls += "key:${event.action}"
+                    return true
+                }
+            }
+            mutation = service(edit, connection).deleteBackward()
+        }
+        assertEquals(OpenLessImeService.ImeEditorMutation.UNKNOWN, mutation)
+        assertEquals(listOf("utf16"), calls)
+    }
+
+    @Test fun opaqueEditorFallsBackToCapturedConnectionKeyEvents() {
         val events = mutableListOf<Pair<Int, Int>>()
         onMain {
             val edit = EditText(context).apply { setText("a"); setSelection(1) }
             val connection = object : InputConnectionWrapper(base(edit), false) {
-                override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) = false
+                override fun getSurroundingText(
+                    beforeLength: Int,
+                    afterLength: Int,
+                    flags: Int,
+                ): android.view.inputmethod.SurroundingText? = null
+
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = null
                 override fun sendKeyEvent(event: KeyEvent): Boolean {
                     events += event.action to event.keyCode
                     return true
@@ -84,7 +178,56 @@ class ImeEditingSafetyInstrumentedTest {
             }
             service(edit, connection).deleteBackward()
         }
-        assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_UP to KeyEvent.KEYCODE_DEL), events)
+        assertEquals(
+            listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_UP to KeyEvent.KEYCODE_DEL),
+            events,
+        )
+    }
+
+    @Test fun falseEditorAckWithAppliedTextIsNotRetried() {
+        val calls = mutableListOf<String>()
+        onMain {
+            val edit = EditText(context).apply { setText("abc"); setSelection(length()) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    calls += "utf16"
+                    super.deleteSurroundingText(beforeLength, afterLength)
+                    return false
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    calls += "key:${event.action}"
+                    return true
+                }
+            }
+            service(edit, connection).deleteBackward()
+            assertEquals("ab", edit.text.toString())
+        }
+        assertEquals(listOf("utf16"), calls)
+    }
+
+    @Test fun opaqueSelectionMetadataDoesNotGuessCollapsedCaret() {
+        val events = mutableListOf<Int>()
+        onMain {
+            val edit = EditText(context).apply { setText("abc"); setSelection(1, 2) }
+            val connection = object : InputConnectionWrapper(base(edit), false) {
+                override fun getSurroundingText(
+                    beforeLength: Int,
+                    afterLength: Int,
+                    flags: Int,
+                ): android.view.inputmethod.SurroundingText? = null
+
+                override fun getSelectedText(flags: Int): CharSequence? = null
+                override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = null
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    events += event.action
+                    return true
+                }
+            }
+            service(edit, connection).deleteBackward()
+        }
+        assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), events)
     }
 
     @Test fun rangeSelectionAddsPartialOffsetAndDoesNotSplitEmoji() {
@@ -126,6 +269,7 @@ class ImeEditingSafetyInstrumentedTest {
         }
         assertTrue(selections.isEmpty())
     }
+
 
     private fun bareService(): OpenLessImeService {
         val service = OpenLessImeService()

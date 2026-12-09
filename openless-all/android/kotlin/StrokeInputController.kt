@@ -248,9 +248,15 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
             updateStrokePreview()
             renderCandidateRow(emptyList())
         } else {
-            service.deleteBackward()
-            confirmedText = ""
-            populateCandidateRow(emptyList())
+            when (service.deleteBackward()) {
+                OpenLessImeService.ImeEditorMutation.APPLIED,
+                OpenLessImeService.ImeEditorMutation.UNKNOWN -> {
+                    confirmedText = ""
+                    strokeQueryEpoch++
+                    populateCandidateRow(emptyList())
+                }
+                OpenLessImeService.ImeEditorMutation.NOT_APPLIED -> Unit
+            }
         }
     }
 

@@ -1336,14 +1336,44 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         if (latinInputMode == LatinInputMode.PINYIN) {
             rimePinyinController.backspace({ renderPinyinCandidates(it) }, {
                 rimePinyinController.resetAssociationContext()
-                deleteBackward()
+                when (deleteBackward()) {
+                    ImeEditorMutation.APPLIED,
+                    ImeEditorMutation.NOT_APPLIED -> Unit
+                    ImeEditorMutation.UNKNOWN -> {
+                        // The editor may have mutated despite an ambiguous
+                        // acknowledgement. Do not keep retryable host-bound
+                        // composition or association state armed.
+                        clearEnglishAutoText()
+                        englishComposingWord.clear()
+                        invalidateEnglishCandidates()
+                        rimePinyinController.resetAssociationContext()
+                    }
+                }
             })
             return
         }
         clearEnglishAutoText()
-        deleteBackward()
-        if (englishComposingWord.isNotEmpty()) {
-            englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
+        val deletion = deleteBackwardOutcome()
+        when (deletion.mutation) {
+            ImeEditorMutation.APPLIED -> {
+                if (deletion.selectionDeleted) {
+                    // Replacing a host selection can remove more than one
+                    // tracked character. The prefix buffer is no longer tied
+                    // to the resulting caret, so discard it instead of
+                    // trimming it by one.
+                    englishComposingWord.clear()
+                } else if (englishComposingWord.isNotEmpty()) {
+                    englishComposingWord.deleteCharAt(englishComposingWord.length - 1)
+                }
+            }
+            ImeEditorMutation.NOT_APPLIED -> Unit
+            ImeEditorMutation.UNKNOWN -> {
+                // A remote editor can accept and apply a deletion while
+                // returning false, or accept a key event without exposing the
+                // resulting text. Fence the old prefix instead of offering a
+                // stale candidate action against the next caret.
+                englishComposingWord.clear()
+            }
         }
         updateEnglishCandidates()
     }
@@ -1937,24 +1967,472 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         rimePinyinController.selectCandidate(char) { renderPinyinCandidates(it) }
     }
 
-    /**
-     * Backspace, everywhere it's wired up in this service. deleteSurroundingText()
-     * alone only ever removes characters relative to the cursor position — it does
-     * not reliably consume an active selection (behavior varies by target app), so
-     * when there's a real OS-level selection this commits an empty string instead,
-     * which every InputConnection implementation replaces the selection with.
-     */
-    internal fun deleteBackward() {
-        val connection = currentInputConnection ?: return
-        val selected = connection.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
-            connection.commitText("", 1)
-        } else if (!connection.deleteSurroundingTextInCodePoints(1, 0)) {
-            // Editors without the codepoint API can interpret DEL themselves;
-            // deleting one UTF-16 unit could leave half of an emoji behind.
-            connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
-            connection.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+    internal enum class ImeEditorMutation {
+        APPLIED,
+        NOT_APPLIED,
+        UNKNOWN,
+    }
+
+    private data class EditorDeleteSnapshot(
+        val text: CharSequence,
+        val windowOffset: Int?,
+        val selectionStart: Int,
+        val selectionEnd: Int,
+        val beforeComplete: Boolean,
+        val afterComplete: Boolean,
+        val previousCodepointSupplementary: Boolean,
+        val composingSpanObserved: Boolean,
+    ) {
+        val selected: CharSequence?
+            get() = if (selectionStart == selectionEnd) null else text.subSequence(selectionStart, selectionEnd)
+        val before: CharSequence
+            get() = text.subSequence(0, selectionStart)
+        val after: CharSequence
+            get() = text.subSequence(selectionEnd, text.length)
+    }
+
+    private data class EditorDeleteResult(
+        val mutation: ImeEditorMutation,
+        val method: String,
+        val dispatchAttempted: Boolean,
+        val dispatchAccepted: Boolean?,
+        val downAccepted: Boolean? = null,
+        val upAccepted: Boolean? = null,
+        val selectionDeletion: Boolean = false,
+    )
+
+    internal data class ImeDeleteOutcome(
+        val mutation: ImeEditorMutation,
+        val selectionDeleted: Boolean,
+    )
+
+    private fun hasComposingSpan(text: CharSequence?): Boolean {
+        val spanned = text as? android.text.Spanned ?: return false
+        if (spanned.length == 0) return false
+        return spanned.getSpans(0, spanned.length, Any::class.java).any { span ->
+            spanned.getSpanFlags(span) and android.text.Spanned.SPAN_COMPOSING != 0
         }
+    }
+
+    /** Reads the bounded editor state needed to choose a deletion method. */
+    private fun readDeleteSnapshot(
+        connection: android.view.inputmethod.InputConnection,
+    ): EditorDeleteSnapshot? {
+        if (currentInputConnection !== connection) return null
+
+        // Android 12+ supplies the selection and bounded before/after text in
+        // one editor request. The offsets are relative to the returned window.
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            return readLegacyDeleteSnapshot(connection)
+        }
+        val surrounding = try {
+            connection.getSurroundingText(
+                4,
+                4,
+                android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
+            )
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        if (currentInputConnection !== connection) return null
+        return snapshotFromSurroundingText(surrounding)
+    }
+
+    /**
+     * Older InputConnection implementations expose the same information as
+     * separate reads. This path is deliberately proof-opaque (there is no
+     * authoritative window offset), but it still lets us choose a code-point
+     * safe editor command instead of splitting a surrogate pair.
+     */
+    private fun readLegacyDeleteSnapshot(
+        connection: android.view.inputmethod.InputConnection,
+    ): EditorDeleteSnapshot? {
+        val selected = try {
+            connection.getSelectedText(0)
+        } catch (_: Throwable) {
+            return null
+        }
+        // A null selected-text result means that this connection does not
+        // expose reliable selection metadata. It must not be interpreted as a
+        // collapsed caret; the software DEL path is the only safe fallback.
+        if (selected == null) return null
+        if (currentInputConnection !== connection) return null
+        val before = try {
+            connection.getTextBeforeCursor(
+                4,
+                android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
+            )
+        } catch (_: Throwable) {
+            return null
+        } ?: return null
+        if (currentInputConnection !== connection) return null
+        val after = try {
+            connection.getTextAfterCursor(
+                4,
+                android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES,
+            )
+        } catch (_: Throwable) {
+            return null
+        } ?: return null
+        if (currentInputConnection !== connection) return null
+        val selectedText = selected
+        val text = android.text.SpannableStringBuilder()
+            .append(before)
+            .append(selectedText)
+            .append(after)
+        val selectionStart = before.length
+        return EditorDeleteSnapshot(
+            text = text,
+            windowOffset = null,
+            selectionStart = selectionStart,
+            selectionEnd = selectionStart + selectedText.length,
+            beforeComplete = before.length < 4,
+            afterComplete = after.length < 4,
+            previousCodepointSupplementary = isSupplementaryCaretBoundary(before, after),
+            composingSpanObserved = hasComposingSpan(text),
+        )
+    }
+
+    private fun snapshotFromSurroundingText(
+        surrounding: android.view.inputmethod.SurroundingText,
+    ): EditorDeleteSnapshot? {
+        val text = surrounding.text ?: return null
+        val rawStart = surrounding.selectionStart
+        val rawEnd = surrounding.selectionEnd
+        // Reversed or out-of-window metadata is not a selection we can safely
+        // reconcile. Do not normalize it into a different destructive range.
+        if (rawStart < 0 || rawEnd < rawStart || rawEnd > text.length) return null
+        val start = rawStart
+        val end = rawEnd
+        val before = text.subSequence(0, start)
+        val after = text.subSequence(end, text.length)
+        return EditorDeleteSnapshot(
+            text = text,
+            windowOffset = surrounding.offset.takeIf { it >= 0 },
+            selectionStart = start,
+            selectionEnd = end,
+            beforeComplete = surrounding.offset == 0,
+            afterComplete = text.length - end < 4,
+            previousCodepointSupplementary = isSupplementaryCaretBoundary(before, after),
+            composingSpanObserved = hasComposingSpan(text),
+        )
+    }
+
+    private fun isSupplementaryCaretBoundary(
+        before: CharSequence?,
+        after: CharSequence?,
+    ): Boolean {
+        val beforeLast = before?.lastOrNull()
+        val afterFirst = after?.firstOrNull()
+        val previousCodepointIsSupplementary = before != null && before.length >= 2 &&
+            Character.isHighSurrogate(before[before.length - 2]) &&
+            Character.isLowSurrogate(before[before.length - 1])
+        val caretSplitsPair = beforeLast?.let { Character.isHighSurrogate(it) } == true &&
+            afterFirst?.let { Character.isLowSurrogate(it) } == true
+        return previousCodepointIsSupplementary || caretSplitsPair
+    }
+
+    private fun provesEditorDelete(
+        before: EditorDeleteSnapshot,
+        after: EditorDeleteSnapshot,
+        selectionDeletion: Boolean,
+        deletedUnits: Int,
+    ): Boolean {
+        val beforeOffset = before.windowOffset ?: return false
+        val afterOffset = after.windowOffset ?: return false
+        val beforeSelectionStart = beforeOffset + before.selectionStart
+        val beforeSelectionEnd = beforeOffset + before.selectionEnd
+        val hadSelection = before.selectionStart != before.selectionEnd
+        if (hadSelection != selectionDeletion) return false
+        val deleteStart = if (hadSelection) beforeSelectionStart else beforeSelectionStart - deletedUnits
+        val deleteEnd = if (hadSelection) beforeSelectionEnd else beforeSelectionStart
+        if (deleteStart < beforeOffset || deleteEnd < deleteStart ||
+            deleteEnd > beforeOffset + before.text.length
+        ) return false
+        val afterSelectionStart = afterOffset + after.selectionStart
+        val afterSelectionEnd = afterOffset + after.selectionEnd
+        if (afterSelectionStart != deleteStart || afterSelectionEnd != deleteStart) return false
+
+        if (before.afterComplete && after.afterComplete &&
+            afterOffset + after.text.length != beforeOffset + before.text.length - (deleteEnd - deleteStart)
+        ) return false
+        if (before.beforeComplete && after.beforeComplete && afterOffset != beforeOffset) return false
+        if (afterOffset >= beforeOffset + before.text.length ||
+            afterOffset + after.text.length <= beforeOffset
+        ) return false
+        for (postIndex in after.text.indices) {
+            val postAbsolute = afterOffset + postIndex
+            val preAbsolute = if (postAbsolute < deleteStart) {
+                postAbsolute
+            } else {
+                postAbsolute + (deleteEnd - deleteStart)
+            }
+            if (preAbsolute !in beforeOffset until (beforeOffset + before.text.length)) continue
+            if (after.text[postIndex] != before.text[preAbsolute - beforeOffset]) return false
+        }
+        return true
+    }
+
+    private fun sameEditorState(
+        first: EditorDeleteSnapshot,
+        second: EditorDeleteSnapshot,
+    ): Boolean? {
+        if (first.windowOffset == null || second.windowOffset == null) return null
+        // A host may move/collapse the selection without deleting text. That
+        // is not the same editor state, so it must remain UNKNOWN rather than
+        // being treated as a safe no-op or a reason to retry destructively.
+        return first.windowOffset == second.windowOffset &&
+            first.selectionStart == second.selectionStart &&
+            first.selectionEnd == second.selectionEnd &&
+            first.text.toString() == second.text.toString() &&
+            first.beforeComplete == second.beforeComplete &&
+            first.afterComplete == second.afterComplete &&
+            first.composingSpanObserved == second.composingSpanObserved
+    }
+
+    private fun reconcileEditorDelete(
+        connection: android.view.inputmethod.InputConnection,
+        before: EditorDeleteSnapshot,
+        selectionDeletion: Boolean,
+        deletedUnits: Int,
+        method: String,
+        dispatchAccepted: Boolean?,
+    ): EditorDeleteResult {
+        if (currentInputConnection !== connection) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_editor_changed_before_postflight",
+                dispatchAttempted = true,
+                dispatchAccepted = dispatchAccepted,
+            )
+        }
+        val after = readDeleteSnapshot(connection)
+            ?: return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_postflight_unknown",
+                dispatchAttempted = true,
+                dispatchAccepted = dispatchAccepted,
+            )
+        if (currentInputConnection !== connection) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_editor_changed_after_postflight",
+                dispatchAttempted = true,
+                dispatchAccepted = dispatchAccepted,
+            )
+        }
+        val applied = provesEditorDelete(before, after, selectionDeletion, deletedUnits)
+        val unchanged = sameEditorState(before, after)
+        return EditorDeleteResult(
+            mutation = when {
+                applied -> ImeEditorMutation.APPLIED
+                unchanged == true -> ImeEditorMutation.NOT_APPLIED
+                else -> ImeEditorMutation.UNKNOWN
+            },
+            method = when {
+                applied -> method
+                unchanged == true -> "${method}_not_applied"
+                else -> "${method}_postcondition_mismatch"
+            },
+            dispatchAttempted = true,
+            dispatchAccepted = dispatchAccepted,
+            selectionDeletion = selectionDeletion,
+        )
+    }
+
+    private fun softwareDeleteKeyEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+    ): android.view.KeyEvent = android.view.KeyEvent(
+        downTime,
+        eventTime,
+        action,
+        android.view.KeyEvent.KEYCODE_DEL,
+        0,
+        0,
+        android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+        0,
+        android.view.KeyEvent.FLAG_SOFT_KEYBOARD or android.view.KeyEvent.FLAG_KEEP_TOUCH_MODE,
+    )
+
+    /**
+     * Dispatches one software Backspace pair. Key dispatch is acceptance only;
+     * it never proves that the host changed text, so callers must fence any
+     * retryable state. The up edge is sent only while the captured connection
+     * is still the active target.
+     */
+    private fun dispatchDeleteKeyPair(
+        connection: android.view.inputmethod.InputConnection,
+        method: String,
+    ): EditorDeleteResult {
+        if (currentInputConnection !== connection) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_editor_changed_before_down",
+                dispatchAttempted = false,
+                dispatchAccepted = null,
+            )
+        }
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val down = try {
+            connection.sendKeyEvent(
+                softwareDeleteKeyEvent(downTime, downTime, android.view.KeyEvent.ACTION_DOWN),
+            )
+        } catch (_: Throwable) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_down_error",
+                dispatchAttempted = true,
+                dispatchAccepted = false,
+                downAccepted = false,
+            )
+        }
+        if (currentInputConnection !== connection) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_editor_changed_after_down",
+                dispatchAttempted = true,
+                dispatchAccepted = down,
+                downAccepted = down,
+            )
+        }
+        val up = try {
+            connection.sendKeyEvent(
+                softwareDeleteKeyEvent(
+                    downTime,
+                    android.os.SystemClock.uptimeMillis(),
+                    android.view.KeyEvent.ACTION_UP,
+                ),
+            )
+        } catch (_: Throwable) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_up_error",
+                dispatchAttempted = true,
+                dispatchAccepted = false,
+                downAccepted = down,
+                upAccepted = false,
+            )
+        }
+        return EditorDeleteResult(
+            mutation = ImeEditorMutation.UNKNOWN,
+            method = method,
+            dispatchAttempted = true,
+            dispatchAccepted = down && up,
+            downAccepted = down,
+            upAccepted = up,
+        )
+    }
+
+    /**
+     * Deletes one editor unit without using the slow codepoint API for ordinary
+     * BMP text. A successful InputConnection Boolean is only dispatch
+     * acceptance, not proof of the host mutation; the result therefore remains
+     * UNKNOWN unless no mutation was attempted. Most importantly, a rejected
+     * editor call is never followed by another destructive call: some remote
+     * editors can mutate and return false.
+     */
+    private fun deleteOneEditorUnit(
+        connection: android.view.inputmethod.InputConnection,
+    ): EditorDeleteResult {
+        val snapshot = readDeleteSnapshot(connection)
+            ?: return dispatchDeleteKeyPair(connection, "key_event_opaque_preflight")
+        if (snapshot.selectionStart != snapshot.selectionEnd) {
+            if (currentInputConnection !== connection) {
+                return EditorDeleteResult(
+                    mutation = ImeEditorMutation.UNKNOWN,
+                    method = "selection_editor_changed_before_write",
+                    dispatchAttempted = false,
+                    dispatchAccepted = null,
+                )
+            }
+            val accepted = try {
+                connection.commitText("", 1)
+            } catch (_: Throwable) {
+                false
+            }
+            if (currentInputConnection !== connection) {
+                return EditorDeleteResult(
+                    mutation = ImeEditorMutation.UNKNOWN,
+                    method = "selection_editor_changed_after_write",
+                    dispatchAttempted = true,
+                    dispatchAccepted = accepted,
+                )
+            }
+            val result = reconcileEditorDelete(
+                connection = connection,
+                before = snapshot,
+                selectionDeletion = true,
+                deletedUnits = 0,
+                method = "selection_commit",
+                dispatchAccepted = accepted,
+            )
+            return result
+        }
+        val before = snapshot.before
+        if (before.isEmpty()) {
+            if (snapshot.windowOffset != 0) {
+                return dispatchDeleteKeyPair(connection, "key_event_empty_before_context")
+            }
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.NOT_APPLIED,
+                method = "empty_before_context",
+                dispatchAttempted = false,
+                dispatchAccepted = null,
+            )
+        }
+        val method = if (snapshot.composingSpanObserved || snapshot.previousCodepointSupplementary) {
+            "codepoint_delete"
+        } else {
+            "utf16_delete"
+        }
+        if (currentInputConnection !== connection) {
+            return EditorDeleteResult(
+                mutation = ImeEditorMutation.UNKNOWN,
+                method = "${method}_editor_changed_before_write",
+                dispatchAttempted = false,
+                dispatchAccepted = null,
+            )
+        }
+        val accepted = try {
+            if (method == "codepoint_delete") {
+                connection.deleteSurroundingTextInCodePoints(1, 0)
+            } else {
+                connection.deleteSurroundingText(1, 0)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        val deletedUnits = if (
+            before.length >= 2 &&
+            Character.isHighSurrogate(before[before.length - 2]) &&
+            Character.isLowSurrogate(before[before.length - 1])
+        ) 2 else 1
+        return reconcileEditorDelete(
+            connection = connection,
+            before = snapshot,
+            selectionDeletion = false,
+            deletedUnits = deletedUnits,
+            method = method,
+            dispatchAccepted = accepted,
+        )
+    }
+
+    /**
+     * Backspace, everywhere it's wired up in this service. Selection replacement
+     * remains a single commit, while a known ordinary BMP predecessor uses the
+     * fast UTF-16 API. Unknown editor state gets exactly one software key pair.
+     */
+    internal fun deleteBackward(): ImeEditorMutation {
+        return deleteBackwardOutcome().mutation
+    }
+
+    internal fun deleteBackwardOutcome(): ImeDeleteOutcome {
+        val connection = currentInputConnection
+            ?: return ImeDeleteOutcome(ImeEditorMutation.NOT_APPLIED, selectionDeleted = false)
+        val result = deleteOneEditorUnit(connection)
+        return ImeDeleteOutcome(result.mutation, result.selectionDeletion)
     }
 
     internal fun sendEnterKey() {
