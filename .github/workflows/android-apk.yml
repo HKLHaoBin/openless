@@ -177,6 +177,12 @@ jobs:
         working-directory: openless-all/app
         run: npm run tauri -- android init --ci
 
+      # tauri android init may resolve a newer Tauri patch release and rewrite Cargo.lock.
+      # Keep the stable baseline's tested dependency graph for this compatibility build.
+      - name: Restore stable Cargo lockfile after Android init
+        working-directory: openless-all/app
+        run: git checkout -- src-tauri/Cargo.lock
+
       - name: Copy Android scaffolding (Kotlin + XML)
         working-directory: openless-all/app
         run: node scripts/copy-android-scaffolding.mjs
