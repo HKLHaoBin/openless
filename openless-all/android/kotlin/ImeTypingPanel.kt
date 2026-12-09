@@ -231,7 +231,7 @@ internal class ImeTypingPanel(
         list.addView(label("恢复默认",15f).apply {setOnClickListener{uxPrefs.edit().remove("keyboard_height_dp").remove("keyboard_raise_dp").remove("ime_floating_x").remove("ime_floating_y").remove("ime_floating_width_dp").remove("ime_floating_height_dp").apply();floatingOffset=.5f;floatingTop=0;saveForm(ImeKeyboardForm.Normal);showPositionEditor();onDimensionsChanged()}},LayoutParams(LayoutParams.MATCH_PARENT,dp(40)))
         showLocal(android.widget.ScrollView(context).apply {tag="ime-position-editor";addView(list)})
     }
-    internal fun bottomBackgroundColor(): Int = if (isFloatingForm || candidateExpanded || localPanel != null ||
+    internal fun bottomBackgroundColor(): Int = if (isFloatingForm || candidateExpanded || toolsPanel.visibility == VISIBLE || localPanel != null ||
         body.findViewWithTag<View>("ime-kaomoji-panel") != null || studioInkFrame.visibility == VISIBLE ||
         experimentHistory.visibility == VISIBLE || t9Panel.visibility == VISIBLE || voiceSheet.visibility == VISIBLE
     ) palette.surface else palette.gradientEnd
@@ -469,7 +469,7 @@ internal class ImeTypingPanel(
         val space=if(keyboardForm==ImeKeyboardForm.Right)paddingLeft else paddingRight
         if(space>0)handControls.layoutParams?.let { it.width=space; handControls.layoutParams=it }
     }
-    private val toolsPanel = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE; isClickable = true; background = keyboardBackground(); tag = "ime-tools-panel" }
+    private val toolsPanel = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE; isClickable = true; setBackgroundColor(palette.surface); tag = "ime-tools-panel" }
     private val grid = KeyGrid(context)
     private val letterInk=ImeHandwritingView(context,true){points->studioOwner?.recognizeInk(points)}
     private var inkPointer=false
