@@ -14,29 +14,45 @@ object OpenLessNative {
 
     @JvmStatic external fun nativeStartDictation()
 
-    @JvmStatic external fun nativeStartDictationForIme()
 
     @JvmStatic external fun nativeStartDictationWithTranslation(translation: Boolean)
 
     @JvmStatic external fun nativeStopDictation()
 
-    @JvmStatic external fun nativeStopDictationForIme()
 
-    /** Same as nativeStopDictationForIme(), but skips the LLM polish step for this utterance — the IME keyboard's mic-button swipe-up gesture. */
-    @JvmStatic external fun nativeStopDictationForImeWithRaw(raw: Boolean)
+
 
     @JvmStatic external fun nativeStopDictationWithTranslation(translation: Boolean)
 
+    @JvmStatic external fun nativeStopDictationAsQuickNote()
+
     @JvmStatic external fun nativeCancelDictation()
+    @JvmStatic external fun nativeObserveVocabularyText(generation: Long, text: String): Boolean
+    @JvmStatic external fun nativeVocabularyObservationActive(generation: Long): Boolean
+    @JvmStatic external fun nativeVocabularyObservationRemainingMs(generation: Long): Long
+    @JvmStatic external fun nativeCurrentVocabularyObservation(): Long
+    @JvmStatic external fun nativeStopVocabularyObservation(generation: Long)
+    @JvmStatic external fun nativePendingVocabularySuggestions(): String
+    @JvmStatic external fun nativeResolveVocabularySuggestion(id: String, accept: Boolean): Boolean
+    @JvmStatic external fun nativeAddLearnedVocabulary(phrase: String): Boolean
 
     // Adds a word/phrase straight to the global Dictionary (same store
     // add_vocab exposes to the desktop UI) instead of a CorrectionRule —
     // see native_bridge.rs's spawn_add_vocabulary_word() doc comment for
-    // why the IME's edit/correction flows moved to this.
+    // why the IME's own edit/correction flows moved to this. The older
+    // CorrectionRule bindings below are kept too — upstream/beta's own
+    // code paths still use them; this file just adds an alternative for
+    // this branch's own IME flows, not a replacement.
     @JvmStatic external fun nativeAddVocabularyWord(phrase: String)
+
+    /** Records a hand-corrected span from the IME's "edit result" flow into the shared correction dictionary. */
+    @JvmStatic external fun nativeAddCorrectionRule(pattern: String, replacement: String)
 
     /** JSON array of every existing correction rule's pattern — lets the clipboard swipe-left gesture show "add" vs. "remove" before the drag finishes. */
     @JvmStatic external fun nativeCorrectionRulePatterns(): String
+
+    /** Removes every correction rule whose pattern exactly matches — the clipboard swipe-left "remove" action. */
+    @JvmStatic external fun nativeRemoveCorrectionRule(pattern: String)
 
     /** JSON array of every existing Dictionary entry's phrase — same purpose as nativeCorrectionRulePatterns(), for the clipboard swipe-left zone now that adding writes to the Dictionary instead. */
     @JvmStatic external fun nativeVocabularyPhrases(): String
@@ -79,6 +95,7 @@ object OpenLessNative {
     @JvmStatic external fun nativeHasRegisteredActivityContext(): Boolean
 
     @JvmStatic external fun nativeBackendSnapshot(): String
+    @JvmStatic external fun nativeImeCommand(json: String): String
 
     @JvmStatic
     fun requireBackendContract() {
@@ -96,6 +113,8 @@ object OpenLessNative {
 
     @JvmStatic external fun nativeFinalizeQaFromOverlay()
 
+    @JvmStatic external fun nativeFinalizeVoiceEditFromOverlay()
+
     @JvmStatic external fun nativeNotifyOverlayDestroyed()
 
     /**
@@ -107,4 +126,8 @@ object OpenLessNative {
      * without this — the settings-reopen black screen fix.
      */
     @JvmStatic external fun nativeEnsureMainWebviewWindow(): Boolean
+
+    /** Explicit, user-selected plaintext transfer; result envelopes carry failures. */
+    @JvmStatic external fun nativeExportProviderSettings(includeCredentials: Boolean): String
+    @JvmStatic external fun nativeImportProviderSettings(json: String, selection: Boolean, credentials: Boolean): String
 }
