@@ -8,6 +8,7 @@ import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../ui/feedback/EmptyState';
 import { toUserFacingError } from '../../lib/userFacingError';
 import {
+  copyGithubDeviceCodeBeforeBrowser,
   githubDeviceFlowCancel,
   githubDeviceFlowPoll,
   githubDeviceFlowStart,
@@ -35,6 +36,16 @@ type Phase =
   | { kind: 'success'; login: string }
   | { kind: 'error'; message: string };
 
+const copyGithubCode = async (code: string): Promise<void> => {
+  if (isHarmonyHost) {
+    await invokeHarmony<void>('copy_text', { text: code });
+  } else if (isMobile()) {
+    await navigator.clipboard.writeText(code);
+  } else {
+    await copyTextToClipboard(code);
+  }
+};
+
 interface GithubLoginModalProps {
   onClose: () => void;
   onSuccess: (login: string) => void;
@@ -57,6 +68,24 @@ export function GithubLoginModal({
   const activeFlowIdRef = useRef<string | undefined>(undefined);
   const onSuccessRef = useRef(onSuccess);
   const onCloseRef = useRef(onClose);
+  const markCopied = useCallback(() => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }, []);
+  const copyCodeForFlow = useCallback(
+    async (code: string, flowId: string, generation: number) => {
+      await copyGithubCode(code);
+      if (
+        cancelledRef.current ||
+        beginGenerationRef.current !== generation ||
+        activeFlowIdRef.current !== flowId
+      ) {
+        return;
+      }
+      markCopied();
+    },
+    [markCopied],
+  );
   useEffect(() => {
     onSuccessRef.current = onSuccess;
     onCloseRef.current = onClose;
@@ -94,15 +123,29 @@ export function GithubLoginModal({
         expiresAt: githubFlowExpiresAt(Date.now(), start.expiresIn),
       });
       try {
-        await openExternal(start.verificationUri);
+        await copyGithubDeviceCodeBeforeBrowser(
+          (code) => copyCodeForFlow(code, start.flowId, generation),
+          async (uri) => {
+            if (
+              cancelledRef.current ||
+              generation !== beginGenerationRef.current ||
+              activeFlowIdRef.current !== start.flowId
+            ) {
+              return;
+            }
+            await openExternal(uri);
+          },
+          start.userCode,
+          start.verificationUri,
+        );
       } catch {
-        /* manual fallback */
+        // Keep the visible copy button available when automatic clipboard access fails.
       }
     } catch (err) {
       if (cancelledRef.current) return;
       setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
     }
-  }, [cancelActiveFlow]);
+  }, [cancelActiveFlow, copyCodeForFlow]);
 
   useEffect(() => {
     void begin();
@@ -171,22 +214,41 @@ export function GithubLoginModal({
     void cancelActiveFlow().finally(onClose);
   };
 
-  const copyCode = async () => {
+  const copyCode = useCallback(async () => {
     if (phase.kind !== 'pending') return;
+    const flow = phase;
+    const generation = beginGenerationRef.current;
     try {
-      if (isHarmonyHost) {
-        await invokeHarmony<void>('copy_text', { text: phase.userCode });
-      } else if (isMobile()) {
-        await navigator.clipboard.writeText(phase.userCode);
-      } else {
-        await copyTextToClipboard(phase.userCode);
-      }
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await copyCodeForFlow(flow.userCode, flow.flowId, generation);
     } catch {
       /* clipboard unavailable */
     }
-  };
+  }, [copyCodeForFlow, phase]);
+
+  const openBrowser = useCallback(async () => {
+    if (phase.kind !== 'pending') return;
+    const flow = phase;
+    const generation = beginGenerationRef.current;
+    try {
+      await copyGithubDeviceCodeBeforeBrowser(
+        (code) => copyCodeForFlow(code, flow.flowId, generation),
+        async (uri) => {
+          if (
+            cancelledRef.current ||
+            beginGenerationRef.current !== generation ||
+            activeFlowIdRef.current !== flow.flowId
+          ) {
+            return;
+          }
+          await openExternal(uri);
+        },
+        flow.userCode,
+        flow.verificationUri,
+      );
+    } catch {
+      /* manual fallback */
+    }
+  }, [copyCodeForFlow, phase]);
 
   return (
     <Modal
@@ -262,7 +324,7 @@ export function GithubLoginModal({
               <Btn
                 variant="primary"
                 size="sm"
-                onClick={() => void openExternal(phase.verificationUri)}
+                onClick={() => void openBrowser()}
               >
                 <Icon name="external" size={14} />
                 <span>{t('marketplace.oauth.openBrowserBtn')}</span>

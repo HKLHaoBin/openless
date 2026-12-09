@@ -8,6 +8,15 @@ export interface GithubDeviceStartResponse {
   expiresIn: number;
 }
 
+export function copyGithubDeviceCodeBeforeBrowser(
+  copy: (code: string) => Promise<void>,
+  open: (uri: string) => Promise<void>,
+  userCode: string,
+  verificationUri: string,
+): Promise<void> {
+  return copy(userCode).then(() => open(verificationUri));
+}
+
 export type GithubDevicePollResult =
   | { kind: 'authorized'; login: string }
   | { kind: 'pending' }

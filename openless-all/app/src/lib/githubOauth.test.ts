@@ -1,4 +1,5 @@
 import {
+  copyGithubDeviceCodeBeforeBrowser,
   githubFlowExpiresAt,
   githubPollIntervalMs,
   githubSlowDownIntervalMs,
@@ -23,4 +24,47 @@ assertEqual(interval, 17_000, 'repeated slow_down');
 assertEqual(githubFlowExpiresAt(1_000, 15), 16_000, 'expiry deadline');
 assertEqual(githubFlowExpiresAt(1_000, -1), 1_000, 'negative expiry clamp');
 
-console.log('githubOauth.test.ts passed');
+async function main() {
+  const order: string[] = [];
+  let copiedBeforeOpen = false;
+  await copyGithubDeviceCodeBeforeBrowser(
+    async (code: string) => {
+      order.push(`copy:${code}`);
+      copiedBeforeOpen = true;
+    },
+    async (uri: string) => {
+      if (!copiedBeforeOpen) throw new Error('browser opened before copy completed');
+      order.push(`open:${uri}`);
+    },
+    'ABCD-EFGH',
+    'https://github.com/login/device',
+  );
+  if (order.join('|') !== 'copy:ABCD-EFGH|open:https://github.com/login/device') {
+    throw new Error(`copy must precede browser open: ${order.join('|')}`);
+  }
+
+  const failedCopyOrder: string[] = [];
+  let copyFailed = false;
+  try {
+    await copyGithubDeviceCodeBeforeBrowser(
+      async () => {
+        failedCopyOrder.push('copy');
+        throw new Error('clipboard unavailable');
+      },
+      async (uri: string) => {
+        failedCopyOrder.push(`open:${uri}`);
+      },
+      'ABCD-EFGH',
+      'https://github.com/login/device',
+    );
+  } catch {
+    copyFailed = true;
+  }
+  if (!copyFailed || failedCopyOrder.join('|') !== 'copy') {
+    throw new Error(`browser must not open after copy failure: ${failedCopyOrder.join('|')}`);
+  }
+
+  console.log('githubOauth.test.ts passed');
+}
+
+await main();
