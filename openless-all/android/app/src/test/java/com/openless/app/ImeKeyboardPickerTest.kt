@@ -58,11 +58,46 @@ class ImeKeyboardPickerTest {
             assertEquals(900, config.getInt("penalty"))
             assertFalse(prefs.getBoolean("ime_actor_learning", false))
             assertFalse(config.optBoolean("translation_cloud")); assertFalse(config.optBoolean("ai_panel"))
-            assertEquals(id in setOf("wubi", "double", "pinyin9", "handwriting"), prefs.getBoolean("ime_actor_enabled", false))
+            assertFalse("Keyboard selection must not enable experiments", prefs.getBoolean("ime_actor_enabled", false))
+            assertEquals(if (id == "pinyin14") "pinyin26" else id, prefs.getString("ime_keyboard_choice", null))
         }
         prefs.edit().putString("ime_actor_pro", "broken json").commit()
         ImeKeyboardModeConfig.activate(prefs, "pinyin26")
         assertEquals("full", ImeKeyboardModeConfig.read(prefs).getString("scheme"))
+    }
+
+    @Test fun baselineSchemesRemainUsableWithoutWakingPreviouslyDisabledExperimentalExtras() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("keyboard-session", 0)
+        prefs.edit().clear().putString("ime_actor_pro", "{\"ai_panel\":true,\"clipboard_auto\":true,\"translation_cloud\":true,\"clipboard\":true,\"handwriting\":true}").commit()
+        for (id in listOf("pinyin26", "pinyin9", "handwriting", "wubi", "double", "english")) {
+            ImeKeyboardModeConfig.activate(prefs, id)
+            val config=ImeKeyboardModeConfig.sessionConfig(prefs)
+            assertEquals(id == "handwriting", config.getBoolean("handwriting"))
+            assertEquals(id == "pinyin9", config.getBoolean("t9"))
+            for (key in listOf("ai_panel", "clipboard_auto", "translation", "translation_cloud", "clipboard")) assertFalse(config.getBoolean(key))
+            assertFalse(prefs.getBoolean("ime_actor_enabled", false))
+        }
+        assertTrue(ImeKeyboardModeConfig.sessionConfig(prefs, "polish").getBoolean("ai_panel"))
+        assertTrue(ImeKeyboardModeConfig.sessionConfig(prefs, "handwriting").getBoolean("handwriting"))
+        prefs.edit().putBoolean("ime_actor_enabled", true).commit()
+        assertTrue(ImeKeyboardModeConfig.sessionConfig(prefs).getBoolean("clipboard"))
+        assertTrue(ImeKeyboardModeConfig.sessionConfig(prefs).getBoolean("handwriting"))
+    }
+
+    @Test fun selectionWhilePreviousOwnerDrainsCoalescesToLatestEvenWithWriterBarrier() {
+        val service = Robolectric.buildService(OpenLessImeService::class.java).get()
+        val pending = service.javaClass.getDeclaredField("pendingKeyboardChoice").apply { isAccessible = true }
+        val owner = service.javaClass.getDeclaredField("liveWriterOwner").apply { isAccessible = true }.get(service) as ImeWriterOwner
+        owner.quarantine() // Writer barrier must not throw away subsequent layout intent.
+        pending.set(service, "pinyin9")
+        for (choice in listOf("handwriting", "wubi", "double", "stroke", "pinyin26")) {
+            service.selectKeyboardChoice(choice)
+            assertEquals(choice, pending.get(service))
+        }
+        service.selectKeyboardChoice("not-a-keyboard")
+        assertEquals("pinyin26", pending.get(service))
+        service.javaClass.getDeclaredMethod("stopLiveIme").apply { isAccessible = true }.invoke(service)
+        assertNull(pending.get(service))
     }
 
     @Test fun removedToolsStayAbsentEvenWithLegacyPersistedToolbarPreferences() {

@@ -128,6 +128,25 @@ class AssetsTest(unittest.TestCase):
         for digest in builder.ARCHIVE_SHA256.values():
             self.assertTrue(re.fullmatch('[a-f0-9]{64}', digest))
 
+    def test_android_ondemand_contract_and_rime_preservation(self):
+        android = assets.APP.parent / 'android'
+        store = (android / 'kotlin/WanxiangModelStore.kt').read_text()
+        url, digest = assets.SOURCES['wanxiang-lts-zh-hans.gram']
+        self.assertIn('const val URL = "' + url + '"', store)
+        self.assertIn('const val SHA256 = "' + digest + '"', store)
+        rime = (android / 'kotlin/OpenLessRime.kt').read_text()
+        self.assertNotIn('if ("wanxiang-lts-zh-hans.gram" !in files)', rime)
+        self.assertIn('modelStore.syncTo(shared, verifiedModel)', rime)
+        self.assertIn('modelStore.syncTo(File(selected), verifiedModel)', rime)
+        self.assertIn('closingSessions("reload_model", "")', rime)
+        gradle = (android / 'app/build.gradle.kts').read_text()
+        self.assertIn('entry.name == "wanxiang-lts-zh-hans.gram"', gradle)
+        native = (assets.APP / 'mobile-ime/rime_engine.cpp').read_text()
+        reload = native.split('if (op == "reload_model") {', 1)[1].split('if (!api)', 1)[0]
+        self.assertIn('api->finalize()', reload)  # Releases Octagram's cached memory mapping.
+        for name in ('wanxiang-LICENSE', 'wanxiang-LICENSE-SCOPE.md', 'wanxiang-NOTICE.md'):
+            self.assertEqual(hashlib.sha256((android / 'assets/wanxiang-licenses' / name).read_bytes()).hexdigest(), assets.SOURCES[name][1])
+
     def test_all_urls_have_immutable_commits_and_sha256(self):
         import re
         for source, digest in assets.SOURCES.values():

@@ -13,6 +13,50 @@ import java.util.concurrent.TimeUnit
  * Uses the REAL Rust registry/controller/mailbox, not a fake JSON server. Editor is deterministic.
  */
 class ImeLiveSessionTest {
+    @Test fun firstClassKeyboardOwnersCommitThenDiscardUnconfirmedDraftAcrossRepeatedSwitches() {
+        val editor = FakeEditor()
+        val owner = ImeWriterOwner()
+        var expected = ""
+        for (id in listOf("pinyin26", "pinyin9", "wubi", "double", "handwriting", "english", "double", "pinyin26", "pinyin9")) {
+            val pro = when (id) {
+                "pinyin9" -> "{\"t9\":true}"
+                "wubi" -> "{\"scheme\":\"wubi86\"}"
+                "double" -> "{\"scheme\":\"flypy\"}"
+                "handwriting" -> "{\"handwriting\":true}"
+                else -> "{}"
+            }
+            assertFalse(owner.blocked)
+            val h = Harness(editor, english=id=="english", pro=pro, owner=owner, personalization=false)
+            try {
+                val word = when(id) { "wubi" -> "你"; "handwriting" -> "一"; "english" -> "hello"; else -> "你好" }
+                if(id=="handwriting") h.model.recognizeInk(listOf(listOf(.1f to .5f, .9f to .5f)))
+                else h.model.input(when(id) { "pinyin9" -> "64426"; "wubi" -> "wqiy"; "double" -> "nihc"; "english" -> "hello"; else -> "nihao" })
+                val rows=h.settledView { it.second.any { row -> row.text==word } }.second
+                val writes=editor.writes
+                h.model.choose(rows.first { it.text==word })
+                h.await { it.first.isEmpty() && editor.writes==writes+1 }
+                expected+=word; assertEquals(expected,editor.text)
+                h.model.input("x"); h.await { it.first=="x" }
+                assertFalse(h.model.handoffIdle())
+            } finally { owner.retire(h.model).get(5,TimeUnit.SECONDS) }
+            assertFalse(owner.blocked);assertEquals(expected,editor.text)
+        }
+    }
+    @Test fun modeRetirementRevokesLateDecoderWithoutWritingOrPublishingIntoNextOwner() {
+        val owner=ImeWriterOwner();val editor=FakeEditor();val delayed=CompletableFuture<List<String>>()
+        val old=Harness(editor,owner=owner,decodeGate=delayed)
+        old.model.input("nihao");old.await { it.first=="nihao" }
+        owner.retire(old.model).get(5,TimeUnit.SECONDS)
+        val next=Harness(editor,owner=owner,pro="{\"scheme\":\"wubi86\"}")
+        try {
+            delayed.complete(listOf("迟到候选"))
+            next.model.input("wqiy")
+            val rows=next.settledView { it.second.any { row -> row.text=="你" } }.second
+            assertFalse(rows.any { it.text=="迟到候选" })
+            next.model.choose(rows.first { it.text=="你" });next.await { editor.writes==1 && it.first.isEmpty() }
+            assertEquals("你",editor.text)
+        } finally { owner.retire(next.model).get(5,TimeUnit.SECONDS) }
+    }
     @Test fun twentyDLocalContactCandidatePreviewCommitAckAndUndoWithoutLearning(){
         val h=Harness(personalization=false)
         try{

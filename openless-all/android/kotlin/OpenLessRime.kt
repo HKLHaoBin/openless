@@ -11,6 +11,7 @@ internal object OpenLessRime {
     @Volatile var lastInitError: String? = null
         private set
     private var initialized = false
+    private var activeShared: File? = null
     private val dictionaryWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var nextDictionaryCheck = 0L
     @Volatile var sessionGeneration = 0L
@@ -52,16 +53,18 @@ internal object OpenLessRime {
         require(files.isNotEmpty())
         val assetMarker = "openless-mobile-assets-v2"
         val upgradeAssets = assetMarker in files && !File(shared, assetMarker).exists()
+        val modelStore = WanxiangModels.store(context)
+        modelStore.adoptExisting(shared)
         if (upgradeAssets) {
             check(shared.deleteRecursively()) { "Failed to reset stale Rime assets" }
             check(shared.mkdirs() || shared.isDirectory) { "Failed to recreate Rime assets" }
         }
-        // An app built without the opt-in model must not reuse a prior opt-in copy.
-        if ("wanxiang-lts-zh-hans.gram" !in files) File(shared, "wanxiang-lts-zh-hans.gram").delete()
         var maxSourceMtime = 0L
         // AssetManager.list includes directories (notably en_dicts and cn_dicts).
         // Stage every leaf atomically, including into an existing partial installation.
         maxSourceMtime = ImeAssetTree.copy(context.assets, "rime", shared, assetMarker)
+        val verifiedModel = modelStore.valid()
+        modelStore.syncTo(shared, verifiedModel)
 
         var selected = runCatching { JSONObject(OpenLessNative.nativePublicDictionary(shared.absolutePath, "select")).optString("data_path", shared.absolutePath) }
             .getOrDefault(shared.absolutePath)
@@ -92,8 +95,8 @@ internal object OpenLessRime {
                             }
                         }
                     }.onFailure { android.util.Log.w("OpenLessRime", "Private Wubi resources unavailable") }
-                    if ("wanxiang-lts-zh-hans.gram" !in files) File(selected, "wanxiang-lts-zh-hans.gram").delete()
-                    try { request("initialize", selected, profile); ready = true }
+                    modelStore.syncTo(File(selected), verifiedModel)
+                    try { request("initialize", selected, profile); activeShared = File(selected); ready = true }
                     catch (error: Exception) {
                         if (selected == shared.absolutePath) throw error
                         selected = if (it == 1) shared.absolutePath else runCatching {
@@ -192,6 +195,39 @@ internal object OpenLessRime {
             closingSessions("user_dict_import", normalized.absolutePath)
             Unit
         } finally { normalized.delete() }
+    }
+
+    /** Model mutation and engine reload are serialized with every IME session operation. */
+    fun changeWanxiangModel(context: Context, mutation: () -> Unit) = RimeTaskQueue.run {
+        initialize(context)
+        val store = WanxiangModels.store(context)
+        fun sync(verified: Boolean) {
+            val shared = File(context.filesDir, "rime-shared-1.17.0-ice-da1fbe60-v1")
+            // Remove old model links in inactive public snapshots too, including dangling symlinks.
+            File(shared, "public-updates-v1").walkTopDown().filter { it.name == WanxiangModelStore.NAME }.forEach {
+                check(it.delete()) { "Cannot remove stale model link" }
+            }
+            store.syncTo(shared, verified)
+            activeShared?.takeIf { it != shared }?.let { store.syncTo(it, verified) }
+        }
+        try {
+            mutation()
+            sync(store.valid())
+            closingSessions("reload_model", "")
+            isReady = true
+            lastInitError = null
+        } catch (error: Exception) {
+            // Never leave a failed install exposed to native model parsing.
+            runCatching {
+                store.delete()
+                sync(false)
+                closingSessions("reload_model", "")
+                isReady = true
+                lastInitError = null
+            }.onFailure { initialized = false; isReady = false; lastInitError = it.message }
+            throw error
+        }
+        Unit
     }
 
     fun applyFuzzyPinyin(context: Context, groups: Set<String>) = RimeTaskQueue.run {

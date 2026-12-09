@@ -98,6 +98,10 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
                 ImeLetterGestureMode.SwipeCursor -> "滑动光标"
             }, mode.name) })
 
+        modelCard()
+    }
+    private fun modelCard() {
+        addView(WanxiangModelCard(activity, theme), LayoutParams(-1, -2).apply { bottomMargin = activity.dp(24) })
     }
     private fun appearance() {
         val feedback = group("显示与排版", "Display and typography")
@@ -179,8 +183,8 @@ internal class NativeImeSettingsView(private val activity: Activity, private val
             if (file in assets) t("已随 APK 提供", "Bundled in APK") else t("未打包", "Not packaged"))
         asset(t("五笔 86 词库", "Wubi 86 dictionary"), "wubi86.dict.yaml")
         asset(t("五笔 98 词库", "Wubi 98 dictionary"), "wubi98.dict.yaml")
-        asset(t("万象 LTS 按需模型 · 约 382 MB", "Optional Wanxiang LTS · ~382 MB"), "wanxiang-lts-zh-hans.gram")
-        schemes.footer(t("资产状态只表示 APK 是否携带，不表示已部署。万象缺失时使用基础词库；当前不提供不校验的下载入口。需重新以 --wanxiang 构建才会包含校验后的模型。五笔四码后须显式选择。", "Asset presence is not deployment readiness. Missing Wanxiang falls back to base dictionaries. No unverified downloads: rebuild with --wanxiang for the verified model. Wubi requires explicit selection after four codes."))
+        schemes.footer(t("资产状态只表示 APK 是否携带，不表示已部署。五笔四码后须显式选择。", "Asset presence is not deployment readiness. Wubi requires explicit selection after four codes."))
+        modelCard()
         val public = group("基础拼音词库", "Base Pinyin dictionaries")
         toggle(public, "public_dictionary_updates", "每周更新公共词库（学习词留在本机）", "Weekly public dictionary updates (learning stays local)", true)
         toggle(public, "cloud_pinyin_enabled", "Google 云候选（发送当前拼音）", "Google cloud candidates (sends current Pinyin)")

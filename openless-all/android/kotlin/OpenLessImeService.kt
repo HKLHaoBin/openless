@@ -119,7 +119,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         get() = field || liveWriterOwner.blocked
         set(value) { field = value; if (value) liveWriterOwner.quarantine() else liveWriterOwner.newEditor() }
 
+    private var keyboardSwitchGeneration = 0L
+    private var pendingKeyboardChoice: String? = null
+
     private fun stopLiveIme() {
+        keyboardSwitchGeneration++
+        pendingKeyboardChoice = null
         presentationBeforeConfiguration=presentationBeforeConfiguration?.copy(tools=false,feature=false,ai=false,ink=false)
         temporaryFeature=null
         // Establish closing synchronously, before detaching the old renderer. Completion
@@ -149,7 +154,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun startLiveImeIfAllowed() {
         if (liveIme != null || liveQuarantined || inputMode != InputMode.ENGLISH || recording || processing) return
         val prefs = getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
-        if ((!prefs.getBoolean("ime_actor_enabled", false) && temporaryFeature == null) || currentInputEditorInfo == null ||
+        // Ordinary keyboard decoding is first-class. The experiment flag controls extras,
+        // not whether a selected local keyboard can produce candidates.
+        if (currentInputEditorInfo == null ||
             (currentInputEditorInfo.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
             !ImeLearningPolicy.allowsLearning(currentInputEditorInfo.inputType,currentInputEditorInfo.imeOptions) ||
             ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0) ||
@@ -172,6 +179,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 if (liveIme !== model) return@post
                 if(!contactsLease.valid()){liveQuarantined=true;stopLiveIme();updateStatus("联系人来源或授权已变更，请重新聚焦");return@post}
                 typingPanel?.setStudioOwner(model)
+                typingPanel?.showHandwritingKeyboard(selectedKeyboardChoice() == "handwriting")
                 typingPanel?.setDraftCursor(model.draftCursor)
                 if (model.blocked) liveQuarantined = true
                 liveSuggestion=rows.firstOrNull { it.id.startsWith("suggestion:") }
@@ -186,12 +194,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 if (model.blocked) updateStatus(hint)
             } },
             exited = { android.os.Handler(Looper.getMainLooper()).post { if (liveIme === model) { temporaryFeature=null;liveIme = null; liveImePort = null; typingPanel?.clearExperiment(); decoder.close(); liveImeDecoder = null; renderEnglishCandidates(emptyList()) } } },
-            learning = prefs.getBoolean("ime_actor_learning", false) && personalizedLearningAllowed() && ImeContactNames.names(this).isEmpty(),
-            calibration = prefs.getBoolean("ime_actor_calibration", false), english = latinInputMode == LatinInputMode.ENGLISH,
-            proConfig = org.json.JSONObject(prefs.getString("ime_actor_pro", "{}")?:"{}").apply {
+            learning = prefs.getBoolean("ime_actor_enabled", false) && prefs.getBoolean("ime_actor_learning", false) && personalizedLearningAllowed() && ImeContactNames.names(this).isEmpty(),
+            calibration = prefs.getBoolean("ime_actor_enabled", false) && prefs.getBoolean("ime_actor_calibration", false), english = latinInputMode == LatinInputMode.ENGLISH,
+            proConfig = ImeKeyboardModeConfig.sessionConfig(prefs, temporaryFeature).apply {
                 put("traditional",ImeScriptPreference.read(this@OpenLessImeService))
-                put("translation",temporaryFeature=="translation")
-                when(temporaryFeature){"polish"->put("ai_panel",true);"handwriting"->put("handwriting",true)}
             }.toString(),
             preserveDraft = { text, reason -> android.os.Handler(Looper.getMainLooper()).post {
                 if(text.isNotEmpty()) (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("OpenLess 未提交草稿",text))
@@ -950,7 +956,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     internal fun selectedKeyboardChoice(): String {
         if (inputMode == InputMode.STROKE) return "stroke"
-        if (temporaryFeature == "handwriting" && liveIme?.handwritingEnabled == true) return "handwriting"
+        if (liveIme?.handwritingEnabled == true && getSharedPreferences("openless_ime_ui", MODE_PRIVATE).getString("ime_keyboard_choice", null) == "handwriting") return "handwriting"
         if (latinInputMode == LatinInputMode.ENGLISH) return "english"
         val config = ImeKeyboardModeConfig.read(getSharedPreferences("openless_ime_ui", MODE_PRIVATE))
         return when {
@@ -963,20 +969,41 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     internal fun selectKeyboardChoice(choice: String) {
-        if (dictationEditingLocked() || choice !in ImeKeyboardChoices.all.map { it.id }) return
-        if (!liveHandoff()) return
+        if (choice !in ImeKeyboardChoices.all.map { it.id }) return
+        // Close/revoke the old draft without committing it. Drain any already-claimed write
+        // before admitting the next owner; repeated selections coalesce to the latest choice.
+        if (pendingKeyboardChoice != null) { pendingKeyboardChoice = choice; return }
+        if (dictationEditingLocked()) return
+        liveIme?.let { previous ->
+            pendingKeyboardChoice = choice
+            val generation = ++keyboardSwitchGeneration
+            liveIme = null; liveImePort = null; temporaryFeature = null
+            liveImeDecoder?.close(); liveImeDecoder = null; liveSuggestion = null
+            typingPanel?.closeTransientUi(); typingPanel?.clearExperiment()
+            typingPanel?.submitCandidates(emptyList(), null, null)
+            liveWriterOwner.retire(previous).whenComplete { _, error ->
+                Handler(Looper.getMainLooper()).post {
+                    if (generation != keyboardSwitchGeneration) return@post
+                    val next = pendingKeyboardChoice
+                    pendingKeyboardChoice = null
+                    if (error != null || liveQuarantined) { updateStatus("输入写入尚未安全收尾，请重新聚焦"); return@post }
+                    if (next != null) selectKeyboardChoice(next)
+                }
+            }
+            return
+        }
         pickerSelection = null
         if (choice == "stroke") {
+            getSharedPreferences("openless_ime_ui", MODE_PRIVATE).edit().putString("ime_last_chinese_keyboard", "stroke").apply()
             selectInputMode(InputMode.STROKE)
         } else {
             val prefs = getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
             ImeKeyboardModeConfig.activate(prefs, choice)
+            if (choice != "english") prefs.edit().putString("ime_last_chinese_keyboard", if (choice == "pinyin14") "pinyin26" else choice).apply()
             latinInputMode = if (choice == "english") LatinInputMode.ENGLISH else LatinInputMode.PINYIN
             saveLatinInputMode(latinInputMode)
             selectInputMode(InputMode.ENGLISH)
-            if (choice == "handwriting") {
-                typingPanel?.openTool("handwriting")
-            }
+            typingPanel?.showHandwritingKeyboard(choice == "handwriting" && liveIme?.handwritingEnabled == true)
         }
         val message = when {
             choice == "pinyin14" -> "十四键尚未接入，已切换至拼音二十六键"
@@ -1004,6 +1031,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * path's own commitEnglishChar() ever calls commitText().
      */
     private fun toggleLatinInputMode() {
+        if (liveIme != null || pendingKeyboardChoice != null) {
+            selectKeyboardChoice(if (latinInputMode == LatinInputMode.PINYIN) "english" else
+                getSharedPreferences("openless_ime_ui", MODE_PRIVATE).getString("ime_last_chinese_keyboard", "pinyin26") ?: "pinyin26")
+            return
+        }
         if (!liveHandoff()) return
         englishComposingWord.clear()
         invalidateEnglishCandidates()
@@ -1545,7 +1577,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             selectedKeyboard = { pickerSelection ?: selectedKeyboardChoice() },
             onRequestFeature = ::requestTypingFeature,
             onExitFeature = ::exitTypingFeature,
-            onDimensionsChanged = { refreshInputView() },
+            onDimensionsChanged = {
+                // Preserve the active drag and its cancel snapshot. Rebuilding
+                // the renderer here used to defer previews until finger-up.
+                // Invalidate the preference-reading child too: its measure
+                // specs can be unchanged, so invalidating only the shell lets
+                // View.measure reuse a stale docked height from its cache.
+                flexShell?.getChildAt(0)?.requestLayout()
+                window?.window?.decorView?.requestApplyInsets()
+            },
             onToolbarRoute = ::routeToolbarAction,
             onExtensionHeightChanged = { extra ->
                 var ancestor: android.view.ViewParent? = typingPanel?.parent
@@ -1606,7 +1646,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     private fun handleTypingAction(action: ImeKeyAction) {
-        if (recording || processing || dictationEditingLocked()) return
+        if (recording || processing || dictationEditingLocked() || pendingKeyboardChoice != null || liveQuarantined) return
         liveIme?.let { actor ->
             when (action) {
                 is ImeKeyAction.Text -> { actor.input(action.value); consumeShiftOnce(); return }
@@ -4026,12 +4066,14 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         var extensionHeight = 0
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val preferredPanel = panelHeightPx(context) + extensionHeight
-            val preferredRaise = raiseHeightPx(context)
+            val floating = context.getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
+                .getString("ime_keyboard_form", "Normal") == "Floating"
+            val preferredRaise = if (floating) 0 else raiseHeightPx(context)
             val bound = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
                 preferredPanel + preferredRaise
             } else View.MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(0)
             // Floating resize supplies an exact content height; docked measurement
-            // remains preference-sized. Keep the lift spacer below either form.
+            // remains preference-sized. Docked raise never pads floating keys.
             val exact = View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY
             val raise = minOf(preferredRaise, bound)
             val panel = if (exact) (bound - raise).coerceAtLeast(0) else minOf(preferredPanel, (bound - raise).coerceAtLeast(0))

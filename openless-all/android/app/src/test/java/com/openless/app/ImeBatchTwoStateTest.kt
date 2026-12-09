@@ -4,8 +4,6 @@ import android.app.Application
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
-import android.widget.ScrollView
-import android.widget.SeekBar
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,21 +46,20 @@ class ImeBatchTwoStateTest {
             model.close()
         }
     }
-    @Test fun positionEditorAndScrollAreRestoredWithoutReenteringTools() {
+    @Test fun positionOverlayIsRestoredWithoutReenteringTools() {
         Robolectric.buildActivity(android.app.Activity::class.java).setup().use { activity ->
             val c=activity.get()
             fun layout(v:View) {v.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(240,View.MeasureSpec.EXACTLY));v.layout(0,0,1080,240)}
             val panel=ImeTypingPanel(c,ImePalette.resolve(false),View(c),{},{},{false},{})
             c.setContentView(panel,android.view.ViewGroup.LayoutParams(1080,240));call(panel,"showPositionEditor");layout(panel)
-            ((field(panel,"localPanel") as android.view.ViewGroup).getChildAt(0) as ScrollView).scrollTo(0,75)
-            val state=panel.presentation();assertTrue(state.position);assertEquals(75,state.scroll)
+            val state=panel.presentation();assertTrue(state.position);assertEquals(0,state.scroll)
             val next=ImeTypingPanel(c,ImePalette.resolve(false),View(c),{},{},{false},{})
             c.setContentView(next,android.view.ViewGroup.LayoutParams(1080,240));next.restorePresentation(state);layout(next);shadowOf(Looper.getMainLooper()).idle()
-            assertNotNull(next.findViewWithTag<SeekBar>("ime-position-keyboard_height_dp"))
-            assertEquals(75,((field(next,"localPanel") as android.view.ViewGroup).getChildAt(0) as ScrollView).scrollY)
+            assertNotNull(next.findViewWithTag<View>("ime-position-height"))
+            assertTrue(field(next,"localPanel") is ImeDockedPositionEditor)
         }
     }
-    @Test fun realServiceDimensionRebuildKeepsPositionPageAndStoredSliders() {
+    @Test fun realServiceRebuildKeepsPositionOverlayAndStoredDimensions() {
         val c=Robolectric.buildService(OpenLessImeService::class.java).get()
         c.inputMode=OpenLessImeService.InputMode.ENGLISH
         c.onCreateInputView()
@@ -73,8 +70,10 @@ class ImeBatchTwoStateTest {
         val next=field(c,"typingPanel") as ImeTypingPanel
         assertNotSame(old,next)
         assertTrue(next.presentation().position)
-        assertEquals(120,next.findViewWithTag<SeekBar>("ime-position-keyboard_height_dp").progress)
-        assertEquals(24,next.findViewWithTag<SeekBar>("ime-position-keyboard_raise_dp").progress)
+        assertNotNull(next.findViewWithTag<View>("ime-position-height"))
+        assertNotNull(next.findViewWithTag<View>("ime-position-raise"))
+        assertEquals(340,OpenLessImeService.panelHeightDp(c))
+        assertEquals(24,OpenLessImeService.raiseHeightDp(c))
     }
     @Test fun nonTypingHeaderRoutesCustomToolsThroughTheService() {
         for(mode in listOf(OpenLessImeService.InputMode.VOICE,OpenLessImeService.InputMode.STROKE,OpenLessImeService.InputMode.CLIPBOARD)) {

@@ -38,7 +38,7 @@ SOURCES.update({
     'wanxiang-LICENSE': (WANXIANG_REF + 'LICENSE', '9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94'),
     'wanxiang-LICENSE-SCOPE.md': (WANXIANG_REF + 'LICENSE-SCOPE.md', '41ba4ac41b6a28a117c172dd22fc8cf31ff3902f79737cc22e22b9412af624f4'),
     'wanxiang-NOTICE.md': (WANXIANG_REF + 'NOTICE.md', '6c624b06a54d95ad2a33a3200481107f9f8d029dd3e7a224988653daa04bca13'),
-    'wanxiang-lts-zh-hans.gram': ('https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram', '9f521bdb673cd6b75d48c720955b4fdccc0dcdf746bde605b810026e54448a2f'),
+    'wanxiang-lts-zh-hans.gram': ('https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram', '9dee9f9135e46dd953cfd4d233d566d839f2447738503d6047211b2313ef8bf6'),
 })
 for suffix, digest in {
     '': '763430a99d0cd693805766b49d60b9092bc2af0ca26eb107f1d044566ce765d3',
