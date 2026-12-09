@@ -59,6 +59,8 @@ macro_rules! declare_host_metadata {
         .as_bytes();
     };
 }
+// The standalone host is still a migration checkpoint. Keep the release gate
+// false until the native parity evidence listed in NATIVE_MAIN_UI.md exists.
 declare_host_metadata!("repository-bootstrap", false);
 const HOST_METADATA_PREFIX_LEN: usize = b"OPENLESS_ANDROID_HOST_META_V1:".len();
 fn host_metadata() -> Value {
