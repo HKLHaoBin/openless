@@ -66,12 +66,27 @@ fn cpu_ticks() -> Option<[u32; 4]> {
 }
 
 fn idle_fraction() -> Option<f64> {
-    let before = cpu_ticks()?;
-    std::thread::sleep(Duration::from_millis(100));
-    let after = cpu_ticks()?;
-    let delta = std::array::from_fn::<_, 4, _>(|i| after[i].wrapping_sub(before[i]) as u64);
-    let total: u64 = delta.iter().sum();
-    (total != 0).then(|| delta[libc::CPU_STATE_IDLE as usize] as f64 / total as f64)
+    sample_idle_fraction(cpu_ticks, std::thread::sleep)
+}
+
+// Darwin can return cached host statistics across a short sampling interval.
+// Retry unchanged counters, but keep telemetry failure bounded and conservative.
+fn sample_idle_fraction(
+    mut ticks: impl FnMut() -> Option<[u32; 4]>,
+    mut sleep: impl FnMut(Duration),
+) -> Option<f64> {
+    let before = ticks()?;
+    for _ in 0..10 {
+        sleep(Duration::from_millis(100));
+        let after = ticks()?;
+        let delta = std::array::from_fn::<_, 4, _>(|i| after[i].wrapping_sub(before[i]) as u64);
+        let total: u64 = delta.iter().sum();
+        if total != 0 {
+            // CPU_STATE_IDLE is index 2 in Darwin's host_cpu_load_info.
+            return Some(delta[2] as f64 / total as f64);
+        }
+    }
+    None
 }
 
 fn cpu_seconds() -> Option<f64> {
@@ -186,6 +201,37 @@ impl Drop for BackgroundScope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_sampling_retries_cached_counters() {
+        let mut samples = [[10, 0, 20, 0], [10, 0, 20, 0], [12, 0, 26, 0]].into_iter();
+        let mut waits = 0;
+        let idle = sample_idle_fraction(|| samples.next(), |_| waits += 1);
+        assert_eq!(idle, Some(0.75));
+        assert_eq!(waits, 2);
+    }
+
+    #[test]
+    fn idle_sampling_is_bounded_and_propagates_unavailable_counters() {
+        let mut waits = 0;
+        assert_eq!(sample_idle_fraction(|| Some([0; 4]), |_| waits += 1), None);
+        assert_eq!(waits, 10);
+        assert_eq!(
+            sample_idle_fraction(|| None, |_| panic!("must not sleep")),
+            None
+        );
+        let mut samples = [Some([0; 4]), None].into_iter();
+        assert_eq!(
+            sample_idle_fraction(|| samples.next().flatten(), |_| {}),
+            None
+        );
+    }
+
+    #[test]
+    fn idle_sampling_handles_counter_wraparound() {
+        let mut samples = [[u32::MAX, 0, u32::MAX, 0], [0, 0, 2, 0]].into_iter();
+        assert_eq!(sample_idle_fraction(|| samples.next(), |_| {}), Some(0.75));
+    }
+
     #[test]
     fn uses_eighty_percent_of_idle_capacity_with_two_core_aggregate_ceiling() {
         let budget = Budget::from_idle(10, 0.9);
