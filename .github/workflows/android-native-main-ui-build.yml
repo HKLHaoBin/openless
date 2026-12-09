@@ -1,13 +1,15 @@
-name: Android APK (android-native-main-ui)
+name: Android frontend preview APK (android-native-main-ui)
 
 # This workflow deliberately bypasses the legacy reusable builder in
 # .github/workflows/build.yml. That builder packages the Tauri/WebView Android
 # project (openless-all/app/src-tauri/gen/android), not the standalone native
 # Views project required by this branch.
 #
-# Release signing is sourced only from this fork's existing
+# The preview APK is deliberately not a release/publication path. Its signing
+# is nevertheless sourced only from this fork's existing
 # ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
-# ANDROID_KEY_PASSWORD secrets. No keystore is generated or substituted.
+# ANDROID_KEY_PASSWORD secrets. No keystore is generated or substituted, and
+# the APK keeps repository-bootstrap/readyForDistribution=false metadata.
 
 on:
   push:
@@ -141,7 +143,7 @@ jobs:
           restore-keys: |
             native-main-ui-${{ runner.os }}-
 
-      - name: Prepare fork release signing keystore
+      - name: Prepare fork signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -162,7 +164,7 @@ jobs:
             echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
             echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-          echo 'Release signing source: fork Android signing secrets (values redacted).' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Preview signing source: fork Android signing secrets (values redacted).' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prime standalone Gradle wrapper
         working-directory: openless-all/android
@@ -246,7 +248,7 @@ jobs:
             "$ndk_bin/llvm-strip" --strip-unneeded "$library"
           done
 
-      - name: Assemble standalone native release APK
+      - name: Assemble standalone native frontend preview APK
         timeout-minutes: 60
         working-directory: openless-all/android
         run: |
@@ -254,15 +256,16 @@ jobs:
           ./gradlew --no-daemon --max-workers=1 --no-parallel \
             -PopenlessNativeStage="$RUNNER_TEMP/openless-native-stage/arm64-v8a" \
             -PopenlessAbis=arm64-v8a \
+            -PopenlessPreviewAcceptance=I_ACCEPT_INCOMPLETE_NATIVE_PREVIEW \
             -PopenlessBuildRoot="$RUNNER_TEMP/openless-gradle-build" \
-            :app:assembleRelease
+            :app:assembleDebug
 
-      - name: Verify APK target and fork signature
+      - name: Verify APK target and fork signing
         timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
-          apk="$RUNNER_TEMP/openless-gradle-build/app/outputs/apk/release/app-release.apk"
+          apk="$RUNNER_TEMP/openless-gradle-build/app/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           apksigner="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
           "$apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apksigner.txt"
@@ -276,7 +279,7 @@ jobs:
           test "$actual_cert" = "$expected_cert"
           test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$(printf '%s' "${{ inputs.source_sha || github.sha }}" | tr '[:upper:]' '[:lower:]')"
           echo "artifact_source_sha=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          echo 'Verified APK certificate matches the fork release keystore (fingerprint redacted).' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Verified preview APK certificate matches the fork release keystore (fingerprint redacted).' >> "$GITHUB_STEP_SUMMARY"
           python3 - "$apk" <<'PY'
           import json, sys, zipfile
           apk = sys.argv[1]
@@ -288,6 +291,15 @@ jobs:
               assert 'lib/arm64-v8a/libopenless_rime.so' in names
               assert 'assets/rime/manifest.json' in names
               assert 'assets/rime-prebuilt/rime_ice.table.bin' in names
+              host = z.read('lib/arm64-v8a/libopenless_lib.so')
+              prefix = b'OPENLESS_ANDROID_HOST_META_V1:'
+              assert host.count(prefix) == 1
+              metadata = json.loads(host.split(prefix, 1)[1].split(b'\0', 1)[0])
+              assert metadata == {
+                  'schemaVersion': 1,
+                  'phase': 'repository-bootstrap',
+                  'readyForDistribution': False,
+              }, metadata
               assert not any(name.endswith(('.html', '.js', '.mjs')) for name in names if name.startswith('assets/'))
               dex = z.read('classes.dex')
               for marker in (b'com/openless/app/MainActivity', '开口即写'.encode('utf-8'), '输入总字数'.encode('utf-8')):
@@ -295,16 +307,16 @@ jobs:
               for forbidden in (b'TauriActivity', b'WryActivity', b'android/webkit/WebView'):
                   assert forbidden not in dex, forbidden
               print('Verified standalone native UI markers and absence of legacy WebView markers.')
-          temp_apk="$RUNNER_TEMP/openless-verified-arm64-v8a.apk"
+          temp_apk="$RUNNER_TEMP/openless-frontend-preview-arm64-v8a.apk"
           cp "$apk" "$temp_apk"
           sha256sum "$temp_apk" | tee "$temp_apk.sha256"
 
-      - name: Upload verified standalone APK
+      - name: Upload frontend preview APK
         uses: actions/upload-artifact@v4
         with:
-          name: openless-native-main-ui-arm64-v8a
+          name: openless-native-frontend-preview-arm64-v8a
           path: |
-            ${{ runner.temp }}/openless-verified-arm64-v8a.apk
-            ${{ runner.temp }}/openless-verified-arm64-v8a.apk.sha256
+            ${{ runner.temp }}/openless-frontend-preview-arm64-v8a.apk
+            ${{ runner.temp }}/openless-frontend-preview-arm64-v8a.apk.sha256
           if-no-files-found: error
           retention-days: 14

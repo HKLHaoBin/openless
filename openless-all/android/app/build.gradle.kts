@@ -45,9 +45,13 @@ val nativeAbis = providers.gradleProperty("openlessAbis").orElse("arm64-v8a").ma
         check(abis.all { it in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }) { "Unsupported ABI" }
     }
 }
-// Explicit local-only APK acceptance; never used by release/bundle or the production validator.
+// Explicit incomplete-host APK acceptance. The local path uses the standard
+// debug key; the CI preview path uses the fork's configured Android signing key
+// but remains a non-distributable, debuggable APK.
 val localDebugAcknowledgement = providers.gradleProperty("openlessLocalDebugAcceptance").orElse("")
 val localDebugAcceptance = localDebugAcknowledgement.get().isNotEmpty()
+val previewAcknowledgement = providers.gradleProperty("openlessPreviewAcceptance").orElse("")
+val previewAcceptance = previewAcknowledgement.get().isNotEmpty()
 val packageRevision = rootProject.file("../linux/host/package-revision").readText().trim().toInt()
 val packageVersion = Regex("\\\"version\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
     .find(rootProject.file("../app/package.json").readText())?.groupValues?.get(1)
@@ -322,6 +326,14 @@ fun requireLocalDebugAcceptancePolicy(acknowledgement: String, abis: List<String
     check(!ci) { "Local debug acceptance is forbidden in CI" }
     check(!releaseSigning) { "Local debug acceptance must not use release signing credentials" }
 }
+fun requirePreviewAcceptancePolicy(acknowledgement: String, abis: List<String>, ci: Boolean, releaseSigning: Boolean) {
+    check(acknowledgement == "I_ACCEPT_INCOMPLETE_NATIVE_PREVIEW") {
+        "Explicit incomplete native preview acknowledgement is required"
+    }
+    check(abis == listOf("arm64-v8a")) { "Native frontend preview is arm64-v8a only" }
+    check(ci) { "Native frontend preview must run in GitHub Actions" }
+    check(releaseSigning) { "Native frontend preview requires the fork release signing credentials" }
+}
 // END OPENLESS_NATIVE_HOST_METADATA_VALIDATOR
 
 fun verifyNativePayloadContents(localDebug: Boolean) {
@@ -411,10 +423,28 @@ val verifyLocalDebugPayload by tasks.registering {
         logger.warn("LOCAL DEBUG ACCEPTANCE ONLY: incomplete backend; readyForDistribution remains false. Not a production upgrade package.")
     }
 }
+val verifyPreviewPayload by tasks.registering {
+    group = "verification"
+    description = "Explicit CI frontend preview APK; production readiness remains false"
+    doLast {
+        val ci = listOf("CI", "GITHUB_ACTIONS").any { name ->
+            providers.environmentVariable(name).orNull?.lowercase()?.let { it !in listOf("", "false", "0") } == true
+        }
+        val releaseSigning = listOf("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
+            .any { providers.environmentVariable(it).isPresent }
+        requirePreviewAcceptancePolicy(previewAcknowledgement.get(), nativeAbis.get(), ci, releaseSigning)
+        check(android.buildTypes.getByName("debug").signingConfig?.name == "openlessRelease") {
+            "Native frontend preview must be signed with the fork release signing config"
+        }
+        verifyNativePayloadContents(true)
+        logger.warn("NATIVE FRONTEND PREVIEW ONLY: incomplete backend; readyForDistribution remains false. Not a production package.")
+    }
+}
 
 tasks.configureEach {
     if (name.matches(Regex("(assemble|bundle|package)(Debug|Release)(Bundle)?"))) {
         if (localDebugAcceptance && name in listOf("assembleDebug", "packageDebug")) dependsOn(verifyLocalDebugPayload)
+        else if (previewAcceptance && name in listOf("assembleDebug", "packageDebug")) dependsOn(verifyPreviewPayload)
         else dependsOn(verifyNativePayload)
     }
 }
@@ -435,5 +465,6 @@ if (suppliedSigning.all { !it.isNullOrBlank() }) {
             }
         }
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("openlessRelease")
+        if (previewAcceptance) buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("openlessRelease")
     }
 }
