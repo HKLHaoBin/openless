@@ -171,7 +171,7 @@ jobs:
 
       - name: Build frontend
         working-directory: openless-all/app
-        run: npm run build
+        run: npx vite build
 
       - name: Initialize Android project
         working-directory: openless-all/app
