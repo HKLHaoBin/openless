@@ -29,7 +29,8 @@ There was no usable frozen accessibility editor target. The native insertion ada
 - Rust host `cargo test --locked --offline`: 175 unit tests + 3 integration tests passed; missing-target, copy failure, cancellation and strict-target no-fallback cases included.
 - arm64 release JNI compiled from final sources and verified byte-for-byte against the packaged library; native Kotlin/Java and debug APK compilation passed.
 - Debug APK installed with **`adb -s 192.168.1.24:5555 install -r`**, matching the device's existing debug signing certificate. No uninstall, data reset or APK delivery copy to `/data/`.
-- Device 09:40:46–48: `promoted -> bound -> finish -> completed output=copiedFallback`. SQLite session `9466c3f8-03a4-4612-8f91-1c2b2caa21c5` has null error code, `copiedFallback` and nonempty final text. This was a short capture; it does not establish long-form recognition accuracy.
+- Final installed APK, device 09:46:35–51: `promoted -> bound -> finish -> completed output=copiedFallback`. SQLite session `004fa69a-dcb5-4fd5-8310-a1cf4f89934d` has null error code, `copiedFallback`, 13,780 ms recorded audio and 16 final-text characters. The microphone foreground service exited after stop. An earlier short capture also completed. This verifies result output, not general recognition accuracy.
+- Final APK SHA-256: `d3d31db75718f1e2d885e08b708966b49e88b70707fa459ade26ac1e1e5e094a`. `:app:compileDebugAndroidTestKotlin` also passed.
 - A preceding model attempt still returned `polishFailed`; provider/network/empty-speech failures are not represented as successful transcription. The fix does not promise external provider availability.
 
 The APK remains explicitly local-debug acceptance (`readyForDistribution=false`), not a production-readiness declaration. AOCI was not run and the inherited `CARGO_TARGET_DIR` was not changed.
