@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isTransientGradleDownloadFailure, runAndroidGradle } from '../../../scripts/cicd/lib/platforms/android-gradle.mjs';
+import { CENTRAL_MIRROR_INIT, isTransientGradleDownloadFailure, runAndroidGradle } from '../../../scripts/cicd/lib/platforms/android-gradle.mjs';
 
 const downloadFailure = (status) => `Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.21/kotlin-stdlib-2.3.21.jar'. Received status code ${status} from server`;
 const failure = (stderr) => ({ status: 1, stdout: '', stderr });
@@ -41,7 +41,7 @@ test('recognizes Maven Central/plugin portal transient download failures only', 
   ]) assert.equal(isTransientGradleDownloadFailure(output), false, output);
 });
 
-test('retries the CI 429 failure with unchanged tasks and options, preserving logs', async () => {
+test('retries the CI 429 with the Central mirror, unchanged tasks and options, preserving logs', async () => {
   const error = failure(downloadFailure(429));
   const h = harness([error, success]);
   const args = [':app:testX86_64DebugUnitTest', ':app:assembleX86_64DebugAndroidTest', '--no-daemon'];
@@ -49,11 +49,19 @@ test('retries the CI 429 failure with unchanged tasks and options, preserving lo
   assert.equal(await runAndroidGradle('gradlew', args, options, h.dependencies), success);
   assert.deepEqual(h.delays, [15_000]);
   assert.equal(h.calls.length, 2);
-  for (const call of h.calls) {
-    assert.deepEqual(call, ['gradlew', args, { ...options, capture: true, allowFailure: true }]);
-  }
+  assert.deepEqual(h.calls[0], ['gradlew', args, { ...options, capture: true, allowFailure: true }]);
+  assert.deepEqual(h.calls[1], ['gradlew', [...args, '--init-script', CENTRAL_MIRROR_INIT], { ...options, capture: true, allowFailure: true }]);
+  assert.deepEqual(args, [':app:testX86_64DebugUnitTest', ':app:assembleX86_64DebugAndroidTest', '--no-daemon']);
   assert.ok(h.logs.includes(error.stderr));
   assert.ok(h.logs.includes(success.stdout));
+});
+
+test('other transient downloads retry without redirecting repositories', async () => {
+  for (const diagnostic of [downloadFailure(503), "Could not GET 'https://dl.google.com/dl/android/maven2/example.pom'. Received status code 429 from server"]) {
+    const h = harness([failure(diagnostic), success]);
+    await runAndroidGradle('gradlew', ['test'], {}, h.dependencies);
+    assert.deepEqual(h.calls.map((call) => call[1]), [['test'], ['test']]);
+  }
 });
 
 test('persistent rate limiting exhausts bounded exponential backoff and fails', async () => {

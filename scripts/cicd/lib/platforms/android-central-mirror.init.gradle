@@ -1,0 +1,19 @@
+// Used only after Maven Central rate-limits a Gradle download. Google's public
+// Maven Central mirror serves the same coordinates; leave Google, plugin portal,
+// local and private repositories untouched, including their content filters.
+def redirectCentral = { repositories ->
+    repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repository ->
+        if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+            repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    redirectCentral(settings.pluginManagement.repositories)
+    redirectCentral(settings.dependencyResolutionManagement.repositories)
+}
+gradle.beforeProject { project ->
+    redirectCentral(project.buildscript.repositories)
+    redirectCentral(project.repositories)
+}
