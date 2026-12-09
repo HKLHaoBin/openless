@@ -1098,10 +1098,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * Always wraps (raise may be 0) so later pref changes can grow the
      * spacer without rebuilding the whole IME view tree.
      */
+    private var flexShell: ImeFlexShell? = null
     private fun applyKeyboardRaise(content: View): View {
+        typingPanel?.useFlexShell()
         val panelPx = keyboardPanelHeightPx()
         val raisePx = keyboardRaiseHeightPx()
-        return RaisedKeyboardHost(this).apply {
+        val raised = RaisedKeyboardHost(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1119,15 +1121,19 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, raisePx),
             )
         }
+        return ImeFlexShell(this, raised).also { shell ->
+            flexShell = shell
+            shell.onBoundsChanged = { window?.window?.decorView?.requestApplyInsets() }
+        }
     }
 
     override fun onComputeInsets(outInsets:Insets) {
         super.onComputeInsets(outInsets)
-        val panel=typingPanel?:return
-        if(!panel.isFloatingForm)return
-        val location=IntArray(2);panel.getLocationInWindow(location)
-        val bounds=panel.floatingBounds().apply{offset(location[0],location[1])}
-        outInsets.contentTopInsets=surfaceHost?.height?:bounds.bottom
+        val shell=flexShell?:return
+        if(!shell.floating)return
+        val location=IntArray(2);shell.getLocationInWindow(location)
+        val bounds=shell.touchBounds().apply{offset(location[0],location[1])}
+        outInsets.contentTopInsets=location[1]+shell.height
         outInsets.visibleTopInsets=outInsets.contentTopInsets
         outInsets.touchableInsets=Insets.TOUCHABLE_INSETS_REGION
         outInsets.touchableRegion.set(bounds)
@@ -1328,6 +1334,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             "settings" -> openKeyboardSettings()
             "system" -> (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker()
             "traditional" -> toggleScriptPreference()
+            "floating", "onehand" -> {
+                val prefs=getSharedPreferences("openless_ime_ui",MODE_PRIVATE)
+                val form=if(id=="onehand") "Right" else if(prefs.getString("ime_keyboard_form","Normal")=="Floating") "Normal" else "Floating"
+                prefs.edit().putString("ime_keyboard_form",form).apply()
+            }
             else -> {
                 if(inputMode!=InputMode.ENGLISH)selectInputMode(InputMode.ENGLISH)
                 if(inputMode==InputMode.ENGLISH)typingPanel?.openTool(id)

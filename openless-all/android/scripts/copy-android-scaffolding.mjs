@@ -95,6 +95,8 @@ const KOTLIN_FILES = [
   'ImeKeyboardModels.kt',
   'ImeIcons.kt',
   'ImeTypingPanel.kt',
+  'ImeFlexShell.kt',
+  'ImeLetterTouchPolicy.kt',
   'ImeScriptPreference.kt',
   'ImeSideGesture.kt',
   'ImeHandwritingView.kt',

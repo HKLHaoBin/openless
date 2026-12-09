@@ -55,16 +55,12 @@ class ImeRealDeviceFeedbackTest {
             controls.getChildAt(1).performClick();assertEquals(View.GONE,controls.visibility)
         }
     }
-    @Test fun floatingHandleMovesAndPersistsPositionWithoutOpeningSettings() {
+    @Test fun floatingHasNoDedicatedHandleOrSettingsPopup() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c=owner.get();val panel=ImeTypingPanel(c,ImePalette.resolve(false),View(c),{},{},{false},{})
             c.setContentView(panel);layout(panel);tool(panel,"floating");layout(panel)
-            val handle=panel.findViewWithTag<View>("ime-floating-drag-handle")
-            assertEquals(View.VISIBLE,handle.visibility)
-            fun send(action:Int,x:Float,y:Float) { MotionEvent.obtain(0,10,action,x,y,0).also{handle.dispatchTouchEvent(it);it.recycle()} }
-            send(MotionEvent.ACTION_DOWN,100f,10f);send(MotionEvent.ACTION_MOVE,150f,55f);send(MotionEvent.ACTION_UP,150f,55f)
-            val prefs=c.getSharedPreferences("openless_ime_ui",0)
-            assertTrue(prefs.getInt("ime_floating_x",50)>50);assertTrue(prefs.getInt("ime_floating_y",0)>0)
+            assertNull(panel.findViewWithTag<View>("ime-floating-drag-handle"))
+            assertTrue(panel.isFloatingForm)
             assertNull(panel.findViewWithTag<View>("ime-toolbar-editor"))
         }
     }
