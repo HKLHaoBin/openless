@@ -3026,16 +3026,24 @@ impl TranscriptionSession for BufferedTranscriptionSession {
                 .expect("buffered transcription lock poisoned"),
             BufferedTranscriptionState::Failed(_) | BufferedTranscriptionState::Cancelled
         );
-        if !terminal
-            && (!self.inner.has_nonzero_pcm.load(Ordering::Acquire)
-                || self.inner.received_pcm_bytes.load(Ordering::Acquire) < MIN_VALID_PCM_BYTES)
-        {
-            return Box::pin(async {
-                Err(BackendError::new(
-                    BackendErrorCode::InvalidArgument,
-                    "未收到有效音频，请检查麦克风输入设备后重试",
-                ))
-            });
+        if !terminal {
+            // A release during microphone warm-up is not a broken input device
+            // or an ASR/provider failure. Preserve that distinction for hosts.
+            let message = if self.inner.received_pcm_bytes.load(Ordering::Acquire) < MIN_VALID_PCM_BYTES {
+                Some("recording is too short (less than 100 ms of audio)")
+            } else if !self.inner.has_nonzero_pcm.load(Ordering::Acquire) {
+                Some("未收到有效音频，请检查麦克风输入设备后重试")
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                log::warn!(target: "openless_capture", "stage=audio_validation error_code=InvalidArgument reason={} pcm_bytes={}",
+                    if message.starts_with("recording is too short") { "RecordingTooShort" } else { "NoAudio" },
+                    self.inner.received_pcm_bytes.load(Ordering::Acquire));
+                return Box::pin(async move {
+                    Err(BackendError::new(BackendErrorCode::InvalidArgument, message))
+                });
+            }
         }
         let attaching = self.attach();
         Box::pin(async move {
@@ -4153,6 +4161,8 @@ mod tests {
             (vec![0; 640], false),
             (Vec::new(), true),
             (vec![0; 640], true),
+            (vec![0; 3_200], false),
+            (vec![0; 3_200], true),
         ] {
             let pcm = Arc::new(Mutex::new(Vec::new()));
             let starts = Arc::new(AtomicUsize::new(0));
@@ -4181,6 +4191,11 @@ mod tests {
             buffered.consume_pcm_chunk(&chunk);
             let error = buffered.finish().await.unwrap_err();
             assert_eq!(error.code, BackendErrorCode::InvalidArgument);
+            assert_eq!(error.message, if chunk.len() < MIN_VALID_PCM_BYTES as usize {
+                "recording is too short (less than 100 ms of audio)"
+            } else {
+                "未收到有效音频，请检查麦克风输入设备后重试"
+            });
             assert_eq!(starts.load(Ordering::Acquire), usize::from(attached));
             buffered.cancel().await.unwrap();
             assert_eq!(cancels.load(Ordering::Acquire), usize::from(attached));
@@ -6238,9 +6253,16 @@ mod tests {
             Arc::new(DiscardTextStream),
             Arc::new(LimitRecordingProgress::default()),
         );
-        buffered.consume_pcm_chunk(&[1, 0].repeat(1_599));
+        // Both a release before first PCM and a 20 ms warm-up capture must
+        // report short recording, never a broken microphone/provider.
+        let error = buffered.finish().await.unwrap_err();
+        assert_eq!(error.message, "recording is too short (less than 100 ms of audio)");
+        buffered.consume_pcm_chunk(&[1, 0].repeat(320));
+        assert_eq!(buffered.finish().await.unwrap_err().message, error.message);
+        buffered.consume_pcm_chunk(&[1, 0].repeat(1_279));
         let error = buffered.finish().await.unwrap_err();
         assert_eq!(error.code, BackendErrorCode::InvalidArgument);
+        assert_eq!(error.message, "recording is too short (less than 100 ms of audio)");
         assert_eq!(starts.load(Ordering::Acquire), 0);
     }
 

@@ -1,7 +1,6 @@
 package com.openless.app
 
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableString
 import android.text.Spanned
@@ -50,7 +49,6 @@ internal class ImeStrokePanel(
 
     private var geometry = Geometry.STROKE
     private var preeditText: CharSequence = ""
-    private var traditional = false
     private var symbolPage = 0
     private var symbolPageCount = 1
     private var symbols: List<String> = emptyList()
@@ -63,7 +61,6 @@ internal class ImeStrokePanel(
     private var punctuationKeys = emptyList<ImeActionButton>()
     private var symbolKeys = emptyList<ImeActionButton>()
     private var symbolPageLabel: TextView? = null
-    private var scriptKey: ImeActionButton? = null
 
     init {
         orientation = VERTICAL
@@ -105,7 +102,6 @@ internal class ImeStrokePanel(
             nextGeometry == Geometry.STROKE && punctuation.size != this.punctuation.size
 
         this.preeditText = preedit
-        this.traditional = traditional
         this.symbolPage = symbolPage
         this.symbolPageCount = symbolPageCount.coerceAtLeast(1)
         this.symbols = symbols
@@ -119,7 +115,6 @@ internal class ImeStrokePanel(
             updateDynamicContent()
         }
         updatePreedit()
-        updateScriptState()
         refreshStrip()
         refreshBlockedVisuals()
     }
@@ -135,7 +130,6 @@ internal class ImeStrokePanel(
         this.policy = policy
         keys.forEach { it.applyInteractionPolicy(policy) }
         clearPreedit.applyInteractionPolicy(policy)
-        scriptKey?.applyInteractionPolicy(policy)
     }
 
     fun cancelInteractions() {
@@ -161,7 +155,6 @@ internal class ImeStrokePanel(
         punctuationKeys = emptyList()
         symbolKeys = emptyList()
         symbolPageLabel = null
-        scriptKey = null
         body.removeAllViews()
         when (geometry) {
             Geometry.STROKE -> buildStrokeBody()
@@ -232,7 +225,7 @@ internal class ImeStrokePanel(
                 textKey("9\n；", ui("分号", "Semicolon"), ";", swipeDigit = "9"),
             ),
             listOf(
-                scriptButton(),
+                textKey("，", ui("逗号", "Comma"), "，"),
                 spaceButton(),
                 commandKey("符号", ui("符号", "Symbols"), "symbols", labelSize = 15f),
             ),
@@ -398,19 +391,6 @@ internal class ImeStrokePanel(
         clearPreedit.visibility = if (preeditText.isEmpty()) INVISIBLE else VISIBLE
     }
 
-    private fun updateScriptState() {
-        scriptKey?.let { key ->
-            key.isSelected = traditional
-            key.setTextColor(if (traditional) palette.accent else palette.text)
-            key.setTypeface(key.typeface, if (traditional) Typeface.BOLD else Typeface.NORMAL)
-            key.contentDescription = if (traditional) {
-                ui("繁体输出，已开启", "Traditional output, on")
-            } else {
-                ui("简体输出，点击切换繁体", "Simplified output, tap for traditional")
-            }
-        }
-    }
-
     private fun refreshStrip() {
         strip.submit(
             lastCandidates.map { ImeCandidateStrip.Item(it.label, it.select) },
@@ -481,17 +461,6 @@ internal class ImeStrokePanel(
             onSwipeUp = swipeDigit?.let { digit -> { onText(digit) } },
             labelSize = labelSize,
         )
-
-    private fun scriptButton(): ImeActionButton {
-        val key = keyButton(
-            label = "繁",
-            description = ui("简体输出，点击切换繁体", "Simplified output, tap for traditional"),
-            onAction = { onCommand("script") },
-            labelSize = 17f,
-        )
-        scriptKey = key
-        return key
-    }
 
     private fun spaceButton(): ImeActionButton = keyButton(
         label = ui("空格", "space"),

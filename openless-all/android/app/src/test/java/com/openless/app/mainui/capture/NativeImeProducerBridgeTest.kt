@@ -207,6 +207,16 @@ class NativeImeProducerBridgeTest {
         f.close()
     }
 
+    @Test fun shortRecordingFailureSurvivesFailedFrameAndIsNotProviderFailure() {
+        val f=Fixture(); f.attach(); f.command("start"); f.promote(); f.ui.pump(); f.bound()
+        f.ui.beforeFinishReply={ f.core("dictation_state_changed",JSONObject().put("sessionId",sid).put("phase","failed").put("message","InvalidArgument")) }
+        f.ui.finishFailure="recording is too short (less than 100 ms of audio)"
+        f.command("stop",session=sid); f.ui.pump()
+        assertEquals("RecordingTooShort",f.events.single { it.optString("kind")=="error" }.getString("error"))
+        assertTrue(f.events.none { it.optString("kind")=="completed" })
+        f.close()
+    }
+
     @Test fun clipboardResultIsExplicitAndCancellationIsNotAnError() {
         val f = Fixture(); f.attach(); f.command("start"); f.promote(); f.ui.pump(); f.bound()
         f.ui.finishReply.put("inserted","copiedFallback")

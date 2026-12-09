@@ -616,7 +616,7 @@ internal class ImeCandidateStrip(
         tag = "ime-cand-hint"
     }
 
-    private fun defaultHint(): String = if (englishUi) "Hold space to speak" else "按住空格说话"
+    private fun defaultHint(): String = ""
 
     private fun expandDescription(expanded: Boolean): String = when {
         englishUi && expanded -> "Collapse candidates"

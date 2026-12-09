@@ -28,12 +28,14 @@ class ImeRealDeviceFeedbackTest {
             val panel=ImeTypingPanel(c,ImePalette.resolve(false),header,{},{},{false},{})
             c.setContentView(panel);layout(panel);tool(panel,"customize")
             repeat(20) {
-                all(panel).filterIsInstance<CheckBox>().firstOrNull{!it.isChecked&&it.isEnabled}?.performClick()
+                val visible=ImeToolbarConfig.visible(prefs)
+                all(panel).firstOrNull{it.tag?.toString()?.startsWith("ime-toolbar-option-")==true && it.tag.toString().removePrefix("ime-toolbar-option-") !in visible && it.isEnabled}?.performClick()
             }
             assertEquals(ImeToolbarConfig.MAX_VISIBLE,ImeToolbarConfig.visible(prefs).size)
-            assertTrue(all(panel).filterIsInstance<CheckBox>().filter{!it.isChecked}.all{!it.isEnabled})
-            all(panel).filterIsInstance<CheckBox>().first{it.isChecked}.performClick()
-            assertTrue(all(panel).filterIsInstance<CheckBox>().any{!it.isChecked&&it.isEnabled})
+            val visible=ImeToolbarConfig.visible(prefs)
+            assertTrue(all(panel).filter{it.tag?.toString()?.startsWith("ime-toolbar-option-")==true && it.tag.toString().removePrefix("ime-toolbar-option-") !in visible}.all{!it.isEnabled})
+            panel.findViewWithTag<View>("ime-toolbar-delete-${visible.first()}").performClick()
+            assertTrue(panel.findViewWithTag<View>("ime-toolbar-option-${visible.first()}").isEnabled)
             prefs.edit().putString("ime_toolbar_hidden","").apply()
             assertEquals(ImeToolbarConfig.MAX_VISIBLE,ImeToolbarConfig.visible(prefs).size)
         }
@@ -55,16 +57,12 @@ class ImeRealDeviceFeedbackTest {
             controls.getChildAt(1).performClick();assertEquals(View.GONE,controls.visibility)
         }
     }
-    @Test fun floatingHandleMovesAndPersistsPositionWithoutOpeningSettings() {
+    @Test fun floatingHasNoDedicatedHandleOrSettingsPopup() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c=owner.get();val panel=ImeTypingPanel(c,ImePalette.resolve(false),View(c),{},{},{false},{})
             c.setContentView(panel);layout(panel);tool(panel,"floating");layout(panel)
-            val handle=panel.findViewWithTag<View>("ime-floating-drag-handle")
-            assertEquals(View.VISIBLE,handle.visibility)
-            fun send(action:Int,x:Float,y:Float) { MotionEvent.obtain(0,10,action,x,y,0).also{handle.dispatchTouchEvent(it);it.recycle()} }
-            send(MotionEvent.ACTION_DOWN,100f,10f);send(MotionEvent.ACTION_MOVE,150f,55f);send(MotionEvent.ACTION_UP,150f,55f)
-            val prefs=c.getSharedPreferences("openless_ime_ui",0)
-            assertTrue(prefs.getInt("ime_floating_x",50)>50);assertTrue(prefs.getInt("ime_floating_y",0)>0)
+            assertNull(panel.findViewWithTag<View>("ime-floating-drag-handle"))
+            assertTrue(panel.isFloatingForm)
             assertNull(panel.findViewWithTag<View>("ime-toolbar-editor"))
         }
     }
