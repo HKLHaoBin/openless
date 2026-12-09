@@ -271,6 +271,34 @@ class ImeLiveSessionTest {
             h.model.backspace();h.await{h.editor.writes==2};assertEquals("",h.editor.text);h.awaitStudio{it.ink.size==1}
         }finally{h.model.close()}
     }
+    @Test fun closingTranslationRestoresCandidateSpaceWithoutPersistingMode() {
+        val h=Harness(pro="{\"translation\":true}")
+        try {
+            h.model.input("nihao");h.await{it.first=="nihao" && it.second.any{r->r.text=="你好"}}
+            h.model.leaveTool(false)
+            assertFalse(h.model.translationEnabled)
+            h.model.space();h.await{h.editor.writes==1}
+            assertEquals("你好",h.editor.text)
+        } finally { h.model.close() }
+    }
+    @Test fun moreThanThirtyTwoQueuedKeystrokesAreNotDropped() {
+        val h=Harness(english=true)
+        try {
+            repeat(96){h.model.input("a")}
+            h.await{it.first=="a".repeat(96)}
+            assertEquals(0,h.editor.writes)
+        } finally { h.model.close() }
+    }
+    @Test fun lostEditorCapabilityExportsDraftThenExitsWithoutWriting() {
+        val saved=LinkedBlockingQueue<String>();val exit=java.util.concurrent.CountDownLatch(1)
+        val editor=FakeEditor();val h=Harness(editor,onExit={exit.countDown()},preserve={text,_->saved.offer(text)})
+        try {
+            h.model.input("nihao");h.await{it.first=="nihao"}
+            editor.supported=false;h.model.space()
+            assertTrue(exit.await(5,TimeUnit.SECONDS));assertEquals("nihao",saved.poll(1,TimeUnit.SECONDS))
+            assertEquals(0,editor.writes);assertFalse(h.model.blocked)
+        } finally { h.model.close() }
+    }
     @Before fun load() {
         val library = System.getenv("IME_LIVE_JNI_LIBRARY")
         assumeTrue(!library.isNullOrEmpty())
@@ -322,6 +350,7 @@ class ImeLiveSessionTest {
     private class FakeEditor : ImeLivePort {
         var text = ""; var caret = 0; var selectionEnd: Int? = null; var version = 1L; var editor = "10"
         var writes = 0; var deletes = 0; var unknown = false
+        @Volatile var supported=true
         var gate: CompletableFuture<Unit>? = null
         var receiptGate: CompletableFuture<Unit>? = null
         val entered = LinkedBlockingQueue<Boolean>()
@@ -329,7 +358,7 @@ class ImeLiveSessionTest {
         private fun snapshot(): ImeLiveSnapshot = ImeLiveSnapshot(JSONObject()
             .put("editor",editor).put("document_revision",version.toString()).put("selection",JSONObject().put("start",caret).put("end",selectionEnd ?: caret))
             .put("field","normal").put("verified",true).put("composing_region",false).put("document",text),text.substring(0,text.offsetByCodePoints(0,caret)),text.substring(text.offsetByCodePoints(0,selectionEnd ?: caret)))
-        override fun capture() = CompletableFuture.completedFuture<ImeLiveSnapshot?>(snapshot())
+        override fun capture() = CompletableFuture.completedFuture<ImeLiveSnapshot?>(if(supported)snapshot() else null)
         override fun execute(grant: JSONObject, claim: (ImeLiveSnapshot)->Boolean): CompletableFuture<ImeLiveReceipt> {
             entered.offer(true)
             return (gate ?: CompletableFuture.completedFuture(Unit)).thenApply {
@@ -348,7 +377,7 @@ class ImeLiveSessionTest {
         }
         override fun legacyBackspace():CompletableFuture<Unit>{deletes++;return CompletableFuture.completedFuture(Unit)}
     }
-    private class Harness(val editor:FakeEditor=FakeEditor(), english:Boolean=false, pro:String="{}",cloud:((String,String)->String)?=null, calibration:Boolean=false,ai:((String,String)->String)?=null,history:()->org.json.JSONArray={org.json.JSONArray()},personalization:Boolean=true, owner:ImeWriterOwner=ImeWriterOwner(), fault:String="", decodeGate:CompletableFuture<List<String>>?=null) {
+    private class Harness(val editor:FakeEditor=FakeEditor(), english:Boolean=false, pro:String="{}",cloud:((String,String)->String)?=null, calibration:Boolean=false,ai:((String,String)->String)?=null,history:()->org.json.JSONArray={org.json.JSONArray()},personalization:Boolean=true, owner:ImeWriterOwner=ImeWriterOwner(), fault:String="", decodeGate:CompletableFuture<List<String>>?=null,onExit:()->Unit={},preserve:(String,String)->Unit={_,_->}) {
         val studioViews=LinkedBlockingQueue<ImeStudioState>()
         fun awaitStudio(predicate:(ImeStudioState)->Boolean):ImeStudioState{var last:ImeStudioState?=null;val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(System.nanoTime()<until){val state=studioViews.poll(100,TimeUnit.MILLISECONDS)?:continue;last=state;if(predicate(state))return state};error("studio timeout; last=$last")}
         val views=LinkedBlockingQueue<Pair<String,List<ImeLiveRow>>>()
@@ -377,7 +406,7 @@ class ImeLiveSessionTest {
             // Deterministic native predictor fixture, NOT a production dictionary.
             override fun predict(before:String)=CompletableFuture.completedFuture(when(before){"你好"->listOf("世界");"hello "->listOf("world");else->emptyList()})
             override fun decode(raw:String):CompletableFuture<List<String>> {decoded.add(raw);return decodeGate?:CompletableFuture.completedFuture(if(!english&&raw in listOf("nihao","ni'hao"))listOf("你好")else if(raw=="zong")listOf("总")else if(raw=="zhong")listOf("中")else if(raw=="hanyu")listOf("汉语")else if(raw=="ning")listOf("宁")else if(raw=="wqiy")listOf("你")else if(raw=="zhang")listOf("张","张三")else if(!english&&raw=="hello")listOf("喝咯")else if(raw=="page")(1..12).map{"候选$it"}else emptyList())}
-        },{raw,rows,_->views.offer(Pair(raw,rows))},{},learning=personalization,calibration=calibration,english=english,proConfig=pro,studio={studioViews.offer(it)},cloudTranslate=cloud,cloudAi=ai,clipboardHistory=history,writerOwner=owner)
+        },{raw,rows,_->views.offer(Pair(raw,rows))},onExit,learning=personalization,calibration=calibration,english=english,proConfig=pro,studio={studioViews.offer(it)},cloudTranslate=cloud,cloudAi=ai,clipboardHistory=history,writerOwner=owner,preserveDraft=preserve)
         private val lexicon = java.nio.file.Files.createTempDirectory("ime-live-lexicon").toFile().apply {
             resolve("zh.tsv").writeText("nihao\t你好\t100\nzhongguo\t中国\t90\njisuanji\t计算机\t80\nshurufa\t输入法\t70\ngongzuo\t工作\t60\n")
             resolve("en.tsv").writeText("hello\t100\ncomputer\t90\nkeyboard\t80\ntomorrow\t70\nmeeting\t60\n")

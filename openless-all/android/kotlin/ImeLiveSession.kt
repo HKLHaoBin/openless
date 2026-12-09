@@ -4,7 +4,6 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
-import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -55,10 +54,10 @@ class ImeLiveSession(
     private val cloudTranslate: ((String,String)->String)? = null,
     private val cloudAi: ((String,String)->String)? = null,
     private val clipboardHistory: ()->JSONArray = {JSONArray()},
-    private val writerOwner: ImeWriterOwner = ImeWriterOwner()
+    private val writerOwner: ImeWriterOwner = ImeWriterOwner(),
+    private val preserveDraft: (String,String) -> Unit = { _,_ -> }
 ) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "OpenLessImeLive").apply { isDaemon = true } }
-    private val budget = Semaphore(32)
     private val closed = AtomicBoolean(false)
     private val drained = CompletableFuture<Unit>()
     private fun quarantine() { blocked = true; writerOwner.quarantine() }
@@ -156,7 +155,24 @@ class ImeLiveSession(
         val response=command(JSONObject().put("command","apply_ai").put("ticket",ticket).put("action",if(replace)"replace" else "insert"),paint=false,tolerate=true)
         aiStatus=if(events(response).any{it.optString("event")=="rejected"})"结果已过期，未写入" else "已请求一次事务写入";paintStudio();drain(focus.get())
     }}
-    val translationEnabled:Boolean get()=initialPro.optBoolean("translation",false)
+    @Volatile private var translationMode=initialPro.optBoolean("translation",false)
+    val translationEnabled:Boolean get()=translationMode
+    /** Exit semantics immediately; queued input retains order, draft is exported, never
+     * silently committed to an editor whose capabilities may have changed. */
+    fun leaveTool(temporary: Boolean) {
+        translationMode=false
+        cancelTranslation()
+        cancelAi()
+        if(temporary) enqueue { safeExit("已退出工具并恢复基础输入") }
+    }
+    private fun safeExit(reason:String) {
+        if(blocked) { render(raw,emptyList(),"写入结果未知，请重新聚焦；不会自动重试"); return }
+        val draft=raw
+        close().whenComplete { _,error ->
+            if(error==null && !blocked) { preserveDraft(draft,reason); exited() }
+            else render(draft,emptyList(),"清理未确认，请重新聚焦")
+        }
+    }
     val handwritingEnabled:Boolean get()=initialPro.optBoolean("handwriting",false)
     private val translationTimer=Executors.newSingleThreadScheduledExecutor { r->Thread(r,"ImeTranslationTimer").apply{isDaemon=true} }
     private var translationJob:java.util.concurrent.ScheduledFuture<*>?=null
@@ -672,8 +688,17 @@ class ImeLiveSession(
         if(initialPro.optBoolean("clipboard_auto",false)&&clipboardEnabled){recommendClipboard();return}
         val snapshot=capture()
         val dictionary=JSONArray()
-        if(snapshot.before.isNotEmpty()) decoder.predict(snapshot.before).get(3,TimeUnit.SECONDS).take(16).forEachIndexed { index,text ->
-            dictionary.put(JSONObject().put("left",snapshot.before).put("next",text).put("weight",1000-index))
+        // Prediction is auxiliary. Never hold the write actor waiting for a decoder.
+        if(snapshot.before.isNotEmpty()) {
+            val event=epoch.get()
+            decoder.predict(snapshot.before).whenComplete { values,error ->
+                if(error==null && event==epoch.get()) enqueue {
+                    if(event==epoch.get() && raw.isEmpty()) {
+                        lastRows=values.orEmpty().take(6).map{ImeLiveRow("prediction",it,revision)}
+                        render(raw,lastRows,"下一词建议")
+                    }
+                }
+            }
         }
         val response = command(JSONObject().put("command","predict_next").put("scope",scope).put("dictionary",dictionary).put("limit",6), tolerate=true)
         val rows = mutableListOf<ImeLiveRow>()
@@ -720,12 +745,15 @@ class ImeLiveSession(
     }
     private fun enqueue(action: () -> Unit) {
         if (closed.get()) return
-        if (!budget.tryAcquire()) { render(raw,lastRows,"输入队列繁忙，本次事件未接收，请稍后重试"); return }
         pending.incrementAndGet()
         try { worker.execute {
             try { if (!closed.get() && !blocked) action() }
-            catch (_: Throwable) { render(raw, emptyList(), if (blocked) "结果未知，请重新聚焦" else "实验输入暂不可用，请关闭实验模式或重新聚焦") }
-            finally { pending.decrementAndGet(); budget.release() }
-        } } catch (_: java.util.concurrent.RejectedExecutionException) { pending.decrementAndGet(); budget.release() }
+            catch (error: Throwable) {
+                android.util.Log.w("OpenLessIme", "actor event failed: ${error.javaClass.simpleName}; blocked=$blocked")
+                if(!blocked && error.message=="editor_unverifiable") safeExit("编辑器不再支持事务输入，已切回基础输入；本次及排队按键未执行，请重试")
+                else render(raw, emptyList(), if (blocked) "结果未知，请重新聚焦；不会自动重试" else "输入未完成，请重试或收起工具恢复基础输入")
+            }
+            finally { pending.decrementAndGet() }
+        } } catch (_: java.util.concurrent.RejectedExecutionException) { pending.decrementAndGet() }
     }
 }

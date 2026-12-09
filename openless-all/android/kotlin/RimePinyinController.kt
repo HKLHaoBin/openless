@@ -18,7 +18,13 @@ private inline fun <T> imeStage(name: String, action: () -> T): T {
 }
 
 /** The common Rime engine owns composition; the host owns target-editor writes. */
-internal class RimePinyinController(context: Context) {
+internal class RimePinyinController(
+    context: Context,
+    private val request: (String,String,String) -> org.json.JSONObject = { op,session,arg -> OpenLessRime.request(op,session,arg) },
+    private val initialize: () -> Unit = { OpenLessRime.initialize(context) },
+    private val ready: () -> Boolean = { OpenLessRime.isReady },
+    private val engineGeneration: () -> Long = { OpenLessRime.sessionGeneration },
+) {
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val worker = RimeTaskQueue.executor
@@ -66,10 +72,10 @@ internal class RimePinyinController(context: Context) {
     private fun submit(operation: String, argument: String, update: (List<String>) -> Unit, emptyAction: (() -> Unit)? = null) {
         val epoch = generation
         val revision = ++requestId
-        if (!OpenLessRime.isReady && operation != "state") {
+        if (!ready() && operation != "state") {
             statusHint = "词库初始化中…"
             main.post {
-                if (epoch == generation && revision == requestId && !OpenLessRime.isReady) update(candidates)
+                if (epoch == generation && revision == requestId && !ready()) update(candidates)
             }
         }
         val traceQueue = Build.VERSION.SDK_INT >= 29 && Trace.isEnabled()
@@ -78,20 +84,20 @@ internal class RimePinyinController(context: Context) {
             if (Build.VERSION.SDK_INT >= 29 && traceQueue) Trace.endAsyncSection("OL.ime.queue", revision.toInt())
             try {
                 if (epoch != generation) return@execute
-                OpenLessRime.initialize(context)
+                initialize()
                 // A dictionary import/export or a fuzzy-pinyin redeploy closed every native session.
-                if (session.isNotEmpty() && sessionGeneration != OpenLessRime.sessionGeneration) {
+                if (session.isNotEmpty() && sessionGeneration != engineGeneration()) {
                     // A failed editor write still belongs to this editor even if
                     // maintenance closed the native session before its retry.
                     session = ""
                 }
                 if (session.isEmpty()) {
-                    sessionGeneration = OpenLessRime.sessionGeneration
-                    session = OpenLessRime.request("create", "", if (learning) "learning" else "private").getString("session")
+                    sessionGeneration = engineGeneration()
+                    session = request("create", "", if (learning) "learning" else "private").getString("session")
                 }
                 if (pending.isNotEmpty()) {
                     check(deliver(pending, epoch)) { "Editor write failed" }
-                    OpenLessRime.request("ack", session); pending = ""
+                    request("ack", session, ""); pending = ""
                 }
                 if (pendingLiteral.isNotEmpty()) {
                     check(deliver(pendingLiteral, epoch)) { "Editor write failed" }
@@ -99,7 +105,7 @@ internal class RimePinyinController(context: Context) {
                 }
                 // Inspect the native composition on the worker, after all earlier keys.
                 // UI snapshots may lag behind fast typing or an in-flight commit.
-                var state = imeStage("OL.ime.state") { OpenLessRime.request("state", session) }
+                var state = imeStage("OL.ime.state") { request("state", session, "") }
                 val composing = state.optString("input").isNotEmpty()
                 val nativeOperation = when (operation) {
                     "backspace", "space", "confirmFirst" -> if (composing) "key" else "state"
@@ -119,21 +125,21 @@ internal class RimePinyinController(context: Context) {
                     if (operation == "space") check(deliver(" ", epoch)) { "Editor write failed" }
                     else check(onEditor(epoch) { emptyAction?.invoke(); true }) { "Editor unavailable" }
                 } else {
-                    state = imeStage("OL.ime.operation") { OpenLessRime.request(nativeOperation, session, nativeArgument) }
+                    state = imeStage("OL.ime.operation") { request(nativeOperation, session, nativeArgument) }
                 }
                 if (operation == "literal" && nativeOperation == "confirm") pendingLiteral = argument
                 if (rawBeforeClear.isNotEmpty()) pendingLiteral = rawBeforeClear
                 pending = state.optString("commit")
                 if (pending.isNotEmpty()) {
                     check(deliver(pending, epoch)) { "Editor write failed" }
-                    state = OpenLessRime.request("ack", session); pending = ""
+                    state = request("ack", session, ""); pending = ""
                 }
                 if (pendingLiteral.isNotEmpty()) {
                     check(deliver(pendingLiteral, epoch)) { "Editor write failed" }
                     pendingLiteral = ""
                 }
                 if (epoch != generation || revision != requestId) return@execute
-                state = imeStage("OL.ime.candidates") { OpenLessRime.request("candidates", session) }
+                state = imeStage("OL.ime.candidates") { request("candidates", session, "") }
                 val input = state.optString("input")
                 val preedit = state.optString("preedit").ifEmpty { input }
                 val rows = state.optJSONArray("candidates")
@@ -158,7 +164,7 @@ internal class RimePinyinController(context: Context) {
                 // Retain the native composition on a rejected stale selection or
                 // failed editor write, rather than presenting an empty candidate bar.
                 val recovered = runCatching {
-                    val state = OpenLessRime.request("candidates", session)
+                    val state = request("candidates", session, "")
                     val rows = state.getJSONArray("candidates")
                     val result = (0 until rows.length()).map { rows.getString(it) }
                     val input = state.optString("input")
@@ -207,11 +213,11 @@ internal class RimePinyinController(context: Context) {
         worker.execute {
             val deleted = runCatching {
                 if (epoch != generation || session.isEmpty()) return@runCatching false
-                OpenLessRime.request("delete_candidate", session, "$index@$targetRev")
+                request("delete_candidate", session, "$index@$targetRev")
                 true
             }.getOrDefault(false)
             if (epoch != generation || revision != requestId) return@execute
-            val refreshed = runCatching { OpenLessRime.request("candidates", session) }.getOrNull()
+            val refreshed = runCatching { request("candidates", session, "") }.getOrNull()
             main.post {
                 if (epoch != generation || revision != requestId) return@post
                 if (refreshed != null) {
@@ -237,7 +243,7 @@ internal class RimePinyinController(context: Context) {
     fun clear() {
         generation++; requestId++; encoding = ""; preeditText = ""; candidates = emptyList(); cloudChoices = emptySet()
         worker.execute {
-            try { if (session.isNotEmpty()) OpenLessRime.request("destroy", session) }
+            try { if (session.isNotEmpty()) request("destroy", session, "") }
             catch (_: Throwable) {} finally { session = ""; pending = ""; pendingLiteral = "" }
         }
     }

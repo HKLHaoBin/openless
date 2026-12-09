@@ -33,6 +33,7 @@ class ImeLegacyEditingRegressionTest {
     private fun fixture(text:String, body:(OpenLessImeService,Editor)->Unit) {
         val service=Robolectric.buildService(OpenLessImeService::class.java).get()
         val editor=Editor(service,text)
+        service.inputMode=OpenLessImeService.InputMode.ENGLISH
         InputMethodService::class.java.getDeclaredField("mStartedInputConnection").apply{isAccessible=true}.set(service,editor)
         InputMethodService::class.java.getDeclaredField("mInputEditorInfo").apply{isAccessible=true}.set(service,EditorInfo().apply{inputType=InputType.TYPE_CLASS_TEXT})
         body(service,editor)
@@ -52,6 +53,66 @@ class ImeLegacyEditingRegressionTest {
         assertEquals(13,Selection.getSelectionStart(editor.document));assertEquals(13,Selection.getSelectionEnd(editor.document))
         editor.setSelection(3,3);delete(service,1,true)
         assertEquals(" two three",editor.document.toString())
+    }
+    @Test fun serviceToolAdmissionNeverMutatesPersistentNormalEngineConfiguration() = fixture("host") {service,_ ->
+        val prefs=service.getSharedPreferences("openless_ime_ui",0)
+        prefs.edit().clear().putBoolean("ime_actor_enabled",false).putString("ime_actor_pro","{\"scheme\":\"full\",\"translation\":false}").commit()
+        val original=prefs.all.toMap()
+        val request=OpenLessImeService::class.java.getDeclaredMethod("requestTypingFeature",String::class.java).apply{isAccessible=true}
+        for(tool in listOf("translation","handwriting","polish","traditional")) {
+            request.invoke(service,tool)
+            assertEquals(tool,original,prefs.all)
+        }
+    }
+    @Test fun cancellingSwipeRestoresAnExistingReversedSelection() = fixture("one two three") {service,editor ->
+        editor.setSelection(7,2)
+        delete(service,2,false);delete(service,0,true,true)
+        assertEquals("one two three",editor.document.toString())
+        assertEquals(7,Selection.getSelectionStart(editor.document));assertEquals(2,Selection.getSelectionEnd(editor.document))
+    }
+    @Test fun emojiThroughRealPanelAndControllerCommitsCompositionBeforeLiteral() = fixture("") {service,editor ->
+        val cls=OpenLessImeService::class.java
+        val mode=cls.getDeclaredField("latinInputMode").apply{isAccessible=true}
+        mode.set(service,mode.type.enumConstants.single{(it as Enum<*>).name=="PINYIN"})
+        var input="ni";var commit=""
+        val operations=java.util.Collections.synchronizedList(mutableListOf<String>())
+        val controller=RimePinyinController(service,request={op,_,_->
+            operations+=op
+            when(op){"confirm"->{input="";commit="你"};"ack"->commit=""}
+            org.json.JSONObject().put("session","fixture").put("input",input).put("preedit",input).put("commit",commit).put("candidates",org.json.JSONArray()).put("revision",1)
+        },initialize={},ready={true},engineGeneration={1L})
+        cls.getDeclaredField("rimePinyinController\$delegate").apply{isAccessible=true}.set(service,lazyOf(controller))
+        val commitMethod=cls.getDeclaredMethod("commitPinyinText",String::class.java).apply{isAccessible=true}
+        controller.bindCommit{commitMethod.invoke(service,it) as Boolean}
+        cls.getDeclaredMethod("syncPinyinComposingText",String::class.java).apply{isAccessible=true}.invoke(service,"ni")
+        val insert=cls.getDeclaredMethod("insertTypingLiteral",String::class.java).apply{isAccessible=true}
+        val header=ImeKeyboardHeader(service,ImePalette.resolve(false),View(service),null,{},{},{},{})
+        val panel=ImeTypingPanel(service,ImePalette.resolve(false),header,{},{},{false},{},onLiteral={insert.invoke(service,it) as Boolean})
+        cls.getDeclaredField("typingPanel").apply{isAccessible=true}.set(service,panel)
+        ImeTypingPanel::class.java.getDeclaredMethod("openTool",String::class.java).apply{isAccessible=true}.invoke(panel,"kaomoji")
+        fun descendants(v:View):List<View> = listOf(v)+if(v is android.view.ViewGroup)(0 until v.childCount).flatMap{descendants(v.getChildAt(it))}else emptyList()
+        descendants(panel).single{it.contentDescription=="输入 😀"}.performClick()
+        val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while(editor.document.toString()!="你😀" && System.nanoTime()<deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.yield()
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("你😀",editor.document.toString())
+        assertTrue(operations.indexOf("confirm")<operations.indexOf("ack"))
+        assertEquals(-1,BaseInputConnection.getComposingSpanStart(editor.document))
+        assertTrue(controller.isEmpty())
+        controller.shutdown()
+    }
+    @Test fun restartSameFieldConfirmsVisibleCompositionInsteadOfDeletingIt() = fixture("") {service,editor ->
+        val cls=OpenLessImeService::class.java
+        val mode=cls.getDeclaredField("latinInputMode").apply{isAccessible=true}
+        mode.set(service,mode.type.enumConstants.single{(it as Enum<*>).name=="PINYIN"})
+        cls.getDeclaredMethod("syncPinyinComposingText",String::class.java).apply{isAccessible=true}.invoke(service,"nihao")
+        val info=service.currentInputEditorInfo
+        service.onStartInput(info,true)
+        assertEquals("nihao",editor.document.toString())
+        assertEquals(-1,BaseInputConnection.getComposingSpanStart(editor.document))
     }
     @Test fun wordSwipeNeverSplitsASupplementaryUnicodeCharacter() = fixture("one 😀") {service,editor ->
         delete(service,1,false);assertEquals("😀",editor.getSelectedText(0).toString())

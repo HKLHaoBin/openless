@@ -52,6 +52,7 @@ internal class ImeKeyboardHeader(
         logo?.invalidate()
     }
     fun refreshToolbar() {
+        cancelVoiceHold?.invoke()
         shortcuts.removeAllViews()
         val prefs = context.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
         ImeToolbarConfig.visible(prefs).forEach { id ->
@@ -61,16 +62,29 @@ internal class ImeKeyboardHeader(
         }
         requestLayout()
     }
+    private var cancelVoiceHold: (() -> Unit)? = null
     fun bindVoiceHold(start: () -> Boolean, end: (Boolean) -> Unit) {
+        cancelVoiceHold?.invoke()
         val voice = shortcuts.findViewWithTag<View>("ime-toolbar-voice") ?: return
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         var held = false; var started = false; var y = 0f
-        val hold = Runnable { if(voice.isAttachedToWindow && voice.isShown) { held = true; started = start() } }
+        var pointer = MotionEvent.INVALID_POINTER_ID
+        val hold = Runnable { if(pointer != MotionEvent.INVALID_POINTER_ID && voice.isAttachedToWindow && voice.isShown) { held = true; started = start() } }
+        fun cancel() {
+            handler.removeCallbacks(hold)
+            pointer = MotionEvent.INVALID_POINTER_ID
+            held = true
+            val wasStarted = started; started = false
+            voice.parent?.requestDisallowInterceptTouchEvent(false)
+            if(wasStarted) end(true)
+        }
+        cancelVoiceHold = ::cancel
         voice.setOnTouchListener { view, event ->
             when(event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { held=false; started=false; y=event.rawY; view.parent?.requestDisallowInterceptTouchEvent(true); handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong()) }
-                MotionEvent.ACTION_UP -> { handler.removeCallbacks(hold); if(started)end(y-event.rawY>dp(48)) else if(!held)view.performClick(); started=false; view.parent?.requestDisallowInterceptTouchEvent(false) }
-                MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(hold); if(started)end(true); started=false }
+                MotionEvent.ACTION_DOWN -> { cancel(); pointer=event.getPointerId(0); held=false; started=false; y=event.rawY; view.parent?.requestDisallowInterceptTouchEvent(true); handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong()) }
+                MotionEvent.ACTION_UP -> { handler.removeCallbacks(hold); val valid=pointer==event.getPointerId(0) && event.pointerCount==1; pointer=MotionEvent.INVALID_POINTER_ID; val wasStarted=started; started=false; if(wasStarted)end(!valid || y-event.rawY>dp(48)) else if(valid && !held)view.performClick(); view.parent?.requestDisallowInterceptTouchEvent(false) }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> cancel()
+                MotionEvent.ACTION_MOVE -> if(event.pointerCount!=1 || event.findPointerIndex(pointer)<0)cancel()
             }
             true
         }
@@ -244,6 +258,7 @@ internal class ImeKeyboardHeader(
     }
 
     fun cancelInteractions() {
+        cancelVoiceHold?.invoke()
         ++dispatchGeneration
         toolsPopup?.dismiss()
         gesture.cancel()
@@ -266,7 +281,7 @@ internal class ImeKeyboardHeader(
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility != VISIBLE) { pulse?.cancel(); pulse = null }
+        if (visibility != VISIBLE) { cancelInteractions() }
         else if (isAttachedToWindow) ensurePulse()
     }
 
