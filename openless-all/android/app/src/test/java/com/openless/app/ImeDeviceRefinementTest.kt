@@ -31,8 +31,8 @@ class ImeDeviceRefinementTest {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c=owner.get();val palette=ImePalette.resolve(false)
             val header=ImeKeyboardHeader(c,palette,View(c),null,{},{},{},{})
-            val requests=mutableListOf<String>();var clipboard=0;var voice=0
-            val panel=ImeTypingPanel(c,palette,header,{},{},{false},{},onToolbarVoice={voice++},onClipboard={clipboard++},onRequestFeature={requests+=it;null},onLiteral={true})
+            val requests=mutableListOf<String>();var clipboard=0;var voice=0;var scripts=0
+            val panel=ImeTypingPanel(c,palette,header,{},{},{false},{},onToolbarVoice={voice++},onClipboard={clipboard++},onRequestFeature={requests+=it;null},onLiteral={true},onToggleScript={scripts++})
             c.setContentView(panel);layout(panel)
             val logo=panel.findViewWithTag<View>("ime-toolbar-more")
             assertEquals(listOf("语音转文字","表情","键盘选择","定制工具栏","剪切板","手写找字","翻译","繁体输入","润色","悬浮键盘","单手模式"),ImeToolbarConfig.tools.values.toList())
@@ -44,13 +44,14 @@ class ImeDeviceRefinementTest {
                 assertNull(panel.findViewWithTag<View>("ime-tools-back"))
                 assertFalse(all(panel).filterIsInstance<TextView>().any{it.isShown && it.text.toString().contains("返回键盘")})
                 // Navigation callbacks leave this view in place in this fixture.
-                if(id !in setOf("voice","clipboard","floating","onehand")) {
+                if(id !in setOf("voice","clipboard","floating","onehand","traditional")) {
                     assertEquals("收起面板",logo.contentDescription)
                     logo.performClick();assertEquals("OpenLess 工具",logo.contentDescription)
                 }
             }
             assertEquals(1,voice);assertEquals(1,clipboard)
-            assertEquals(setOf("handwriting","translation","traditional","polish"),requests.toSet())
+            assertEquals(1,scripts)
+            assertEquals(setOf("handwriting","translation","polish"),requests.toSet())
         }
     }
     @Test fun toolbarVisibilityAndOrderUpdateImmediatelyAndCandidatesDoNotShrinkGrid() {

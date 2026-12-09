@@ -299,6 +299,39 @@ class ImeLiveSessionTest {
             assertEquals(0,editor.writes);assertFalse(h.model.blocked)
         } finally { h.model.close() }
     }
+    @Test fun rendererReplayPreservesDraftCandidateRevisionAndStudioWithoutInputOrWrite() {
+        val h=Harness(pro="{\"t9\":true}")
+        try {
+            h.model.input("nihao")
+            val previous=h.settledView{it.first=="nihao" && it.second.any{r->r.text=="你好"}}
+            h.views.clear();h.model.repaint()
+            val replay=h.await{it.first=="nihao" && it.second.any{r->r.text=="你好"}}
+            assertEquals(previous,replay);assertEquals(0,h.editor.writes)
+            h.model.choose(replay.second.first{it.text=="你好"});h.await{h.editor.writes==1}
+            assertEquals("你好",h.editor.text)
+        } finally {h.model.close()}
+    }
+    @Test fun rendererReplayIncludesTranslationAndAiStudioStateWithoutAnotherBusinessEvent() {
+        val h=Harness(pro="{\"translation\":true,\"ai_panel\":true}")
+        try {
+            h.model.input("nihao");h.settledView{it.first=="nihao"}
+            h.studioViews.clear();h.model.repaint()
+            val state=h.awaitStudio{it.raw=="nihao"}
+            h.studioViews.clear();h.model.repaint()
+            assertEquals(state,h.awaitStudio{it.raw=="nihao"});assertEquals(0,h.editor.writes)
+        } finally {h.model.close()}
+    }
+    @Test fun quarantinedRendererReplaysActualErrorRatherThanReadyStatus() {
+        val h=Harness(FakeEditor().apply{unknown=true})
+        try {
+            h.model.insertLiteral("once");h.await{h.model.blocked}
+            h.views.clear();h.hints.clear();h.model.repaint()
+            val replay=h.await{it.second.isEmpty()}
+            val hint=h.hints.poll(2,TimeUnit.SECONDS).orEmpty()
+            assertTrue(hint,hint.contains("未知") || hint.contains("无法确认"))
+            assertTrue(replay.second.isEmpty());assertEquals(1,h.editor.writes)
+        } finally {h.model.close()}
+    }
     @Before fun load() {
         val library = System.getenv("IME_LIVE_JNI_LIBRARY")
         assumeTrue(!library.isNullOrEmpty())
@@ -381,6 +414,7 @@ class ImeLiveSessionTest {
         val studioViews=LinkedBlockingQueue<ImeStudioState>()
         fun awaitStudio(predicate:(ImeStudioState)->Boolean):ImeStudioState{var last:ImeStudioState?=null;val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(System.nanoTime()<until){val state=studioViews.poll(100,TimeUnit.MILLISECONDS)?:continue;last=state;if(predicate(state))return state};error("studio timeout; last=$last")}
         val views=LinkedBlockingQueue<Pair<String,List<ImeLiveRow>>>()
+        val hints=LinkedBlockingQueue<String>()
         val decoded=java.util.Collections.synchronizedList(mutableListOf<String>())
         val calibrated=java.util.Collections.synchronizedList(mutableListOf<String>())
         val spatialSamples=java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -406,7 +440,7 @@ class ImeLiveSessionTest {
             // Deterministic native predictor fixture, NOT a production dictionary.
             override fun predict(before:String)=CompletableFuture.completedFuture(when(before){"你好"->listOf("世界");"hello "->listOf("world");else->emptyList()})
             override fun decode(raw:String):CompletableFuture<List<String>> {decoded.add(raw);return decodeGate?:CompletableFuture.completedFuture(if(!english&&raw in listOf("nihao","ni'hao"))listOf("你好")else if(raw=="zong")listOf("总")else if(raw=="zhong")listOf("中")else if(raw=="hanyu")listOf("汉语")else if(raw=="ning")listOf("宁")else if(raw=="wqiy")listOf("你")else if(raw=="zhang")listOf("张","张三")else if(!english&&raw=="hello")listOf("喝咯")else if(raw=="page")(1..12).map{"候选$it"}else emptyList())}
-        },{raw,rows,_->views.offer(Pair(raw,rows))},onExit,learning=personalization,calibration=calibration,english=english,proConfig=pro,studio={studioViews.offer(it)},cloudTranslate=cloud,cloudAi=ai,clipboardHistory=history,writerOwner=owner,preserveDraft=preserve)
+        },{raw,rows,hint->hints.offer(hint);views.offer(Pair(raw,rows))},onExit,learning=personalization,calibration=calibration,english=english,proConfig=pro,studio={studioViews.offer(it)},cloudTranslate=cloud,cloudAi=ai,clipboardHistory=history,writerOwner=owner,preserveDraft=preserve)
         private val lexicon = java.nio.file.Files.createTempDirectory("ime-live-lexicon").toFile().apply {
             resolve("zh.tsv").writeText("nihao\t你好\t100\nzhongguo\t中国\t90\njisuanji\t计算机\t80\nshurufa\t输入法\t70\ngongzuo\t工作\t60\n")
             resolve("en.tsv").writeText("hello\t100\ncomputer\t90\nkeyboard\t80\ntomorrow\t70\nmeeting\t60\n")

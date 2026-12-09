@@ -44,13 +44,14 @@ class ImeLiveSession(
     private val native: (String, String, String) -> String,
     private val port: ImeLivePort,
     private val decoder: ImeLiveDecoder,
-    private val render: (String, List<ImeLiveRow>, String) -> Unit,
+    render: (String, List<ImeLiveRow>, String) -> Unit,
     private val exited: () -> Unit,
     private val learning: Boolean = false,
     private val calibration: Boolean = false,
     private val english: Boolean = false,
     private val proConfig: String = "{}",
-    private val studio: (ImeStudioState)->Unit = {},
+    studio: (ImeStudioState)->Unit = {},
+    private val scriptChanged: (Boolean)->Unit = {},
     private val cloudTranslate: ((String,String)->String)? = null,
     private val cloudAi: ((String,String)->String)? = null,
     private val clipboardHistory: ()->JSONArray = {JSONArray()},
@@ -76,7 +77,23 @@ class ImeLiveSession(
         doubleSpaceEnabled=doubleSpace;autoSpaceLetters=letters;autoSpaceDigits=digits
         enqueue { command(JSONObject().put("command","configure_ux").put("auto_space_letters",letters).put("auto_space_digits",digits),paint=false) }
     }
-    fun repaint() { enqueue { render(raw,lastRows,"事务候选") } }
+    private data class RenderState(val draft:String, val rows:List<ImeLiveRow>, val hint:String)
+    @Volatile private var rendered = RenderState("", emptyList(), "事务输入就绪")
+    @Volatile private var renderedStudio: ImeStudioState? = null
+    private val rendererLock=Any()
+    private val renderSink = render
+    private val studioSink = studio
+    private val render: (String,List<ImeLiveRow>,String)->Unit = { draft,rows,hint ->
+        synchronized(rendererLock) { rendered=RenderState(draft,rows.toList(),hint);renderSink(draft,rows,hint) }
+    }
+    private val studio: (ImeStudioState)->Unit = { state -> synchronized(rendererLock) { renderedStudio=state;studioSink(state) } }
+    /** Renderer attachment is read-only, immediate, and also works for quarantined sessions. */
+    fun repaint() = synchronized(rendererLock) {
+        val snapshot=rendered
+        renderSink(snapshot.draft,snapshot.rows,snapshot.hint)
+        renderedStudio?.let(studioSink)
+        Unit
+    }
     /** Read-only bounded local export; ambiguous draft+selection is refused. */
     fun localCardSource(done:(String,ImeLiveSnapshot)->Unit) { if(blocked)return;enqueue {
         val snapshot=capture();val state=snapshot.state
@@ -395,7 +412,7 @@ class ImeLiveSession(
     fun toggleScript(onChanged: (Boolean) -> Unit = {}) { if(blocked)return;val event=invalidate();enqueue {
         call("state",capture().state.toString());traditional=!traditional
         command(JSONObject().put("command","set_script").put("traditional",traditional),paint=false)
-        onChanged(traditional)
+        scriptChanged(traditional);onChanged(traditional)
         refresh(capture());query(event)
     } }
     fun selectT9(row:ImeLiveRow) {if(blocked)return;val event=invalidate();enqueue {

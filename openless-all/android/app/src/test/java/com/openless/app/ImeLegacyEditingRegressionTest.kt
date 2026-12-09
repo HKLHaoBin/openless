@@ -40,6 +40,41 @@ class ImeLegacyEditingRegressionTest {
     }
     private fun delete(service:OpenLessImeService,steps:Int,end:Boolean,recall:Boolean=false) =
         OpenLessImeService::class.java.getDeclaredMethod("legacyDeleteGesture",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType,Boolean::class.javaPrimitiveType).apply{isAccessible=true}.invoke(service,steps,end,recall)
+    private fun prepareEnglish(service:OpenLessImeService,word:String) {
+        val cls=OpenLessImeService::class.java
+        cls.getDeclaredField("learningMigrationComplete").apply{isAccessible=true}.setBoolean(service,true)
+        (cls.getDeclaredField("englishComposingWord").apply{isAccessible=true}.get(service) as StringBuilder).append(word)
+        cls.getDeclaredMethod("updateEnglishCandidates").apply{isAccessible=true}.invoke(service)
+    }
+    private fun chooseEnglish(service:OpenLessImeService) {
+        OpenLessImeService::class.java.getDeclaredMethod("selectEnglishCandidate",String::class.java).apply{isAccessible=true}.invoke(service,"hello")
+    }
+    @Test fun englishCandidateCannotMigrateToANewCursorOrOnlyMatchAShortSuffix() = fixture("hel xx l") {service,editor ->
+        editor.setSelection(3,3);prepareEnglish(service,"hel")
+        editor.setSelection(8,8);chooseEnglish(service)
+        assertEquals("hel xx l",editor.document.toString())
+    }
+    @Test fun englishCandidateRejectsChangedDocumentEvenWhenPrefixAndCursorMatch() = fixture("hel tail") {service,editor ->
+        editor.setSelection(3,3);prepareEnglish(service,"hel")
+        editor.document.replace(4,8,"edit");editor.setSelection(3,3);chooseEnglish(service)
+        assertEquals("hel edit",editor.document.toString())
+    }
+    @Test fun englishCandidateRejectsSelectionAndNewConnection() = fixture("hel") {service,editor ->
+        prepareEnglish(service,"hel");editor.setSelection(0,3);chooseEnglish(service)
+        assertEquals("hel",editor.document.toString())
+        editor.setSelection(3,3);prepareEnglish(service,"hel")
+        val next=Editor(service,"hel")
+        InputMethodService::class.java.getDeclaredField("mStartedInputConnection").apply{isAccessible=true}.set(service,next)
+        chooseEnglish(service);assertEquals("hel",next.document.toString())
+    }
+    @Test fun anchoredEnglishCandidatePreservesOriginalCapitalization() = fixture("Hel") {service,editor ->
+        prepareEnglish(service,"hel");chooseEnglish(service)
+        assertEquals("Hello ",editor.document.toString())
+    }
+    @Test fun anchoredEnglishCandidateReplacesExactlyTheWholePrefix() = fixture("hel") {service,editor ->
+        prepareEnglish(service,"hel");chooseEnglish(service)
+        assertEquals("hello ",editor.document.toString())
+    }
     @Test fun swipePreviewsIncreasingSelectionAndOnlyDeletesOnReleaseWithoutActor() = fixture("one two three") {service,editor ->
         assertEquals(true,delete(service,1,false))
         assertEquals("one two three",editor.document.toString())

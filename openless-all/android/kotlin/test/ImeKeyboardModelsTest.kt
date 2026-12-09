@@ -49,7 +49,7 @@ class ImeKeyboardModelsTest {
     }
 
     @Test
-    fun everyLayoutHasExactlyOneSpaceEnterAndLanguageKey() {
+    fun everyLayoutHasSpaceEnterAndExplicitLanguageSwitches() {
         // The full symbol sheet uses a category navigation row, like the reference;
         // Space/Enter/language remain one tap away on the numeric/letter keyboard.
         for (layer in listOf(ImeKeyboardLayer.LETTERS, ImeKeyboardLayer.NUMBERS)) {
@@ -57,7 +57,8 @@ class ImeKeyboardModelsTest {
                 val keys = allKeys(layer = layer, language = language)
                 assertEquals(1, keys.count { it.action == ImeKeyAction.Space })
                 assertEquals(1, keys.count { it.action == ImeKeyAction.Enter })
-                assertEquals(1, keys.count { it.action == ImeKeyAction.Language })
+                // Pinyin replaces its fake Shift with an explicit ABC switch.
+                assertEquals(if(layer==ImeKeyboardLayer.LETTERS && language==ImeTypingLanguage.PINYIN)2 else 1, keys.count { it.action == ImeKeyAction.Language })
             }
         }
     }

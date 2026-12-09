@@ -10,7 +10,13 @@ import org.json.JSONObject
 internal object ImeProSettings {
     fun add(context:Context, content:LinearLayout, prefs:SharedPreferences) {
         val config=runCatching{JSONObject(prefs.getString("ime_actor_pro","{}")?:"{}")}.getOrElse{JSONObject()}
+        config.remove("traditional")
         fun save(){prefs.edit().putString("ime_actor_pro",config.toString()).apply()}
+        content.addView(Switch(context).apply {
+            text="繁体输出（全键盘统一；重新聚焦生效，工具栏可即时切换）"
+            isChecked=ImeScriptPreference.read(context)
+            setOnCheckedChangeListener{_,value->ImeScriptPreference.write(context,value)}
+        })
         fun label(value:String){content.addView(TextView(context).apply{text=value;textSize=14f})}
         label("中文专业功能（重新聚焦生效；仅实验路径，不修改旧 Rime 设置）")
         val schemes=listOf("full","flypy","natural","microsoft","sogou","wubi86","wubi98","abc","pyjj","ziguang")
@@ -35,7 +41,7 @@ internal object ImeProSettings {
                 override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){weight.text="模糊惩罚：${(value+1)*100}（越高越保守）";if(fromUser){config.put("penalty",(value+1)*100);save()}}
             })
         })
-        for((key,title) in listOf("ai_panel" to "实验统一 AI 面板（逐次确认发送，结果仅预览）","clipboard_auto" to "自动推荐本机剪贴板历史（还须启用实验剪贴板；不自动读取系统剪贴板）","translation" to "实验翻译输入（源文键盘草稿，默认离线短语）","translation_cloud" to "实验翻译使用已配置 LLM（发送源文，明确选择后开启）","handwriting" to "实验原生手写键盘（轻量有限字形）","t9" to "实验九宫格 T9（2–9 数字键）","traditional" to "实验繁体输出（输入面板可即时切换）","clipboard" to "实验会话剪贴板历史（最多20条，显式导入，非置顶1小时过期）","emoji" to "Emoji 联想（不抢首位）","templates" to "启用 rq 今日日期 / sj 当前时间","snippet_prefix" to "常用语正文前缀召回（含当前首选词，不抢首位）"))content.addView(Switch(context).apply{text=title;isChecked=config.optBoolean(key,false);setOnCheckedChangeListener{_,value->config.put(key,value);save()}})
+        for((key,title) in listOf("ai_panel" to "实验统一 AI 面板（逐次确认发送，结果仅预览）","clipboard_auto" to "自动推荐本机剪贴板历史（还须启用实验剪贴板；不自动读取系统剪贴板）","translation" to "实验翻译输入（源文键盘草稿，默认离线短语）","translation_cloud" to "实验翻译使用已配置 LLM（发送源文，明确选择后开启）","handwriting" to "实验原生手写键盘（轻量有限字形）","t9" to "实验九宫格 T9（2–9 数字键）","clipboard" to "实验会话剪贴板历史（最多20条，显式导入，非置顶1小时过期）","emoji" to "Emoji 联想（不抢首位）","templates" to "启用 rq 今日日期 / sj 当前时间","snippet_prefix" to "常用语正文前缀召回（含当前首选词，不抢首位）"))content.addView(Switch(context).apply{text=title;isChecked=config.optBoolean(key,false);setOnCheckedChangeListener{_,value->config.put(key,value);save()}})
         content.addView(Button(context).apply{text="联系人本地词库：授权导入 / 整组删除（不上传 ASR）";setOnClickListener{context.startActivity(android.content.Intent(context,ImeContactsActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))}})
         ImePhraseSettings.add(context,content,config){save()}
     }

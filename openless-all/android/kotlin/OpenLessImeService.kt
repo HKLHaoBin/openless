@@ -120,6 +120,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         set(value) { field = value; if (value) liveWriterOwner.quarantine() else liveWriterOwner.newEditor() }
 
     private fun stopLiveIme() {
+        presentationBeforeConfiguration=presentationBeforeConfiguration?.copy(tools=false,feature=false,ai=false,ink=false)
         temporaryFeature=null
         // Establish closing synchronously, before detaching the old renderer. Completion
         // drains off the UI thread; all writer admission stays barred meanwhile.
@@ -188,6 +189,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             learning = prefs.getBoolean("ime_actor_learning", false) && personalizedLearningAllowed() && ImeContactNames.names(this).isEmpty(),
             calibration = prefs.getBoolean("ime_actor_calibration", false), english = latinInputMode == LatinInputMode.ENGLISH,
             proConfig = org.json.JSONObject(prefs.getString("ime_actor_pro", "{}")?:"{}").apply {
+                put("traditional",ImeScriptPreference.read(this@OpenLessImeService))
                 put("translation",temporaryFeature=="translation")
                 when(temporaryFeature){"polish"->put("ai_panel",true);"handwriting"->put("handwriting",true)}
             }.toString(),
@@ -198,6 +200,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show()
             } },
             writerOwner = liveWriterOwner,
+            scriptChanged = { value -> android.os.Handler(Looper.getMainLooper()).post {
+                traditionalOutput=value;ImeScriptPreference.write(this,value)
+            } },
             studio = {state->android.os.Handler(Looper.getMainLooper()).post{if(liveIme===model){typingPanel?.setStudioOwner(model);typingPanel?.renderStudio(state)}}},
             cloudTranslate = {handle,frame->OpenLessNative.nativeInvoke("ime_translate",org.json.JSONObject().put("handle",handle).put("frame",frame).toString())},
             cloudAi = {handle,frame->OpenLessNative.nativeInvoke("ime_ai",org.json.JSONObject().put("handle",handle).put("frame",frame).toString())},
@@ -909,19 +914,13 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     private fun restoreScriptPreference() {
-        val preferences = getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
-        traditionalOutput = if (preferences.contains("stroke_traditional_output")) {
-            preferences.getBoolean("stroke_traditional_output", false)
-        } else {
-            OpenLessAndroidPreferences.chineseScriptPreference(this) == "traditional"
-        }
+        traditionalOutput = ImeScriptPreference.read(this)
     }
 
     internal fun toggleScriptPreference() {
-        traditionalOutput = !traditionalOutput
-        getSharedPreferences("openless_ime_ui", MODE_PRIVATE).edit()
-            .putBoolean("stroke_traditional_output", traditionalOutput)
-            .apply()
+        liveIme?.let { it.toggleScript();return }
+        traditionalOutput = !ImeScriptPreference.read(this)
+        ImeScriptPreference.write(this,traditionalOutput)
         refreshInputView()
     }
 
@@ -1134,6 +1133,16 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         outInsets.touchableRegion.set(bounds)
         for(view in listOf(speechWords?.parent as? View,speechConfirm)){if(view!=null&&view.visibility==View.VISIBLE&&view.height>0){val p=IntArray(2);view.getLocationInWindow(p);outInsets.touchableRegion.op(android.graphics.Rect(p[0],p[1],p[0]+view.width,p[1]+view.height),android.graphics.Region.Op.UNION)}}
     }
+    private var presentationBeforeConfiguration:ImeTypingPanel.Presentation?=null
+    private var changingPresentationConfiguration=false
+    override fun onConfigurationChanged(newConfig:android.content.res.Configuration) {
+        presentationBeforeConfiguration=typingPanel?.presentation()
+        typingPanel?.detachRenderer()
+        changingPresentationConfiguration=true
+        try { super.onConfigurationChanged(newConfig) }
+        finally { changingPresentationConfiguration=false }
+    }
+
     override fun onCreateInputView(): View {
         val host = ImeSurfaceHost(this)
         surfaceHost = host
@@ -1142,9 +1151,12 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     }
 
     private fun rebuildSurfaceContent(): View {
+        val presentation=presentationBeforeConfiguration ?: typingPanel?.presentation()
+        presentationBeforeConfiguration=null
+        val localCard=typingPanel?.onLocalCard
+        typingPanel?.detachRenderer()
         draftBar?.cancelInteractions()
         draftBar = null
-        typingPanel?.closeTransientUi()
         clipboardPanel?.cancelInteractions()
         strokeController.cancelInteractions()
         keyboardHeader?.cancelInteractions()
@@ -1182,6 +1194,9 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         keyboardSurface = keyboard
         val draft = buildDraftBar()
         surfaceHost?.render(keyboard, draft, draftEdit)
+        typingPanel?.onLocalCard=localCard
+        presentation?.let { typingPanel?.restorePresentation(it) }
+        liveIme?.repaint()
         appliedKeyboardFootprintKey = keyboardFootprintKey()
         return keyboard
     }
@@ -1295,12 +1310,29 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         onVoice = { if (!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
     ).also {
         keyboardHeader = it
+        it.onToolbarAction=::routeToolbarAction
         if(inputMode != InputMode.ENGLISH) {
             it.setPanelExpanded(true)
             it.onTools={selectInputMode(InputMode.ENGLISH)}
         }
         backendLinkIndicator = it.indicator
         updateBackendLinkIndicator()
+    }
+
+    /** Every shared header uses the same typing tool dispatcher, regardless of its source page. */
+    internal fun routeToolbarAction(id:String) {
+        if(dictationEditingLocked() || recording || processing)return
+        when(id) {
+            "voice" -> selectInputMode(InputMode.VOICE)
+            "clipboard" -> selectInputMode(InputMode.CLIPBOARD)
+            "settings" -> openKeyboardSettings()
+            "system" -> (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker()
+            "traditional" -> toggleScriptPreference()
+            else -> {
+                if(inputMode!=InputMode.ENGLISH)selectInputMode(InputMode.ENGLISH)
+                if(inputMode==InputMode.ENGLISH)typingPanel?.openTool(id)
+            }
+        }
     }
 
     internal fun refreshInputView() {
@@ -1315,6 +1347,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             appliedKeyboardFootprintKey == keyboardFootprintKey()) {
             renderTypingKeyboard()
             refreshLatinCandidateBar()
+            liveIme?.repaint()
             return
         }
         replaceSurfaceContent()
@@ -1474,6 +1507,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             onRequestFeature = ::requestTypingFeature,
             onExitFeature = ::exitTypingFeature,
             onDimensionsChanged = { refreshInputView() },
+            onToggleScript = ::toggleScriptPreference,
+            onToolbarRoute = ::routeToolbarAction,
             onExtensionHeightChanged = { extra ->
                 var ancestor: android.view.ViewParent? = typingPanel?.parent
                 while (ancestor != null && ancestor !is RaisedKeyboardHost) ancestor = ancestor.parent
@@ -1495,6 +1530,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             },
         ).also {
             typingPanel = it
+            it.onPresentationChanged={window?.window?.decorView?.requestLayout()}
+            liveIme?.let(it::setStudioOwner)
             renderTypingKeyboard()
             refreshLatinCandidateBar()
             renderClipboardQuickChip()
@@ -1706,7 +1743,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
 
     private fun commitPinyinText(text:String):Boolean {
         if(liveIme!=null || liveQuarantined || ImeLearningPolicy.isPassword(currentInputEditorInfo?.inputType ?: 0))return false
-        if(currentInputConnection?.commitText(text,1)!=true)return false
+        if(currentInputConnection?.commitText(outputScript(text),1)!=true)return false
         dropPinyinComposingState()
         rimePinyinController.recordCommittedText(text)
         performKeyHaptic()
@@ -2275,6 +2312,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         getSharedPreferences("openless_ime_ui", MODE_PRIVATE).getBoolean("english_suggestions_enabled", true)
 
     private fun invalidateEnglishCandidates() {
+        englishWordAnchor=null
         englishCandidateQueryEpoch++
         if (englishCandidateProviderLazy.isInitialized()) englishCandidateProvider.cancelPendingQuery()
     }
@@ -2286,49 +2324,59 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * englishCandidateQueryEpoch discards a stale async result that comes
      * back after a faster subsequent keystroke already moved the prefix on.
      */
+    private data class EnglishWordAnchor(val editor:EnglishEditAnchor,val epoch:Long,val document:String,val typed:String)
+    private var englishWordAnchor:EnglishWordAnchor?=null
+    private fun currentEnglishWordAnchor(typed:String):EnglishWordAnchor? {
+        if(typed.isEmpty())return null
+        val connection=currentInputConnection ?: return null
+        val extracted=connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(),0) ?: return null
+        if(extracted.partialStartOffset>=0 || extracted.startOffset!=0 || extracted.selectionStart!=extracted.selectionEnd)return null
+        val doc=extracted.text?.toString() ?: return null
+        val end=extracted.selectionEnd
+        if(end !in typed.length..doc.length || !doc.substring(end-typed.length,end).equals(typed,ignoreCase=true))return null
+        return EnglishWordAnchor(EnglishEditAnchor(connection,end),sessionEpoch,doc,typed)
+    }
     private fun updateEnglishCandidates() {
         val epoch = ++englishCandidateQueryEpoch
         val prefix = englishComposingWord.toString()
-        if (typingPanel == null || prefix.isEmpty() || !personalizedLearningAllowed() || !englishSuggestionsEnabled()) {
+        englishWordAnchor=currentEnglishWordAnchor(prefix)
+        if (typingPanel == null || englishWordAnchor==null || prefix.isEmpty() || !personalizedLearningAllowed() || !englishSuggestionsEnabled()) {
             if (englishCandidateProviderLazy.isInitialized()) englishCandidateProvider.cancelPendingQuery()
             if (typingPanel != null) renderEnglishCandidates(emptyList())
             return
         }
         englishCandidateProvider.queryTopN(prefix, ENGLISH_CANDIDATE_QUERY_LIMIT) { results ->
-            if (epoch == englishCandidateQueryEpoch) renderEnglishCandidates(results)
+            if (epoch == englishCandidateQueryEpoch && englishWordAnchor==currentEnglishWordAnchor(prefix)) renderEnglishCandidates(results)
         }
     }
 
     private fun renderEnglishCandidates(words: List<String>) {
+        val anchor=englishWordAnchor
         populateLatinCandidateRow(
-            words.map { word -> LatinCandidate(word, longPress = { forgetEnglishCandidate(word) }) { selectEnglishCandidate(word) } },
+            words.map { word -> LatinCandidate(word, longPress = { forgetEnglishCandidate(word) }) {
+                if(anchor!=null && anchor==englishWordAnchor)selectEnglishCandidate(word)
+            } },
         )
     }
 
     /**
      * Tapping a candidate replaces the just-typed prefix with the full word
-     * plus a trailing space. Verifies the actual field content matches
-     * englishComposingWord (trying progressively shorter suffixes, same
-     * defensive technique as invalidateDictationResultIfTextChanged())
-     * before deleting, rather than trusting the buffer's length blindly —
-     * without this, any drift between the two left the old prefix letters
-     * sitting in front of the inserted word instead of being replaced by it.
+     * plus a trailing space. The connection, target epoch, exact word range and
+     * full extracted document must still match the query's anchor. A stale
+     * candidate is invalidated without deleting or appending anything.
      */
     private fun selectEnglishCandidate(word: String) {
         if (liveIme != null || liveQuarantined) return
         if (!personalizedLearningAllowed()) return
         val connection = currentInputConnection ?: return
         val typed = englishComposingWord.toString()
-        var typedPrefix = ""
-        for (length in typed.length downTo 1) {
-            val actual = connection.getTextBeforeCursor(length, 0)?.toString()
-            if (actual != null && actual.equals(typed.takeLast(length), ignoreCase = true)) {
-                typedPrefix = actual
-                connection.deleteSurroundingText(length, 0)
-                break
-            }
+        val anchor=englishWordAnchor
+        if(anchor==null || anchor!=currentEnglishWordAnchor(typed)) {
+            englishWordAnchor=null;englishComposingWord.clear();invalidateEnglishCandidates();renderEnglishCandidates(emptyList());return
         }
-        val candidate = EnglishAutoText.candidateText(word, typedPrefix, shiftState == ShiftState.CAPS_LOCK)
+        if(!connection.deleteSurroundingText(typed.length,0))return
+        val original=anchor.document.substring(anchor.editor.offset-typed.length,anchor.editor.offset)
+        val candidate = EnglishAutoText.candidateText(word, original, shiftState == ShiftState.CAPS_LOCK)
         clearEnglishAutoText()
         if (!connection.commitText("$candidate ", 1)) return
         englishAutoSpace = englishEditAnchor(connection)
@@ -2389,7 +2437,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         populateLatinCandidateRow(
             candidates.map { char ->
                 LatinCandidate(
-                    char,
+                    outputScript(char),
                     longPress = if (allowForget) ({ forgetPinyinCandidate(char) }) else null,
                 ) { selectPinyinCandidate(char) }
             },
@@ -2469,6 +2517,17 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         val sameTarget=restarting && attribute!=null && previous!=null &&
             attribute.packageName==previous.packageName && attribute.fieldId==previous.fieldId &&
             attribute.inputType==previous.inputType && !isSensitiveField(attribute)
+        // A renderer/configuration restart is not a new writer target. Preserve only
+        // with the original port's exact connection lease AND unchanged verified state.
+        val actor=liveIme
+        val port=liveImePort
+        val oldState=port?.last?.state?.toString()
+        if(sameTarget && actor!=null && !actor.blocked && port!=null && !port.writing &&
+            oldState!=null && oldState==port.readNow()?.state?.toString()) {
+            keyboardHeader?.cancelInteractions();typingPanel?.cancelInteractions()
+            super.onStartInput(attribute,restarting)
+            refreshLanguage();actor.repaint();return
+        }
         // A restart is not permission to erase the editor's composing text. Confirm
         // the existing visible preedit before invalidating the old decoder generation.
         if(sameTarget && pinyinComposingActive) {
@@ -2572,6 +2631,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         "${keyboardPanelHeightDp()}:${raiseHeightDp(this)}:$inputMode:$latinInputMode:${personalizedLearningAllowed()}:$isDarkTheme:$englishUi:draft=$draftToken:${draftEdit != null}"
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        if(changingPresentationConfiguration && !finishingInput) {
+            keyboardHeader?.cancelInteractions();typingPanel?.cancelInteractions()
+            super.onFinishInputView(finishingInput);return
+        }
         stopLiveIme(); liveImeSerial++
         draftBar?.cancelInteractions()
         keyboardHeader?.cancelInteractions()
@@ -2676,6 +2739,11 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             return
         }
         if (draftEdit == null) invalidateEnglishAutoTextSelection(newSelStart, newSelEnd)
+        englishWordAnchor?.let { anchor ->
+            if(newSelStart!=newSelEnd || newSelEnd!=anchor.editor.offset || anchor!=currentEnglishWordAnchor(anchor.typed)) {
+                englishWordAnchor=null;englishComposingWord.clear();invalidateEnglishCandidates();renderEnglishCandidates(emptyList())
+            }
+        }
         // Selecting another span must not discard the user's pending undo/redo.
         if (newSelStart < 0 || newSelStart != newSelEnd) return
         invalidateDictationResultIfTextChanged()

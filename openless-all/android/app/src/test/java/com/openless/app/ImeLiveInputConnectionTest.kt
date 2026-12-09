@@ -182,9 +182,9 @@ class ImeLiveInputConnectionTest {
         try{
             val context=activity.get();val prefs=context.getSharedPreferences("ime14-settings",0);prefs.edit().clear().commit()
             val content=android.widget.LinearLayout(context);ImeProSettings.add(context,content,prefs)
-            val flags=(0 until content.childCount).map{content.getChildAt(it)}.filterIsInstance<android.widget.Switch>().filter{it.text.startsWith("实验九宫格")||it.text.startsWith("实验繁体")||it.text.startsWith("实验会话剪贴板")}
+            val flags=(0 until content.childCount).map{content.getChildAt(it)}.filterIsInstance<android.widget.Switch>().filter{it.text.startsWith("实验九宫格")||it.text.startsWith("繁体输出（全键盘统一")||it.text.startsWith("实验会话剪贴板")}
             assertEquals(3,flags.size);assertTrue(flags.none{it.isChecked});flags.forEach{it.isChecked=true}
-            val config=JSONObject(prefs.getString("ime_actor_pro","{}")!!);assertTrue(config.getBoolean("t9"));assertTrue(config.getBoolean("traditional"));assertTrue(config.getBoolean("clipboard"))
+            val config=JSONObject(prefs.getString("ime_actor_pro","{}")!!);assertTrue(config.getBoolean("t9"));assertFalse(config.has("traditional"));assertTrue(ImeScriptPreference.read(context));assertTrue(config.getBoolean("clipboard"))
             val actions=mutableListOf<ImeKeyAction>();val panel=ImeTypingPanel(context,ImePalette.resolve(false),android.view.View(context),{actions.add(it)},{},{false},{})
             context.setContentView(panel);var selected=0
             panel.setExperimentalT9(true,listOf(ImeTypingPanel.Candidate("ni",{selected++})))

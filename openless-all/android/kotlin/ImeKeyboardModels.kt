@@ -54,7 +54,7 @@ internal object ImeKeyboardLayouts {
         enterLabel: String,
     ): List<List<ImeKeySpec>> {
         val content = when (layer) {
-            ImeKeyboardLayer.LETTERS -> lettersRows(if(language == ImeTypingLanguage.PINYIN) ImeLetterCase.LOWER else letterCase)
+            ImeKeyboardLayer.LETTERS -> lettersRows(if(language == ImeTypingLanguage.PINYIN) ImeLetterCase.LOWER else letterCase, language)
             ImeKeyboardLayer.NUMBERS -> numbersRows()
             ImeKeyboardLayer.SYMBOLS -> symbolsRows()
         }
@@ -85,7 +85,7 @@ internal object ImeKeyboardLayouts {
         return content + listOf(categories)
     }
 
-    private fun lettersRows(letterCase: ImeLetterCase): List<List<ImeKeySpec>> {
+    private fun lettersRows(letterCase: ImeLetterCase, language:ImeTypingLanguage): List<List<ImeKeySpec>> {
         val upper = letterCase != ImeLetterCase.LOWER
         val row1 = LETTER_ROW_1.mapIndexed { index, key ->
             letterKey("letters_r1_c${index + 1}", key, upper, LETTER_ROW_1_SECONDARY[index])
@@ -96,9 +96,9 @@ internal object ImeKeyboardLayouts {
         val row3 = buildList {
             add(
                 ImeKeySpec(
-                    id = "shift",
-                    label = if (letterCase == ImeLetterCase.CAPS_LOCK) "⇪" else "⇧",
-                    action = ImeKeyAction.Shift,
+                    id = if(language==ImeTypingLanguage.PINYIN) "latin_switch" else "shift",
+                    label = if(language==ImeTypingLanguage.PINYIN) "ABC" else if (letterCase == ImeLetterCase.CAPS_LOCK) "⇪" else "⇧",
+                    action = if(language==ImeTypingLanguage.PINYIN) ImeKeyAction.Language else ImeKeyAction.Shift,
                     weight = SHIFT_WEIGHT,
                     auxiliary = true,
                 ),
