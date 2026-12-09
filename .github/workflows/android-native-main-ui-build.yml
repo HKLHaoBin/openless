@@ -307,6 +307,7 @@ jobs:
               for forbidden in (b'TauriActivity', b'WryActivity', b'android/webkit/WebView'):
                   assert forbidden not in dex, forbidden
               print('Verified standalone native UI markers and absence of legacy WebView markers.')
+          PY
           temp_apk="$RUNNER_TEMP/openless-frontend-preview-arm64-v8a.apk"
           cp "$apk" "$temp_apk"
           sha256sum "$temp_apk" | tee "$temp_apk.sha256"
