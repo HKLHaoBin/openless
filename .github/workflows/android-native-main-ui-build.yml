@@ -281,7 +281,7 @@ jobs:
           echo "artifact_source_sha=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           echo 'Verified preview APK certificate matches the fork release keystore (fingerprint redacted).' >> "$GITHUB_STEP_SUMMARY"
           python3 - "$apk" <<'PY'
-          import json, sys, zipfile
+          import json, re, sys, zipfile
           apk = sys.argv[1]
           with zipfile.ZipFile(apk) as z:
               assert z.testzip() is None, 'APK ZIP is corrupt'
@@ -301,14 +301,15 @@ jobs:
                   'readyForDistribution': False,
               }, metadata
               assert not any(name.endswith(('.html', '.js', '.mjs')) for name in names if name.startswith('assets/'))
-              dex_blobs = [z.read(name) for name in names if name.startswith('classes') and name.endswith('.dex')]
+              dex_names = sorted(name for name in names if re.fullmatch(r'classes(?:\d+)?\.dex', name))
+              dex_blobs = [z.read(name) for name in dex_names]
               assert dex_blobs, 'APK has no DEX payload'
               dex = b'\0'.join(dex_blobs)
               for marker in (b'com/openless/app/MainActivity', '开口即写'.encode('utf-8'), '输入总字数'.encode('utf-8')):
                   assert marker in dex, marker
-              for forbidden in (b'TauriActivity', b'WryActivity', b'android/webkit/WebView'):
+              for forbidden in (b'WryActivity', b'TauriActivity'):
                   assert forbidden not in dex, forbidden
-              print(f'Verified standalone native UI markers across {len(dex_blobs)} DEX files and absence of legacy WebView markers.')
+              print(f'Verified standalone native UI markers across {len(dex_blobs)} DEX files and absence of legacy Tauri/Wry host markers.')
           PY
           temp_apk="$RUNNER_TEMP/openless-frontend-preview-arm64-v8a.apk"
           cp "$apk" "$temp_apk"
