@@ -51,7 +51,7 @@ internal class ImeTypingPanel(
     private val onRequestFeature: (String) -> ImeLiveSession? = { null },
     private val onExitFeature: () -> Unit = {},
     private val onDimensionsChanged: () -> Unit = {},
-    private val onToggleScript: () -> Unit = {},
+    private val selectedKeyboard: () -> String = { "pinyin26" },
     private val onToolbarRoute: ((String)->Unit)? = null,
     private val onExtensionHeightChanged: (Int) -> Unit = {},
 
@@ -165,10 +165,10 @@ internal class ImeTypingPanel(
         candidateStrip.visibility=GONE; compactHeader?.visibility=VISIBLE; updateGridAccessibility()
     }
     fun openTool(id: String) {
+        if (id == "voice") { onToolbarVoice(); return }
         if(listening || processing)return
         closePanels()
         when(id) {
-            "voice" -> onToolbarVoice()
             "system" -> onSystemInputMethod()
             "settings" -> onToolbarSettings()
             "resize" -> showPositionEditor()
@@ -177,10 +177,11 @@ internal class ImeTypingPanel(
             "kaomoji" -> openEmojiPanel()
             "clipboard" -> onClipboard()
             "customize" -> showToolbarEditor()
-            "modes" -> showChoices(listOf("中文拼音" to {closePanels();onKeyboardChoice("pinyin")}, "英文" to {closePanels();onKeyboardChoice("english")}, "笔画" to {closePanels();onKeyboardChoice("stroke")}, "数字键盘" to {closePanels();onAction(ImeKeyAction.ToggleNumbers)}, "系统输入法" to onSystemInputMethod, "高度与位置" to {showPositionEditor()}, "键盘设置" to onToolbarSettings))
+            "modes" -> showLocal(ImeKeyboardPicker(context, palette, selectedKeyboard()) { choice ->
+                if (!listening && !processing) { closePanels(); onFeedback(); onKeyboardChoice(choice) }
+            })
             "floating" -> saveForm(if(isFloatingForm)ImeKeyboardForm.Normal else ImeKeyboardForm.Floating)
             "onehand" -> saveForm(ImeKeyboardForm.Right)
-            "traditional" -> onToggleScript()
             "polish", "translation", "handwriting" -> {
                 val owner=onRequestFeature(id)
                 if(owner==null) { showChoices(listOf("请在普通文本框中确认草稿后重试" to {closePanels()}, "键盘设置" to onToolbarSettings)); return }
@@ -324,7 +325,7 @@ internal class ImeTypingPanel(
         experimentActions.removeAllViews();experimentActions.visibility=if(toolsExpanded)VISIBLE else GONE
         experimentActions.addView(label(keyboardForm.title,12f).apply{tag="ime-form";gravity=Gravity.CENTER;setOnClickListener{if(!model.blocked&&!listening&&!processing){saveForm(keyboardForm.next());text=keyboardForm.title}}},LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
         experimentActions.addView(label(localFont.title,12f).apply{tag="ime-font";gravity=Gravity.CENTER;setOnClickListener{if(!model.blocked&&!listening&&!processing){setLocalFont(localFont.next());text=localFont.title}}},LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
-        listOf(Candidate("文字卡片",{if(!model.blocked)onLocalCard?.invoke(model)}),Candidate("简 / 繁",{model.toggleScript()})).plus(if(empty&&model.clipboardEnabled)listOf(Candidate("导入 / 剪贴板历史",history))else emptyList()).plus(if(empty&&systemCode!=null)listOf(Candidate("系统验证码",systemCode))else emptyList()).forEach{item->experimentActions.addView(label(item.label,13f).apply{gravity=Gravity.CENTER;setOnClickListener{if(isAttachedToWindow&&!listening&&!processing)item.select()}},LayoutParams(0,LayoutParams.MATCH_PARENT,1f))}
+        listOf(Candidate("文字卡片",{if(!model.blocked)onLocalCard?.invoke(model)})).plus(if(empty&&model.clipboardEnabled)listOf(Candidate("导入 / 剪贴板历史",history))else emptyList()).plus(if(empty&&systemCode!=null)listOf(Candidate("系统验证码",systemCode))else emptyList()).forEach{item->experimentActions.addView(label(item.label,13f).apply{gravity=Gravity.CENTER;setOnClickListener{if(isAttachedToWindow&&!listening&&!processing)item.select()}},LayoutParams(0,LayoutParams.MATCH_PARENT,1f))}
     }
     private var sidebarSymbols=listOf("，","。","？","！","、","；","：","…")
     private var pageSymbols=sidebarSymbols
@@ -772,7 +773,11 @@ internal class ImeTypingPanel(
         voiceError.visibility = if (error && !recording && !busy && !holdingVoice && message.isNotBlank()) VISIBLE else GONE
         if (recording || busy) toolsPanel.visibility = GONE
         voiceSheet.visibility = if (holdingVoice || recording || busy) VISIBLE else GONE
-        voiceHint.text = if(holdingVoice && voiceCancelled) if(english) "Release to cancel" else "松开取消" else ""
+        voiceHint.text = when {
+            holdingVoice && voiceCancelled -> if (english) "Release to cancel" else "松开取消"
+            recording && !holdingVoice -> if (english) "Tap the voice capsule to finish" else "点击顶部语音胶囊结束"
+            else -> ""
+        }
         voiceHint.visibility = if(voiceHint.text.isNotEmpty()) VISIBLE else GONE
         voiceHint.setTextColor(if (voiceCancelled) palette.error else palette.secondaryText)
         if (level != null) voiceWaveform.push(if (recording && level.isFinite()) level.coerceIn(0f, 1f) else 0f)

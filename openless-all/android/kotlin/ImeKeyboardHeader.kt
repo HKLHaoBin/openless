@@ -58,7 +58,7 @@ internal class ImeKeyboardHeader(
         shortcuts.removeAllViews()
         val prefs = context.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
         ImeToolbarConfig.visible(prefs).forEach { id ->
-            shortcuts.addView(roundButton(when(id) { "voice" -> "♩ 语音输入"; "kaomoji" -> "☺"; "translation" -> "文ᴬ"; "polish" -> "✧"; "settings" -> "⚙"; "numbers" -> "123"; "language" -> "中英"; "clipboard" -> "▣"; "modes", "system" -> "⌨"; "floating" -> "▱"; "onehand" -> "◧"; "handwriting" -> "✎"; "traditional" -> "繁"; else -> "⋯" }, ImeToolbarConfig.labels.getValue(id)) {
+            shortcuts.addView(roundButton(when(id) { "voice" -> "♩ 语音输入"; "kaomoji" -> "☺"; "translation" -> "文ᴬ"; "polish" -> "✧"; "settings" -> "⚙"; "numbers" -> "123"; "language" -> "中英"; "clipboard" -> "▣"; "modes", "system" -> "⌨"; "floating" -> "▱"; "onehand" -> "◧"; "handwriting" -> "✎"; else -> "⋯" }, ImeToolbarConfig.labels.getValue(id)) {
                 onToolbarAction?.invoke(id) ?: when(id) { "voice" -> onVoice(); "translation" -> onTranslation?.invoke(); "polish" -> onAi?.invoke(); else -> Unit }
             }.apply { tag = "ime-toolbar-$id" }, LayoutParams(dp(if(id=="voice")96 else 34), dp(32)).apply {marginStart=dp(6)})
         }

@@ -638,7 +638,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     /** Status text color while a recording or thinking prompt is showing — the armed mode's accent, normal otherwise. */
     private fun recordingAccentColor(): Int =
         if (dictationInProgress()) armedAccentColor() ?: statusNormalColor else statusNormalColor
-    internal var inputMode = InputMode.VOICE
+    internal var inputMode = InputMode.ENGLISH
     private var englishLayer = EnglishLayer.LETTERS
     // Persisted across sessions the same way inputMode is (see
     // restoreLatinInputMode()/saveLatinInputMode()) — long-pressing space
@@ -718,7 +718,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private var panelMotion: ImePanelMotion? = null
     private var draftBar: ImeDraftBar? = null
     private var voiceButton: ImeVoiceButton? = null
-    private var voicePanel: ImeVoicePanel? = null
     // Silence-detection for the main voice panel: if the mic capture never
     // reports a meaningful level for a while after recording starts, the
     // audio link is probably broken upstream (muted mic, dead capture
@@ -823,7 +822,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun refreshInteractionPolicy() {
         val policy = interactionPolicy()
         typingPanel?.applyInteractionPolicy(policy)
-        voicePanel?.applyInteractionPolicy(policy)
         clipboardPanel?.applyInteractionPolicy(policy)
         strokeController.applyInteractionPolicy(policy)
     }
@@ -929,7 +927,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             "stroke" -> InputMode.STROKE
             "clipboard" -> InputMode.CLIPBOARD
             "english" -> InputMode.ENGLISH
-            else -> InputMode.VOICE
+            else -> InputMode.ENGLISH // Migrate the removed standalone voice page.
         }
     }
 
@@ -946,6 +944,49 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             "english" -> LatinInputMode.ENGLISH
             else -> if (englishUi) LatinInputMode.ENGLISH else LatinInputMode.PINYIN
         }
+    }
+
+    private var pickerSelection: String? = null
+
+    internal fun selectedKeyboardChoice(): String {
+        if (inputMode == InputMode.STROKE) return "stroke"
+        if (temporaryFeature == "handwriting" && liveIme?.handwritingEnabled == true) return "handwriting"
+        if (latinInputMode == LatinInputMode.ENGLISH) return "english"
+        val config = ImeKeyboardModeConfig.read(getSharedPreferences("openless_ime_ui", MODE_PRIVATE))
+        return when {
+            liveIme == null -> "pinyin26"
+            config.optString("scheme").startsWith("wubi") -> "wubi"
+            config.optString("scheme", "full") != "full" -> "double"
+            config.optBoolean("t9") -> "pinyin9"
+            else -> "pinyin26"
+        }
+    }
+
+    internal fun selectKeyboardChoice(choice: String) {
+        if (dictationEditingLocked() || choice !in ImeKeyboardChoices.all.map { it.id }) return
+        if (!liveHandoff()) return
+        pickerSelection = null
+        if (choice == "stroke") {
+            selectInputMode(InputMode.STROKE)
+        } else {
+            val prefs = getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
+            ImeKeyboardModeConfig.activate(prefs, choice)
+            latinInputMode = if (choice == "english") LatinInputMode.ENGLISH else LatinInputMode.PINYIN
+            saveLatinInputMode(latinInputMode)
+            selectInputMode(InputMode.ENGLISH)
+            if (choice == "handwriting") {
+                typingPanel?.openTool("handwriting")
+            }
+        }
+        val message = when {
+            choice == "pinyin14" -> "十四键尚未接入，已切换至拼音二十六键"
+            selectedKeyboardChoice() != choice -> "当前输入框或引擎暂不支持该方案，已保留可用键盘；请在普通文本框中重试"
+            choice == "double" -> "已切换至双拼键盘（小鹤双拼）"
+            choice == "wubi" -> "已切换至五笔键盘（五笔86）"
+            else -> "已切换至${ImeKeyboardChoices.all.single { it.id == choice }.label}"
+        }
+        updateStatus(message)
+        OpenLessNativeNotice.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun saveLatinInputMode(mode: LatinInputMode) {
@@ -1170,7 +1211,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         keyboardHeader = null
         clipboardPanel = null
         typingPanel = null
-        voicePanel = null
         voiceButton = null
         status = null
         voiceRawHint = null
@@ -1184,7 +1224,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             inputMode == InputMode.STROKE -> strokeController.buildStrokeView()
             inputMode == InputMode.CLIPBOARD ->
                 if (clipboardHistoryMode) buildClipboardHistoryView() else buildClipboardView()
-            else -> buildVoiceInputView()
+            else -> buildKeyboardView()
         }
         panelMotion = ImePanelMotion(content, keyboardHeader)
         val speechPrefs=getSharedPreferences("openless_ime_ui",MODE_PRIVATE)
@@ -1214,34 +1254,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             return requireNotNull(keyboardSurface)
         }
         return rebuildSurfaceContent()
-    }
-
-    /** View components render state; this adapter alone owns native operations. */
-    private fun buildVoiceInputView(): View {
-        val palette = ImePalette.resolve(isDarkTheme)
-        return ImeVoicePanel(
-            this, palette, buildVoiceHeader(), englishUi,
-            onVoiceGesture = ::handleVoiceGesture,
-            onUndo = ::toggleUndoRedoDictation,
-            onEdit = { openDictationEditDraft(requireSelection = false) },
-            onEnter = { if (!dictationEditingLocked()) sendEnterKey() },
-            onBackspace = { if (!dictationEditingLocked()) deleteBackward() },
-            onAt = { if (!dictationEditingLocked()) currentInputConnection?.commitText("@", 1) },
-            onRestart = ::restartApp,
-            onFeedback = ::performKeyHaptic,
-            interactionPolicy = interactionPolicy(),
-        ).also { panel ->
-            voicePanel = panel
-            statusNormalColor = palette.secondaryText
-            status = panel.status
-            voiceButton = panel.voiceButton
-            voiceRawHint = panel.modeHint
-            voiceLinkWarning = panel.warning
-            undoRedoButton = panel.undo
-            editResultButton = panel.edit
-            dictationResultRow = panel.resultRow
-            updateStatus(currentMessage)
-        }
     }
 
     private fun dictationEditingLocked(): Boolean = voiceUiState().editorLocked || liveQuarantined
@@ -1314,7 +1326,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         onKeyboardSettings = ::openKeyboardSettings,
         onModeStep = ::swipeInputMode,
         onHide = ::hideKeyboardPanel,
-        onVoice = { if (!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
+        onVoice = ::startToolbarDictation,
     ).also {
         keyboardHeader = it
         it.onToolbarAction=::routeToolbarAction
@@ -1326,15 +1338,32 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         updateBackendLinkIndicator()
     }
 
+    private fun startToolbarDictation() {
+        if (recording && typingVoiceOwner?.matches(sessionEpoch, imeRequestId) == true) {
+            toggleDictation()
+            return
+        }
+        if (dictationEditingLocked() || recording || processing) return
+        toggleDictation()
+        if (recording) {
+            typingVoiceOwner = ImeRequestOwner(sessionEpoch, imeRequestId)
+            renderVoiceUi()
+        }
+    }
+
     /** Every shared header uses the same typing tool dispatcher, regardless of its source page. */
     internal fun routeToolbarAction(id:String) {
+        if (id == "voice") { startToolbarDictation(); return }
         if(dictationEditingLocked() || recording || processing)return
         when(id) {
-            "voice" -> selectInputMode(InputMode.VOICE)
             "clipboard" -> selectInputMode(InputMode.CLIPBOARD)
             "settings" -> openKeyboardSettings()
             "system" -> (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker()
-            "traditional" -> toggleScriptPreference()
+            "modes" -> {
+                pickerSelection = selectedKeyboardChoice()
+                if (inputMode != InputMode.ENGLISH) selectInputMode(InputMode.ENGLISH)
+                typingPanel?.openTool("modes")
+            }
             "floating", "onehand" -> {
                 val prefs=getSharedPreferences("openless_ime_ui",MODE_PRIVATE)
                 val form=if(id=="onehand") "Right" else if(prefs.getString("ime_keyboard_form","Normal")=="Floating") "Normal" else "Floating"
@@ -1394,10 +1423,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     // already-selected segment has no direction to slide from.
     internal fun buildModeToggle(): View = ImeModeBar(
         this, ImePalette.resolve(isDarkTheme),
-        listOf(ui("语音", "Voice"), ui("笔画", "Stroke"), ui("编辑", "Edit"), ui("键盘", "Keys")),
-        inputMode.ordinal,
+        listOf(ui("笔画", "Stroke"), ui("编辑", "Edit"), ui("键盘", "Keys")),
+        listOf(InputMode.STROKE, InputMode.CLIPBOARD, InputMode.ENGLISH).indexOf(inputMode).coerceAtLeast(0),
     ) { index ->
-        val selected = InputMode.entries[index]
+        val selected = listOf(InputMode.STROKE, InputMode.CLIPBOARD, InputMode.ENGLISH)[index]
         val direction = when {
             selected.ordinal > inputMode.ordinal -> 1
             selected.ordinal < inputMode.ordinal -> -1
@@ -1410,8 +1439,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         keyboardHeader?.cancelInteractions();typingPanel?.cancelInteractions()
         if (!liveHandoff()) return
         if (recording || processing) cancelDictation()
-        inputMode = selected
-        saveInputMode(selected)
+        inputMode = if (selected == InputMode.VOICE) InputMode.ENGLISH else selected
+        saveInputMode(inputMode)
         englishLayer = EnglishLayer.LETTERS
         englishComposingWord.clear()
         invalidateEnglishCandidates()
@@ -1440,8 +1469,8 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * (not necessarily the raw finger direction — see SwipeModeContainer).
      */
     internal fun swipeInputMode(direction: Int) {
-        val modes = InputMode.entries
-        val next = modes[(inputMode.ordinal + direction).coerceIn(0, modes.lastIndex)]
+        val modes = listOf(InputMode.STROKE, InputMode.CLIPBOARD, InputMode.ENGLISH)
+        val next = modes[(modes.indexOf(inputMode).coerceAtLeast(0) + direction).coerceIn(0, modes.lastIndex)]
         if (next != inputMode) selectInputMode(next, slideDirection = direction)
     }
 
@@ -1476,7 +1505,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 }
             },
             onVoiceEnd = { cancelled ->
-                val owner = viewVoiceOwner
+                val owner = viewVoiceOwner ?: typingVoiceOwner
                 if (owner != null && owner == typingVoiceOwner && owner.matches(sessionEpoch, imeRequestId)) {
                     if (cancelled) {
                         viewVoiceOwner = null
@@ -1505,21 +1534,18 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             },
             collectLetterTrace = { liveIme?.blocked == false && !liveQuarantined && !recording && !processing },
             preferGlide = { liveIme?.blocked == false && (ImeLetterGestureMode.read(getSharedPreferences("openless_ime_ui", MODE_PRIVATE))==ImeLetterGestureMode.Glide) },
-            onToolbarVoice = { if(!dictationEditingLocked()) selectInputMode(InputMode.VOICE) },
+            onToolbarVoice = ::startToolbarDictation,
             onToolbarSettings = ::openKeyboardSettings,
             onHideKeyboard = ::hideKeyboardPanel,
             onSystemInputMethod = { if(!dictationEditingLocked()) (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker() },
             onLiteral = ::insertTypingLiteral,
             onPreeditCursor = { position -> val actor=liveIme;if(actor!=null){actor.setDraftCursor(position);true}else false },
             onClipboard = { if(!dictationEditingLocked()) selectInputMode(InputMode.CLIPBOARD) },
-            onKeyboardChoice = { choice -> if(!dictationEditingLocked()) {
-                if(choice=="stroke")selectInputMode(InputMode.STROKE)
-                else if((choice=="pinyin") != (latinInputMode==LatinInputMode.PINYIN))toggleLatinInputMode()
-            } },
+            onKeyboardChoice = ::selectKeyboardChoice,
+            selectedKeyboard = { pickerSelection ?: selectedKeyboardChoice() },
             onRequestFeature = ::requestTypingFeature,
             onExitFeature = ::exitTypingFeature,
             onDimensionsChanged = { refreshInputView() },
-            onToggleScript = ::toggleScriptPreference,
             onToolbarRoute = ::routeToolbarAction,
             onExtensionHeightChanged = { extra ->
                 var ancestor: android.view.ViewParent? = typingPanel?.parent
@@ -1888,7 +1914,10 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
     private fun requestTypingFeature(id:String):ImeLiveSession? {
         if(dictationEditingLocked() || liveQuarantined)return null
         val existing=liveIme
-        if(existing!=null && when(id){"polish"->existing.aiEnabled;"translation"->existing.translationEnabled;"handwriting"->existing.handwritingEnabled;else->true})return existing
+        if(existing!=null && when(id){"polish"->existing.aiEnabled;"translation"->existing.translationEnabled;"handwriting"->existing.handwritingEnabled;else->true}) {
+            temporaryFeature=id
+            return existing
+        }
         if(!liveHandoff(true))return null
         temporaryFeature=id
         startLiveImeIfAllowed()
@@ -3220,7 +3249,6 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         voiceButton?.quickNoteActive = snapshot.mode == ImeVoiceMode.QUICK_NOTE
         voiceButton?.cloudNoteActive = snapshot.mode == ImeVoiceMode.CLOUD_NOTE
         if (pushAudio) voiceButton?.audioLevel = snapshot.audioLevel
-        voicePanel?.renderAvailability(capture, busy, snapshot.canCancel, snapshot.canStart || (ownsImeRequest() && recording))
         clipboardPanel?.setBlocked(snapshot.editorLocked)
         strokeController.setInteractionBlocked(snapshot.editorLocked)
         voiceButton?.contentDescription = when {

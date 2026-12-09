@@ -78,8 +78,8 @@ class ImeUxParityReplayTest {
             var picker=0;val actions=mutableListOf<ImeKeyAction>();val inserted=mutableListOf<String>()
             val panel=ImeTypingPanel(activity.get(),ImePalette.resolve(false),View(activity.get()),onAction={actions.add(it)},onFeedback={},onVoiceStart={false},onVoiceEnd={},onSystemInputMethod={picker++},onLiteral={inserted.add(it)})
             activity.get().setContentView(panel)
-            panel.findViewWithTag<View>("ime-toolbar-modes").performClick()
-            descendants(panel).filterIsInstance<TextView>().first{it.text=="系统输入法"}.performClick()
+            // System IME navigation remains a toolbar action, not one of the eight keyboard modes.
+            panel.openTool("system")
             assertEquals(1,picker);assertTrue(actions.isEmpty())
             panel.findViewWithTag<View>("ime-toolbar-kaomoji").performClick()
             assertNotNull(panel.findViewWithTag<View>("ime-kaomoji-panel"))
