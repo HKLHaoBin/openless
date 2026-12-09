@@ -23,6 +23,7 @@ internal class ImeStrokePanel(
     private val onPunctuationPage: (Int) -> Unit,
     private val onFeedback: () -> Unit = {},
     interactionPolicy: ImeInteractionPolicy = ImeInteractionPolicy.DEFAULT,
+    private val onKeyboardChoice: (String) -> Unit = {},
 ) : LinearLayout(context) {
 
     internal data class Candidate(val label: String, val select: () -> Unit)
@@ -46,6 +47,8 @@ internal class ImeStrokePanel(
     private val divider = View(context).apply { setBackgroundColor(palette.separator) }
     private val bodyHost = FrameLayout(context)
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
+    private val keyboardSwipe by lazy { ImeKeyboardSwipePicker(bodyHost, palette,
+        { !blocked && isShown }, { onKeyboardChoice("english") }, onKeyboardChoice, onFeedback) }
 
     private var geometry = Geometry.STROKE
     private var preeditText: CharSequence = ""
@@ -133,6 +136,7 @@ internal class ImeStrokePanel(
     }
 
     fun cancelInteractions() {
+        keyboardSwipe.cancel()
         keys.forEach { it.cancelInteraction() }
         clearPreedit.cancelInteraction()
         strip.cancelInteractions()
@@ -141,6 +145,7 @@ internal class ImeStrokePanel(
     fun setBlocked(blocked: Boolean) {
         this.blocked = blocked
         if (blocked) {
+            keyboardSwipe.cancel()
             closeExpandedOverlay()
             keys.forEach { it.cancelInteraction() }
             clearPreedit.cancelInteraction()
@@ -225,7 +230,9 @@ internal class ImeStrokePanel(
                 textKey("9\n；", ui("分号", "Semicolon"), ";", swipeDigit = "9"),
             ),
             listOf(
-                textKey("，", ui("逗号", "Comma"), "，"),
+                commandKey("中/EN", ui("切换中英文", "Switch language"), "language", labelSize = 14f).apply {
+                    tag = "ime-stroke-language"; keyboardSwipe.bind(this)
+                },
                 spaceButton(),
                 commandKey("符号", ui("符号", "Symbols"), "symbols", labelSize = 15f),
             ),
@@ -531,6 +538,14 @@ internal class ImeStrokePanel(
         refreshBlockedVisuals()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE && childCount > 0) cancelInteractions()
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) cancelInteractions()
+    }
     override fun onDetachedFromWindow() {
         cancelInteractions()
         super.onDetachedFromWindow()

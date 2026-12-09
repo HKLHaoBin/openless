@@ -289,6 +289,23 @@ internal class ImeTypingPanel(
             studioCanvas=ImeHandwritingView(context){value->model.recognizeInk(value)};studioInkFrame.addView(studioCanvas,FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         }
     }
+    fun showHandwritingKeyboard(enabled: Boolean) {
+        if (!enabled || studioOwner?.handwritingEnabled != true || hasSubPanel() && studioInkFrame.visibility != VISIBLE) return
+        studioInkFrame.visibility = VISIBLE
+        if (studioInkFrame.findViewWithTag<View>("ime-handwriting-language") == null) {
+            (studioCanvas?.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = dp(40); studioCanvas?.layoutParams = it }
+            val row = LinearLayout(context)
+            row.addView(label("中/EN", 15f).apply {
+                tag = "ime-handwriting-language"; gravity = Gravity.CENTER
+                keyboardSwipe.bind(this)
+            }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            row.addView(label("清空", 15f).apply { gravity = Gravity.CENTER; setOnClickListener { studioCanvas?.clear() } }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            row.addView(label("⌫", 20f).apply { gravity = Gravity.CENTER; setOnClickListener { if (studioCanvas?.backstroke() != true) onAction(ImeKeyAction.Backspace) } }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            row.addView(label("空格", 15f).apply { gravity = Gravity.CENTER; setOnClickListener { onAction(ImeKeyAction.Space) } }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            studioInkFrame.addView(row, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(40), Gravity.BOTTOM))
+        }
+        updateGridAccessibility()
+    }
     fun renderStudio(state:ImeStudioState){aiText.text="AI 源文：${state.aiSource}\n结果预览：${state.aiPreview}\n${state.aiStatus}";aiInsert?.isEnabled=state.aiPreview.isNotEmpty()&&!state.aiBusy&&studioOwner?.blocked!=true;aiReplace?.isEnabled=state.aiPreview.isNotEmpty()&&state.aiSelection&&!state.aiBusy&&studioOwner?.blocked!=true;aiGenerate.forEach{it.isEnabled=!state.aiBusy&&studioOwner?.blocked!=true};studioText.text="${state.source} → ${state.target} · 源文：${state.raw.take(100)}\n译文：${state.preview?.take(100)?:"—"}  ${state.status}";studioCanvas?.setInk(state.ink);letterInk.setInk(state.ink)}
     private fun displayTypeface(bold:Boolean=false):Typeface = Typeface.create(localFont.family,if(bold)Typeface.BOLD else Typeface.NORMAL)
     internal fun setKeyboardForm(form:ImeKeyboardForm) {
@@ -361,7 +378,7 @@ internal class ImeTypingPanel(
     private val t9Panel = LinearLayout(context).apply { orientation=HORIZONTAL; visibility=GONE; setBackgroundColor(palette.surface) }
     fun setExperimentalT9(enabled:Boolean, syllables:List<Candidate>) {
         lastT9Syllables=syllables
-        if(symbolHeld || t9DeleteActive){pendingT9={setExperimentalT9(enabled,syllables)};return}
+        if(symbolHeld || t9DeleteActive || keyboardSwipe.tracking){pendingT9={setExperimentalT9(enabled,syllables)};return}
         t9Panel.removeAllViews();t9Panel.visibility=if(enabled)VISIBLE else GONE
         if(!enabled)return
         val left=LinearLayout(context).apply{orientation=VERTICAL}
@@ -381,15 +398,16 @@ internal class ImeTypingPanel(
         sidebar.addView(android.widget.ScrollView(context).apply{addView(left)},LayoutParams(LayoutParams.MATCH_PARENT,0,1f))
         t9Panel.addView(sidebar,LayoutParams(dp(70),LayoutParams.MATCH_PARENT))
         val keys=LinearLayout(context).apply{orientation=VERTICAL}
-        listOf(listOf("1 ·","2 abc","3 def"),listOf("4 ghi","5 jkl","6 mno"),listOf("7 pqrs","8 tuv","9 wxyz"),listOf("空格","⌫")).forEach{values->
+        listOf(listOf("1 ·","2 abc","3 def"),listOf("4 ghi","5 jkl","6 mno"),listOf("7 pqrs","8 tuv","9 wxyz"),listOf("中/EN","空格","⌫")).forEach{values->
             val row=LinearLayout(context)
             values.forEach { value ->
-                val action = when (value) { "⌫" -> ImeKeyAction.Backspace; "空格" -> ImeKeyAction.Space; "1 ·" -> ImeKeyAction.Text("，"); else -> ImeKeyAction.Text(value.take(1)) }
+                val action = when (value) { "⌫" -> ImeKeyAction.Backspace; "空格" -> ImeKeyAction.Space; "中/EN" -> ImeKeyAction.Language; "1 ·" -> ImeKeyAction.Text("，"); else -> ImeKeyAction.Text(value.take(1)) }
                 val spec = ImeKeySpec("t9-$value", if (value.contains(' ')) value.substringAfter(' ') else value, action,
                     secondary = value.firstOrNull()?.takeIf { it.isDigit() }?.toString(), auxiliary = value == "⌫")
                 row.addView(KeyCapView(context, spec).apply {
                     if (value == "⌫") bindT9Delete(this)
                     setOnClickListener { if (isAttachedToWindow && !listening && !processing) onAction(action) }
+                    if (value == "中/EN") { tag = "ime-t9-language"; keyboardSwipe.bind(this) }
                 }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                     val gap = (resources.displayMetrics.widthPixels * 8f / 1080f).toInt()
                     setMargins(gap, gap, gap, gap)
@@ -442,6 +460,9 @@ internal class ImeTypingPanel(
     private val preeditClear = label("✕", 14f)
     private val preview = PreviewBubble(context)
     private val body = FrameLayout(context).apply { tag="ime-keyboard-body" }
+    private val keyboardSwipe by lazy { ImeKeyboardSwipePicker(body, palette,
+        { !listening && !processing && isShown }, { onAction(ImeKeyAction.Language) },
+        { choice -> closePanels(); onKeyboardChoice(choice) }, onFeedback) }
     private val handControls = LinearLayout(context).apply {
         orientation=VERTICAL; gravity=Gravity.CENTER; visibility=GONE; tag="ime-onehand-controls"
         addView(label("⇄\n切换手位",12f).apply { gravity=Gravity.CENTER; maxLines=2; contentDescription="切换左手或右手"; setOnClickListener { saveForm(if(keyboardForm==ImeKeyboardForm.Right)ImeKeyboardForm.Left else ImeKeyboardForm.Right) } }, LayoutParams(-1,dp(64)))
@@ -800,6 +821,11 @@ internal class ImeTypingPanel(
         candidateStrip.cancelInteractions()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        // Can be called from View's constructor before the grid is initialized.
+        if (visibility != VISIBLE && childCount > 0) cancelInteractions()
+    }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility != VISIBLE) { sideGesture.cancel();compactHeader?.cancelInteractions(); cancelT9Delete?.invoke(); grid.cancelTouch() }
@@ -1184,7 +1210,7 @@ internal class ImeTypingPanel(
             if (english) "Caps lock" else "大写锁定"
         } else if (english) "Shift" else "大小写"
         ImeKeyAction.Space -> if (english) "Space, hold to speak" else "空格，按住说话"
-        ImeKeyAction.Language -> if (english) "Switch language" else "切换中英文"
+        ImeKeyAction.Language -> if (english) "Switch language; hold and slide up to choose keyboard" else "切换中英文；长按上滑选择键盘"
         else -> spec.label
     }
 
@@ -1361,6 +1387,14 @@ internal class ImeTypingPanel(
         override fun onInterceptTouchEvent(event: MotionEvent) = true
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (keyboardSwipe.tracking) return keyboardSwipe.touch(this, event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val key = hit(event.x, event.y)
+                if (specOf(key)?.action == ImeKeyAction.Language && key != null) {
+                    cancelTouch()
+                    return keyboardSwipe.touch(key, event)
+                }
+            }
             val mode=if(studioOwner!=null)ImeLetterGestureMode.read(uxPrefs)else ImeLetterGestureMode.NormalTap
             if(mode==ImeLetterGestureMode.OverlayHandwriting && studioOwner?.handwritingEnabled==true && studioOwner?.blocked==false) {
                 if(event.actionMasked==MotionEvent.ACTION_DOWN){val action=specOf(hit(event.x,event.y))?.action;inkPointer=action is ImeKeyAction.Text && action.value.length==1 && action.value[0].isLetter()}
@@ -1661,6 +1695,7 @@ internal class ImeTypingPanel(
 
         fun pointerIsActive():Boolean=pointerActive
         fun cancelTouch() {
+            keyboardSwipe.cancel()
             val wasVoice = holdingVoice
             if(backspaceSwiping)onDeleteGesture(0,true,true)
             finishTouch()

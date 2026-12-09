@@ -87,6 +87,7 @@ internal class StrokeInputController(private val service: OpenLessImeService) {
             },
             onFeedback = service::emitKeyFeedback,
             interactionPolicy = service.interactionPolicy(),
+            onKeyboardChoice = service::selectKeyboardChoice,
         ).also {
             panel = it
             refreshPanel()
