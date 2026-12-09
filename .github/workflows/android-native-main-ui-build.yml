@@ -301,12 +301,14 @@ jobs:
                   'readyForDistribution': False,
               }, metadata
               assert not any(name.endswith(('.html', '.js', '.mjs')) for name in names if name.startswith('assets/'))
-              dex = z.read('classes.dex')
+              dex_blobs = [z.read(name) for name in names if name.startswith('classes') and name.endswith('.dex')]
+              assert dex_blobs, 'APK has no DEX payload'
+              dex = b'\0'.join(dex_blobs)
               for marker in (b'com/openless/app/MainActivity', '开口即写'.encode('utf-8'), '输入总字数'.encode('utf-8')):
                   assert marker in dex, marker
               for forbidden in (b'TauriActivity', b'WryActivity', b'android/webkit/WebView'):
                   assert forbidden not in dex, forbidden
-              print('Verified standalone native UI markers and absence of legacy WebView markers.')
+              print(f'Verified standalone native UI markers across {len(dex_blobs)} DEX files and absence of legacy WebView markers.')
           PY
           temp_apk="$RUNNER_TEMP/openless-frontend-preview-arm64-v8a.apk"
           cp "$apk" "$temp_apk"
