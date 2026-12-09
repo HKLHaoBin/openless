@@ -95,17 +95,16 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                 providerRow(group, channel.name.ifBlank { words.provider(channel.provider) }, detail, channel.id == preferred,
                     choose = { if (nativeSpeech) open(Page.LOCAL_MODELS, null) else if (!loginBound) selectChannel(kind, channel) },
                     edit = if (nativeSpeech || loginBound) null else ({ editProvider(kind, channel.id) }),
-                    delete = if (nativeSpeech || loginBound) null else ({ deleteChannel(kind, channel) }))
-                if (!nativeSpeech && !loginBound) testAction(group, kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) }, channel.lastTestOk)
-                if (!nativeSpeech && !loginBound && "set_channel_enabled" in caps.commands) {
-                    action(group, if (channel.enabled) t("停用渠道（保留配置）", "Disable channel (keep configuration)") else t("启用渠道", "Enable channel"), channel.name) {
+                    delete = if (nativeSpeech || loginBound) null else ({ deleteChannel(kind, channel) }),
+                    test = if (nativeSpeech || loginBound) null else testAction(kind, channel.id, channel.name.ifBlank { words.provider(channel.provider) }, channel.lastTestOk),
+                    enabled = channel.enabled,
+                    toggle = if (nativeSpeech || loginBound || "set_channel_enabled" !in caps.commands) null else ({
                         val command = NativeScreenData.channelCommand(kind, channel, NativeChannelAction.TOGGLE_ENABLED)
                         busy = true
                         gateway.invoke(scope, command.command, command.args, NativeScreenData::completedMutation) {
                             if (!closed) { busy = false; if (it.isFailure) message(t("保存未确认，请核对状态", "Save not confirmed; check status")); reloadChannels(kind) }
                         }
-                    }
-                }
+                    }))
             }
             action(group, t("+ 添加提供商", "+ Add provider")) { editProvider(kind, null) }
             if (kind == "asr") action(group, t("管理本地语音模型", "Manage Sherpa models"),
@@ -114,7 +113,8 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
     }
     /** One consistent content inset; fixed 44dp action slots never squeeze the text/check out of alignment. */
     private fun providerRow(group: MainSettingsGroup, title: String, detail: String, selected: Boolean,
-        choose: () -> Unit, edit: (() -> Unit)?, delete: (() -> Unit)?) {
+        choose: () -> Unit, edit: (() -> Unit)?, delete: (() -> Unit)?,
+        test: Pair<View, () -> Unit>? = null, enabled: Boolean = true, toggle: (() -> Unit)? = null) {
         val line = LinearLayout(activity).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(activity.dp(16), activity.dp(8), activity.dp(8), activity.dp(8))
@@ -134,13 +134,17 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         }, LayoutParams(activity.dp(28), activity.dp(44)))
         fun button(glyph: SettingsGlyph, label: String, callback: (() -> Unit)?) {
             val button = NativeGlyphButton(activity, glyph, label, theme) { if (canAct()) callback?.invoke() }
-            // Reserve both slots on every row, including built-in/read-only providers.
+            // Reserve the action slots on every row, including built-in/read-only providers.
             button.visibility = if (callback == null) INVISIBLE else VISIBLE
             line.addView(button, LayoutParams(activity.dp(44), activity.dp(44)))
         }
+        button(SettingsGlyph.REFRESH, t("测试渠道", "Test channel") + ", $title", test?.second)
+        button(if (enabled) SettingsGlyph.CLOSE else SettingsGlyph.CHECK,
+            (if (enabled) t("停用渠道（保留配置）", "Disable channel (keep configuration)") else t("启用渠道", "Enable channel")) + ", $title", toggle)
         button(SettingsGlyph.PENCIL, t("配置$title", "Configure $title"), edit)
         button(SettingsGlyph.CLOSE, t("删除$title", "Delete $title"), delete)
         group.addControl(line)
+        test?.let { group.addControl(it.first) }
     }
     private fun selectChannel(kind: String, channel: NativeChannel) {
         if (!canAct() || "reorder_channels" !in caps.commands || (!channel.enabled && "set_channel_enabled" !in caps.commands)) return
@@ -185,14 +189,14 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         group.addControl(MainUiViews.text(activity,
             t("尚未配置大模型渠道，点击下方添加提供商。", "No model channels configured. Tap Add provider below to get started."), 14f, theme.secondaryText))
     }
-    private fun testAction(group: MainSettingsGroup, kind: String, id: String, name: String, lastTestOk: Boolean? = null) {
-        if ("validate_native_channel" !in caps.commands) return
+    private fun testAction(kind: String, id: String, name: String, lastTestOk: Boolean? = null): Pair<View, () -> Unit>? {
+        if ("validate_native_channel" !in caps.commands) return null
         val resultLabel = MainUiViews.text(activity, if(lastTestOk == null) "" else name + " · " + if(lastTestOk) t("上次测试成功", "Last test succeeded") else t("上次测试失败，请重新测试", "Last test failed; test again"), 13f, if(lastTestOk == false) theme.danger else theme.secondaryText).apply {
             visibility = if(lastTestOk == null) GONE else VISIBLE
             setPadding(activity.dp(16), 0, activity.dp(16), activity.dp(12))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        action(group, t("测试渠道", "Test channel"), name) {
+        return resultLabel to {
             busy = true
             resultLabel.visibility = VISIBLE
             resultLabel.setTextColor(theme.secondaryText)
@@ -208,7 +212,6 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                 }
             }
         }
-        group.addControl(resultLabel)
     }
     private fun reloadOmni() {
         omni.clearRows()
@@ -230,8 +233,8 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
                                     if (!closed) { busy = false; if (it.getOrNull() != provider.providerType) message(t("选择未确认，请重新进入核对", "Selection not confirmed; reopen to check")); reloadOmni() }
                                 }
                             }
-                        }, edit = { editProvider("omni", provider.providerType) }, delete = null)
-                    testAction(omni, "omni", provider.providerType, words.provider(provider.providerType))
+                        }, edit = { editProvider("omni", provider.providerType) }, delete = null,
+                        test = testAction("omni", provider.providerType, words.provider(provider.providerType)))
                 }
                 action(omni, t("+ 添加提供商", "+ Add provider")) {
                     val choices = providers.filter { it.providerType !in ids }
@@ -269,7 +272,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         if (saved.preferences.pipelineMode !in setOf("traditional", "multimodal")) {
             selector.setControlsEnabled(false)
             message(t("当前处理方式暂不支持在此修改", "The current processing mode cannot be changed here"))
-            speech.visibility = VISIBLE; omni.visibility = VISIBLE
+            speech.visibility = VISIBLE; omni.visibility = VISIBLE; language.visibility = VISIBLE
             return
         }
         val multimodal = saved.preferences.pipelineMode == "multimodal" && saved.preferences.multimodalEnabled
@@ -285,6 +288,7 @@ internal class NativeDeveloperModelsView(private val activity: Activity, private
         selector.select(if (multimodal) 1 else 0, false)
         speech.visibility = if (multimodal) GONE else VISIBLE
         omni.visibility = if (multimodal) VISIBLE else GONE
+        language.visibility = if (multimodal) GONE else VISIBLE
         selector.setControlsEnabled(saved.preferences.pipelineMode in setOf("traditional", "multimodal") && "update_setting_fields" in caps.commands)
     }
     private fun readPipeline() {

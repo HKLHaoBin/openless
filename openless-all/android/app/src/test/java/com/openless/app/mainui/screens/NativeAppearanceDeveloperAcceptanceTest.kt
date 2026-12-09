@@ -55,7 +55,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
                 val host = UiFixtureGateway()
                 val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "validate_native_channel"), MainUiTheme.light()) { _, _ -> }
                 owner.get().setContentView(page); pump(host)
-                val test = all(page).filterIsInstance<MainSettingsRow>().last {
+                val test = all(page).filterIsInstance<NativeGlyphButton>().last {
                     it.contentDescription.toString().startsWith(button) && it.contentDescription.toString().contains("Added channel")
                 }
                 fun runTest() { test.performClick(); pump(host) }
@@ -65,7 +65,8 @@ class NativeAppearanceDeveloperAcceptanceTest {
                 val inline = all(page).filterIsInstance<TextView>().single { it.text.toString().endsWith(success) }
                 assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, inline.accessibilityLiveRegion)
                 assertEquals(View.VISIBLE, inline.visibility)
-                assertTrue((test.parent as ViewGroup).indexOfChild(inline) > (test.parent as ViewGroup).indexOfChild(test))
+                val group = test.parent.parent as ViewGroup
+                assertTrue(group.indexOfChild(inline) > group.indexOfChild(test.parent as View))
                 assertEquals("channel1", host.requests.last { it.first == "validate_native_channel" }.second.getString("id"))
                 host.channelTestOk = false; runTest()
                 val failure = all(page).filterIsInstance<TextView>().map { it.text.toString() }.single { it.startsWith("Added channel · ") }
@@ -78,17 +79,73 @@ class NativeAppearanceDeveloperAcceptanceTest {
             }
         }
     }
+    @Test fun channelActionsShareOneHorizontalRowInTestToggleEditDeleteOrder() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway()
+            val page = NativeDeveloperModelsView(owner.get(), host,
+                caps.copy(commands = caps.commands + setOf("validate_native_channel", "set_channel_enabled")), MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            val rows = all(page).filterIsInstance<NativeGlyphButton>().filter {
+                it.contentDescription == "Configure Added channel"
+            }.map { it.parent as android.widget.LinearLayout }
+            assertEquals(2, rows.size) // cloud ASR and text model channels
+            rows.forEach { row ->
+                assertEquals(android.widget.LinearLayout.HORIZONTAL, row.orientation)
+                val buttons = all(row).filterIsInstance<NativeGlyphButton>()
+                assertEquals(listOf("Test channel, Added channel", "Disable channel (keep configuration), Added channel",
+                    "Configure Added channel", "Delete Added channel"), buttons.map { it.contentDescription.toString() })
+                assertTrue(buttons.all { it.visibility == View.VISIBLE && it.parent === row })
+                assertTrue(buttons.all { it.layoutParams.width == owner.get().dp(44) && it.layoutParams.height == owner.get().dp(44) })
+            }
+            assertFalse(all(page).filterIsInstance<MainSettingsRow>().any {
+                it.contentDescription.toString().startsWith("Test channel") || it.contentDescription.toString().startsWith("Disable channel")
+            })
+            page.close()
+        }
+    }
+    @Test fun multimodalPipelineHidesTextModelsAndTraditionalRestoresTheSameGroup() = locale(Locale.US) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val host = UiFixtureGateway().apply {
+                preferences.put("pipelineMode", "traditional").put("multimodalPipelineEnabled", false)
+            }
+            val page = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
+            owner.get().setContentView(page); pump(host)
+            val language = all(page).filterIsInstance<MainSettingsGroup>().single { group ->
+                all(group).filterIsInstance<TextView>().any { it.text == "Text processing" }
+            }
+            val selector = all(page).filterIsInstance<NativeSegmentedControl>().single()
+            val listReads = host.requests.count { it.first == "list_channels" }
+            fun select(label: String) {
+                all(selector).filterIsInstance<android.widget.Button>().single { it.text == label }.performClick()
+                pump(host)
+            }
+            assertEquals(View.VISIBLE, language.visibility)
+            select("Multimodal model")
+            assertEquals(View.GONE, language.visibility)
+            select("Traditional")
+            assertEquals(View.VISIBLE, language.visibility)
+            assertEquals(listReads, host.requests.count { it.first == "list_channels" })
+            select("Multimodal model")
+            page.close()
+            val reopened = NativeDeveloperModelsView(owner.get(), host, caps, MainUiTheme.light()) { _, _ -> }
+            pump(host)
+            assertEquals(View.GONE, all(reopened).filterIsInstance<MainSettingsGroup>().single { group ->
+                all(group).filterIsInstance<TextView>().any { it.text == "Text processing" }
+            }.visibility)
+            reopened.close()
+        }
+    }
     @Test fun disablingLanguageChannelKeepsConfigurationAndDoesNotDeleteOrPrefer() = locale(Locale.US) {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val host = UiFixtureGateway()
             val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
             pump(host)
-            all(page).filterIsInstance<MainSettingsRow>().last { it.contentDescription.toString().startsWith("Disable channel (keep configuration)") }.performClick()
+            all(page).filterIsInstance<NativeGlyphButton>().last { it.contentDescription.toString().startsWith("Disable channel (keep configuration)") }.performClick()
             pump(host)
             val request = host.requests.single { it.first == "set_channel_enabled" }.second
             assertEquals("llm", request.getString("kind")); assertFalse(request.getBoolean("enabled"))
             assertTrue(host.requests.none { it.first in setOf("delete_channel", "reorder_channels", "remove_credential") })
-            assertTrue(all(page).filterIsInstance<MainSettingsRow>().any { it.contentDescription.toString().startsWith("Enable channel") })
+            assertTrue(all(page).filterIsInstance<NativeGlyphButton>().any { it.visibility == View.VISIBLE && it.contentDescription.toString().startsWith("Enable channel") })
             page.close()
         }
     }
@@ -98,7 +155,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
             val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
             pump(host)
             fun click(title: String) {
-                all(page).filterIsInstance<MainSettingsRow>().first { it.contentDescription.toString().startsWith(title) }.performClick()
+                all(page).filterIsInstance<NativeGlyphButton>().first { it.contentDescription.toString().startsWith(title) }.performClick()
                 pump(host)
             }
             click("Disable channel (keep configuration)")
@@ -121,8 +178,8 @@ class NativeAppearanceDeveloperAcceptanceTest {
                 }
                 val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "set_channel_enabled"), MainUiTheme.light()) { _, _ -> }
                 pump(host)
-                assertFalse(provider, all(page).filterIsInstance<MainSettingsRow>().any {
-                    it.contentDescription.toString().startsWith("Disable channel") || it.contentDescription.toString().startsWith("Enable channel")
+                assertFalse(provider, all(page).filterIsInstance<NativeGlyphButton>().any {
+                    it.visibility == View.VISIBLE && (it.contentDescription.toString().startsWith("Disable channel") || it.contentDescription.toString().startsWith("Enable channel"))
                 })
                 assertTrue(host.requests.none { it.first == "set_channel_enabled" })
                 page.close()
@@ -134,7 +191,7 @@ class NativeAppearanceDeveloperAcceptanceTest {
             val host = UiFixtureGateway()
             val page = NativeDeveloperModelsView(owner.get(), host, caps.copy(commands = caps.commands + "validate_native_channel"), MainUiTheme.light()) { _, _ -> }
             pump(host)
-            all(page).filterIsInstance<MainSettingsRow>().first { it.contentDescription.toString().startsWith("Test channel") }.performClick()
+            all(page).filterIsInstance<NativeGlyphButton>().first { it.contentDescription.toString().startsWith("Test channel") }.performClick()
             pump(host)
             val request = host.requests.single { it.first == "validate_native_channel" }.second
             assertEquals("asr", request.getString("kind")); assertEquals("channel1", request.getString("id"))
