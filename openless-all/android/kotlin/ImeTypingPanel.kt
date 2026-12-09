@@ -154,6 +154,7 @@ internal class ImeTypingPanel(
             "voice" -> onToolbarVoice()
             "system" -> onSystemInputMethod()
             "settings" -> onToolbarSettings()
+            "resize" -> showPositionEditor()
             "numbers" -> onAction(ImeKeyAction.ToggleNumbers)
             "language" -> onAction(ImeKeyAction.Language)
             "kaomoji" -> openEmojiPanel()
@@ -329,7 +330,7 @@ internal class ImeTypingPanel(
     }
     private var sidebarSymbols=listOf("，","。","？","！","、","；","：","…")
     private var pageSymbols=sidebarSymbols
-    private val symbolQuickRow=LinearLayout(context).apply{orientation=HORIZONTAL;visibility=GONE}
+    private val symbolQuickRow=LinearLayout(context).apply{tag="ime-symbol-shortcuts";orientation=HORIZONTAL;visibility=GONE}
     private var symbolsVisible=false
     private var symbolHeld=false
     private var pendingT9:(()->Unit)?=null
@@ -341,7 +342,7 @@ internal class ImeTypingPanel(
     private fun paintPageSymbols(){
         if(!symbolsVisible){symbolQuickRow.visibility=GONE;return}
         if(grid.pointerIsActive()||symbolHeld)return
-        symbolQuickRow.removeAllViews();symbolQuickRow.visibility=VISIBLE
+        symbolQuickRow.removeAllViews();symbolQuickRow.visibility=if(hasSubPanel())GONE else VISIBLE
         val values = if (studioOwner == null) listOf("?", "'", "×", ":", ".", "-", "/") else pageSymbols
         values.take(8).forEach { symbol ->
             symbolQuickRow.addView(label(symbol,19f).apply {
@@ -697,7 +698,7 @@ internal class ImeTypingPanel(
             topSlot.visibility = VISIBLE
             candidateStrip.visibility = if(candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()) VISIBLE else GONE
             updateGridAccessibility()
-        }, showBack = false).apply { tag = "ime-kaomoji-panel" }
+        }).apply { tag = "ime-kaomoji-panel" }
         candidateStrip.visibility = GONE
         compactHeader?.visibility = VISIBLE
         body.addView(panel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -817,6 +818,9 @@ internal class ImeTypingPanel(
     }
 
     private fun updateGridAccessibility() {
+        // Symbol shortcuts occupy the whole top slot. They must not cover the
+        // shared back arrow while an emoji/tools/local panel is open.
+        symbolQuickRow.visibility = if (symbolsVisible && !hasSubPanel()) VISIBLE else GONE
         compactHeader?.setPanelExpanded(hasSubPanel() || candidateExpanded)
         candidateStrip.visibility=if(!coversCandidates() && (quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()))VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)

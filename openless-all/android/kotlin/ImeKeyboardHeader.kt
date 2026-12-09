@@ -36,7 +36,9 @@ internal class ImeKeyboardHeader(
     var onTools: (() -> Unit)? = null
     var onAi: (() -> Unit)? = null
     var onTranslation: (() -> Unit)? = null
-    private val brandIcon = runCatching { context.packageManager.getApplicationIcon(context.applicationInfo) }.getOrNull()
+    // Use a dedicated square brand asset, never an OEM-masked launcher icon or
+    // the nearly white, horizontal wordmark passed by legacy callers.
+    private val brandIcon = requireNotNull(context.getDrawable(R.drawable.ime_openless_logo)).mutate()
     private var toolsPopup: android.widget.PopupWindow? = null
     private var expanded = false
     private var logo: TextView? = null
@@ -110,16 +112,8 @@ internal class ImeKeyboardHeader(
                         val radius = minOf(width, height) * .22f
                         val save = canvas.save()
                         canvas.clipPath(android.graphics.Path().apply { addRoundRect(bounds, radius, radius, android.graphics.Path.Direction.CW) })
-                        // OEM launcher masks can be circles/squircles. Draw the original
-                        // layers inside our own rounded square, not the launcher mask.
-                        val adaptive = brandIcon as? android.graphics.drawable.AdaptiveIconDrawable
-                        if(adaptive != null) {
-                            listOfNotNull(adaptive.background, adaptive.foreground).forEach { layer ->
-                                layer.setBounds(0,0,width,height); layer.draw(canvas)
-                            }
-                        } else if(bitmap != null) canvas.drawBitmap(bitmap, null, bounds, iconPaint)
-                        else if(brandIcon != null) { brandIcon.setBounds(0,0,width,height); brandIcon.draw(canvas) }
-                        else { iconPaint.textSize = width*.6f; iconPaint.textAlign = android.graphics.Paint.Align.CENTER; canvas.drawText("O", width/2f, height*.72f, iconPaint) }
+                        brandIcon.setBounds(0, 0, width, height)
+                        brandIcon.draw(canvas)
                         canvas.restoreToCount(save)
                     }
                 }

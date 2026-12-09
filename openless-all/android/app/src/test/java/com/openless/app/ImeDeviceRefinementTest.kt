@@ -35,7 +35,7 @@ class ImeDeviceRefinementTest {
             val panel=ImeTypingPanel(c,palette,header,{},{},{false},{},onToolbarVoice={voice++},onClipboard={clipboard++},onRequestFeature={requests+=it;null},onLiteral={true},onToggleScript={scripts++})
             c.setContentView(panel);layout(panel)
             val logo=panel.findViewWithTag<View>("ime-toolbar-more")
-            assertEquals(listOf("语音转文字","表情","键盘选择","定制工具栏","剪切板","手写找字","翻译","繁体输入","润色","悬浮键盘","单手模式"),ImeToolbarConfig.tools.values.toList())
+            assertEquals(listOf("语音转文字","表情","键盘大小与位置","键盘选择","定制工具栏","剪切板","手写找字","翻译","繁体输入","润色","悬浮键盘","单手模式"),ImeToolbarConfig.tools.values.toList())
             for(id in ImeToolbarConfig.tools.keys) {
                 logo.performClick()
                 assertEquals(View.VISIBLE,panel.findViewWithTag<View>("ime-tools-panel").visibility)
