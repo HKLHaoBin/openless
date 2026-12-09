@@ -1545,7 +1545,15 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             selectedKeyboard = { pickerSelection ?: selectedKeyboardChoice() },
             onRequestFeature = ::requestTypingFeature,
             onExitFeature = ::exitTypingFeature,
-            onDimensionsChanged = { refreshInputView() },
+            onDimensionsChanged = {
+                // Preserve the active drag and its cancel snapshot. Rebuilding
+                // the renderer here used to defer previews until finger-up.
+                // Invalidate the preference-reading child too: its measure
+                // specs can be unchanged, so invalidating only the shell lets
+                // View.measure reuse a stale docked height from its cache.
+                flexShell?.getChildAt(0)?.requestLayout()
+                window?.window?.decorView?.requestApplyInsets()
+            },
             onToolbarRoute = ::routeToolbarAction,
             onExtensionHeightChanged = { extra ->
                 var ancestor: android.view.ViewParent? = typingPanel?.parent
@@ -4026,12 +4034,14 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
         var extensionHeight = 0
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val preferredPanel = panelHeightPx(context) + extensionHeight
-            val preferredRaise = raiseHeightPx(context)
+            val floating = context.getSharedPreferences("openless_ime_ui", MODE_PRIVATE)
+                .getString("ime_keyboard_form", "Normal") == "Floating"
+            val preferredRaise = if (floating) 0 else raiseHeightPx(context)
             val bound = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
                 preferredPanel + preferredRaise
             } else View.MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(0)
             // Floating resize supplies an exact content height; docked measurement
-            // remains preference-sized. Keep the lift spacer below either form.
+            // remains preference-sized. Docked raise never pads floating keys.
             val exact = View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY
             val raise = minOf(preferredRaise, bound)
             val panel = if (exact) (bound - raise).coerceAtLeast(0) else minOf(preferredPanel, (bound - raise).coerceAtLeast(0))

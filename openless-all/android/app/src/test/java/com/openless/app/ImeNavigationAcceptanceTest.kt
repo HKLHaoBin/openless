@@ -8,7 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
-import android.widget.SeekBar
+import android.view.MotionEvent
 import android.widget.TextView
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,7 +24,7 @@ class ImeNavigationAcceptanceTest {
     private fun all(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { all(view.getChildAt(it)) } else emptyList()
 
-    @Test fun toolsExposeSizeAndPositionAndSlidersPersistAndNotify() {
+    @Test fun toolsExposeDockedOverlayAndDragsPersistAndNotifyImmediately() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c = owner.get()
             var changes = 0
@@ -35,18 +35,19 @@ class ImeNavigationAcceptanceTest {
             val tools = panel.findViewWithTag<View>("ime-tools-panel")
             all(tools).single { it.contentDescription == "键盘大小与位置" }.performClick()
             assertNotNull(panel.findViewWithTag<View>("ime-position-editor"))
-            for ((key,progress,expected) in listOf(Triple("keyboard_height_dp",130,350),Triple("keyboard_raise_dp",40,40),Triple("ime_floating_x",70,70),Triple("ime_floating_y",30,30))) {
-                val bar = panel.findViewWithTag<SeekBar>("ime-position-$key")
-                val field = SeekBar::class.java.getDeclaredField("mOnSeekBarChangeListener").apply { isAccessible=true }
-                val listener = field.get(bar) as SeekBar.OnSeekBarChangeListener
-                listener.onProgressChanged(bar,progress,true)
-                listener.onStopTrackingTouch(bar)
-                assertEquals(expected,c.getSharedPreferences("openless_ime_ui",Context.MODE_PRIVATE).getInt(key,-1))
+            val prefs = c.getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE)
+            for ((id, key, expected) in listOf(Triple("height", "keyboard_height_dp", 340), Triple("raise", "keyboard_raise_dp", 40))) {
+                val handle = panel.findViewWithTag<View>("ime-position-$id")
+                for ((action, y) in listOf(MotionEvent.ACTION_DOWN to 200f, MotionEvent.ACTION_MOVE to 200f - 40 * c.resources.displayMetrics.density)) {
+                    MotionEvent.obtain(0, 1, action, 20f, y, 0).also { handle.dispatchTouchEvent(it); it.recycle() }
+                }
+                assertEquals(expected, prefs.getInt(key, -1))
             }
+            assertEquals(3,changes) // opening + each MOVE, not finger-up
+            assertNull(panel.findViewWithTag<View>("ime-position-ime_floating_x"))
+            panel.findViewWithTag<View>("ime-position-reset").performClick()
+            assertFalse(prefs.contains("keyboard_height_dp"))
             assertEquals(4,changes)
-            all(panel.findViewWithTag("ime-position-editor")).filterIsInstance<TextView>().single { it.text == "恢复默认" }.performClick()
-            assertFalse(c.getSharedPreferences("openless_ime_ui",0).contains("keyboard_height_dp"))
-            assertEquals(5,changes)
         }
     }
 

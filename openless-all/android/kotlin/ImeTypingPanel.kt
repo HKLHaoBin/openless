@@ -91,6 +91,18 @@ internal class ImeTypingPanel(
     private var compactHeader: ImeKeyboardHeader? = null
     private var toolsExpanded = false
     private var localPanel: View? = null
+    // LinearLayout owns normal keyboard sizing; the adjustment sheet is a
+    // zero-flow child laid over the entire keyboard, including its toolbar.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        (localPanel as? ImeDockedPositionEditor)?.measure(
+            View.MeasureSpec.makeMeasureSpec(measuredWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY))
+    }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        (localPanel as? ImeDockedPositionEditor)?.layout(0, 0, width, height)
+    }
     private fun hasSubPanel() = toolsPanel.visibility == VISIBLE || localPanel != null ||
         body.findViewWithTag<View>("ime-kaomoji-panel") != null || aiPanelFrame.visibility == VISIBLE ||
         studioInkFrame.visibility == VISIBLE || studioControls.visibility == VISIBLE || experimentHistory.visibility == VISIBLE
@@ -125,7 +137,7 @@ internal class ImeTypingPanel(
         cancelInteractions()
         if (featureOpen) { featureOpen=false; onExitFeature() }
         grid.cancelTouch(); toolsPanel.visibility=GONE; candidateStrip.closeExpanded()
-        localPanel?.let { body.removeView(it) }; localPanel=null
+        localPanel?.let { (it.parent as? ViewGroup)?.removeView(it) }; localPanel=null
         body.findViewWithTag<View>("ime-kaomoji-panel")?.let { body.removeView(it) }
         aiPanelFrame.visibility=GONE; onExtensionHeightChanged(0); studioInkFrame.visibility=GONE; studioControls.visibility=GONE
         experimentHistory.visibility=GONE; experimentActions.visibility=GONE; toolsExpanded=false
@@ -210,27 +222,16 @@ internal class ImeTypingPanel(
         topSlot.visibility = GONE
     }
     private fun showPositionEditor() {
-        val list=LinearLayout(context).apply{orientation=VERTICAL;setBackgroundColor(palette.surface)}
-        fun slider(title:String,key:String,min:Int,max:Int,default:Int,changed:((Int)->Unit)?=null) {
-            val value=uxPrefs.getInt(key,default).coerceIn(min,max)
-            val caption=label("$title  $value",15f);list.addView(caption)
-            list.addView(android.widget.SeekBar(context).apply {
-                tag="ime-position-$key";this.max=max-min;progress=value-min
-                setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
-                    override fun onStartTrackingTouch(bar:android.widget.SeekBar) {}
-                    override fun onStopTrackingTouch(bar:android.widget.SeekBar) {onDimensionsChanged()}
-                    override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,user:Boolean) {if(user){val next=p+min;caption.text="$title  $next";uxPrefs.edit().putInt(key,next).apply();changed?.invoke(next)}}
-                })
-            },LayoutParams(LayoutParams.MATCH_PARENT,dp(42)))
-        }
-        slider("键盘高度","keyboard_height_dp",220,420,300)
-        slider("底部抬高","keyboard_raise_dp",0,120,0)
-        slider("悬浮宽度","ime_floating_width_dp",240,(resources.displayMetrics.widthPixels/resources.displayMetrics.density).toInt().coerceAtLeast(240), (resources.displayMetrics.widthPixels/resources.displayMetrics.density*.8f).toInt().coerceAtLeast(240))
-        slider("悬浮高度","ime_floating_height_dp",220,520,300)
-        slider("悬浮水平位置","ime_floating_x",0,100,50){floatingOffset=it/100f;setKeyboardForm(keyboardForm)}
-        slider("悬浮离底距离","ime_floating_y",0,(resources.displayMetrics.heightPixels/resources.displayMetrics.density).toInt(),0){floatingTop=dp(it);setKeyboardForm(keyboardForm)}
-        list.addView(label("恢复默认",15f).apply {setOnClickListener{uxPrefs.edit().remove("keyboard_height_dp").remove("keyboard_raise_dp").remove("ime_floating_x").remove("ime_floating_y").remove("ime_floating_width_dp").remove("ime_floating_height_dp").apply();floatingOffset=.5f;floatingTop=0;saveForm(ImeKeyboardForm.Normal);showPositionEditor();onDimensionsChanged()}},LayoutParams(LayoutParams.MATCH_PARENT,dp(40)))
-        showLocal(android.widget.ScrollView(context).apply {tag="ime-position-editor";addView(list)})
+        closePanels()
+        // This tool always previews the full-width docked keyboard. Floating
+        // geometry belongs exclusively to the shell's corner gestures.
+        saveForm(ImeKeyboardForm.Normal)
+        val editor = ImeDockedPositionEditor(context, uxPrefs, onDimensionsChanged) { closePanels() }
+        localPanel = editor
+        addView(editor, LayoutParams(0, 0))
+        candidateStrip.visibility = GONE
+        updateGridAccessibility()
+        onDimensionsChanged()
     }
     internal fun bottomBackgroundColor(): Int = if (isFloatingForm || candidateExpanded || toolsPanel.visibility == VISIBLE || localPanel != null ||
         body.findViewWithTag<View>("ime-kaomoji-panel") != null || studioInkFrame.visibility == VISIBLE ||
@@ -811,17 +812,17 @@ internal class ImeTypingPanel(
         compactHeader?.setPanelExpanded(hasSubPanel() || candidateExpanded)
         candidateStrip.visibility=if(!coversCandidates() && (quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()))VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)
-        val coversKeys = toolsPanel.visibility==VISIBLE || localPanel!=null || body.findViewWithTag<View>("ime-kaomoji-panel")!=null || studioInkFrame.visibility==VISIBLE || experimentHistory.visibility==VISIBLE
+        val coversKeys = toolsPanel.visibility==VISIBLE || (localPanel!=null && localPanel !is ImeDockedPositionEditor) || body.findViewWithTag<View>("ime-kaomoji-panel")!=null || studioInkFrame.visibility==VISIBLE || experimentHistory.visibility==VISIBLE
         // Never leave key pixels behind a scrollable replacement page. INVISIBLE
         // preserves geometry, unlike GONE, and the body supplies an opaque fallback.
-        val hidden = candidateExpanded || coversKeys || holdingVoice || listening || processing
+        val hidden = candidateExpanded || coversKeys || localPanel is ImeDockedPositionEditor || holdingVoice || listening || processing
         val replacement = candidateExpanded || coversKeys
         body.setBackgroundColor(if (replacement) palette.surface else Color.TRANSPARENT)
         // Voice hold still owns its original pointer stream; its opaque voice
         // sheet covers keys without cancelling that stream via visibility.
         grid.visibility = if (replacement) INVISIBLE else VISIBLE
         t9Panel.alpha = if (replacement) 0f else 1f
-        t9Panel.importantForAccessibility = if (replacement) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        t9Panel.importantForAccessibility = if (hidden) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
         letterInk.visibility = if (replacement) INVISIBLE else VISIBLE
         if (hidden) preview.visibility=GONE
         grid.importantForAccessibility = if (hidden) {

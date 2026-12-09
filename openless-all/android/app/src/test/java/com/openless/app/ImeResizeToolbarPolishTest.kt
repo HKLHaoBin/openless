@@ -38,8 +38,8 @@ class ImeResizeToolbarPolishTest {
         }
     }
     private fun prefs(c: android.content.Context) = c.getSharedPreferences("openless_ime_ui", 0)
-    @Test fun bothResizeCornersChangeSizeKeepOppositeEdgeAndPersist() {
-        for (left in listOf(false, true)) Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+    @Test fun allFourResizeCornersKeepOppositeCornerAndPersist() {
+        for (top in listOf(false, true)) for (left in listOf(false, true)) Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c = owner.get()
             prefs(c).edit().clear().putString("ime_keyboard_form", "Floating").putInt("ime_floating_y", 180).apply()
             val content = View(c).apply { minimumHeight = 600 }
@@ -47,13 +47,13 @@ class ImeResizeToolbarPolishTest {
             var notifications = 0; shell.onBoundsChanged = { notifications++ }
             val before = shell.touchBounds()
             val x = if (left) before.left + 12f else before.right - 12f
-            val y = before.bottom - 10f
+            val y = if (top) before.top + 10f else before.bottom - 10f
             event(shell, MotionEvent.ACTION_DOWN, x, y)
-            event(shell, MotionEvent.ACTION_MOVE, x + if (left) 100f else -100f, y - 120f)
+            event(shell, MotionEvent.ACTION_MOVE, x + if (left) 100f else -100f, y + if (top) 120f else -120f)
             layout(shell)
             val during = shell.touchBounds()
             assertTrue(during.width() < before.width()); assertTrue(during.height() < before.height())
-            assertEquals(before.top, during.top)
+            assertEquals(if (top) before.bottom else before.top, if (top) during.bottom else during.top)
             assertEquals(if (left) before.right else before.left, if (left) during.right else during.left)
             assertTrue(notifications > 0)
             event(shell, MotionEvent.ACTION_UP, x, y)
@@ -66,7 +66,7 @@ class ImeResizeToolbarPolishTest {
             assertTrue(kotlin.math.abs(shell.touchBounds().left - restored.touchBounds().left) <= 3)
         }
     }
-    @Test fun resizeClampsExtremeMotionAndIncludesRailInTouchBounds() {
+    @Test fun resizeClampsExtremeMotionWithNoExtraTouchableArea() {
         Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
             val c = owner.get(); prefs(c).edit().clear().putString("ime_keyboard_form", "Floating").putInt("ime_floating_y", 200).apply()
             val content = View(c).apply { minimumHeight = 600 }; val shell = ImeFlexShell(c, content)
@@ -75,13 +75,31 @@ class ImeResizeToolbarPolishTest {
             event(shell, 2, -10000f, -10000f); layout(shell)
             assertTrue(content.width >= (240 * c.resources.displayMetrics.density).toInt())
             assertTrue(content.height >= (220 * c.resources.displayMetrics.density).toInt())
-            assertTrue(shell.touchBounds().bottom > content.bottom)
+            assertEquals(content.bottom, shell.touchBounds().bottom)
+            assertNull(shell.findViewWithTag<View>("ime-floating-resize-rail"))
             event(shell, 2, 10000f, 10000f); layout(shell)
             assertTrue(shell.touchBounds().right <= shell.width); assertTrue(shell.touchBounds().bottom <= shell.height)
             event(shell, 3, 10000f, 10000f); layout(shell)
             assertTrue(prefs(c).getInt("ime_floating_width_dp", 0) > 0)
             // A cancelled stream releases ownership: the next normal tap is not a resize.
             assertFalse(shell.onTouchEvent(MotionEvent.obtain(0, 1, 2, 0f, 0f, 0)))
+        }
+    }
+    @Test fun nonCornerKeyTapsAreNotResizeTargets() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { owner ->
+            val c = owner.get(); prefs(c).edit().clear().putString("ime_keyboard_form", "Floating").apply()
+            val content = View(c).apply { minimumHeight = 400 }
+            val shell = ImeFlexShell(c, content); c.setContentView(shell); layout(shell)
+            val r = shell.touchBounds()
+            for ((x, y) in listOf(r.exactCenterX() to r.bottom - 5f, r.exactCenterX() to r.exactCenterY())) {
+                MotionEvent.obtain(0, 1, MotionEvent.ACTION_DOWN, x, y, 0).also {
+                    assertFalse(shell.onInterceptTouchEvent(it)); it.recycle()
+                }
+            }
+            for (corner in listOf("top-left", "top-right", "bottom-left", "bottom-right")) {
+                val grip = shell.findViewWithTag<View>("ime-resize-$corner")
+                assertTrue(r.contains(Rect(grip.left, grip.top, grip.right, grip.bottom)))
+            }
         }
     }
     @Test fun floatingDimensionsNeverChangeDockedSizeAndClampOnRotation() {
@@ -92,7 +110,9 @@ class ImeResizeToolbarPolishTest {
             c.setContentView(shell); layout(shell, 600, 400)
             assertEquals(600, content.width); assertTrue(shell.touchBounds().bottom <= 400)
             prefs(c).edit().putString("ime_keyboard_form", "Normal").apply(); layout(shell, 1080, 900)
-            assertEquals(1080, content.width); assertEquals(View.GONE, shell.findViewWithTag<View>("ime-floating-resize-rail").visibility)
+            assertEquals(1080, content.width)
+            for (corner in listOf("top-left", "top-right", "bottom-left", "bottom-right"))
+                assertEquals(View.GONE, shell.findViewWithTag<View>("ime-resize-$corner").visibility)
         }
     }
     @Test fun toolbarUsesPinnedSlotsGridAndPersistentTapAddRemoveSort() {
@@ -132,7 +152,7 @@ class ImeResizeToolbarPolishTest {
             val c = owner.get(); prefs(c).edit().clear().apply(); val p = panel(c, dark)
             val body = p.findViewWithTag<ViewGroup>("ime-keyboard-body")
             val grid = body.getChildAt(0)
-            for (tool in listOf("customize", "resize", "modes", "kaomoji")) {
+            for (tool in listOf("customize", "modes", "kaomoji")) {
                 p.openTool(tool); layout(p, h = 900)
                 assertEquals("$tool must hide keys", View.INVISIBLE, grid.visibility)
                 val page = body.getChildAt(body.childCount - 1)
@@ -164,7 +184,8 @@ class ImeResizeToolbarPolishTest {
         event(shell, 0, x, y); event(shell, 2, x - 50, y - 80); layout(shell)
         val insets = InputMethodService.Insets(); service.onComputeInsets(insets)
         assertEquals(shell.touchBounds(), insets.touchableRegion.bounds)
-        assertTrue(content.height < before.height() - shell.findViewWithTag<View>("ime-floating-resize-rail").height)
+        assertTrue(content.height < before.height())
+        assertEquals(content.height, shell.touchBounds().height())
         assertEquals(shell.height, insets.contentTopInsets)
     }
     @Test fun raisedSpacerMatchesKeyboardGradientBottomInLightAndDark() {
