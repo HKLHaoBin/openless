@@ -12,6 +12,7 @@ use openless_core::{
 };
 
 use crate::coordinator::Coordinator;
+use crate::persistence::CredentialsVault;
 use crate::types::{CapsulePayload, CapsuleState};
 
 static COORDINATOR: OnceLock<Arc<Coordinator>> = OnceLock::new();
@@ -55,6 +56,135 @@ fn android_backend_snapshot_response(backend: Option<&OpenLessBackend>) -> Strin
 
 pub fn register_android_coordinator(coordinator: Arc<Coordinator>) {
     let _ = COORDINATOR.set(coordinator);
+}
+
+fn export_provider_settings_json(include_credentials: bool) -> String {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let backend = CORE_BACKEND.get().ok_or("backend unavailable")?;
+        let prefs = backend.get_preferences();
+        let credentials = CredentialsVault::export_android_channels(include_credentials)
+            .map_err(|e| e.to_string())?;
+        let mut channels = credentials.clone();
+        for slot in ["asr", "llm"] {
+            if let Some(channel) = channels[slot].as_object_mut() {
+                channel.remove("configuration");
+            }
+        }
+        let selection = serde_json::json!({
+            "activeAsrProvider": channels["asr"]["id"], "activeLlmProvider": channels["llm"]["id"],
+            "activeStylePackId": prefs.active_style_pack_id,
+            "selectionPolishStylePackId": prefs.selection_polish_style_pack_id,
+            "channels": channels,
+        });
+        Ok(serde_json::json!({"providerSelection":selection,"credentials":credentials}))
+    })();
+    match result {
+        Ok(payload) => serde_json::json!({"ok":true,"payload":payload}),
+        Err(error) => serde_json::json!({"ok":false,"error":error}),
+    }
+    .to_string()
+}
+
+fn import_provider_settings_json(json: &str, selection: bool, credentials: bool) -> String {
+    let mut applied = Vec::new();
+    let mut errors = serde_json::Map::new();
+    let result = (|| -> Result<(), String> {
+        let root: serde_json::Value =
+            serde_json::from_str(json).map_err(|_| "invalid settings file")?;
+        let version = root["openlessSettingsExportVersion"]
+            .as_u64()
+            .ok_or("settings version missing")?;
+        if !matches!(version, 1 | 2) {
+            return Err("unsupported settings version".into());
+        }
+        let backend = CORE_BACKEND.get().ok_or("backend unavailable")?;
+        let coord = COORDINATOR.get().ok_or("coordinator unavailable")?;
+        let prefs = &root["providerSelection"];
+        let channels = if version == 1 {
+            CredentialsVault::legacy_android_channels(
+                prefs,
+                credentials.then_some(&root["credentials"]),
+            )
+        } else {
+            Ok(if credentials {
+                root["credentials"].clone()
+            } else {
+                prefs["channels"].clone()
+            })
+        }
+        .map_err(|e| e.to_string())?;
+        if version == 2 && !channels.is_object() {
+            return Err("channel identities are missing".into());
+        }
+        if version == 2 && selection {
+            for (slot, field) in [("asr", "activeAsrProvider"), ("llm", "activeLlmProvider")] {
+                if prefs[field] != channels[slot]["id"]
+                    || prefs["channels"][slot]["id"] != channels[slot]["id"]
+                    || prefs["channels"][slot]["providerType"] != channels[slot]["providerType"]
+                {
+                    return Err("selection and credential channel identities disagree".into());
+                }
+            }
+        }
+        if !channels.is_null() {
+            CredentialsVault::import_android_channels(channels.clone(), selection, credentials)
+                .map_err(|e| e.to_string())?;
+            tauri::async_runtime::block_on(backend.refresh_and_publish_credentials())
+                .map_err(|e| e.message)?;
+        }
+        if credentials {
+            applied.push("credentials");
+        }
+        if selection {
+            let mut next = backend.get_preferences();
+            if let Some(id) = channels["asr"]["id"].as_str() {
+                next.active_asr_provider = id.into();
+            }
+            if let Some(id) = channels["llm"]["id"].as_str() {
+                next.active_llm_provider = id.into();
+            }
+            let packs = backend
+                .list_style_packs(&next.active_style_pack_id)
+                .map_err(|e| e.message)?;
+            let mut missing_style = false;
+            for (key, field) in [
+                ("activeStylePackId", &mut next.active_style_pack_id),
+                (
+                    "selectionPolishStylePackId",
+                    &mut next.selection_polish_style_pack_id,
+                ),
+            ] {
+                if let Some(id) = prefs[key].as_str() {
+                    if packs.iter().any(|pack| pack.id == id) {
+                        *field = id.into();
+                    } else {
+                        missing_style = true;
+                    }
+                }
+            }
+            crate::commands::persist_strict_settings(coord, next)?;
+            if missing_style {
+                errors.insert(
+                    "providerSelection".into(),
+                    "channel selection restored; missing style packs were kept unchanged".into(),
+                );
+            } else {
+                applied.push("providerSelection");
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for (selected, key) in [
+            (selection, "providerSelection"),
+            (credentials, "credentials"),
+        ] {
+            if selected && !applied.contains(&key) {
+                errors.insert(key.into(), error.clone().into());
+            }
+        }
+    }
+    serde_json::json!({"applied":applied,"errors":errors}).to_string()
 }
 
 pub fn register_android_backend(backend: Arc<OpenLessBackend>) {
@@ -159,7 +289,10 @@ pub fn ensure_main_webview_window() -> Result<(), String> {
     let result =
         tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
             .build();
-    log::info!("[android-native] ensure_main_webview_window: build ok={}", result.is_ok());
+    log::info!(
+        "[android-native] ensure_main_webview_window: build ok={}",
+        result.is_ok()
+    );
     result
         .map(|_| ())
         .map_err(|error| format!("rebuild main webview window: {error}"))
@@ -170,6 +303,16 @@ pub fn notify_capsule_state(payload: &CapsulePayload) {
     {
         let state = capsule_state_name(payload.state);
         let message = payload.message.as_deref();
+        // #region agent log
+        let has_ctx = crate::android::jni::android::has_active_activity();
+        log::warn!(
+            "[OpenLessDbg58c22b] {{\"sessionId\":\"58c22b\",\"hypothesisId\":\"A\",\"location\":\"native_bridge::notify_capsule_state\",\"message\":\"notify attempt\",\"data\":{{\"state\":\"{state}\",\"hasCtx\":{has_ctx}}},\"timestamp\":{}}}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        // #endregion
         if let Err(error) = crate::android::jni::android::with_android_env(|env, context| {
             crate::android::jni::android::notify_overlay_bridge(
                 env,
@@ -180,6 +323,15 @@ pub fn notify_capsule_state(payload: &CapsulePayload) {
             )
         }) {
             log::warn!("[android-native] notify overlay bridge failed: {error}");
+            // #region agent log
+            log::warn!(
+                "[OpenLessDbg58c22b] {{\"sessionId\":\"58c22b\",\"hypothesisId\":\"A\",\"location\":\"native_bridge::notify_capsule_state\",\"message\":\"notify failed\",\"data\":{{\"error\":\"{error}\",\"state\":\"{state}\"}},\"timestamp\":{}}}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            );
+            // #endregion
         }
     }
     let _ = payload;
@@ -287,9 +439,9 @@ pub fn is_overlay_visible() -> bool {
     OVERLAY_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// Kotlin overlay service 的 onDestroy() 调用此函数，以便在 OS 杀死服务时
-/// 同步清除 OVERLAY_VISIBLE 标志，避免 refresh_overlay_if_visible() 向死亡
-/// 服务发送无效命令。
+/// Called by the Kotlin overlay service's onDestroy() to synchronously clear
+/// the OVERLAY_VISIBLE flag when the OS kills the service, keeping
+/// refresh_overlay_if_visible() from sending commands to a dead service.
 pub fn notify_overlay_destroyed() {
     OVERLAY_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
     log::info!("[android-native] overlay service destroyed — OVERLAY_VISIBLE reset");
@@ -315,16 +467,198 @@ fn spawn_start_dictation(translation: bool) {
     });
 }
 
-fn spawn_start_dictation_for_ime() {
-    let Some(backend) = CORE_BACKEND.get().cloned() else {
-        log::warn!("[android-native] core backend unavailable");
-        return;
-    };
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = start_core_dictation_for_ime(&backend).await {
-            log::warn!("[android-native] start_dictation_for_ime failed: {error}");
+#[cfg(target_os = "android")]
+static IME_REQUEST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+#[cfg(target_os = "android")]
+static IME_SESSION: std::sync::Mutex<Option<(i64, openless_core::SessionId)>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImeCommand {
+    action: String,
+    request_id: i64,
+    #[serde(default)]
+    session_id: Option<openless_core::SessionId>,
+    #[serde(default)]
+    raw: bool,
+    #[serde(default)]
+    quick_note: bool,
+    #[serde(default)]
+    cloud: bool,
+    // Sent with "start" only: the editor's package and the text around the caret,
+    // snapshotted by the IME when recording begins.
+    #[serde(default)]
+    front_app: Option<String>,
+    #[serde(default)]
+    cursor_before: Option<String>,
+    #[serde(default)]
+    cursor_after: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+fn notify_ime_session(value: serde_json::Value) {
+    if matches!(value["kind"].as_str(), Some("completed" | "error")) {
+        let mut owner = IME_SESSION.lock().unwrap();
+        if owner
+            .as_ref()
+            .is_some_and(|(request, _)| Some(*request) == value["requestId"].as_i64())
+        {
+            *owner = None;
         }
+    }
+    let _ = crate::android::jni::android::with_android_env(|env, context| {
+        crate::android::jni::android::notify_ime_session_event(env, context, &value.to_string())
     });
+}
+
+#[cfg(target_os = "android")]
+fn ime_command(json: &str) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let command: ImeCommand = serde_json::from_str(json).map_err(|_| "invalid IME command")?;
+    let backend = CORE_BACKEND.get().cloned().ok_or("backend unavailable")?;
+    let request = command.request_id;
+    match command.action.as_str() {
+        "start" => {
+            IME_REQUEST.store(request, Ordering::SeqCst);
+            tauri::async_runtime::spawn(async move {
+                if IME_REQUEST.load(Ordering::SeqCst) != request {
+                    return;
+                }
+                if let Err(error) = ensure_core_started(&backend).await {
+                    notify_ime_session(
+                        serde_json::json!({"kind":"error","requestId":request,"error":format!("{:?}",error.code)}),
+                    );
+                    return;
+                }
+                // Core owns the window budget and the envelope format; Kotlin only hands
+                // over the two sides of the caret. Metadata only in the log, never the text.
+                let cursor_context = openless_core::host_document::window_from_split(
+                    command.cursor_before.as_deref().unwrap_or_default(),
+                    command.cursor_after.as_deref().unwrap_or_default(),
+                    crate::host_document::DEFAULT_BUDGET_CHARS,
+                )
+                .map(|window| {
+                    log::info!(
+                        "[cursor-context] status=ok source=input_connection chars_before={} chars_after={} app={:?}",
+                        window.before().chars().count(),
+                        window.after().chars().count(),
+                        command.front_app,
+                    );
+                    openless_core::prompts::cursor_context_input(window.before(), window.after())
+                });
+                let mut starting =
+                    Box::pin(backend.start_dictation_with_options(DictationStartOptions {
+                        insert_text: false,
+                        output_target: if command.cloud {
+                            openless_core::DictationOutputTarget::CloudNote
+                        } else {
+                            openless_core::DictationOutputTarget::ForegroundApp
+                        },
+                        front_app: command.front_app.clone(),
+                        cursor_context,
+                        ..Default::default()
+                    }));
+                // The first poll reserves the Core session before any async preparation.
+                // Acknowledge that identity now so gestures can classify a Starting session.
+                let initial = futures_util::poll!(&mut starting);
+                let reserved = match &initial {
+                    std::task::Poll::Ready(Ok(id)) => Some(*id),
+                    std::task::Poll::Pending => backend.snapshot().dictation.session_id,
+                    _ => None,
+                };
+                if let Some(id) = reserved {
+                    *IME_SESSION.lock().unwrap() = Some((request, id));
+                    if IME_REQUEST.load(Ordering::SeqCst) == request {
+                        notify_ime_session(
+                            serde_json::json!({"kind":"started","requestId":request,"sessionId":id}),
+                        );
+                    } else {
+                        let _ = backend.cancel_dictation(Some(id)).await;
+                    }
+                }
+                let result = match initial {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => starting.await,
+                };
+                match result {
+                    Ok(id) if IME_REQUEST.load(Ordering::SeqCst) != request => {
+                        let _ = backend.cancel_dictation(Some(id)).await;
+                    }
+                    Err(error) => notify_ime_session(
+                        serde_json::json!({"kind":"error","requestId":request,"error":format!("{:?}",error.code)}),
+                    ),
+                    _ => {}
+                }
+            });
+        }
+        "cloud" => {
+            if IME_REQUEST.load(Ordering::SeqCst) != request {
+                return Err("stale IME request".into());
+            }
+            backend
+                .set_dictation_cloud_note(
+                    command.session_id.ok_or("session missing")?,
+                    command.cloud,
+                )
+                .map_err(|e| e.message)?;
+        }
+        "stop" => {
+            let id = command.session_id.ok_or("session missing")?;
+            if IME_REQUEST.load(Ordering::SeqCst) != request {
+                return Err("stale IME request".into());
+            }
+            let cloud = backend.dictation_output_target()
+                == Some(openless_core::DictationOutputTarget::CloudNote);
+            tauri::async_runtime::spawn(async move {
+                let result = backend
+                    .stop_dictation_session_with_options(
+                        Some(id),
+                        DictationStopOptions {
+                            raw_requested: Some(command.raw),
+                            quick_note: if cloud {
+                                None
+                            } else {
+                                Some(command.quick_note)
+                            },
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                    .await;
+                match result {
+                    Ok(result) => notify_ime_session(
+                        serde_json::json!({"kind":"completed","requestId":request,"sessionId":id,"cloud":cloud,"quickNote":command.quick_note,"text":result.polished_text}),
+                    ),
+                    Err(error) => notify_ime_session(
+                        serde_json::json!({"kind":"error","requestId":request,"sessionId":id,"error":format!("{:?}",error.code)}),
+                    ),
+                }
+            });
+        }
+        "cancel" => {
+            let _ = IME_REQUEST.compare_exchange(request, 0, Ordering::SeqCst, Ordering::SeqCst);
+            let id = command.session_id.or_else(|| {
+                IME_SESSION
+                    .lock()
+                    .unwrap()
+                    .filter(|(owner, _)| *owner == request)
+                    .map(|(_, id)| id)
+            });
+            if let Some(id) = id {
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = backend.cancel_dictation(Some(id)).await {
+                        notify_ime_session(
+                            serde_json::json!({"kind":"error","requestId":request,"sessionId":id,"error":format!("{:?}",error.code)}),
+                        );
+                    }
+                });
+            }
+        }
+        _ => return Err("unknown IME action".into()),
+    }
+    Ok(())
 }
 
 fn spawn_stop_dictation() {
@@ -335,24 +669,6 @@ fn spawn_stop_dictation() {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = stop_core_dictation(&backend, None, None).await {
             log::warn!("[android-native] stop_dictation failed: {error}");
-        }
-    });
-}
-
-fn spawn_stop_dictation_for_ime() {
-    let Some(backend) = CORE_BACKEND.get().cloned() else {
-        log::warn!("[android-native] core backend unavailable");
-        return;
-    };
-    tauri::async_runtime::spawn(async move {
-        match stop_core_dictation(&backend, None, None).await {
-            Ok(result) => {
-                let text = result.polished_text;
-                let _ = crate::android::jni::android::with_android_env(|env, context| {
-                    crate::android::jni::android::notify_ime_text(env, context, &text)
-                });
-            }
-            Err(error) => log::warn!("[android-native] stop_dictation_for_ime failed: {error}"),
         }
     });
 }
@@ -369,25 +685,14 @@ fn spawn_stop_dictation_with_translation(translation: bool) {
     });
 }
 
-/// IME keyboard's mic-button swipe-up gesture: same "insert-as-you-go" path
-/// as spawn_stop_dictation_for_ime(), but with the ASR-only override armed
-/// (see DictationContext::with_raw_requested()'s doc comment) — the LLM
-/// polish step is skipped entirely for this utterance and the raw
-/// transcript is inserted as-is.
-fn spawn_stop_dictation_for_ime_with_raw(raw: bool) {
+fn spawn_stop_dictation_as_quick_note() {
     let Some(backend) = CORE_BACKEND.get().cloned() else {
         log::warn!("[android-native] core backend unavailable");
         return;
     };
     tauri::async_runtime::spawn(async move {
-        match stop_core_dictation(&backend, None, Some(raw)).await {
-            Ok(result) => {
-                let text = result.polished_text;
-                let _ = crate::android::jni::android::with_android_env(|env, context| {
-                    crate::android::jni::android::notify_ime_text(env, context, &text)
-                });
-            }
-            Err(error) => log::warn!("[android-native] stop_dictation_for_ime_with_raw failed: {error}"),
+        if let Err(error) = stop_core_dictation_as_quick_note(&backend).await {
+            log::warn!("[android-native] stop_quick_note failed: {error}");
         }
     });
 }
@@ -424,6 +729,48 @@ fn spawn_add_vocabulary_word(phrase: String) {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = backend.add_vocabulary_if_absent(phrase, None) {
             log::warn!("[android-native] add_vocabulary_if_absent failed: {error}");
+        }
+    });
+}
+
+/// Records a correction rule from the IME's "edit result" flow, so a
+/// misrecognition the user just fixed by hand also gets fixed automatically
+/// for future dictations. Uses the same CorrectionRuleStore desktop's
+/// Corrections settings page writes to. Kept alongside
+/// spawn_add_vocabulary_word() above rather than replaced by it — this
+/// branch's own IME flows write to the Dictionary now, but upstream/beta's
+/// other call sites still rely on the CorrectionRule store.
+fn spawn_add_correction_rule(pattern: String, replacement: String) {
+    let Some(backend) = CORE_BACKEND.get().cloned() else {
+        log::warn!("[android-native] core backend unavailable");
+        return;
+    };
+    if pattern.is_empty() || replacement.is_empty() || pattern == replacement {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        // Idempotent by pattern: a rule for this exact wrong text should
+        // never exist twice. The clipboard swipe UI already gates "add" to
+        // only fire when no rule exists yet for that text, but that is only
+        // a UI-level hint — this is also reachable from the dictation "edit
+        // result" flow, so the actual duplicate-prevention guarantee belongs
+        // here, not in either caller.
+        match backend.list_correction_rules() {
+            Ok(existing) => {
+                for rule in existing.into_iter().filter(|rule| rule.pattern == pattern) {
+                    if let Err(error) = backend.remove_correction_rule(&rule.id) {
+                        log::warn!(
+                            "[android-native] remove stale correction rule before re-add failed: {error}"
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                log::warn!("[android-native] list_correction_rules before add failed: {error}");
+            }
+        }
+        if let Err(error) = backend.add_correction_rule(pattern, replacement) {
+            log::warn!("[android-native] add_correction_rule failed: {error}");
         }
     });
 }
@@ -501,6 +848,39 @@ fn spawn_remove_vocabulary_word(phrase: String) {
     });
 }
 
+/// Removes every correction rule whose pattern exactly matches — the
+/// clipboard swipe-left "remove" action. Idempotent like the underlying
+/// store's remove(id): no match is a silent no-op. Kept alongside
+/// spawn_remove_vocabulary_word() above for the same reason
+/// spawn_add_correction_rule() is kept alongside spawn_add_vocabulary_word().
+fn spawn_remove_correction_rule(pattern: String) {
+    let Some(backend) = CORE_BACKEND.get().cloned() else {
+        log::warn!("[android-native] core backend unavailable");
+        return;
+    };
+    if pattern.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let ids: Vec<String> = match backend.list_correction_rules() {
+            Ok(rules) => rules
+                .into_iter()
+                .filter(|rule| rule.pattern == pattern)
+                .map(|rule| rule.id)
+                .collect(),
+            Err(error) => {
+                log::warn!("[android-native] list_correction_rules for remove failed: {error}");
+                return;
+            }
+        };
+        for id in ids {
+            if let Err(error) = backend.remove_correction_rule(&id) {
+                log::warn!("[android-native] remove_correction_rule failed: {error}");
+            }
+        }
+    });
+}
+
 async fn ensure_core_started(backend: &OpenLessBackend) -> Result<(), BackendError> {
     if !backend.snapshot().running {
         backend.start().await?;
@@ -516,19 +896,7 @@ async fn start_core_dictation(
     backend
         .start_dictation_with_options(DictationStartOptions {
             translation_requested: translation,
-            ..DictationStartOptions::default()
-        })
-        .await
-        .map(|_| ())
-}
-
-async fn start_core_dictation_for_ime(
-    backend: &OpenLessBackend,
-) -> Result<(), BackendError> {
-    ensure_core_started(backend).await?;
-    backend
-        .start_dictation_with_options(DictationStartOptions {
-            insert_text: false,
+            output_target: openless_core::DictationOutputTarget::Undecided,
             ..DictationStartOptions::default()
         })
         .await
@@ -545,8 +913,21 @@ async fn stop_core_dictation(
         .stop_dictation_with_options(DictationStopOptions {
             translation_requested: translation,
             raw_requested: raw,
+            quick_note: Some(false),
         })
         .await
+}
+
+async fn stop_core_dictation_as_quick_note(backend: &OpenLessBackend) -> Result<(), BackendError> {
+    ensure_core_started(backend).await?;
+    backend
+        .stop_dictation_with_options(DictationStopOptions {
+            translation_requested: None,
+            raw_requested: None,
+            quick_note: Some(true),
+        })
+        .await
+        .map(|_| ())
 }
 
 async fn cancel_core_dictation(backend: &OpenLessBackend) -> Result<(), BackendError> {
@@ -577,6 +958,41 @@ fn spawn_finalize_qa_from_overlay() {
     });
 }
 
+fn spawn_finalize_voice_edit_from_overlay() {
+    let Some(coordinator) = COORDINATOR.get().cloned() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = coordinator.finalize_voice_edit_from_overlay().await {
+            log::warn!("[android-native] finalize voice edit failed: {error}");
+            // A failed capture leaves the original recording available for retry/cancel.
+            let recording = CORE_BACKEND.get().is_some_and(|backend| {
+                matches!(
+                    backend.snapshot().dictation.phase,
+                    openless_core::DictationPhase::Starting
+                        | openless_core::DictationPhase::Recording
+                )
+            });
+            #[cfg(target_os = "android")]
+            let _ = crate::android::jni::android::with_android_env(|env, context| {
+                crate::android::jni::android::notify_overlay_bridge(
+                    env,
+                    context,
+                    if recording { "recording" } else { "error" },
+                    recording.then_some("无法启动语音编辑，请确认已启用该功能并聚焦外部输入框"),
+                    0.0,
+                )?;
+                crate::android::jni::android::show_overlay_toast(
+                    env,
+                    context,
+                    "无法启动语音编辑，请确认已启用该功能并聚焦外部输入框",
+                )
+            });
+            let _ = recording;
+        }
+    });
+}
+
 fn capsule_state_name(state: CapsuleState) -> &'static str {
     match state {
         CapsuleState::Idle => "idle",
@@ -596,6 +1012,62 @@ mod jni_exports {
     use jni::sys::{jboolean, jstring, JNIEnv};
     use jni::JNIEnv as JniEnv;
 
+    #[no_mangle]
+    pub extern "system" fn Java_com_openless_app_OpenLessNative_nativePendingVocabularySuggestions(
+        env: JniEnv,
+        _: JClass,
+    ) -> jstring {
+        let pending = CORE_BACKEND
+            .get()
+            .map(|b| b.pending_corrections())
+            .unwrap_or_default();
+        let json = serde_json::to_string(&pending).unwrap_or_else(|_| "[]".to_string());
+        env.new_string(json)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeResolveVocabularySuggestion(
+        mut env: JniEnv,
+        _: JClass,
+        id: JString,
+        accept: jboolean,
+    ) -> jboolean {
+        let Some(backend) = CORE_BACKEND.get() else {
+            return 0;
+        };
+        let Ok(id) = env.get_string(&id) else {
+            return 0;
+        };
+        let id: String = id.into();
+        if accept != 0 {
+            backend.accept_pending_correction(&id).is_ok() as jboolean
+        } else {
+            backend.reject_pending_correction(&id);
+            1
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_openless_app_OpenLessNative_nativeAddLearnedVocabulary(
+        mut env: JniEnv,
+        _: JClass,
+        phrase: JString,
+    ) -> jboolean {
+        let Some(backend) = CORE_BACKEND.get() else {
+            return 0;
+        };
+        let Ok(phrase) = env.get_string(&phrase) else {
+            return 0;
+        };
+        let phrase: String = phrase.into();
+        if phrase.trim().is_empty() {
+            return 0;
+        }
+        backend.add_learned_vocabulary(phrase).is_ok() as jboolean
+    }
+
     unsafe fn with_jni_context<R>(
         env_ptr: *mut JNIEnv,
         context: JObject,
@@ -607,19 +1079,33 @@ mod jni_exports {
     }
 
     #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeImeCommand(
+        env: *mut JNIEnv,
+        _class: JClass,
+        json: jstring,
+    ) -> jstring {
+        let Ok(mut env) = JniEnv::from_raw(env) else {
+            return std::ptr::null_mut();
+        };
+        let input = env
+            .get_string(&JString::from_raw(json))
+            .map(|v| String::from(v));
+        let result = input
+            .map_err(|_| "invalid JNI input".to_string())
+            .and_then(|json| ime_command(&json));
+        let response = match result {
+            Ok(()) => serde_json::json!({"ok":true}),
+            Err(error) => serde_json::json!({"ok":false,"error":error}),
+        };
+        crate::android::jni::android::export_jstring(&mut env, &response.to_string())
+    }
+
+    #[no_mangle]
     pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStartDictation(
         _env: *mut JNIEnv,
         _class: JClass,
     ) {
         spawn_start_dictation(false);
-    }
-
-    #[no_mangle]
-    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStartDictationForIme(
-        _env: *mut JNIEnv,
-        _class: JClass,
-    ) {
-        spawn_start_dictation_for_ime();
     }
 
     #[no_mangle]
@@ -640,29 +1126,20 @@ mod jni_exports {
     }
 
     #[no_mangle]
-    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStopDictationForIme(
-        _env: *mut JNIEnv,
-        _class: JClass,
-    ) {
-        spawn_stop_dictation_for_ime();
-    }
-
-    #[no_mangle]
-    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStopDictationForImeWithRaw(
-        _env: *mut JNIEnv,
-        _class: JClass,
-        raw: jboolean,
-    ) {
-        spawn_stop_dictation_for_ime_with_raw(raw != 0);
-    }
-
-    #[no_mangle]
     pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStopDictationWithTranslation(
         _env: *mut JNIEnv,
         _class: JClass,
         translation: jboolean,
     ) {
         spawn_stop_dictation_with_translation(translation != 0);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeStopDictationAsQuickNote(
+        _env: *mut JNIEnv,
+        _class: JClass,
+    ) {
+        spawn_stop_dictation_as_quick_note();
     }
 
     #[no_mangle]
@@ -682,7 +1159,9 @@ mod jni_exports {
         let mut jni_env = match JniEnv::from_raw(env) {
             Ok(env) => env,
             Err(error) => {
-                log::warn!("[android-native] attach JNI env for add_vocabulary_word failed: {error}");
+                log::warn!(
+                    "[android-native] attach JNI env for add_vocabulary_word failed: {error}"
+                );
                 return;
             }
         };
@@ -691,6 +1170,33 @@ mod jni_exports {
             .map(|value| value.into())
             .unwrap_or_default();
         spawn_add_vocabulary_word(phrase_str);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeAddCorrectionRule(
+        env: *mut JNIEnv,
+        _class: JClass,
+        pattern: jstring,
+        replacement: jstring,
+    ) {
+        let mut jni_env = match JniEnv::from_raw(env) {
+            Ok(env) => env,
+            Err(error) => {
+                log::warn!(
+                    "[android-native] attach JNI env for add_correction_rule failed: {error}"
+                );
+                return;
+            }
+        };
+        let pattern_str: String = jni_env
+            .get_string(&JString::from_raw(pattern))
+            .map(|value| value.into())
+            .unwrap_or_default();
+        let replacement_str: String = jni_env
+            .get_string(&JString::from_raw(replacement))
+            .map(|value| value.into())
+            .unwrap_or_default();
+        spawn_add_correction_rule(pattern_str, replacement_str);
     }
 
     #[no_mangle]
@@ -726,7 +1232,9 @@ mod jni_exports {
         let mut jni_env = match JniEnv::from_raw(env) {
             Ok(env) => env,
             Err(error) => {
-                log::warn!("[android-native] attach JNI env for remove_vocabulary_word failed: {error}");
+                log::warn!(
+                    "[android-native] attach JNI env for remove_vocabulary_word failed: {error}"
+                );
                 return;
             }
         };
@@ -735,6 +1243,28 @@ mod jni_exports {
             .map(|value| value.into())
             .unwrap_or_default();
         spawn_remove_vocabulary_word(phrase_str);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeRemoveCorrectionRule(
+        env: *mut JNIEnv,
+        _class: JClass,
+        pattern: jstring,
+    ) {
+        let mut jni_env = match JniEnv::from_raw(env) {
+            Ok(env) => env,
+            Err(error) => {
+                log::warn!(
+                    "[android-native] attach JNI env for remove_correction_rule failed: {error}"
+                );
+                return;
+            }
+        };
+        let pattern_str: String = jni_env
+            .get_string(&JString::from_raw(pattern))
+            .map(|value| value.into())
+            .unwrap_or_default();
+        spawn_remove_correction_rule(pattern_str);
     }
 
     #[no_mangle]
@@ -763,6 +1293,14 @@ mod jni_exports {
         _class: JClass,
     ) {
         spawn_finalize_qa_from_overlay();
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeFinalizeVoiceEditFromOverlay(
+        _env: jni::JNIEnv,
+        _class: jni::objects::JClass,
+    ) {
+        spawn_finalize_voice_edit_from_overlay();
     }
 
     // Registered from OpenLessRuntimeService.onCreate()/onDestroy() (a
@@ -816,8 +1354,9 @@ mod jni_exports {
         crate::android::jni::android::has_active_activity() as jboolean
     }
 
-    /// 供 Kotlin overlay service 的 onDestroy() 调用，将 OVERLAY_VISIBLE 清除。
-    /// 解决 OS 杀死服务时 Rust 端状态永久失同步的问题。
+    /// Called by the Kotlin overlay service's onDestroy() to clear
+    /// OVERLAY_VISIBLE. Fixes Rust-side state permanently desyncing when the
+    /// OS kills the service.
     #[no_mangle]
     pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeNotifyOverlayDestroyed(
         _env: *mut JNIEnv,
@@ -841,6 +1380,40 @@ mod jni_exports {
                 crate::android::jni::android::export_jboolean(false)
             }
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeExportProviderSettings(
+        env: *mut JNIEnv,
+        _class: JClass,
+        include_credentials: jboolean,
+    ) -> jstring {
+        let response = export_provider_settings_json(include_credentials != 0);
+        match JniEnv::from_raw(env) {
+            Ok(mut env) => crate::android::jni::android::export_jstring(&mut env, &response),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_com_openless_app_OpenLessNative_nativeImportProviderSettings(
+        env: *mut JNIEnv,
+        _class: JClass,
+        json: jstring,
+        selection: jboolean,
+        credentials: jboolean,
+    ) -> jstring {
+        let Ok(mut env) = JniEnv::from_raw(env) else {
+            return std::ptr::null_mut();
+        };
+        let json = env
+            .get_string(&JString::from_raw(json))
+            .map(|value| String::from(value));
+        let response = match json {
+            Ok(json) => import_provider_settings_json(&json, selection != 0, credentials != 0),
+            Err(_) => serde_json::json!({"applied":[],"errors":{"providerSelection":"invalid JNI input","credentials":"invalid JNI input"}}).to_string(),
+        };
+        crate::android::jni::android::export_jstring(&mut env, &response)
     }
 }
 
@@ -909,7 +1482,9 @@ mod tests {
             serde_json::from_str(&android_backend_snapshot_response(Some(&backend))).unwrap();
         assert_eq!(ready["ok"], true);
         let translated_session = backend.snapshot().dictation.session_id.unwrap();
-        stop_core_dictation(&backend, Some(true), None).await.unwrap();
+        stop_core_dictation(&backend, Some(true), None)
+            .await
+            .unwrap();
         start_core_dictation(&backend, true).await.unwrap();
         let cancelled_session = backend.snapshot().dictation.session_id.unwrap();
         cancel_core_dictation(&backend).await.unwrap();
