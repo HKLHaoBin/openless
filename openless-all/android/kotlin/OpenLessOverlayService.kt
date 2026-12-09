@@ -110,6 +110,10 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
     private var pendingSwipe: SwipeDirection? = null
     private var swipeConsumed = false
     private val sessionOwnership = OverlaySessionOwnership()
+    private val backendHandshakeHandler = Handler(Looper.getMainLooper())
+    private var backendReady = false
+    private var backendHandshakeAttempts = 0
+    private val pendingStartCommands = ArrayDeque<Pair<Intent?, Int>>()
 
     // Native ownership is a separate path; shared code never imports mainui.*.
     private var nativeCapture: OpenLessProducerCaptureBridge? = null
@@ -357,18 +361,45 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             )
         }
         // #endregion
-        try {
-            OpenLessNative.requireBackendContract()
-        } catch (error: Throwable) {
-            Log.e(TAG, "backend contract handshake failed", error)
-            stopSelf()
-            return
-        }
         instance = this
         OpenLessOverlayBridge.listener = this
+        ensureBackendContractEventually()
+    }
+
+    private fun ensureBackendContractEventually() {
+        if (backendReady) return
+        try {
+            OpenLessNative.requireBackendContract()
+            backendReady = true
+            backendHandshakeAttempts = 0
+            Log.i(TAG, "backend contract handshake ready")
+            val pending = pendingStartCommands.toList()
+            pendingStartCommands.clear()
+            pending.forEach { (pendingIntent, pendingStartId) ->
+                onStartCommand(pendingIntent, 0, pendingStartId)
+            }
+        } catch (error: Throwable) {
+            backendHandshakeAttempts += 1
+            if (backendHandshakeAttempts == 1 || backendHandshakeAttempts % 10 == 0) {
+                Log.w(TAG, "backend contract not ready; retrying attempt=$backendHandshakeAttempts", error)
+            }
+            if (backendHandshakeAttempts < 120) {
+                backendHandshakeHandler.postDelayed(::ensureBackendContractEventually, 500L)
+            } else {
+                Log.e(TAG, "backend contract remained unavailable after retries", error)
+                val pending = pendingStartCommands.toList()
+                pendingStartCommands.clear()
+                pending.forEach { (_, pendingStartId) -> stopSelf(pendingStartId) }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!backendReady) {
+            pendingStartCommands.add(intent to startId)
+            ensureBackendContractEventually()
+            return START_STICKY
+        }
         Log.i(
             TAG,
             "onStartCommand action=${intent?.action} startId=$startId rootAttached=${rootView?.isAttachedToWindow}",
@@ -414,6 +445,8 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
     }
 
     override fun onDestroy() {
+        backendHandshakeHandler.removeCallbacksAndMessages(null)
+        pendingStartCommands.clear()
         nativeAlive = false
         revokeNativeRoot()
         sessionOwnership.release()
