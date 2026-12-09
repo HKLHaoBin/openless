@@ -32,6 +32,12 @@ class NativeClipboardFallbackTest {
         assertEquals("unavailable",worker("x".repeat(131073)))
         assertEquals(text,app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
     }
+    @Test fun silentRecordingHasActionableNoticeInsteadOfGenericBrokenControlError() {
+        val category=CaptureFailureNotice.category(IllegalStateException("no speech in the recording"),"CaptureFinishFailed")
+        assertEquals("NoSpeech",category)
+        assertTrue(CaptureFailureNotice.message(category).contains("未检测到语音"))
+        assertEquals("CaptureFinishFailed",CaptureFailureNotice.category(IllegalStateException("no speech in the recording SECRET"),"CaptureFinishFailed"))
+    }
     @Test fun diagnosticsNeverEchoProviderBodiesOrCredentials() {
         assertEquals("InsertionUnavailable",CaptureFailureNotice.category(IllegalStateException("strict captured accessibility insertion unavailable"),"CaptureFinishFailed"))
         val secret="Omni provider failed: HTTP 401 Bearer SECRET dictated-content"

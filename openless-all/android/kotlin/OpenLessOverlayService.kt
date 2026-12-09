@@ -687,7 +687,10 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             synchronized(overlayRoots) {
                 (overlayRoots + listOfNotNull(rootView))
                     .distinct()
-                    .filter { it.isAttachedToWindow }
+                    // addView() registers a ViewRoot before the first traversal
+                    // attaches the View. A second SHOW in that interval must reuse
+                    // it, not revoke its handlers and leave an orphan overlay.
+                    .filter { it.isAttachedToWindow || it.parent != null }
                     .also {
                         overlayRoots.clear()
                         overlayRoots.addAll(it)
@@ -717,9 +720,9 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
 
     private fun removeOverlayRoot(view: FrameLayout) {
         try {
-            if (view.isAttachedToWindow) {
-                windowManager?.removeViewImmediate(view)
-            }
+            // WindowManager owns pending roots too. Waiting for isAttached
+            // leaks windows when HIDE/replacement races the first traversal.
+            windowManager?.removeViewImmediate(view)
         } catch (error: Throwable) {
             Log.w(TAG, "remove overlay root failed", error)
         }
@@ -761,7 +764,9 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
         if (nativeCapture != null) {
             val binding = nativeBinding ?: return
             if (nativeMirrorSession != null) { showToast("当前录音由输入法控制，请在键盘中停止"); return }
-            if (binding.ending) { endNative(cancel = true); return }
+            // Match the legacy tap contract: stopping/recognising is not a cancel
+            // button. A double tap or an impatient retry must not discard output.
+            if (binding.ending) return
             if (binding.active) endNative() else if (isTapActivationMode()) beginNative()
             return
         }
@@ -880,7 +885,12 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     if (nativeCapture != null) {
-                        if (nativeBinding?.active == true) endNative(cancel = true)
+                        // Android may cancel an unrelated tap stream (e.g. a window or
+                        // accessibility transition). Only a hold that started capture
+                        // owns cancellation; a tap-mode session survives this event.
+                        if (longPressRecording && nativeBinding?.active == true && nativeBinding?.ending == false) {
+                            endNative(cancel = true)
+                        }
                         longPressRecording = false
                         pendingSwipe = null
                         swipeConsumed = false
