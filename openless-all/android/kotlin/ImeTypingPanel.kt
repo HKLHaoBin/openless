@@ -743,9 +743,11 @@ internal class ImeTypingPanel(
     fun submitCandidates(items: List<Candidate>, preedit: String?, statusHint: String? = null) {
         if(inputStatus.parent==null) addView(inputStatus,0,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
         val problem=statusHint?.takeIf{hint->listOf("未知","未完成","不可用","未确认","不再支持","繁忙","失败").any{it in hint}}
-        inputStatus.text=problem.orEmpty();inputStatus.visibility=if(problem!=null)VISIBLE else GONE
+        // Status is not a candidate. Keep recovery feedback separate from the toolbar.
+        inputStatus.text=if(problem!=null) if(english) "Input unavailable" else "输入暂不可用" else ""
+        inputStatus.contentDescription=problem
+        inputStatus.visibility=if(problem!=null)VISIBLE else GONE
         candidates = items
-        candidateStatus = statusHint
         candidatePreedit = preedit
         val hasPreedit = !preedit.isNullOrEmpty()
         preeditBar.visibility = GONE
@@ -760,19 +762,18 @@ internal class ImeTypingPanel(
         candidateStrip.submit(
             items.map { ImeCandidateStrip.Item(it.label, it.select, it.forget) },
             preedit = if(hasPreedit)preeditLabel.text else null,
-            emptyHint = statusHint.orEmpty(),
+            emptyHint = "",
         )
-        candidateStrip.visibility = if (!coversCandidates() && (items.isNotEmpty() || hasPreedit || !statusHint.isNullOrBlank())) VISIBLE else GONE
+        candidateStrip.visibility = if (!coversCandidates() && (quickChipVisible || items.isNotEmpty() || hasPreedit)) VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility == VISIBLE)
         candidateStrip.setBlocked(listening || processing)
     }
 
-    private var candidateStatus:String?=null
     private var quickChipVisible=false
     fun setClipboardSuggestion(label: String?, onPaste: () -> Unit, onDismiss: () -> Unit) {
         quickChipVisible=!label.isNullOrBlank()
         candidateStrip.setQuickChip(label, onPaste, onDismiss)
-        if (!coversCandidates()) candidateStrip.visibility = if(quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty() || !candidateStatus.isNullOrBlank()) VISIBLE else GONE
+        if (!coversCandidates()) candidateStrip.visibility = if(quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()) VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)
     }
 
@@ -788,12 +789,8 @@ internal class ImeTypingPanel(
         voiceError.visibility = if (error && !recording && !busy && !holdingVoice && message.isNotBlank()) VISIBLE else GONE
         if (recording || busy) toolsPanel.visibility = GONE
         voiceSheet.visibility = if (holdingVoice || recording || busy) VISIBLE else GONE
-        voiceHint.text = when {
-            holdingVoice && voiceCancelled -> if (english) "Release to cancel" else "松开取消"
-            holdingVoice -> if (english) "Release to insert · Slide up to cancel" else "松开输入 · 上滑取消"
-            busy -> if (english) "Processing…" else "正在处理…"
-            else -> ""
-        }
+        voiceHint.text = if(holdingVoice && voiceCancelled) if(english) "Release to cancel" else "松开取消" else ""
+        voiceHint.visibility = if(voiceHint.text.isNotEmpty()) VISIBLE else GONE
         voiceHint.setTextColor(if (voiceCancelled) palette.error else palette.secondaryText)
         if (level != null) voiceWaveform.push(if (recording && level.isFinite()) level.coerceIn(0f, 1f) else 0f)
         if (!recording) voiceWaveform.clear()
@@ -821,7 +818,7 @@ internal class ImeTypingPanel(
 
     private fun updateGridAccessibility() {
         compactHeader?.setPanelExpanded(hasSubPanel() || candidateExpanded)
-        candidateStrip.visibility=if(!coversCandidates() && (quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty() || !candidateStatus.isNullOrBlank()))VISIBLE else GONE
+        candidateStrip.visibility=if(!coversCandidates() && (quickChipVisible || candidates.isNotEmpty() || !candidatePreedit.isNullOrEmpty()))VISIBLE else GONE
         compactHeader?.setCandidatesActive(candidateStrip.visibility==VISIBLE)
         val coversKeys = toolsPanel.visibility==VISIBLE || localPanel!=null || body.findViewWithTag<View>("ime-kaomoji-panel")!=null || studioInkFrame.visibility==VISIBLE || experimentHistory.visibility==VISIBLE
         grid.importantForAccessibility = if (candidateExpanded || coversKeys || holdingVoice || listening || processing) {

@@ -543,7 +543,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
                 pendingImeStop = false
                 pendingCloudArm = false
                 if (event.optString("error") == "Cancelled") setState("cancelled", ui("已取消", "Cancelled"))
-                else setState("error", ui("听写失败，请重试", "Dictation failed; please retry"))
+                else setState("error", CaptureFailureNotice.imeMessage(event.optString("error"), englishUi))
             }
         }
     }
@@ -3196,6 +3196,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
             else -> snapshot.message
         }
         status?.text = caption
+        status?.visibility = if(snapshot.phase == ImeVoicePhase.ERROR || busy || capture || !snapshot.canStart) View.VISIBLE else View.GONE
         status?.setTextColor(recordingAccentColor())
         voiceRawHint?.text = rawModeHintText()
         voiceRawHint?.setTextColor(rawModeHintColor())
@@ -3263,7 +3264,7 @@ class OpenLessImeService : InputMethodService(), OpenLessOverlayBridge.OverlaySt
      * is actually armed (confirms it).
      */
     private fun rawModeHintVisible(): Boolean {
-        return !(dictationInProgress() && armedAccentColor() == null)
+        return dictationInProgress() && armedAccentColor() != null
     }
 
     /** The request owns its destination; delayed network callbacks cannot affect a later recording. */

@@ -166,7 +166,10 @@ class NativeImeProducerBridge(
         if(p.args.optBoolean("cloud"))flags.remove("quickNote")
         ui.invoke(scope,"capture_finish",flags,{it as? JSONObject?:error("Missing dictation result")}){result->
             if(p.terminal||p.cancelled)return@invoke
-            result.fold({completed(p,it)},{error(p,CaptureFailureNotice.category(it,"CaptureFinishFailed"))})
+            result.fold({completed(p,it)},{
+                // Only allowlisted categories reach logcat/UI, never provider bodies or speech.
+                error(p,CaptureFailureNotice.category(it,"CaptureFinishFailed"))
+            })
         }
     }
     private fun cloud(p:Pending,enabled:Boolean){

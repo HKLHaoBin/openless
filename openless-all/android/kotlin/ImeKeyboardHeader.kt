@@ -105,9 +105,23 @@ internal class ImeKeyboardHeader(
                 symbol == "⌄" -> ImeIcons.chevron(canvas, iconPaint, width/2f, height/2f, width*.52f)
                 symbol == "⌘" -> {
                     if (expanded) ImeIcons.chevron(canvas, iconPaint, width/2f, height/2f, width*.52f)
-                    else if (brandIcon != null) { brandIcon.setBounds(0,0,width,height); brandIcon.draw(canvas) }
-                    else if (bitmap != null) canvas.drawBitmap(bitmap, null, android.graphics.RectF(0f, 0f, width.toFloat(), height.toFloat()), iconPaint)
-                    else { iconPaint.textSize = width*.6f; iconPaint.textAlign = android.graphics.Paint.Align.CENTER; canvas.drawText("O", width/2f, height*.72f, iconPaint) }
+                    else {
+                        val bounds = android.graphics.RectF(0f, 0f, width.toFloat(), height.toFloat())
+                        val radius = minOf(width, height) * .22f
+                        val save = canvas.save()
+                        canvas.clipPath(android.graphics.Path().apply { addRoundRect(bounds, radius, radius, android.graphics.Path.Direction.CW) })
+                        // OEM launcher masks can be circles/squircles. Draw the original
+                        // layers inside our own rounded square, not the launcher mask.
+                        val adaptive = brandIcon as? android.graphics.drawable.AdaptiveIconDrawable
+                        if(adaptive != null) {
+                            listOfNotNull(adaptive.background, adaptive.foreground).forEach { layer ->
+                                layer.setBounds(0,0,width,height); layer.draw(canvas)
+                            }
+                        } else if(bitmap != null) canvas.drawBitmap(bitmap, null, bounds, iconPaint)
+                        else if(brandIcon != null) { brandIcon.setBounds(0,0,width,height); brandIcon.draw(canvas) }
+                        else { iconPaint.textSize = width*.6f; iconPaint.textAlign = android.graphics.Paint.Align.CENTER; canvas.drawText("O", width/2f, height*.72f, iconPaint) }
+                        canvas.restoreToCount(save)
+                    }
                 }
                 else -> super.onDraw(canvas)
             }
@@ -143,7 +157,10 @@ internal class ImeKeyboardHeader(
         }
         val menuButton = roundButton("⌘", "键盘工具 / Keyboard tools") {
             if (onTools != null) onTools?.invoke() else showModeMenu()
-        }.apply { tag = "ime-toolbar-more"; setTextColor(palette.accent) }
+        }.apply {
+            tag = "ime-toolbar-more"; setTextColor(palette.accent)
+            background = GradientDrawable().apply { cornerRadius=dp(7).toFloat(); setColor(palette.key) }
+        }
         toolsPopup = android.widget.PopupWindow(menu, dp(310), LayoutParams.WRAP_CONTENT, true).apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation = dp(8).toFloat()

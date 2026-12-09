@@ -345,7 +345,7 @@ internal class ImeVoicePanel(
             gravity = Gravity.CENTER
             addView(modeHint, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
-        addView(modeHintRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
+        addView(modeHintRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val chips = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -507,11 +507,7 @@ internal class ImeVoicePanel(
         this.policy = policy
     }
 
-    private fun defaultModeHint(): String = if (englishUi) {
-        "Swipe ↑ RAW · ← Quick note · → Cloud · ↓ Cancel"
-    } else {
-        "上滑 RAW · 左滑速记 · 右滑云笔记 · 下滑取消"
-    }
+    private fun defaultModeHint(): String = ""
 
     private fun defaultWarning(): String = if (englishUi) {
         "Voice unavailable. Tap to retry"
