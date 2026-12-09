@@ -5134,6 +5134,33 @@ impl TauriTextInsertionSession {
         })?
     }
 
+    async fn copy_streamed_text(&self, text: String) -> Result<InsertOutcome, BackendError> {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        let operation = crate::issue1534_debug::Operation::new();
+        #[cfg(feature = "issue-1534-diagnostics")]
+        let target_name = issue1534_target_name(&self.insertion_target);
+        tauri::async_runtime::spawn_blocking(move || {
+            #[cfg(feature = "issue-1534-diagnostics")]
+            let status = crate::insertion::TextInserter::new().copy_streamed_diagnostic(
+                &text,
+                operation,
+                target_name,
+                crate::issue1534_debug::OperationKind::StreamedPreservation,
+            );
+            #[cfg(not(feature = "issue-1534-diagnostics"))]
+            let status = crate::insertion::TextInserter::new().copy_fallback(&text);
+            map_insert_status(status)
+        })
+        .await
+        .map_err(|error| {
+            BackendError::new(
+                BackendErrorCode::Internal,
+                format!("join Tauri streamed clipboard task: {error}"),
+            )
+        })?
+    }
+
+
     async fn paste_fallback_if_same_window(
         &self,
         text: String,
@@ -5150,6 +5177,12 @@ impl TauriTextInsertionSession {
                 map_insert_status(windows_clipboard_paste_fallback_guarded(
                     &params,
                     &text,
+                    #[cfg(feature = "issue-1534-diagnostics")]
+                    None,
+                    #[cfg(feature = "issue-1534-diagnostics")]
+                    crate::issue1534_debug::Operation::new(),
+                    #[cfg(feature = "issue-1534-diagnostics")]
+                    crate::issue1534_debug::OperationKind::RecoveryFallback,
                     || windows_paste_target_allows(params.insert_at_current_cursor, &target),
                 ))
             } else {
@@ -5231,6 +5264,16 @@ impl TextInsertionSession for TauriTextInsertionSession {
     fn copy(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
         let session = self.clone();
         Box::pin(async move { session.copy_fallback(text).await.map(|_| ()) })
+    }
+
+    fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
+        let session = self.clone();
+        Box::pin(async move {
+            session
+                .copy_streamed_text(text)
+                .await
+                .map(|_| ())
+        })
     }
 
     fn finish(
@@ -5323,15 +5366,35 @@ fn windows_paste_target_allows(
 fn windows_clipboard_paste_fallback_guarded(
     params: &FrozenNativeInsertionParams,
     text: &str,
+    #[cfg(feature = "issue-1534-diagnostics")] target_name: Option<&str>,
+    #[cfg(feature = "issue-1534-diagnostics")] operation: crate::issue1534_debug::Operation,
+    #[cfg(feature = "issue-1534-diagnostics")] kind: crate::issue1534_debug::OperationKind,
     still_current: impl FnMut() -> bool,
 ) -> crate::types::InsertStatus {
     let inserter = crate::insertion::TextInserter::new();
-    let status = inserter.insert_via_clipboard_fallback_guarded(
-        text,
-        params.restore_clipboard_after_paste,
-        params.paste_shortcut,
-        still_current,
-    );
+    let status = {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        {
+            inserter.insert_guarded_diagnostic(
+                text,
+                params.restore_clipboard_after_paste,
+                params.paste_shortcut,
+                operation,
+                target_name.map(str::to_owned),
+                kind,
+                still_current,
+            )
+        }
+        #[cfg(not(feature = "issue-1534-diagnostics"))]
+        {
+            inserter.insert_via_clipboard_fallback_guarded(
+                text,
+                params.restore_clipboard_after_paste,
+                params.paste_shortcut,
+                still_current,
+            )
+        }
+    };
     log::info!(
         "[core-adapter] Windows clipboard paste fallback finished status={status:?} shortcut={:?}",
         params.paste_shortcut
@@ -5340,7 +5403,18 @@ fn windows_clipboard_paste_fallback_guarded(
         status,
         crate::types::InsertStatus::Failed | crate::types::InsertStatus::NotRequested
     ) {
-        inserter.copy_fallback(text)
+        #[cfg(feature = "issue-1534-diagnostics")]
+        {
+            inserter.copy_fallback_diagnostic(
+                text,
+                operation,
+                target_name.map(str::to_owned),
+            )
+        }
+        #[cfg(not(feature = "issue-1534-diagnostics"))]
+        {
+            inserter.copy_fallback(text)
+        }
     } else {
         status
     }
@@ -5400,9 +5474,17 @@ fn windows_unicode_fallback(
             "[core-adapter] Windows TSF failed on long/multiline text ({} chars); using guarded clipboard paste fallback",
             text.chars().count()
         );
-        let status = windows_clipboard_paste_fallback_guarded(params, text, || {
-            windows_paste_target_allows(params.insert_at_current_cursor, target)
-        });
+        let status = windows_clipboard_paste_fallback_guarded(
+            params,
+            text,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            target_name,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            operation,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            crate::issue1534_debug::OperationKind::RecoveryFallback,
+            || windows_paste_target_allows(params.insert_at_current_cursor, target),
+        );
         #[cfg(feature = "issue-1534-diagnostics")]
         crate::issue1534_debug::terminal(
             operation,
@@ -5458,9 +5540,17 @@ fn windows_unicode_fallback(
         );
         status
     } else {
-        let fallback = windows_clipboard_paste_fallback_guarded(params, text, || {
-            windows_paste_target_allows(params.insert_at_current_cursor, target)
-        });
+        let fallback = windows_clipboard_paste_fallback_guarded(
+            params,
+            text,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            target_name,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            operation,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            crate::issue1534_debug::OperationKind::RecoveryFallback,
+            || windows_paste_target_allows(params.insert_at_current_cursor, target),
+        );
         #[cfg(feature = "issue-1534-diagnostics")]
         crate::issue1534_debug::terminal(
             operation,

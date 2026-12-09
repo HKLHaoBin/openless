@@ -30,7 +30,6 @@ mod hotkey;
 mod insertion;
 mod dictation_references;
 mod issue1266_debug;
-#[cfg(feature = "issue-1534-diagnostics")]
 mod issue1534_debug;
 mod llm_gemini;
 mod macos_mic_mode;

@@ -69,7 +69,35 @@ impl TextInserter {
         )
     }
 
-    /// Windows 路径：写剪贴板 + 模拟 `paste_shortcut`。
+    #[cfg(feature = "issue-1534-diagnostics")]
+    pub(crate) fn insert_guarded_diagnostic(
+        &self,
+        text: &str,
+        restore: bool,
+        shortcut: PasteShortcut,
+        operation: crate::issue1534_debug::Operation,
+        target: Option<String>,
+        kind: crate::issue1534_debug::OperationKind,
+        still_current: impl FnMut() -> bool,
+    ) -> InsertStatus {
+        crate::issue1534_debug::clipboard_event(
+            operation,
+            target.as_deref(),
+            kind,
+            crate::issue1534_debug::Event::ClipboardStarted,
+            crate::issue1534_debug::Outcome::Started,
+            restore,
+            false,
+        );
+        let clipboard = match NativeClipboardDelivery::new(shortcut) {
+            Ok(clipboard) => clipboard,
+            Err(_) => return InsertStatus::Failed,
+        };
+        let mut clipboard = clipboard.with_diagnostics(operation, target, kind);
+        clipboard_delivery::insert_with(&mut clipboard, text, restore, None, still_current)
+    }
+
+    /// Windows 路径：写剪贴板 + 模拟 `paste_shortcut`.
     /// - `restore_clipboard_after_paste`：粘贴后是否恢复用户原剪贴板。
     /// - `paste_shortcut`：模拟按下的粘贴快捷键（如终端可能要 Ctrl+Shift+V）。
     pub fn insert(
@@ -142,6 +170,51 @@ impl TextInserter {
             InsertStatus::Failed
         }
     }
+
+    #[cfg(feature = "issue-1534-diagnostics")]
+    pub(crate) fn copy_streamed_diagnostic(
+        &self,
+        text: &str,
+        operation: crate::issue1534_debug::Operation,
+        target: Option<String>,
+        kind: crate::issue1534_debug::OperationKind,
+    ) -> InsertStatus {
+        if text.is_empty() {
+            return InsertStatus::CopiedFallback;
+        }
+        crate::issue1534_debug::clipboard_event(
+            operation,
+            target.as_deref(),
+            kind,
+            crate::issue1534_debug::Event::ClipboardStarted,
+            crate::issue1534_debug::Outcome::Started,
+            false,
+            false,
+        );
+        let mut clipboard = match NativeClipboardDelivery::new(PasteShortcut::CtrlV) {
+            Ok(clipboard) => clipboard.with_diagnostics(operation, target, kind),
+            Err(_) => return InsertStatus::Failed,
+        };
+        match clipboard_delivery::copy_with(&mut clipboard, text, || true) {
+            Ok(_) => InsertStatus::CopiedFallback,
+            Err(_) => InsertStatus::Failed,
+        }
+    }
+
+    #[cfg(feature = "issue-1534-diagnostics")]
+    pub(crate) fn copy_fallback_diagnostic(
+        &self,
+        text: &str,
+        operation: crate::issue1534_debug::Operation,
+        target: Option<String>,
+    ) -> InsertStatus {
+        self.copy_streamed_diagnostic(
+            text,
+            operation,
+            target,
+            crate::issue1534_debug::OperationKind::RecoveryFallback,
+        )
+    }
 }
 
 impl Default for TextInserter {
@@ -183,6 +256,12 @@ struct NativeClipboardDelivery {
     clipboard: arboard::Clipboard,
     shortcut: PasteShortcut,
     receipt: Option<owned_clipboard::Receipt>,
+    #[cfg(feature = "issue-1534-diagnostics")]
+    diagnostic_operation: Option<crate::issue1534_debug::Operation>,
+    #[cfg(feature = "issue-1534-diagnostics")]
+    diagnostic_target: Option<String>,
+    #[cfg(feature = "issue-1534-diagnostics")]
+    diagnostic_kind: crate::issue1534_debug::OperationKind,
 }
 
 impl material_delivery::MaterialClipboard for NativeClipboardDelivery {
@@ -201,7 +280,48 @@ impl NativeClipboardDelivery {
             clipboard: arboard::Clipboard::new().map_err(|error| error.to_string())?,
             shortcut,
             receipt: None,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            diagnostic_operation: None,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            diagnostic_target: None,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            diagnostic_kind: crate::issue1534_debug::OperationKind::PasteTransaction,
         })
+    }
+
+    #[cfg(feature = "issue-1534-diagnostics")]
+    fn with_diagnostics(
+        mut self,
+        operation: crate::issue1534_debug::Operation,
+        target: Option<String>,
+        kind: crate::issue1534_debug::OperationKind,
+    ) -> Self {
+        self.diagnostic_operation = Some(operation);
+        self.diagnostic_target = target;
+        self.diagnostic_kind = kind;
+        self
+    }
+
+    fn diagnostic_event(
+        &self,
+        event: crate::issue1534_debug::Event,
+        outcome: crate::issue1534_debug::Outcome,
+        restore_requested: bool,
+    ) {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        if let Some(operation) = self.diagnostic_operation {
+            crate::issue1534_debug::clipboard_event(
+                operation,
+                self.diagnostic_target.as_deref(),
+                self.diagnostic_kind,
+                event,
+                outcome,
+                restore_requested,
+                self.receipt.is_some(),
+            );
+        }
+        #[cfg(not(feature = "issue-1534-diagnostics"))]
+        let _ = (event, outcome, restore_requested);
     }
 }
 
@@ -221,27 +341,55 @@ impl clipboard_delivery::ClipboardDelivery for NativeClipboardDelivery {
     }
 
     fn set_text(&mut self, text: &str) -> Result<(), String> {
-        clipboard_delivery::ClipboardDelivery::set_text_if_revision(self, text, None)?.then_some(()).ok_or_else(|| "clipboard ownership changed".into())
+        self.set_text_if_revision(text, None)?
+            .then_some(())
+            .ok_or_else(|| "clipboard ownership changed".into())
     }
     fn set_text_if_revision(&mut self, text: &str, expected: Option<u64>) -> Result<bool, String> {
-        let own_write = crate::dictation_references::self_write();
-        {
-            let receipt = match owned_clipboard::write_text(text, expected) {
-                Ok(receipt) => receipt,
-                Err(_) if expected.is_some() && expected != clipboard_sequence() => return Ok(false),
-                Err(error) => return Err(error),
-            };
-            own_write.commit_revision(Some(receipt.revision));
-            self.receipt = Some(receipt);
-            Ok(true)
+        let result = owned_clipboard::write_text(text, expected);
+        match result {
+            Ok(receipt) => {
+                let own_write = crate::dictation_references::self_write();
+                own_write.commit_revision(Some(receipt.revision));
+                self.receipt = Some(receipt);
+                self.diagnostic_event(
+                    crate::issue1534_debug::Event::ClipboardWriteReturned,
+                    crate::issue1534_debug::Outcome::Written,
+                    false,
+                );
+                self.diagnostic_event(
+                    crate::issue1534_debug::Event::ClipboardReceiptObserved,
+                    crate::issue1534_debug::Outcome::Observed,
+                    false,
+                );
+                Ok(true)
+            }
+            Err(_) if expected.is_some() && expected != clipboard_sequence() => {
+                self.diagnostic_event(
+                    crate::issue1534_debug::Event::ClipboardWriteReturned,
+                    crate::issue1534_debug::Outcome::OwnershipChanged,
+                    false,
+                );
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
     }
 
     fn owned_sequence(&self) -> Option<u64> {
-        { self.receipt.as_ref().map(|r| r.revision) }
+        self.receipt.as_ref().map(|r| r.revision)
     }
     fn owns_write(&mut self, revision: Option<u64>) -> bool {
-        { self.receipt.as_ref().is_some_and(|r| Some(r.revision) == revision && owned_clipboard::owns(r)) }
+        let owns = self
+            .receipt
+            .as_ref()
+            .is_some_and(|r| Some(r.revision) == revision && owned_clipboard::owns(r));
+        self.diagnostic_event(
+            crate::issue1534_debug::Event::ClipboardOwnershipChecked,
+            if owns { crate::issue1534_debug::Outcome::Stable } else { crate::issue1534_debug::Outcome::OwnershipChanged },
+            false,
+        );
+        owns
     }
 
     fn sequence(&self) -> Option<u64> {
@@ -249,11 +397,43 @@ impl clipboard_delivery::ClipboardDelivery for NativeClipboardDelivery {
     }
 
     fn paste(&mut self) -> Result<(), clipboard_delivery::DispatchError> {
-        simulate_windows_paste(self.shortcut)
+        self.diagnostic_event(
+            crate::issue1534_debug::Event::ClipboardDispatchReturned,
+            crate::issue1534_debug::Outcome::Started,
+            false,
+        );
+        let result = simulate_windows_paste(self.shortcut);
+        self.diagnostic_event(
+            crate::issue1534_debug::Event::ClipboardDispatchReturned,
+            match result {
+                Ok(()) => crate::issue1534_debug::Outcome::Sent,
+                Err(clipboard_delivery::DispatchError::NotSent) => crate::issue1534_debug::Outcome::NotSent,
+                Err(clipboard_delivery::DispatchError::OutcomeUnknown) => crate::issue1534_debug::Outcome::OutcomeUnknown,
+            },
+            false,
+        );
+        result
     }
 
     fn wait_for_consumption(&mut self) {
         std::thread::sleep(std::time::Duration::from_millis(750));
+        self.diagnostic_event(
+            crate::issue1534_debug::Event::ClipboardConsumptionReturned,
+            crate::issue1534_debug::Outcome::Observed,
+            false,
+        );
+    }
+
+    fn report_restore(&mut self, outcome: clipboard_delivery::RestoreOutcome) {
+        self.diagnostic_event(
+            crate::issue1534_debug::Event::ClipboardRestoreReturned,
+            match outcome {
+                clipboard_delivery::RestoreOutcome::Restored => crate::issue1534_debug::Outcome::Restored,
+                clipboard_delivery::RestoreOutcome::SkippedOwnershipChanged => crate::issue1534_debug::Outcome::OwnershipChanged,
+                clipboard_delivery::RestoreOutcome::Failed => crate::issue1534_debug::Outcome::Failed,
+            },
+            true,
+        );
     }
 }
 

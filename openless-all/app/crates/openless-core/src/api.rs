@@ -2529,13 +2529,35 @@ impl ActiveTextInsertion {
 
     async fn finish_streamed(&self, text: String) -> Result<InsertOutcome, BackendError> {
         if self.save_streamed_text_to_clipboard {
-            if let Err(error) = self.platform.copy(text).await {
+            let preservation_attempt = self.begin_insert_attempt("streamed_clipboard", &text);
+            log::info!(
+                "[insert-diagnostics] session_id={} attempt={} operation=streamed_clipboard stage=start",
+                self.session_id,
+                preservation_attempt,
+            );
+            if let Err(error) = self.platform.copy_streamed_text(text).await {
+                log::info!(
+                    "[insert-diagnostics] session_id={} attempt={} operation=streamed_clipboard stage=returned result={:?}",
+                    self.session_id,
+                    preservation_attempt,
+                    error.code,
+                );
                 if error.code == BackendErrorCode::OutcomeUnknown {
                     let _ = self.platform.cancel().await;
                     return Err(error);
                 }
                 log::warn!("failed to preserve streamed text on clipboard: {error}");
+                // The streamed write already delivered the document content. Do
+                // not send an empty finalization through the native adapter after
+                // a preservation-only side effect failed: some targets interpret
+                // that second operation as another input transaction.
+                return Ok(InsertOutcome::Inserted);
             }
+            log::info!(
+                "[insert-diagnostics] session_id={} attempt={} operation=streamed_clipboard stage=returned result=ok",
+                self.session_id,
+                preservation_attempt,
+            );
         }
         self.finish_platform(String::new()).await
     }

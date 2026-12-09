@@ -7,7 +7,9 @@
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(test, feature = "issue-1534-diagnostics"))]
 use std::sync::OnceLock;
+#[cfg(any(test, feature = "issue-1534-diagnostics"))]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const ATTEMPT: &str = "A1-evernote-sendinput-route";
@@ -37,6 +39,16 @@ pub(crate) enum Route {
     SendInput,
     ClipboardPaste,
     TsfFallback,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OperationKind {
+    #[default]
+    Unknown,
+    StreamedPreservation,
+    RecoveryFallback,
+    PasteTransaction,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -79,6 +91,13 @@ pub(crate) enum Event {
     DeliveryReturned,
     ForegroundChecked,
     TerminalMapped,
+    ClipboardStarted,
+    ClipboardWriteReturned,
+    ClipboardReceiptObserved,
+    ClipboardOwnershipChecked,
+    ClipboardDispatchReturned,
+    ClipboardConsumptionReturned,
+    ClipboardRestoreReturned,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -96,6 +115,12 @@ pub(crate) enum Outcome {
     Sent,
     CopiedFallback,
     Error,
+    Started,
+    Written,
+    Restored,
+    OwnershipChanged,
+    NotSent,
+    OutcomeUnknown,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +136,7 @@ pub(crate) enum TerminalStatus {
 pub(crate) struct Facts {
     pub(crate) target: TargetKind,
     pub(crate) route: Route,
+    pub(crate) operation_kind: OperationKind,
     pub(crate) expected_chars: u64,
     pub(crate) typed_chars: u64,
     pub(crate) foreground_matches: bool,
@@ -119,6 +145,9 @@ pub(crate) struct Facts {
     pub(crate) key_code: u64,
     pub(crate) matched: bool,
     pub(crate) injected: bool,
+    pub(crate) restore_requested: bool,
+    pub(crate) receipt_present: bool,
+    pub(crate) duration_ms: u64,
 }
 
 fn target_kind(target: Option<&str>) -> TargetKind {
@@ -193,6 +222,7 @@ pub(crate) fn begin(
         Facts {
             target: target_kind(target),
             route,
+            operation_kind: OperationKind::PasteTransaction,
             expected_chars: expected_chars.min(u64::MAX as usize) as u64,
             target_captured,
             ..Facts::default()
@@ -225,6 +255,7 @@ pub(crate) fn delivery_returned(
         Facts {
             target: target_kind(target),
             route,
+            operation_kind: OperationKind::PasteTransaction,
             expected_chars: expected_chars.min(u64::MAX as usize) as u64,
             typed_chars: typed_chars.unwrap_or_default().min(u64::MAX as usize) as u64,
             typed_chars_known: typed_chars.is_some() && full,
@@ -279,10 +310,47 @@ pub(crate) fn terminal(
         Facts {
             target: target_kind(target),
             route,
+            operation_kind: OperationKind::PasteTransaction,
             ..Facts::default()
         },
     );
 }
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn clipboard_event(
+    operation: Operation,
+    target: Option<&str>,
+    kind: OperationKind,
+    event: Event,
+    outcome: Outcome,
+    restore_requested: bool,
+    receipt_present: bool,
+) {
+    operation.record(
+        Probe::P5,
+        event,
+        outcome,
+        Facts {
+            target: target_kind(target),
+            route: Route::ClipboardPaste,
+            operation_kind: kind,
+            restore_requested,
+            receipt_present,
+            ..Facts::default()
+        },
+    );
+}
+
+#[cfg(not(feature = "issue-1534-diagnostics"))]
+pub(crate) fn clipboard_event(
+    _operation: Operation,
+    _target: Option<&str>,
+    _kind: OperationKind,
+    _event: Event,
+    _outcome: Outcome,
+    _restore_requested: bool,
+    _receipt_present: bool,
+) {}
 
 #[derive(Default, Serialize)]
 pub(crate) struct Health {

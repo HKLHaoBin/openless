@@ -895,6 +895,7 @@ impl DictationEngine for FixtureDictationEngine {
 #[derive(Clone)]
 pub struct FixtureTextInserter {
     outcome: Result<InsertOutcome, BackendError>,
+    streamed_copy_error: Option<BackendError>,
     actions: Arc<Mutex<Vec<FixtureInsertionAction>>>,
 }
 
@@ -903,6 +904,7 @@ pub enum FixtureInsertionAction {
     Prepare(SessionId),
     Write { session_id: SessionId, text: String },
     Insert { session_id: SessionId, text: String },
+    StreamedClipboard { session_id: SessionId, text: String },
     Copy { session_id: SessionId, text: String },
     Cancel(SessionId),
 }
@@ -911,6 +913,7 @@ impl FixtureTextInserter {
     pub fn with_outcome(outcome: InsertOutcome) -> Self {
         Self {
             outcome: Ok(outcome),
+            streamed_copy_error: None,
             actions: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -918,6 +921,18 @@ impl FixtureTextInserter {
     pub fn failing(error: BackendError) -> Self {
         Self {
             outcome: Err(error),
+            streamed_copy_error: None,
+            actions: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn with_streamed_clipboard_error(
+        outcome: InsertOutcome,
+        error: BackendError,
+    ) -> Self {
+        Self {
+            outcome: Ok(outcome),
+            streamed_copy_error: Some(error),
             actions: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -943,6 +958,7 @@ impl TextInserter for FixtureTextInserter {
         let session = FixtureTextInsertionSession {
             session_id,
             outcome: self.outcome.clone(),
+            streamed_copy_error: self.streamed_copy_error.clone(),
             actions: Arc::clone(&self.actions),
         };
         Box::pin(async move { Ok(Arc::new(session) as Arc<dyn TextInsertionSession>) })
@@ -953,6 +969,7 @@ impl TextInserter for FixtureTextInserter {
 struct FixtureTextInsertionSession {
     session_id: SessionId,
     outcome: Result<InsertOutcome, BackendError>,
+    streamed_copy_error: Option<BackendError>,
     actions: Arc<Mutex<Vec<FixtureInsertionAction>>>,
 }
 
@@ -978,6 +995,18 @@ impl TextInsertionSession for FixtureTextInsertionSession {
                 text,
             });
         Box::pin(async { Ok(()) })
+    }
+
+    fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
+        self.actions
+            .lock()
+            .expect("fixture inserter lock poisoned")
+            .push(FixtureInsertionAction::StreamedClipboard {
+                session_id: self.session_id,
+                text,
+            });
+        let result = self.streamed_copy_error.clone().map_or(Ok(()), Err);
+        Box::pin(async move { result })
     }
 
     fn finish(&self, text: String) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
