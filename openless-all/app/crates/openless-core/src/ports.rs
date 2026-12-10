@@ -1085,6 +1085,16 @@ pub trait TextInsertionSession: Send + Sync {
     fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<(), BackendError>> {
         self.copy(text)
     }
+    /// Close a streaming session whose text the streamed writes already delivered, when the
+    /// optional clipboard preservation side effect failed. The default keeps the historical
+    /// empty finalization because hosts use `finish` to join the streaming barrier and restore
+    /// their platform input state. A host whose empty finalization would issue another native
+    /// input transaction overrides this with a cleanup-only close.
+    fn finish_streamed_after_preservation_failure(
+        &self,
+    ) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
+        self.finish(String::new())
+    }
     fn finish(&self, final_text: String)
         -> BoxFuture<'static, Result<InsertOutcome, BackendError>>;
     fn cancel(&self) -> BoxFuture<'static, Result<(), BackendError>>;

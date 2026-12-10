@@ -46,9 +46,22 @@ pub(crate) enum Route {
 pub(crate) enum OperationKind {
     #[default]
     Unknown,
+    StreamedDelivery,
     StreamedPreservation,
     RecoveryFallback,
     PasteTransaction,
+    /// Cleanup-only close after streamed delivery; it must not type again.
+    StreamedClose,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ClipboardOwner {
+    #[default]
+    Unknown,
+    OwnProcess,
+    TargetProcess,
+    OtherProcess,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -98,6 +111,10 @@ pub(crate) enum Event {
     ClipboardDispatchReturned,
     ClipboardConsumptionReturned,
     ClipboardRestoreReturned,
+    ClipboardOperationReturned,
+    StreamChunkBegan,
+    StreamChunkReturned,
+    StreamedFinalizeSkipped,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -121,6 +138,7 @@ pub(crate) enum Outcome {
     OwnershipChanged,
     NotSent,
     OutcomeUnknown,
+    Skipped,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +166,20 @@ pub(crate) struct Facts {
     pub(crate) restore_requested: bool,
     pub(crate) receipt_present: bool,
     pub(crate) duration_ms: u64,
+    /// Streamed chunk this record belongs to; 0 when not a chunk boundary.
+    pub(crate) chunk_index: u64,
+    /// Whether the focused window still belonged to the captured target process.
+    pub(crate) focused_same: bool,
+    pub(crate) focused_present: bool,
+    /// Whether any target probe ran. False means the booleans below are not evidence.
+    pub(crate) target_probed: bool,
+    pub(crate) target_responsive: bool,
+    pub(crate) target_hung: bool,
+    pub(crate) clipboard_owner: ClipboardOwner,
+    /// Revision movement since the receipt was captured; 0 when unknown.
+    pub(crate) sequence_delta: u64,
+    pub(crate) sequence_known: bool,
+    pub(crate) target_class: WindowClass,
 }
 
 fn target_kind(target: Option<&str>) -> TargetKind {
@@ -351,6 +383,179 @@ pub(crate) fn clipboard_event(
     _restore_requested: bool,
     _receipt_present: bool,
 ) {}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WindowClass {
+    #[default]
+    Unknown,
+    Edit,
+    Richedit,
+    /// Chromium/Electron/WebView2 render hosts, including Evernote 11.
+    Chromium,
+    Other,
+}
+
+/// Facts about the captured target at one streamed chunk boundary. Every field is a
+/// bounded, non-identifying observation; no window title, path or document text is read.
+#[cfg(feature = "issue-1534-diagnostics")]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TargetProbe {
+    pub(crate) foreground_matches: bool,
+    pub(crate) focused_present: bool,
+    pub(crate) focused_same: bool,
+    pub(crate) responsive: bool,
+    pub(crate) hung: bool,
+    pub(crate) class: WindowClass,
+}
+
+static NEXT_STREAM_CHUNK: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_stream_chunk() -> u64 {
+    if cfg!(feature = "issue-1534-diagnostics") {
+        NEXT_STREAM_CHUNK.fetch_add(1, Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn stream_chunk(
+    operation: Operation,
+    target: Option<&str>,
+    chunk_index: u64,
+    expected_chars: usize,
+    typed_chars: Option<usize>,
+    began: bool,
+    probe: Option<TargetProbe>,
+) {
+    let outcome = if began {
+        Outcome::Started
+    } else if typed_chars.is_some_and(|typed| typed >= expected_chars) {
+        Outcome::Full
+    } else if typed_chars.is_some_and(|typed| typed > 0) {
+        Outcome::Partial
+    } else {
+        Outcome::Failed
+    };
+    let probed = probe.unwrap_or_default();
+    operation.record(
+        Probe::P4,
+        if began {
+            Event::StreamChunkBegan
+        } else {
+            Event::StreamChunkReturned
+        },
+        outcome,
+        Facts {
+            target: target_kind(target),
+            route: Route::SendInput,
+            operation_kind: OperationKind::StreamedDelivery,
+            expected_chars: expected_chars.min(u64::MAX as usize) as u64,
+            typed_chars: typed_chars.unwrap_or_default().min(u64::MAX as usize) as u64,
+            typed_chars_known: typed_chars.is_some(),
+            chunk_index,
+            foreground_matches: probed.foreground_matches,
+            focused_present: probed.focused_present,
+            focused_same: probed.focused_same,
+            target_probed: probe.is_some(),
+            target_responsive: probed.responsive,
+            target_hung: probed.hung,
+            target_class: probed.class,
+            ..Facts::default()
+        },
+    );
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn stream_chunk_returned(
+    operation: Operation,
+    target: Option<&str>,
+    chunk_index: u64,
+    expected_chars: usize,
+    typed_chars: Option<usize>,
+    probe: Option<TargetProbe>,
+) {
+    stream_chunk(
+        operation,
+        target,
+        chunk_index,
+        expected_chars,
+        typed_chars,
+        false,
+        probe,
+    );
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn clipboard_operation_returned(
+    operation: Operation,
+    target: Option<&str>,
+    kind: OperationKind,
+    outcome: Outcome,
+) {
+    operation.record(
+        Probe::P5,
+        Event::ClipboardOperationReturned,
+        outcome,
+        Facts {
+            target: target_kind(target),
+            route: Route::ClipboardPaste,
+            operation_kind: kind,
+            ..Facts::default()
+        },
+    );
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn streamed_finalize_skipped(operation: Operation, target: Option<&str>) {
+    operation.record(
+        Probe::P5,
+        Event::StreamedFinalizeSkipped,
+        Outcome::Skipped,
+        Facts {
+            target: target_kind(target),
+            route: Route::SendInput,
+            operation_kind: OperationKind::StreamedClose,
+            ..Facts::default()
+        },
+    );
+}
+
+#[cfg(feature = "issue-1534-diagnostics")]
+pub(crate) fn clipboard_ownership_checked(
+    operation: Operation,
+    target: Option<&str>,
+    kind: OperationKind,
+    owns: bool,
+    owner: ClipboardOwner,
+    sequence: Option<u64>,
+    receipt: Option<u64>,
+) {
+    let (sequence_delta, sequence_known) = match (sequence, receipt) {
+        (Some(sequence), Some(receipt)) => (sequence.saturating_sub(receipt), true),
+        _ => (0, false),
+    };
+    operation.record(
+        Probe::P5,
+        Event::ClipboardOwnershipChecked,
+        if owns {
+            Outcome::Stable
+        } else {
+            Outcome::OwnershipChanged
+        },
+        Facts {
+            target: target_kind(target),
+            route: Route::ClipboardPaste,
+            operation_kind: kind,
+            receipt_present: receipt.is_some(),
+            clipboard_owner: owner,
+            sequence_delta,
+            sequence_known,
+            ..Facts::default()
+        },
+    );
+}
 
 #[derive(Default, Serialize)]
 pub(crate) struct Health {

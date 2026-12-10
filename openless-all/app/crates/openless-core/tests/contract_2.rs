@@ -1,3 +1,4 @@
+use openless_core::testing::FixtureInsertionAction;
 use openless_core::{
     require_backend_contract_version, BackendEvent, BackendSnapshot, CredentialsStatus,
     DictationInsertStatus, DictationStateSnapshot, RemoteAuthResult, StartupSnapshot,
@@ -228,12 +229,53 @@ fn linux_facade_fields_follow_the_production_core_dtos() {
 
 #[tokio::test]
 async fn core_streams_polish_deltas_through_one_insertion_session() {
+    let actions = streamed_preservation_failure_actions(false).await;
+
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::Write { text, .. } if text == "你好"
+    )));
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::StreamedClipboard { text, .. } if text == "你好"
+    )));
+    // The default close still finalizes with empty text so hosts can join their streaming
+    // barrier and restore platform input state. The delivered text must not be sent again.
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::Insert { text, .. } if text.is_empty()
+    )));
+    assert!(!actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::Insert { text, .. } if text == "你好"
+    )));
+}
+
+#[tokio::test]
+async fn core_closes_streamed_session_without_empty_finalization_on_cleanup_only_host() {
+    let actions = streamed_preservation_failure_actions(true).await;
+
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::StreamedClipboard { text, .. } if text == "你好"
+    )));
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        FixtureInsertionAction::CloseStreamed { .. }
+    )));
+    // A host whose empty finalization would issue another native input transaction must be
+    // closed without reaching `finish` at all.
+    assert!(!actions
+        .iter()
+        .any(|action| matches!(action, FixtureInsertionAction::Insert { .. })));
+}
+
+/// Drives one streamed dictation whose preservation copy fails, for both close policies.
+async fn streamed_preservation_failure_actions(cleanup_only: bool) -> Vec<FixtureInsertionAction> {
     use std::sync::Arc;
 
     use openless_core::shared_types::WindowsInsertionMode;
-    use openless_core::testing::{
-        FixtureDictationEngine, FixtureInsertionAction, FixtureTextInserter,
-    };
+    use openless_core::testing::{FixtureDictationEngine, FixtureTextInserter};
     use openless_core::{
         BackendConfig, BackendDependencies, InMemoryCredentialStore, InsertOutcome,
         NoopSettingsRuntime, PolishDelta, SettingsUpdateOptions, TokioTaskSpawner,
@@ -243,13 +285,18 @@ async fn core_streams_polish_deltas_through_one_insertion_session() {
         "openless-contract-streaming-{}",
         uuid::Uuid::new_v4().simple()
     ));
-    let inserter = FixtureTextInserter::with_streamed_clipboard_error(
-        InsertOutcome::Inserted,
-        openless_core::BackendError::new(
-            openless_core::BackendErrorCode::Platform,
-            "clipboard preservation failed",
-        ),
+    let error = openless_core::BackendError::new(
+        openless_core::BackendErrorCode::Platform,
+        "clipboard preservation failed",
     );
+    let inserter = if cleanup_only {
+        FixtureTextInserter::with_streamed_clipboard_error_and_cleanup_close(
+            InsertOutcome::Inserted,
+            error,
+        )
+    } else {
+        FixtureTextInserter::with_streamed_clipboard_error(InsertOutcome::Inserted, error)
+    };
     let credential_store = Arc::new(InMemoryCredentialStore::default());
     openless_core::CredentialStore::write(
         credential_store.as_ref(),
@@ -303,18 +350,7 @@ async fn core_streams_polish_deltas_through_one_insertion_session() {
     backend.start_dictation().await.unwrap();
     backend.stop_dictation().await.unwrap();
 
-    assert!(inserter.actions().iter().any(|action| matches!(
-        action,
-        FixtureInsertionAction::Write { text, .. } if text == "你好"
-    )));
     let actions = inserter.actions();
-    assert!(actions.iter().any(|action| matches!(
-        action,
-        FixtureInsertionAction::StreamedClipboard { text, .. } if text == "你好"
-    )));
-    assert!(!actions.iter().any(|action| matches!(
-        action,
-        FixtureInsertionAction::Insert { text, .. } if text.is_empty()
-    )));
     let _ = std::fs::remove_dir_all(data_dir);
+    actions
 }

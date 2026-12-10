@@ -34,6 +34,10 @@ pub trait ClipboardDelivery {
     fn owns_write(&mut self, receipt: Option<u64>) -> bool {
         revision_matches(receipt, self.sequence())
     }
+    /// Optional preservation may use a native payload receipt; paste and restore remain strict.
+    fn owns_content(&mut self, receipt: Option<u64>) -> bool {
+        self.owns_write(receipt)
+    }
     fn paste(&mut self) -> Result<(), DispatchError>;
     fn wait_for_consumption(&mut self);
     fn report_restore(&mut self, _outcome: RestoreOutcome) {}
@@ -75,7 +79,7 @@ pub fn copy_with(
         return Err("clipboard write was not retained".into());
     }
     let receipt = clipboard.owned_sequence();
-    if !clipboard.owns_write(receipt) {
+    if !clipboard.owns_content(receipt) {
         return Err("clipboard ownership changed".into());
     }
     Ok(receipt)

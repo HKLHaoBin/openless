@@ -77,6 +77,7 @@ impl TextInserter {
         shortcut: PasteShortcut,
         operation: crate::issue1534_debug::Operation,
         target: Option<String>,
+        target_process_id: Option<u32>,
         kind: crate::issue1534_debug::OperationKind,
         still_current: impl FnMut() -> bool,
     ) -> InsertStatus {
@@ -93,7 +94,7 @@ impl TextInserter {
             Ok(clipboard) => clipboard,
             Err(_) => return InsertStatus::Failed,
         };
-        let mut clipboard = clipboard.with_diagnostics(operation, target, kind);
+        let mut clipboard = clipboard.with_diagnostics(operation, target, target_process_id, kind);
         clipboard_delivery::insert_with(&mut clipboard, text, restore, None, still_current)
     }
 
@@ -177,6 +178,7 @@ impl TextInserter {
         text: &str,
         operation: crate::issue1534_debug::Operation,
         target: Option<String>,
+        target_process_id: Option<u32>,
         kind: crate::issue1534_debug::OperationKind,
     ) -> InsertStatus {
         if text.is_empty() {
@@ -192,10 +194,24 @@ impl TextInserter {
             false,
         );
         let mut clipboard = match NativeClipboardDelivery::new(PasteShortcut::CtrlV) {
-            Ok(clipboard) => clipboard.with_diagnostics(operation, target, kind),
+            Ok(clipboard) => {
+                clipboard.with_diagnostics(operation, target, target_process_id, kind)
+            }
             Err(_) => return InsertStatus::Failed,
         };
-        match clipboard_delivery::copy_with(&mut clipboard, text, || true) {
+        let result = clipboard_delivery::copy_with(&mut clipboard, text, || true);
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::clipboard_operation_returned(
+            operation,
+            clipboard.diagnostic_target.as_deref(),
+            kind,
+            if result.is_ok() {
+                crate::issue1534_debug::Outcome::Written
+            } else {
+                crate::issue1534_debug::Outcome::Failed
+            },
+        );
+        match result {
             Ok(_) => InsertStatus::CopiedFallback,
             Err(_) => InsertStatus::Failed,
         }
@@ -207,11 +223,13 @@ impl TextInserter {
         text: &str,
         operation: crate::issue1534_debug::Operation,
         target: Option<String>,
+        target_process_id: Option<u32>,
     ) -> InsertStatus {
         self.copy_streamed_diagnostic(
             text,
             operation,
             target,
+            target_process_id,
             crate::issue1534_debug::OperationKind::RecoveryFallback,
         )
     }
@@ -261,6 +279,8 @@ struct NativeClipboardDelivery {
     #[cfg(feature = "issue-1534-diagnostics")]
     diagnostic_target: Option<String>,
     #[cfg(feature = "issue-1534-diagnostics")]
+    diagnostic_target_process_id: Option<u32>,
+    #[cfg(feature = "issue-1534-diagnostics")]
     diagnostic_kind: crate::issue1534_debug::OperationKind,
 }
 
@@ -285,6 +305,8 @@ impl NativeClipboardDelivery {
             #[cfg(feature = "issue-1534-diagnostics")]
             diagnostic_target: None,
             #[cfg(feature = "issue-1534-diagnostics")]
+            diagnostic_target_process_id: None,
+            #[cfg(feature = "issue-1534-diagnostics")]
             diagnostic_kind: crate::issue1534_debug::OperationKind::PasteTransaction,
         })
     }
@@ -294,10 +316,12 @@ impl NativeClipboardDelivery {
         mut self,
         operation: crate::issue1534_debug::Operation,
         target: Option<String>,
+        target_process_id: Option<u32>,
         kind: crate::issue1534_debug::OperationKind,
     ) -> Self {
         self.diagnostic_operation = Some(operation);
         self.diagnostic_target = target;
+        self.diagnostic_target_process_id = target_process_id;
         self.diagnostic_kind = kind;
         self
     }
@@ -322,6 +346,25 @@ impl NativeClipboardDelivery {
         }
         #[cfg(not(feature = "issue-1534-diagnostics"))]
         let _ = (event, outcome, restore_requested);
+    }
+
+    fn report_ownership(&self, _phase: &'static str, owns: bool, revision: Option<u64>) {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        if let Some(operation) = self.diagnostic_operation {
+            let (owner, sequence) =
+                crate::issue1534_target::clipboard_owner(self.diagnostic_target_process_id);
+            crate::issue1534_debug::clipboard_ownership_checked(
+                operation,
+                self.diagnostic_target.as_deref(),
+                self.diagnostic_kind,
+                owns,
+                owner,
+                sequence,
+                revision,
+            );
+        }
+        #[cfg(not(feature = "issue-1534-diagnostics"))]
+        let _ = (owns, revision);
     }
 }
 
@@ -384,11 +427,18 @@ impl clipboard_delivery::ClipboardDelivery for NativeClipboardDelivery {
             .receipt
             .as_ref()
             .is_some_and(|r| Some(r.revision) == revision && owned_clipboard::owns(r));
-        self.diagnostic_event(
-            crate::issue1534_debug::Event::ClipboardOwnershipChecked,
-            if owns { crate::issue1534_debug::Outcome::Stable } else { crate::issue1534_debug::Outcome::OwnershipChanged },
-            false,
-        );
+        self.report_ownership("owns_write", owns, revision);
+        owns
+    }
+
+    fn owns_content(&mut self, revision: Option<u64>) -> bool {
+        // The native receipt carries the marker and exact payload digest. This is only used
+        // for optional streamed preservation; paste and restore still use owns_write().
+        let owns = self
+            .receipt
+            .as_ref()
+            .is_some_and(|r| owned_clipboard::offers(r));
+        self.report_ownership("owns_content", owns, revision);
         owns
     }
 

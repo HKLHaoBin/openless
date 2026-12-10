@@ -2547,11 +2547,16 @@ impl ActiveTextInsertion {
                     return Err(error);
                 }
                 log::warn!("failed to preserve streamed text on clipboard: {error}");
-                // The streamed write already delivered the document content. Do
-                // not send an empty finalization through the native adapter after
-                // a preservation-only side effect failed: some targets interpret
-                // that second operation as another input transaction.
-                return Ok(InsertOutcome::Inserted);
+                // The streamed write already delivered the document content. Do not send an
+                // empty finalization through the native adapter after a preservation-only side
+                // effect failed: some targets interpret that second operation as another input
+                // transaction. The session still has to close, because hosts use finalization to
+                // join their streaming barrier and restore platform input state; adapters whose
+                // empty finalization would type again override the close with cleanup only.
+                return self
+                    .platform
+                    .finish_streamed_after_preservation_failure()
+                    .await;
             }
             log::info!(
                 "[insert-diagnostics] session_id={} attempt={} operation=streamed_clipboard stage=returned result=ok",

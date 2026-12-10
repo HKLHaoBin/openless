@@ -31,6 +31,8 @@ mod insertion;
 mod dictation_references;
 mod issue1266_debug;
 mod issue1534_debug;
+#[cfg(feature = "issue-1534-diagnostics")]
+mod issue1534_target;
 mod llm_gemini;
 mod macos_mic_mode;
 mod mouse_dictation;

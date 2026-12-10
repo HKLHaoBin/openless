@@ -101,6 +101,20 @@ pub(super) fn owns(receipt: &Receipt) -> bool {
         GlobalUnlock(memory); matches
     }
 }
+/// Content identity only: our unique marker token plus the exact payload digest. Unlike
+/// `owns`, a later global revision does not reject a payload we still offer.
+pub(super) fn offers(receipt: &Receipt) -> bool {
+    let Ok(_clipboard) = Clipboard::open() else { return false; };
+    unsafe {
+        if !same(format(MARKER), receipt.token.as_bytes()) { return false; }
+        let Ok(format_id) = receipt.format.parse() else { return false; };
+        let memory = GetClipboardData(format_id); if memory.is_null() { return false; }
+        let size = GlobalSize(memory); if size < receipt.size { return false; }
+        let data = GlobalLock(memory); if data.is_null() { return false; }
+        let matches = digest(std::slice::from_raw_parts(data, receipt.size)) == receipt.digest;
+        GlobalUnlock(memory); matches
+    }
+}
 pub(super) fn is_own_offer() -> bool {
     let token = {
         let Ok(_clipboard) = Clipboard::open() else { return false; };

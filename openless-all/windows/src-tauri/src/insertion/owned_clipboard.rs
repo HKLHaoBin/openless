@@ -25,4 +25,8 @@ pub(crate) fn write_image(path: &Path) -> Result<Receipt, String> {
     native::write_image(path, bytes)
 }
 pub(crate) fn owns(receipt: &Receipt) -> bool { native::owns(receipt) }
+/// Whether the clipboard still offers this exact marked payload, ignoring later revision
+/// movement. A third-party clipboard manager may re-publish the same data and bump the
+/// global sequence without replacing our content; sequence equality cannot see that.
+pub(crate) fn offers(receipt: &Receipt) -> bool { native::offers(receipt) }
 pub(crate) fn is_own_offer() -> bool { native::is_own_offer() }

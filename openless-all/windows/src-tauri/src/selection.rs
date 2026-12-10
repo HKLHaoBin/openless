@@ -56,6 +56,18 @@ struct WindowsSelectionTarget {
 }
 
 impl SelectionInsertionTarget {
+    /// Bounded identity used by the opt-in Issue #1534 probe: foreground window, focused
+    /// window and the captured foreground process. No path, title or document text.
+    #[cfg(feature = "issue-1534-diagnostics")]
+    pub(crate) fn issue1534_probe(&self) -> Option<(usize, usize, u32)> {
+        let target = self.windows?;
+        Some((
+            target.foreground_window,
+            target.focused_window,
+            target.focused_process_id,
+        ))
+    }
+
     pub(crate) fn ime_submit_target(&self) -> Option<crate::windows_ime_ipc::ImeSubmitTarget> {
         use crate::windows_ime_ipc::ImeSubmitTarget;
 

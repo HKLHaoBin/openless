@@ -4463,6 +4463,8 @@ impl CoreTextInserter for TauriTextInserter {
                 windows_ime,
                 ime_target,
                 composition: Arc::new(WindowsComposition::new()),
+                #[cfg(feature = "issue-1534-diagnostics")]
+                diagnostic_operation: crate::issue1534_debug::Operation::new(),
             });
             if session.context.insertion.composition_input && !crate::dictation_references::active(session_id) {
                 log::info!(
@@ -4506,6 +4508,8 @@ struct TauriTextInsertionSession {
     windows_ime: Arc<crate::windows_ime_session::WindowsImeSessionController>,
     ime_target: Option<crate::windows_ime_ipc::ImeSubmitTarget>,
     composition: Arc<WindowsComposition>,
+    #[cfg(feature = "issue-1534-diagnostics")]
+    diagnostic_operation: crate::issue1534_debug::Operation,
 }
 
 /// Composition ownership is stable for one insertion session while submit tokens change per request.
@@ -4838,6 +4842,36 @@ impl TauriTextInsertionSession {
         if crate::dictation_references::active(self.session_id) {
             return Err(BackendError::new(BackendErrorCode::Unsupported, "materials require ordered final delivery"));
         }
+        #[cfg(feature = "issue-1534-diagnostics")]
+        let diagnostic = {
+            let (foreground, focused, pid) = match self.insertion_target.issue1534_probe() {
+                Some(target) => target,
+                None => (0, 0, 0),
+            };
+            (
+                self.diagnostic_operation,
+                crate::issue1534_debug::next_stream_chunk(),
+                issue1534_target_name(&self.insertion_target),
+                (foreground, focused, pid),
+                text.chars().count(),
+            )
+        };
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::stream_chunk(
+            diagnostic.0,
+            diagnostic.2.as_deref(),
+            diagnostic.1,
+            diagnostic.4,
+            None,
+            true,
+            (diagnostic.3.1 != 0).then(|| {
+                crate::issue1534_target::probe_target(
+                    diagnostic.3.0,
+                    diagnostic.3.1,
+                    diagnostic.3.2,
+                )
+            }),
+        );
         self.restore_insertion_target()?;
         {
             // Defense in depth: composition owns the document until Finish. Typing
@@ -4872,6 +4906,21 @@ impl TauriTextInsertionSession {
                     format!("join Tauri streaming insertion task: {error}"),
                 )
             })?;
+            #[cfg(feature = "issue-1534-diagnostics")]
+            crate::issue1534_debug::stream_chunk_returned(
+                diagnostic.0,
+                diagnostic.2.as_deref(),
+                diagnostic.1,
+                diagnostic.4,
+                Some(written),
+                (diagnostic.3.1 != 0).then(|| {
+                    crate::issue1534_target::probe_target(
+                        diagnostic.3.0,
+                        diagnostic.3.1,
+                        diagnostic.3.2,
+                    )
+                }),
+            );
             Ok(InsertWriteResult {
                 written_chars: written,
             })
@@ -5134,30 +5183,38 @@ impl TauriTextInsertionSession {
         })?
     }
 
-    async fn copy_streamed_text(&self, text: String) -> Result<InsertOutcome, BackendError> {
+    pub(crate) fn copy_streamed_text(&self, text: String) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
         #[cfg(feature = "issue-1534-diagnostics")]
-        let operation = crate::issue1534_debug::Operation::new();
+        let diagnostic_operation = self.diagnostic_operation;
         #[cfg(feature = "issue-1534-diagnostics")]
         let target_name = issue1534_target_name(&self.insertion_target);
-        tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(feature = "issue-1534-diagnostics")]
-            let status = crate::insertion::TextInserter::new().copy_streamed_diagnostic(
-                &text,
-                operation,
-                target_name,
-                crate::issue1534_debug::OperationKind::StreamedPreservation,
-            );
-            #[cfg(not(feature = "issue-1534-diagnostics"))]
-            let status = crate::insertion::TextInserter::new().copy_fallback(&text);
-            map_insert_status(status)
+        #[cfg(feature = "issue-1534-diagnostics")]
+        let target_process_id = self
+            .insertion_target
+            .issue1534_probe()
+            .map(|(_, _, pid)| pid);
+        Box::pin(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                #[cfg(feature = "issue-1534-diagnostics")]
+                let status = crate::insertion::TextInserter::new().copy_streamed_diagnostic(
+                    &text,
+                    diagnostic_operation,
+                    target_name,
+                    target_process_id,
+                    crate::issue1534_debug::OperationKind::StreamedPreservation,
+                );
+                #[cfg(not(feature = "issue-1534-diagnostics"))]
+                let status = crate::insertion::TextInserter::new().copy_fallback(&text);
+                map_insert_status(status)
+            })
+            .await
+            .map_err(|error| {
+                BackendError::new(
+                    BackendErrorCode::Internal,
+                    format!("join Tauri streamed clipboard task: {error}"),
+                )
+            })?
         })
-        .await
-        .map_err(|error| {
-            BackendError::new(
-                BackendErrorCode::Internal,
-                format!("join Tauri streamed clipboard task: {error}"),
-            )
-        })?
     }
 
 
@@ -5181,6 +5238,8 @@ impl TauriTextInsertionSession {
                     None,
                     #[cfg(feature = "issue-1534-diagnostics")]
                     crate::issue1534_debug::Operation::new(),
+                    #[cfg(feature = "issue-1534-diagnostics")]
+                    target.issue1534_probe().map(|(_, _, pid)| pid),
                     #[cfg(feature = "issue-1534-diagnostics")]
                     crate::issue1534_debug::OperationKind::RecoveryFallback,
                     || windows_paste_target_allows(params.insert_at_current_cursor, &target),
@@ -5241,6 +5300,37 @@ impl TextInsertionSession for TauriTextInsertionSession {
 
     fn supports_zero_typed_final_fallback(&self) -> bool {
         true
+    }
+
+    fn finish_streamed_after_preservation_failure(
+        &self,
+    ) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
+        // SendInput streaming holds no native composition, and the streamed writes already
+        // delivered the text. Close without another native input transaction, but keep a live
+        // composition on the ordinary finalization so its cleanup still runs.
+        if self.composition_in_use() || self.composition_cleanup_required() {
+            return self.finish(String::new());
+        }
+        let session = self.clone();
+        Box::pin(async move {
+            if session.finished.swap(true, Ordering::AcqRel) {
+                return Err(BackendError::new(
+                    BackendErrorCode::InvalidState,
+                    "text insertion session is already closed",
+                ));
+            }
+            #[cfg(feature = "issue-1534-diagnostics")]
+            crate::issue1534_debug::streamed_finalize_skipped(
+                session.diagnostic_operation,
+                issue1534_target_name(&session.insertion_target).as_deref(),
+            );
+            if let Err(error) = session.restore_platform_state().await {
+                log::warn!(
+                    "[core-adapter] restore input state after streamed delivery failed: {error}"
+                );
+            }
+            Ok(InsertOutcome::Inserted)
+        })
     }
 
     fn write(&self, text: String) -> BoxFuture<'static, Result<InsertWriteResult, BackendError>> {
@@ -5368,6 +5458,7 @@ fn windows_clipboard_paste_fallback_guarded(
     text: &str,
     #[cfg(feature = "issue-1534-diagnostics")] target_name: Option<&str>,
     #[cfg(feature = "issue-1534-diagnostics")] operation: crate::issue1534_debug::Operation,
+    #[cfg(feature = "issue-1534-diagnostics")] target_process_id: Option<u32>,
     #[cfg(feature = "issue-1534-diagnostics")] kind: crate::issue1534_debug::OperationKind,
     still_current: impl FnMut() -> bool,
 ) -> crate::types::InsertStatus {
@@ -5381,6 +5472,7 @@ fn windows_clipboard_paste_fallback_guarded(
                 params.paste_shortcut,
                 operation,
                 target_name.map(str::to_owned),
+                target_process_id,
                 kind,
                 still_current,
             )
@@ -5404,11 +5496,19 @@ fn windows_clipboard_paste_fallback_guarded(
         crate::types::InsertStatus::Failed | crate::types::InsertStatus::NotRequested
     ) {
         #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::clipboard_operation_returned(
+            operation,
+            target_name,
+            kind,
+            crate::issue1534_debug::Outcome::Failed,
+        );
+        #[cfg(feature = "issue-1534-diagnostics")]
         {
             inserter.copy_fallback_diagnostic(
                 text,
                 operation,
                 target_name.map(str::to_owned),
+                target_process_id,
             )
         }
         #[cfg(not(feature = "issue-1534-diagnostics"))]
@@ -5416,6 +5516,19 @@ fn windows_clipboard_paste_fallback_guarded(
             inserter.copy_fallback(text)
         }
     } else {
+        #[cfg(feature = "issue-1534-diagnostics")]
+        crate::issue1534_debug::clipboard_operation_returned(
+            operation,
+            target_name,
+            kind,
+            match status {
+                crate::types::InsertStatus::Inserted
+                | crate::types::InsertStatus::PasteSent => crate::issue1534_debug::Outcome::Sent,
+                crate::types::InsertStatus::CopiedFallback => crate::issue1534_debug::Outcome::Written,
+                crate::types::InsertStatus::Failed
+                | crate::types::InsertStatus::NotRequested => crate::issue1534_debug::Outcome::Failed,
+            },
+        );
         status
     }
 }
@@ -5482,6 +5595,8 @@ fn windows_unicode_fallback(
             #[cfg(feature = "issue-1534-diagnostics")]
             operation,
             #[cfg(feature = "issue-1534-diagnostics")]
+            target.issue1534_probe().map(|(_, _, pid)| pid),
+            #[cfg(feature = "issue-1534-diagnostics")]
             crate::issue1534_debug::OperationKind::RecoveryFallback,
             || windows_paste_target_allows(params.insert_at_current_cursor, target),
         );
@@ -5547,6 +5662,8 @@ fn windows_unicode_fallback(
             target_name,
             #[cfg(feature = "issue-1534-diagnostics")]
             operation,
+            #[cfg(feature = "issue-1534-diagnostics")]
+            target.issue1534_probe().map(|(_, _, pid)| pid),
             #[cfg(feature = "issue-1534-diagnostics")]
             crate::issue1534_debug::OperationKind::RecoveryFallback,
             || windows_paste_target_allows(params.insert_at_current_cursor, target),

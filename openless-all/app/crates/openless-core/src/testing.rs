@@ -896,6 +896,7 @@ impl DictationEngine for FixtureDictationEngine {
 pub struct FixtureTextInserter {
     outcome: Result<InsertOutcome, BackendError>,
     streamed_copy_error: Option<BackendError>,
+    streamed_cleanup_only: bool,
     actions: Arc<Mutex<Vec<FixtureInsertionAction>>>,
 }
 
@@ -905,6 +906,8 @@ pub enum FixtureInsertionAction {
     Write { session_id: SessionId, text: String },
     Insert { session_id: SessionId, text: String },
     StreamedClipboard { session_id: SessionId, text: String },
+    /// Host-specific cleanup-only close after streamed delivery and a failed preservation copy.
+    CloseStreamed { session_id: SessionId },
     Copy { session_id: SessionId, text: String },
     Cancel(SessionId),
 }
@@ -914,6 +917,7 @@ impl FixtureTextInserter {
         Self {
             outcome: Ok(outcome),
             streamed_copy_error: None,
+            streamed_cleanup_only: false,
             actions: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -922,6 +926,7 @@ impl FixtureTextInserter {
         Self {
             outcome: Err(error),
             streamed_copy_error: None,
+            streamed_cleanup_only: false,
             actions: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -933,6 +938,21 @@ impl FixtureTextInserter {
         Self {
             outcome: Ok(outcome),
             streamed_copy_error: Some(error),
+            streamed_cleanup_only: false,
+            actions: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Streams text, fails the preservation copy, and closes the session without an empty
+    /// finalization, mirroring a host whose empty finalization would type again.
+    pub fn with_streamed_clipboard_error_and_cleanup_close(
+        outcome: InsertOutcome,
+        error: BackendError,
+    ) -> Self {
+        Self {
+            outcome: Ok(outcome),
+            streamed_copy_error: Some(error),
+            streamed_cleanup_only: true,
             actions: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -959,6 +979,7 @@ impl TextInserter for FixtureTextInserter {
             session_id,
             outcome: self.outcome.clone(),
             streamed_copy_error: self.streamed_copy_error.clone(),
+            streamed_cleanup_only: self.streamed_cleanup_only,
             actions: Arc::clone(&self.actions),
         };
         Box::pin(async move { Ok(Arc::new(session) as Arc<dyn TextInsertionSession>) })
@@ -970,6 +991,7 @@ struct FixtureTextInsertionSession {
     session_id: SessionId,
     outcome: Result<InsertOutcome, BackendError>,
     streamed_copy_error: Option<BackendError>,
+    streamed_cleanup_only: bool,
     actions: Arc<Mutex<Vec<FixtureInsertionAction>>>,
 }
 
@@ -1007,6 +1029,23 @@ impl TextInsertionSession for FixtureTextInsertionSession {
             });
         let result = self.streamed_copy_error.clone().map_or(Ok(()), Err);
         Box::pin(async move { result })
+    }
+
+    fn finish_streamed_after_preservation_failure(
+        &self,
+    ) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
+        if self.streamed_cleanup_only {
+            self.actions
+                .lock()
+                .expect("fixture inserter lock poisoned")
+                .push(FixtureInsertionAction::CloseStreamed {
+                    session_id: self.session_id,
+                });
+            let outcome = self.outcome.clone();
+            return Box::pin(async move { outcome });
+        }
+        // Default hosts still run the empty finalization to release native state.
+        self.finish(String::new())
     }
 
     fn finish(&self, text: String) -> BoxFuture<'static, Result<InsertOutcome, BackendError>> {
