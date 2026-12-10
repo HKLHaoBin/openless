@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  rmSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -44,6 +45,7 @@ const KOTLIN_FILES = [
   'OpenLessOverlayService.kt',
   'OpenLessOverlayBridge.kt',
   'OpenLessAccessibilityService.kt',
+  'OpenLessAccessibilitySelection.kt',
   'OpenLessAccessibilityResult.kt',
   'OpenLessAccessibilityTarget.kt',
   'OpenLessPasteVerification.kt',
@@ -53,19 +55,22 @@ const KOTLIN_FILES = [
   'OpenLessShizukuUserServiceClient.kt',
   'ShizukuPermissionActivity.kt',
   'OpenLessAccessibilityCommandReceiver.kt',
+  'OpenLessVocabularyReceiver.kt',
   'OverlayPermissionActivity.kt',
   'OpenLessUpdateInstaller.kt',
   'OpenLessContentReader.kt',
   'OpenLessContentWriter.kt',
   'OpenLessImeService.kt',
-  'DictationSpan.kt',
-  'ImeLearningPolicy.kt',
-  'ImePrivacyPolicy.kt',
-  'OpenLessRime.kt',
   'PendingEditReplacement.kt',
-  'RimePinyinController.kt',
+  'ImeLearningPolicy.kt',
+  'DictationSpan.kt',
+  'ImePrivacyPolicy.kt',
   'StrokeInputController.kt',
   'StrokeInput.kt',
+  'OpenLessRime.kt',
+  'RimePinyinController.kt',
+  'LegacyPinyinBackup.kt',
+  'OpenLessSettingsExport.kt',
   'StrokePhraseRepository.kt',
   'StrokeUserFrequency.kt',
   'EnglishCandidateProvider.kt',
@@ -79,15 +84,26 @@ const KOTLIN_FILES = [
 ];
 
 const KOTLIN_TEST_FILES = [
+  'ImeLearningPolicyTest.kt',
+  'PendingEditReplacementTest.kt',
+  'DictationSpanTest.kt',
+  'ImePrivacyPolicyTest.kt',
+  'LatinInputModeTest.kt',
   'OpenLessContentReaderTest.kt',
   'OpenLessCredentialCipherTest.kt',
   'OpenLessShizukuBridgeTest.kt',
   'OpenLessAccessibilityResultTest.kt',
+  'OpenLessAccessibilitySelectionTest.kt',
+  'OpenLessOverlayStateTest.kt',
   'OpenLessAccessibilityTargetTest.kt',
   'OpenLessPasteVerificationTest.kt',
   'OpenLessAccessibilityComponentIdsTest.kt',
 ];
-const KOTLIN_ANDROID_TEST_FILES = ['OpenLessCredentialVaultInstrumentedTest.kt'];
+const KOTLIN_ANDROID_TEST_FILES = [
+  'OpenLessCredentialVaultInstrumentedTest.kt',
+  'ImeLearningMigrationTest.kt',
+  'RimeEngineIntegrationTest.kt',
+];
 
 const XML_FILES = [
   ['res/xml/openless_accessibility_config.xml', 'openless_accessibility_config.xml'],
@@ -233,7 +249,10 @@ function mergeStringsXml(dryRun) {
         'OpenLess uses accessibility to detect the keyboard and paste dictation results without switching your current keyboard.',
       openless_ime_label: 'OpenLess Voice',
     });
-    const merged = mergeMissingStringResources(generatedStrings.content, SHIZUKU_STRINGS_BY_LOCALE.values);
+    const merged = mergeMissingStringResources(
+      generatedStrings.content,
+      SHIZUKU_STRINGS_BY_LOCALE.values,
+    );
     if (!dryRun) {
       writeFileSync(stringsPath, merged.content, 'utf8');
       console.log(`Merged OpenLess strings into ${stringsPath}`);
@@ -348,7 +367,10 @@ function ensureInstrumentationRunner(dryRun) {
 function ensureMainActivityOpen(dryRun) {
   if (!existsSync(mainActivityPath)) return;
   const existing = readFileSync(mainActivityPath, 'utf8');
-  const updated = existing.replace(/(?:open\s+)*class MainActivity\s*:/, 'open class MainActivity:');
+  const updated = existing.replace(
+    /(?:open\s+)*class MainActivity\s*:/,
+    'open class MainActivity:',
+  );
   if (updated === existing) return;
   if (dryRun) {
     console.log(`[dry-run] Would make MainActivity inheritable for background warmup`);
@@ -377,6 +399,29 @@ function main() {
   copyDirectoryContents(androidIconRoot, resDest, dryRun);
   if (existsSync(androidAssetsRoot)) {
     copyDirectoryContents(androidAssetsRoot, assetsDest, dryRun);
+  }
+  // Generated projects survive upgrades. Retire only known obsolete files so
+  // an incremental build cannot keep packaging the removed pinyin engine.
+  for (const name of [
+    'LitePinyinController.kt',
+    'LitePinyinRepository.kt',
+    'LitePinyinUserFrequency.kt',
+    'LitePinyinLearnedPhrases.kt',
+  ]) {
+    const path = join(kotlinDest, name);
+    if (dryRun) console.log(`[dry-run] Would remove retired source ${path}`);
+    else rmSync(path, { force: true });
+  }
+  for (const name of [
+    'pinyin_chars.tsv',
+    'pinyin_phrases.tsv',
+    'pinyin_chars.LICENSE.txt',
+    'pinyin_phrases.LICENSE.txt',
+    'pinyin_dictionary_meta.json',
+  ]) {
+    const path = join(assetsDest, name);
+    if (dryRun) console.log(`[dry-run] Would remove retired asset ${path}`);
+    else rmSync(path, { force: true });
   }
   copyNamedFiles(KOTLIN_FILES, kotlinRoot, kotlinDest, dryRun);
   ensureMainActivityOpen(dryRun);
