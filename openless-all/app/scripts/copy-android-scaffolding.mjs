@@ -403,11 +403,7 @@ function main() {
   // Generated projects survive upgrades. Retire only known obsolete files so
   // an incremental build cannot keep packaging the removed pinyin engine.
   for (const name of [
-    'LitePinyinController.kt',
-    'LitePinyinRepository.kt',
-    'LitePinyinUserFrequency.kt',
-    'LitePinyinLearnedPhrases.kt',
-  ]) {
+          ]) {
     const path = join(kotlinDest, name);
     if (dryRun) console.log(`[dry-run] Would remove retired source ${path}`);
     else rmSync(path, { force: true });
