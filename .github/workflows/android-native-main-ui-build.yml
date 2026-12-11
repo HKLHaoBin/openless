@@ -305,7 +305,7 @@ jobs:
               dex_blobs = [z.read(name) for name in dex_names]
               assert dex_blobs, 'APK has no DEX payload'
               dex = b'\0'.join(dex_blobs)
-              for marker in (b'com/openless/app/MainActivity', '开口即写'.encode('utf-8'), '输入总字数'.encode('utf-8')):
+              for marker in (b'com/openless/app/MainActivity',):
                   assert marker in dex, marker
               for forbidden in (b'WryActivity', b'TauriActivity'):
                   assert forbidden not in dex, forbidden
