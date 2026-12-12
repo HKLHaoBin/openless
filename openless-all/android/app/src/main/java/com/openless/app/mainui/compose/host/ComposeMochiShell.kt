@@ -22,8 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.openless.app.mainui.compose.bridge.ConnectionState
 import com.openless.app.mainui.compose.bridge.Issue14UiIntent
+import com.openless.app.mainui.compose.components.dock.GlobalDockAndFab
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
-import com.openless.app.mainui.compose.designsystem.OpenLessDock
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessMochiAdapter
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -31,6 +31,9 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.components.DockLabels
 import com.openless.app.mainui.components.MainDestination
 import com.openless.app.mainui.components.MainDockModel
+import com.openless.app.mainui.compose.navigation.GlobalNavigationAccessibilityLabels
+import com.openless.app.mainui.compose.routes.home.HomeRoute
+import com.openless.app.mainui.compose.secondary.history.HistorySecondaryScreen
 import java.util.Locale
 
 internal data class ComposeHostDockItem(
@@ -119,8 +122,18 @@ private fun ComposeMochiShellContent(
     modifier: Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
-    val selectedIndex = ComposeHostDockContract.selectedIndex(state.bridge.route)
-    val routeLabels = ComposeHostDockContract.labels
+    val secondaryHistory = state.secondaryHistory
+    if (secondaryHistory != null) {
+        HistorySecondaryScreen(
+            state = secondaryHistory,
+            records = state.history.items,
+            onQueryChange = { onIntent(ComposeHostIntent.SecondaryHistoryQueryChanged(it)) },
+            onIntent = { onIntent(ComposeHostIntent.SecondaryHistory(it)) },
+            onOpenRecord = { onIntent(ComposeHostIntent.OpenSecondaryRecord(it)) },
+            modifier = modifier,
+        )
+        return
+    }
     val connectionCopy = when (state.bridge.connection) {
         ConnectionState.IDLE -> "Compose host is idle."
         ConnectionState.CONNECTING -> "Connecting native presentation bridge…"
@@ -158,9 +171,10 @@ private fun ComposeMochiShellContent(
                 modifier = Modifier.padding(tokens.spacing.card),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
             ) {
-                BasicText(
-                    text = "${state.bridge.route} · ${state.bridge.section}",
-                    style = tokens.typography.headline,
+                HomeRoute(
+                    state = state.overview,
+                    onIntent = { onIntent(ComposeHostIntent.Overview(it)) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 BasicText(
                     text = state.hostError ?: connectionCopy,
@@ -215,14 +229,18 @@ private fun ComposeMochiShellContent(
             Spacer(modifier = Modifier.weight(1f))
         }
 
-        OpenLessDock(
-            labels = routeLabels,
-            selectedIndex = selectedIndex,
-            onSelected = { index ->
-                onIntent(ComposeHostIntent.Bridge(
-                    ComposeHostDockContract.navigationIntent(state, index),
-                ))
-            },
+        GlobalDockAndFab(
+            state = state.primaryNavigation,
+            labels = com.openless.app.mainui.components.DockLabels(
+                overview = "Overview", history = "History", vocabulary = "Vocabulary",
+                settings = "Settings", style = "Styles", myStyles = "My styles",
+                marketplace = "Market", translation = "Translate",
+            ),
+            accessibilityLabels = GlobalNavigationAccessibilityLabels(
+                dock = "Global navigation", openFab = "Open navigation actions",
+                closeFab = "Close navigation actions", fabMenu = "Navigation actions",
+            ),
+            onIntent = { onIntent(ComposeHostIntent.PrimaryNavigation(it)) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(

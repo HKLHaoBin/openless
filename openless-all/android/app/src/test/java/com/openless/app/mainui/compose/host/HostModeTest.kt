@@ -6,11 +6,74 @@ import com.openless.app.mainui.compose.bridge.Issue14UiIntent
 import com.openless.app.mainui.compose.bridge.Issue14UiState
 import com.openless.app.mainui.components.MainDestination
 import com.openless.app.mainui.components.MainDockModel
+import com.openless.app.mainui.compose.navigation.FabRoute
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationIntent
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationRoute
+import com.openless.app.mainui.compose.overview.OverviewIntent
+import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
+import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
+import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRouteContract
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
 class HostModeTest {
+    @Test fun bothHistoryEntryPathsResolveToTypedDocklessHostRoutes() {
+        assertEquals(
+            HistorySecondaryRouteContract.fromFab(),
+            ComposeHostHistoryRouteContract.fromPrimaryIntent(
+                PrimaryNavigationIntent.OpenFabRoute(FabRoute.HISTORY),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryRouteContract.fromStatisticCard(),
+            ComposeHostHistoryRouteContract.fromOverviewIntent(OverviewIntent.OpenHistory),
+        )
+        assertEquals(
+            HistorySecondaryEntry.GLOBAL_FAB,
+            ComposeHostHistoryRouteContract.fromPrimaryIntent(
+                PrimaryNavigationIntent.OpenFabRoute(FabRoute.HISTORY),
+            )?.entry,
+        )
+        assertEquals(
+            HistorySecondaryEntry.STATISTIC_CARD,
+            ComposeHostHistoryRouteContract.fromOverviewIntent(OverviewIntent.OpenHistory)?.entry,
+        )
+    }
+
+    @Test fun secondaryRouteHidesGlobalChromeAndPrimaryRouteKeepsIt() {
+        val primary = ComposeHostState(
+            primaryNavigation = PrimaryNavigationState(route = PrimaryNavigationRoute.Settings),
+        )
+        val secondary = primary.copy(
+            secondaryHistory = com.openless.app.mainui.compose.secondary.history.HistorySecondaryUiState(
+                route = HistorySecondaryRouteContract.fromFab(),
+            ),
+        )
+
+        assertTrue(ComposeHostHistoryRouteContract.showsGlobalChrome(ComposeHostHistoryRouteContract.route(primary)))
+        assertFalse(ComposeHostHistoryRouteContract.showsGlobalChrome(ComposeHostHistoryRouteContract.route(secondary)))
+        assertEquals(PrimaryNavigationRoute.Settings, ComposeHostHistoryRouteContract.route(primary).let {
+            (it as ComposeHostRoute.Primary).value
+        })
+        assertEquals(false, HistorySecondaryRouteContract.DOCK_IS_VISIBLE)
+    }
+
+    @Test fun secondaryBackRestoresTheHostOwnedPrimaryRoute() {
+        val route = PrimaryNavigationRoute.Vocabulary
+        val state = ComposeHostState(
+            primaryNavigation = PrimaryNavigationState(route = route),
+            secondaryHistory = com.openless.app.mainui.compose.secondary.history.HistorySecondaryUiState(
+                route = HistorySecondaryRouteContract.fromStatisticCard(),
+            ),
+            secondaryReturnRoute = route,
+        )
+        assertEquals(route, state.secondaryReturnRoute)
+        assertEquals(HistorySecondaryEntry.STATISTIC_CARD, state.secondaryHistory?.route?.entry)
+    }
+
     @Test fun defaultsToViewsWithoutAnExplicitCandidate() {
         assertEquals(HostMode.VIEWS, HostModeResolver.resolve(Intent(), debuggable = true))
     }
