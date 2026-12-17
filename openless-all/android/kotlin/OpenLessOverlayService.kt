@@ -97,22 +97,6 @@ internal class OverlaySessionOwnership {
     }
 }
 
-internal enum class OverlayVisualState { Idle, Armed, Recording, Processing, Error }
-
-/** The shared service is also staged into the legacy host, without Compose. Only
- * the standalone candidate supplies a renderer, never an Activity or a token. */
-internal abstract class OverlayBallWindow(context: android.content.Context) : FrameLayout(context) {
-    abstract val face: View
-    abstract fun configure(tapMode: Boolean)
-    abstract fun render(state: OverlayVisualState, available: Boolean, active: Boolean)
-    abstract fun approveTap()
-    abstract fun disposeFace()
-
-    companion object {
-        var candidate: ((android.content.Context) -> OverlayBallWindow)? = null
-    }
-}
-
 /** Foreground service + TYPE_APPLICATION_OVERLAY floating dictation control. */
 class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateListener {
 
@@ -256,11 +240,6 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             it.setOnTouchListener(null)
             it.isClickable = false
             it.isEnabled = false
-            // Do not dispose a still-attached Compose ball here. bindNativeRoot()
-            // may be retrying the same WindowManager root after a bridge failure;
-            // disposal is terminal and would leave that root blank/unresponsive.
-            // removeOverlayRoot()/onDetachedFromWindow owns final face teardown.
-            (it as? OverlayBallWindow)?.render(OverlayVisualState.Idle, available = false, active = false)
         }
         nativeMirrorSession = null
         nativeObserver?.let { runCatching { it.close() } }
@@ -410,7 +389,7 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
     }
 
     private lateinit var iconContainer: FrameLayout
-    private lateinit var iconButton: View
+    private lateinit var iconButton: ImageView
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -799,15 +778,15 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                 }
         layoutParams = params
 
-        val candidate = if (nativeCapture != null) OverlayBallWindow.candidate?.invoke(this) else null
-        val root = candidate ?: FrameLayout(this).apply {
-            contentDescription = "OpenLess"
-            isClickable = true
-            isFocusable = false
-            if (nativeCapture == null) setOnClickListener { handleIconClick() }
-        }
+        val root =
+            FrameLayout(this).apply {
+                contentDescription = "OpenLess"
+                isClickable = true
+                isFocusable = false
+                if (nativeCapture == null) setOnClickListener { handleIconClick() }
+            }
         iconContainer = root
-        iconButton = candidate?.face ?: buildIconButton()
+        iconButton = buildIconButton()
         root.addView(
             iconButton,
             FrameLayout.LayoutParams(1, 1, Gravity.CENTER),
@@ -833,7 +812,6 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
             true
         } catch (error: Throwable) {
             Log.w(TAG, "show overlay failed", error)
-            candidate?.disposeFace()
             layoutParams = null
             false
         }
@@ -855,7 +833,7 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
         bindNativeRoot(root)
         layoutParams = params
         iconContainer = root
-        root.getChildAt(0)?.let { iconButton = it }
+        (root.getChildAt(0) as? ImageView)?.let { iconButton = it }
         applyOverlaySize(root)
         attachDragHandler(root, params)
         clampToScreen(params)
@@ -919,7 +897,6 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
     }
 
     private fun removeOverlayRoot(view: FrameLayout) {
-        (view as? OverlayBallWindow)?.disposeFace()
         try {
             if (view.isAttachedToWindow) {
                 windowManager?.removeViewImmediate(view)
@@ -946,15 +923,10 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
         val paddingDp = overlayPaddingDp(sizeDp)
         val imageSizePx = dp((sizeDp - paddingDp * 2).coerceAtLeast(MIN_ICON_IMAGE_SIZE_DP))
         val paddingPx = dp(paddingDp)
-        // Keep the exact rounded pixel footprint, including the legacy padding.
-        val ball = container as? OverlayBallWindow
-        val inset = if (ball == null) paddingPx else 0
-        val childSize = imageSizePx + 2 * (paddingPx - inset)
-        ball?.configure(isTapActivationMode())
-        container.setPadding(inset, inset, inset, inset)
+        container.setPadding(paddingPx, paddingPx, paddingPx, paddingPx)
         (iconButton.layoutParams as? FrameLayout.LayoutParams)?.let { childParams ->
-            childParams.width = childSize
-            childParams.height = childSize
+            childParams.width = imageSizePx
+            childParams.height = imageSizePx
             childParams.gravity = Gravity.CENTER
             iconButton.layoutParams = childParams
         }
@@ -1046,9 +1018,7 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                     dragStartY = event.rawY.toInt()
                     paramStartX = params.x
                     paramStartY = params.y
-                    val tapMode = isTapActivationMode()
-                    (touchedView as? OverlayBallWindow)?.configure(tapMode)
-                    if (!tapMode && !recording && !processing) {
+                    if (!isTapActivationMode() && !recording && !processing) {
                         longPressRecording = true
                         startRecordingFromOverlay()
                     }
@@ -1106,9 +1076,7 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
                         } else if (!isTapActivationMode()) {
                             setArmed(false)
                         } else if (!swipeConsumed) {
-                            // Only this branch can admit a release to the candidate button.
-                            if (touchedView is OverlayBallWindow) touchedView.approveTap()
-                            else touchedView.performClick()
+                            touchedView.performClick()
                         }
                     } else {
                         savePosition(params.x, params.y)
@@ -1141,12 +1109,6 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
 
     private fun applyVisualState(state: OverlayVisualState) {
         if (!::iconContainer.isInitialized || !::iconButton.isInitialized) return
-        (iconContainer as? OverlayBallWindow)?.let { ball ->
-            val binding = nativeBinding
-            ball.render(state, available = nativeRoot === ball && binding != null &&
-                nativeMirrorSession == null && !binding.ending, active = binding?.active == true)
-            return
-        }
         val (alpha, fill, stroke, strokeWidth, enabled) =
             when (state) {
                 OverlayVisualState.Idle ->
@@ -1563,6 +1525,13 @@ class OpenLessOverlayService : Service(), OpenLessOverlayBridge.OverlayStateList
         val enabled: Boolean,
     )
 
+    private enum class OverlayVisualState {
+        Idle,
+        Armed,
+        Recording,
+        Processing,
+        Error,
+    }
 
     private enum class SwipeDirection {
         Left,

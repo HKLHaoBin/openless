@@ -1,13 +1,11 @@
 package com.openless.app.mainui.compose.assembly
 
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -38,8 +36,7 @@ internal class VocabularyWriteNotice(restored: Boolean = false) {
         private set
 
     fun begin(request: VocabularyEffect) {
-        writing = request is VocabularyEffect.Add || request is VocabularyEffect.Update ||
-            request is VocabularyEffect.SetEnabled || request is VocabularyEffect.Delete
+        writing = request is VocabularyEffect.Add || request is VocabularyEffect.Delete
     }
 
     fun settle(state: VocabularySecondaryState) {
@@ -149,9 +146,8 @@ internal fun VocabularyPage(host: ComposeHostState, entry: WordEntry, refresh: (
         fun accept(event: VocabularyEvent) {
             if (active == null || port !== active) return
             val current = page ?: return
-            val next = current.reduce(event).state
-            if (next === current) return
             if (event is VocabularyEvent.Input) failure = null
+            val next = current.reduce(event).state
             if (event is VocabularyEvent.Reply && next.pending == null) notice.settle(next)
             page = next
             mode = when {
@@ -160,8 +156,9 @@ internal fun VocabularyPage(host: ComposeHostState, entry: WordEntry, refresh: (
                 next.panel == VocabularyPanel.Menu -> WordEntry.Menu
                 else -> WordEntry.Gallery
             }
-            // Cancel only unwinds the active panel/selection. A later Back on the idle
-            // gallery is the sole navigation exit; do not dispose the portal mid-dismiss.
+            if (event is VocabularyEvent.Input && event.action == VocabularyAction.Cancel &&
+                next !== current && next.panel == VocabularyPanel.None && !next.selecting && !next.locked
+            ) close()
         }
         val current = page
         val pending = current?.pending
@@ -177,32 +174,22 @@ internal fun VocabularyPage(host: ComposeHostState, entry: WordEntry, refresh: (
                 refresh()
             }
         }
-        // The portal is a canvas sibling, not a descendant of this disabled page (including its Back button).
-        val modal = current != null && current.panel != VocabularyPanel.None
-        Box(primaryLayer(masked = modal)) {
-            ChildPage(onBack = vocabularyBack(current) { if (page?.pending == null) close() }) {
-                if (current == null && notice.interrupted) Feedback("Write interrupted. Some changes may have been applied.")
-                val problem = loadFailure
-                if (current?.uncertain == true || (current == null && problem != null)) {
-                    Feedback(if (current == null) checkNotNull(problem).message else "Result unknown. Changes may be partial. Reload before making changes.")
-                    if (current?.uncertain == true || problem?.retryable == true) {
-                        OpenLessSemanticButton(label = "Reload", onClick = { reload++ })
-                    }
-                } else if (current != null) {
-                    failure?.let { Feedback(it) }
-                    // The current Android capability snapshot has no evidenced native
-                    // share/sync operation. Keep both actions visibly unavailable; the
-                    // port also rejects direct stale intents before dispatch.
-                    Box(Modifier.weight(1f)) {
-                        VocabularySecondaryContent(current, ::accept, shareAvailable = false, syncAvailable = false)
-                    }
-                } else {
-                    Feedback("Loading vocabulary…")
+        ChildPage(onBack = vocabularyBack(current) { if (page?.pending == null) close() }) {
+            if (current == null && notice.interrupted) Feedback("Write interrupted. Some changes may have been applied.")
+            if (pending is VocabularyEffect.Delete) Feedback("Deleting words. Please wait…")
+            val problem = loadFailure
+            if (current?.uncertain == true || (current == null && problem != null)) {
+                Feedback(if (current == null) checkNotNull(problem).message else "Result unknown. Changes may be partial. Reload before making changes.")
+                if (current?.uncertain == true || problem?.retryable == true) {
+                    OpenLessSemanticButton(label = "Reload", onClick = { reload++ })
                 }
+            } else if (current != null) {
+                failure?.let { Feedback(it) }
+                if (current.toast?.notice == VocabularyNotice.Deleted) Feedback("Native deletion cannot be undone.")
+                Box(Modifier.weight(1f)) { VocabularySecondary(current, ::accept) }
+            } else {
+                Feedback("Loading vocabulary…")
             }
-            // primaryLayer fences keyboard and accessibility, not touch. Block the page
-            // while the decor overlay attaches or is leaving, including the edge gesture.
-            if (modal) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
         }
     }
 }

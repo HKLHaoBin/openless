@@ -7,8 +7,7 @@ enum class StyleSection { MY_STYLES, MARKETPLACE, TRANSLATION }
 /** Parent supplies localized labels, including all expanded style destinations. */
 data class DockLabels(
     val overview: String, val history: String, val vocabulary: String, val settings: String,
-    val style: String, val myStyles: String, val marketplace: String, val translation: String,
-    val currentPage: String = "Current page"
+    val style: String, val myStyles: String, val marketplace: String, val translation: String
 )
 
 data class MainDockEntry(val destination: MainDestination? = null, val section: StyleSection? = null) {

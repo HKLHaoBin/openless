@@ -3,6 +3,8 @@ package com.openless.app.mainui.compose.secondary.vocabulary
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.openless.app.mainui.compose.designsystem.OpenLessAccessibilityPreferences
@@ -20,7 +22,7 @@ class VocabularyGallerySemanticsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val state = mutableStateOf(VocabularySecondaryState.open(listOf(
         VocabularyWord("first", "Alpha"), VocabularyWord("second", "Beta"),
-    ), total = 2, supportsUndo = true))
+    ), total = 2))
 
     private fun mount() {
         compose.setContent {
@@ -96,7 +98,9 @@ class VocabularyGallerySemanticsTest {
     }
 
     @Test fun rapidReopenRestoresFocusButDraftChangesDoNotStealIt() {
+        lateinit var focus: FocusManager
         compose.setContent {
+            focus = LocalFocusManager.current
             OpenLessTheme {
                 VocabularySecondary(state.value) { state.value = state.value.reduce(it).state }
             }
@@ -117,9 +121,8 @@ class VocabularyGallerySemanticsTest {
             compose.mainClock.autoAdvance = true
         }
         field.assertIsFocused().performTextInput("New")
-        compose.onNodeWithContentDescription("Close").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
         compose.runOnIdle {
-            // The fork input now lives in the DecorView overlay, not the Activity content focus owner.
+            focus.clearFocus(force = true)
             state.value = state.value.reduce(state.value.input(VocabularyAction.Edit("Newer"))).state
         }
         field.assertIsNotFocused()
@@ -156,21 +159,20 @@ class VocabularyGallerySemanticsTest {
         back()
         compose.onNodeWithTag("vocabulary.gallery.first").assertIsOn()
         compose.onNodeWithContentDescription("Exit selection").assertIsEnabled()
-        compose.onNodeWithContentDescription("Share selected with keyboard (unavailable)")
-            .assertIsNotEnabled()
-        compose.runOnIdle {
-            assertNull(state.value.pending)
-        }
         back()
         compose.onNodeWithContentDescription("Vocabulary menu").performClick()
-        compose.onNodeWithText("Sync to keyboard").assertIsNotEnabled()
+        compose.onNodeWithText("Sync to keyboard").performClick()
+        back()
         compose.runOnIdle {
-            assertNull(state.value.pending)
+            assertEquals(2, hostBacks)
+            assertEquals(listOf(1, 1), handled)
+            val request = state.value.pending as VocabularyEffect.Sync
+            state.value = state.value.reduce(VocabularyEvent.Reply(request, VocabularyResult.RejectedBeforeDispatch)).state
         }
         compose.onNodeWithText("Cancel").assertIsEnabled()
         compose.runOnIdle { mounted.value = false }
         back()
-        compose.runOnIdle { assertEquals(2, hostBacks) }
+        compose.runOnIdle { assertEquals(3, hostBacks) }
     }
 
     @Test fun emptyMenuHasAccessibleCancelWhileBackgroundIsDisabled() {
@@ -187,12 +189,14 @@ class VocabularyGallerySemanticsTest {
         compose.runOnIdle { assertEquals(VocabularyPanel.None, state.value.panel) }
     }
 
-    @Test fun unavailableSyncCannotEnterPendingState() {
+    @Test fun menuCancelRemainsLockedUntilSyncResolves() {
         mount()
         compose.onNodeWithContentDescription("Vocabulary menu").performClick()
-        compose.onNodeWithText("Sync to keyboard").assertIsNotEnabled()
+        compose.onNodeWithText("Sync to keyboard").performClick()
+        compose.onNodeWithText("Cancel").assertIsNotEnabled()
         compose.runOnIdle {
-            assertNull(state.value.pending)
+            val request = state.value.pending as VocabularyEffect.Sync
+            state.value = state.value.reduce(VocabularyEvent.Reply(request, VocabularyResult.RejectedBeforeDispatch)).state
         }
         compose.onNodeWithText("Cancel").assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("Vocabulary menu").assertIsEnabled()
@@ -218,7 +222,7 @@ class VocabularyGallerySemanticsTest {
         compose.onNodeWithContentDescription("Delete selected").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Select all").performClick()
         compose.onNodeWithTag("vocabulary.gallery.second").assertIsOn().performClick()
-        compose.onNodeWithContentDescription("Share selected with keyboard (unavailable)").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Share selected with keyboard").assertIsEnabled()
         compose.onNodeWithContentDescription("Delete selected").performClick()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithTag("vocabulary.gallery.first").assertIsOn()

@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
-import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.secondary.settings.*
 
 internal enum class PreviewStatus(val message: String) {
@@ -86,35 +84,8 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
     }
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (entry) {
-    SettingsEntry.Typing -> "打字设置"
-    SettingsEntry.Installation -> "添加键盘"
-    else -> entry.title
-}
-
-/**
- * Settings pages owned by later settings issues have no implementation at the pinned
- * base. The typed destination still pushes, owns its own back action and reports the
- * gap truthfully instead of showing an empty search result or a fake success state.
- */
 @Composable
-private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit) {
-    ChildPage(onBack = close, popsPage = true) {
-        OpenLessEmptyState(
-            title = unavailableDestinationTitle(entry),
-            message = message,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
-internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, close: () -> Unit) {
-    val unavailableMessage = settingsDestinationUnavailableMessage(entry)
-    if (unavailableMessage != null) {
-        UnavailableSettingsDestination(entry, unavailableMessage, close)
-        return
-    }
+internal fun SecondarySettings(entry: SettingsEntry, close: () -> Unit) {
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
     var query by remember(entry) { mutableStateOf(entry.title) }
@@ -132,42 +103,22 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
         modelId = session.state.nextModelCheckRequestId
         credentialId = session.state.nextCredentialValidationRequestId
     }
-    // The explicit candidate is debug-only. Keep rollback one level below Developer,
-    // separate from both the product chrome and the host's failure recovery.
-    var renderer by rememberSaveable(entry) { mutableStateOf(false) }
-    val developer = entry == SettingsEntry.Developer
-    val overlay = session.state.isOverlayOpen
-    val clearQuery = query != entry.title && query.isNotEmpty()
-    ShellLevel(open = developer && renderer && !overlay, push = true, source = {
-        ChildPage(
-            onBack = {
-                when {
-                    session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
-                        send(SettingsSecondaryIntent.CancelProviderPicker)
-                    session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = entry.title
-                    else -> close()
-                }
-            },
-            popsPage = !overlay && !clearQuery,
-            actions = {
-                if (developer && !overlay) {
-                    OpenLessSemanticButton("Debug renderer", onClick = { renderer = true })
-                }
-            },
-        ) {
-            Feedback(session.status.message)
-            SettingsSecondaryScreen(
-                state = session.state,
-                query = query,
-                onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
-                onIntent = ::send,
-                modifier = Modifier.weight(1f),
-            )
+    ChildPage(onBack = {
+        when {
+            session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
+                send(SettingsSecondaryIntent.CancelProviderPicker)
+            session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
+            query != entry.title && query.isNotEmpty() -> query = entry.title
+            else -> close()
         }
     }) {
-        ChildPage(onBack = { renderer = false }, popsPage = true) {
-            OpenLessSemanticButton("Return to Views", onClick = returnToViews)
-        }
+        Feedback(session.status.message)
+        SettingsSecondaryScreen(
+            state = session.state,
+            query = query,
+            onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
+            onIntent = ::send,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

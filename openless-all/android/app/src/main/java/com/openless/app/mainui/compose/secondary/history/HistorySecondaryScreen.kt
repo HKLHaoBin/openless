@@ -113,7 +113,7 @@ fun HistorySecondaryScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(HistorySecondaryRouteContract.SEARCH_CLEARANCE_DP.dp))
+            Spacer(Modifier.height(state.searchClearanceDp.dp))
         }
         OpenLessGlassSurface(
             modifier = Modifier

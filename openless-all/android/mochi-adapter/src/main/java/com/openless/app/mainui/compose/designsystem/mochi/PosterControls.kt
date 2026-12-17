@@ -99,7 +99,11 @@ fun PosterPageControl(
                     val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
                     if (!change.pressed) {
                         if (!change.changedToUp()) break
-                        val target = if (scrubbing) request.index else {
+                        val target = if (scrubbing) {
+                            request.index?.takeIf { it in 0 until count }?.let {
+                                if (rtl) count - 1 - it else it
+                            }
+                        } else {
                             if (moved) break
                             // The fork reports relative taps; product dots are absolute.
                             val dx = (down.position.x - size.width / 2f) * if (rtl) -1 else 1

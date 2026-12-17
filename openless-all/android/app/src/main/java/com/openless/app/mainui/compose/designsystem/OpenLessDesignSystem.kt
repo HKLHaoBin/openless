@@ -61,9 +61,6 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiProgress
 import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
 import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
 import com.openless.app.mainui.compose.designsystem.mochi.mochiAction
 
@@ -435,8 +432,6 @@ object OpenLessTheme {
 data class OpenLessComponentState(
     val enabled: Boolean = true,
     val selected: Boolean = false,
-    /** Visual accent only; unlike [selected], this does not publish selection semantics. */
-    val accent: Boolean = false,
     val busy: Boolean = false,
     val focused: Boolean = false,
     val error: String? = null,
@@ -455,12 +450,8 @@ object OpenLessSemantics {
 private val OpenLessComponentState.interactive: Boolean get() = enabled && !busy
 
 private fun OpenLessTokens.palette(state: OpenLessComponentState) = ActionPalette(
-    fill = if (state.selected || state.accent) colors.accentContainer else colors.accent,
-    ink = when {
-        state.selected -> colors.onAccentContainer
-        state.accent -> colors.accent
-        else -> colors.onAccent
-    },
+    fill = if (state.selected) colors.accentContainer else colors.accent,
+    ink = if (state.selected) colors.onAccentContainer else colors.onAccent,
     disabledFill = colors.disabledContainer,
     disabledInk = colors.disabledContent,
     pressed = colors.contentPrimary.copy(alpha = 0.16f),
@@ -469,7 +460,7 @@ private fun OpenLessTokens.palette(state: OpenLessComponentState) = ActionPalett
 
 /** ButtonCore handles touch and semantics, but does not install a keyboard focus target. */
 @Composable
-internal fun Modifier.actionTarget(
+private fun Modifier.actionTarget(
     state: OpenLessComponentState,
     description: String?,
     shape: RoundedCornerShape,

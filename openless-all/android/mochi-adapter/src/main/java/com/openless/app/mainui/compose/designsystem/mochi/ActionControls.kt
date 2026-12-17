@@ -1,6 +1,5 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -15,28 +14,17 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonColors
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
-import ui.feice.mochi.basic.MochiSegmentedControl
-import ui.feice.mochi.basic.MochiSegmentedDefaults
-import ui.feice.mochi.basic.MochiSwitch
-import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.haptic.MochiHapticScope
 import ui.feice.mochi.haptic.MochiHapticSpec
-import ui.feice.mochi.list.MochiListDefaults
-import ui.feice.mochi.list.MochiListLeadingStyle
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
-import kotlinx.collections.immutable.toImmutableList
 
 @Immutable
 data class ActionPalette(
@@ -108,7 +96,6 @@ fun MochiTextAction(
     target: Dp,
     radius: Dp,
     onClick: () -> Unit,
-    keyboard: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val gate = remember { ReleaseGate() }
@@ -119,12 +106,11 @@ fun MochiTextAction(
             enabled = enabled,
             onClick = {
                 if (enabled && gate.allowed) {
-                    if (!keyboard) feedback.tap()
+                    feedback.tap()
                     onClick()
                 }
             },
             style = MochiButtonStyle.Filled,
-            contentPadding = if (keyboard) PaddingValues(0.dp) else MochiButtonDefaults.ContentPadding,
             colors = palette.colors(),
             cornerRadius = radius,
             minHeight = target,
@@ -141,7 +127,6 @@ fun MochiIconAction(
     enabled: Boolean,
     target: Dp,
     onClick: () -> Unit,
-    keyboardRadius: Dp? = null,
     content: @Composable () -> Unit,
 ) {
     val gate = remember { ReleaseGate() }
@@ -152,27 +137,16 @@ fun MochiIconAction(
             enabled = enabled,
             onClick = {
                 if (enabled && gate.allowed) {
-                    if (keyboardRadius == null) feedback.tap()
+                    feedback.tap()
                     onClick()
                 }
             },
             size = target,
-            cornerRadius = keyboardRadius,
             colors = palette.colors(),
             behavior = MochiButtonDefaults.behavior(yieldToScroll = true),
             content = content,
         )
     }
-}
-
-/** The fork supplies the localized label, icon and click semantics. The host owns navigation. */
-@Composable
-fun NavigationBackAction(modifier: Modifier, onClick: () -> Unit) {
-    val gate = remember { ReleaseGate() }
-    MochiBackButton(
-        modifier = modifier.then(ObserveRelease(gate)),
-        onClick = { if (gate.allowed) onClick() },
-    )
 }
 
 @Composable
@@ -182,89 +156,4 @@ fun MochiProgress(value: Float?, modifier: Modifier, size: Dp, color: Color, red
     key(if (reduced) value else null) {
         MochiProgressRing(progress = value, modifier = modifier, size = size, color = color)
     }
-}
-
-/** OpenLess-owned boundary for the pinned fork's real segmented control. */
-@Composable
-fun OpenLessSegmentedControl(
-    selectedIndex: Int,
-    labels: List<String>,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    semanticsModifier: Modifier = Modifier,
-    onSelect: (Int) -> Unit,
-) {
-    MochiSegmentedControl(
-        selectedIndex = selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)),
-        onSelect = onSelect,
-        items = labels.toImmutableList(),
-        modifier = modifier.then(semanticsModifier),
-        enabled = enabled,
-        colors = MochiSegmentedDefaults.colors(),
-        behavior = MochiSegmentedDefaults.behavior(),
-    )
-}
-
-/** OpenLess-owned boundary for the pinned fork's real list row. */
-@Composable
-fun OpenLessListRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-    semanticsModifier: Modifier = Modifier,
-) {
-    MochiListRow(
-        title = title,
-        modifier = modifier.then(semanticsModifier),
-        subtitle = subtitle,
-        trailing = trailing,
-        enabled = enabled,
-        colors = MochiListDefaults.colors(),
-        leadingStyle = MochiListLeadingStyle.Symbol,
-    )
-}
-
-/** OpenLess-owned boundary for the pinned fork's real switch. */
-@Composable
-fun OpenLessSwitch(
-    checked: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    MochiSwitch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        enabled = enabled,
-    )
-}
-
-@Composable
-fun OpenLessTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-    enabled: Boolean = true,
-    error: String? = null,
-    supportingText: String? = null,
-    maxLength: Int = 20,
-    textStyle: TextStyle,
-) {
-    MochiTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        placeholder = placeholder,
-        enabled = enabled,
-        singleLine = true,
-        error = error,
-        supportingText = supportingText,
-        maxLength = maxLength,
-        clearButton = false,
-        textStyle = textStyle,
-    )
 }

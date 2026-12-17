@@ -91,7 +91,6 @@ enum class GlobalDockItem(
 
 /** Typed routes opened from the global FAB. */
 enum class FabRoute(val stableId: String) {
-    CURRENT_PAGE("fab.current_page"),
     MARKET("fab.market"),
     TRANSLATION("fab.translation"),
     HISTORY("fab.history"),
@@ -113,8 +112,7 @@ data class GlobalNavigationAccessibilityLabels(
     }
 }
 
-fun FabRoute.toPrimaryNavigationRoute(current: PrimaryNavigationRoute = PrimaryNavigationRoute.Home): PrimaryNavigationRoute = when (this) {
-    FabRoute.CURRENT_PAGE -> current
+fun FabRoute.toPrimaryNavigationRoute(): PrimaryNavigationRoute = when (this) {
     FabRoute.MARKET -> PrimaryNavigationRoute.Styles(StyleSection.MARKETPLACE)
     FabRoute.TRANSLATION -> PrimaryNavigationRoute.Styles(StyleSection.TRANSLATION)
     FabRoute.HISTORY -> PrimaryNavigationRoute.History()
@@ -288,7 +286,7 @@ fun reducePrimaryNavigation(
     }
     is PrimaryNavigationIntent.OpenFabRoute -> navigate(
         state = state,
-        next = intent.route.toPrimaryNavigationRoute(state.route),
+        next = intent.route.toPrimaryNavigationRoute(),
         activeFabRoute = intent.route,
     )
     PrimaryNavigationIntent.Back -> reduceBack(state)
