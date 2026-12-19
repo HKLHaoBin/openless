@@ -23,8 +23,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -57,6 +59,9 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Immutable
 data class ActionPalette(
@@ -352,6 +357,107 @@ private fun Modifier.controlKeys(
     }.focusable(enabled = enabled)
 }
 
+// Only the fork recognizes gestures. Its two vocabulary controls synchronously
+// call the same function from child Main and from their accessibility actions.
+internal class VocabularyActivation {
+    private var observer: Observer? = null
+    val modifier: Modifier = Watch(this).motionEventSpy { event ->
+        // Compose filters changes by hit path. Also reject a second finger on
+        // a different target, even if only one change reached this control.
+        if (event.pointerCount != 1) observer?.reject()
+    }
+
+    fun dispatch(action: () -> Unit) { observer?.dispatch(action) }
+
+    private data class Watch(val activation: VocabularyActivation) : ModifierNodeElement<Observer>() {
+        override fun create() = Observer(activation)
+        override fun update(node: Observer) = node.bind(activation)
+    }
+
+    private class Observer(private var binding: VocabularyActivation) : Modifier.Node(), PointerInputModifierNode {
+        private var tracking = false
+        private var owner: PointerId? = null
+        private var delivering = false
+        private var release = false
+        private var consumedInMain = false
+        private var unframed: Job? = null
+
+        override fun interceptOutOfBoundsChildEvents() = true
+        override fun onAttach() { binding.observer = this }
+        override fun onDetach() {
+            binding.observer = null
+            onCancelPointerInput()
+        }
+
+        fun bind(next: VocabularyActivation) {
+            binding.observer = null
+            onCancelPointerInput()
+            binding = next
+            if (isAttached) next.observer = this
+        }
+
+        fun reject() {
+            owner = null
+            release = false
+        }
+
+        override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+            val change = pointerEvent.changes.singleOrNull()
+            when (pass) {
+                PointerEventPass.Initial -> {
+                    // A new real event proves any preceding unframed callback
+                    // was not part of this event's synchronous cancellation.
+                    unframed = null
+                    delivering = true
+                    if (!tracking && change?.changedToDown() == true) owner = change.id
+                    if (pointerEvent.changes.any { it.pressed }) tracking = true
+                    if (change == null || change.id != owner || change.isConsumed) reject()
+                    release = owner != null && change?.changedToUp() == true
+                }
+                PointerEventPass.Main -> {
+                    // The fork consumes valid ups and thumb moves itself.
+                    consumedInMain = change?.isConsumed == true
+                    delivering = false
+                    release = false
+                }
+                PointerEventPass.Final -> {
+                    if (!consumedInMain && change?.isConsumed == true && change.previousPressed) reject()
+                    if (pointerEvent.changes.none { it.pressed }) {
+                        tracking = false
+                        reject()
+                    }
+                }
+            }
+        }
+
+        fun dispatch(action: () -> Unit) {
+            if (delivering) {
+                if (!release) return
+                release = false
+                action()
+            } else if (!tracking) {
+                action()
+            } else {
+                // No real Initial: either an independent accessibility click or
+                // the child's synthetic release. HitPathTracker cancels children
+                // first, then us, synchronously. Never use Main.immediate here.
+                val source = binding
+                unframed = coroutineScope.launch(Dispatchers.Main) {
+                    if (source.observer === this@Observer) action()
+                }
+            }
+        }
+
+        override fun onCancelPointerInput() {
+            unframed?.cancel()
+            unframed = null
+            tracking = false
+            delivering = false
+            reject()
+        }
+    }
+}
+
 /** OpenLess-owned boundary for the pinned fork's real segmented control. */
 @Composable
 fun OpenLessSegmentedControl(
@@ -388,10 +494,22 @@ fun OpenLessSegmentedControl(
         val sourced = onSelectWithSource
         if (sourced != null) sourced(index, source) else onSelect(index)
     }
+    // Vocabulary filter presses: Touch selections pass the activation guard,
+    // which rejects canceled/synthetic releases; Semantics selections are
+    // independent activations and bypass it (candidate semantics preserved on
+    // the sourced contract).
+    val vocabActivation = remember(enabled, labels.size) { VocabularyActivation() }
+    val vocabSourcedSelect: (Int, MochiSegmentSelectionSource) -> Unit = { index, source ->
+        if (source == MochiSegmentSelectionSource.Touch) {
+            vocabActivation.dispatch { sourcedSelect(index, source) }
+        } else {
+            sourcedSelect(index, source)
+        }
+    }
     MochiSegmentedControl(
         selectedIndex = clampedSelected,
         onSelect = onSelect,
-        onSelectWithSource = sourcedSelect,
+        onSelectWithSource = vocabSourcedSelect,
         items = labels.toImmutableList(),
         modifier = modifier
             .then(
@@ -405,7 +523,8 @@ fun OpenLessSegmentedControl(
                 ),
             )
             .then(candidateSemantics)
-            .then(semanticsModifier),
+            .then(semanticsModifier)
+            .then(vocabActivation.modifier),
         enabled = enabled,
         colors = MochiSegmentedDefaults.colors(),
         behavior = MochiSegmentedDefaults.behavior(),

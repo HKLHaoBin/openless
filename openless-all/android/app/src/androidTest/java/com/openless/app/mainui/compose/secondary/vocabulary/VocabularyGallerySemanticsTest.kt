@@ -4,10 +4,17 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -262,12 +269,12 @@ class VocabularyGallerySemanticsTest {
     ))
     private val intents = mutableListOf<VocabularyRouteIntent>()
 
-    private fun mountRoute(direction: LayoutDirection = LayoutDirection.Ltr) {
+    private fun mountRoute(direction: LayoutDirection = LayoutDirection.Ltr, modifier: Modifier = Modifier) {
         compose.setContent {
             keyHost = LocalView.current
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 OpenLessTheme {
-                    VocabularyRoute(routeState.value, onIntent = { intents.add(it) }, onBridgeIntent = {})
+                    VocabularyRoute(routeState.value, onIntent = { intents.add(it) }, onBridgeIntent = {}, modifier = modifier)
                 }
             }
         }
@@ -336,6 +343,135 @@ class VocabularyGallerySemanticsTest {
 
     private fun tab(label: String) = compose.onNode(hasText(label) and
         SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+
+    private var consumeNextUp = false
+    private fun parentInterceptor() = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (consumeNextUp) event.changes.firstOrNull { it.changedToUp() }?.let {
+                    it.consume()
+                    consumeNextUp = false
+                }
+            }
+        }
+    }
+
+    private fun rejectReleases(target: SemanticsNodeInteraction) {
+        target.performTouchInput { down(center); cancel() }
+        compose.runOnIdle { consumeNextUp = true }
+        target.performTouchInput { down(center); up() }
+        compose.runOnIdle { assertEquals(false, consumeNextUp) }
+        for (firstUp in listOf(0, 1)) {
+            target.performTouchInput {
+                down(0, center)
+                down(1, center + Offset(2f, 0f))
+                this.up(firstUp)
+                this.up(1 - firstUp)
+            }
+        }
+    }
+
+    @Test fun filterRejectsCanceledTapsAndDragsThenAcceptsEachInputOnce() {
+        mountRoute(modifier = parentInterceptor())
+        val filters = compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS)
+        rejectReleases(filters)
+        filters.performTouchInput {
+            down(Offset(width / 6f, center.y))
+            moveTo(center)
+            cancel()
+        }
+        tab("All").assertIsSelected()
+        compose.runOnIdle { assertEquals(emptyList<VocabularyRouteIntent>(), intents) }
+        filters.performTouchInput {
+            down(Offset(width / 6f, center.y))
+            moveTo(center)
+            up()
+        }
+        tab("Automatic").assertIsSelected()
+        filters.performTouchInput { click(Offset(width * 5f / 6f, center.y)) }
+        tab("Manual").assertIsSelected()
+        filters.performTouchInput { down(Offset(width / 6f, center.y)) }
+        tab("Automatic").performSemanticsAction(SemanticsActions.OnClick)
+        tab("Automatic").assertIsSelected()
+        filters.requestFocus().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        tab("Manual").assertIsSelected()
+        filters.performTouchInput { cancel() }
+        compose.runOnIdle {
+            val expected = listOf(VocabularyFilter.AUTOMATIC, VocabularyFilter.MANUAL,
+                VocabularyFilter.AUTOMATIC, VocabularyFilter.MANUAL)
+            assertEquals(expected.map { VocabularyRouteIntent.SetFilter(it) }, intents)
+        }
+    }
+
+    @Test fun removingPressedRouteDoesNotActivateTheOldFilterOrBlockTheNextTap() {
+        val mounted = mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                if (mounted.value) OpenLessTheme {
+                    VocabularyRoute(routeState.value, onIntent = { intents.add(it) }, onBridgeIntent = {})
+                }
+            }
+        }
+        val filters = compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS)
+        filters.performTouchInput { down(center) }
+        compose.runOnIdle { mounted.value = false }
+        filters.assertDoesNotExist()
+        compose.onRoot().performTouchInput { cancel() }
+        compose.runOnIdle {
+            assertEquals(emptyList<VocabularyRouteIntent>(), intents)
+            mounted.value = true
+        }
+        filters.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf(VocabularyRouteIntent.SetFilter(VocabularyFilter.AUTOMATIC)), intents) }
+    }
+
+    @Test fun deleteRejectsCanceledPressAndKeepsIndependentActionsWhileHeld() {
+        var deletes = 0
+        compose.setContent {
+            keyHost = LocalView.current
+            OpenLessTheme {
+                Box(parentInterceptor()) {
+                    VocabularySecondary(state.value) {
+                        if (it is VocabularyEvent.Input && it.action == VocabularyAction.Delete) deletes++
+                        state.value = state.value.reduce(it).state
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Vocabulary menu").performClick()
+        compose.onNodeWithText("Select words").performClick()
+        compose.onNodeWithContentDescription("Select all").performClick()
+        val delete = compose.onNodeWithContentDescription("Delete selected", useUnmergedTree = true)
+        rejectReleases(delete)
+        compose.runOnIdle {
+            assertEquals(0, deletes)
+            assertEquals(VocabularyPanel.None, state.value.panel)
+        }
+        fun dismiss(expected: Int) {
+            compose.runOnIdle {
+                assertEquals(expected, deletes)
+                assertEquals(VocabularyPanel.DeleteSelected, state.value.panel)
+                assertNull(state.value.pending)
+            }
+            compose.onNodeWithText("Cancel").performClick()
+            delete.assertIsEnabled()
+        }
+        delete.performTouchInput { click() }
+        dismiss(1)
+        delete.performTouchInput { down(center) }
+        delete.performSemanticsAction(SemanticsActions.OnClick)
+        delete.assertIsNotEnabled().performTouchInput { cancel() }
+        dismiss(2)
+        delete.performTouchInput { down(center) }
+        delete.requestFocus().assertIsFocused()
+        press(KeyEvent.KEYCODE_ENTER)
+        delete.assertIsNotEnabled().performTouchInput { cancel() }
+        dismiss(3)
+        delete.performTouchInput { click() }
+        dismiss(4)
+    }
 
     @Test fun filterKeysSelectRealTabsAndProjectOnlyMatchingRows() {
         mountRoute()

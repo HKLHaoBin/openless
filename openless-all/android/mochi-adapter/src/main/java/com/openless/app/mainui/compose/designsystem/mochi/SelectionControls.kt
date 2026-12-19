@@ -82,13 +82,14 @@ fun OpenLessSelectionToolbar(
             )
         },
         trailing = {
+            val activation = remember(deleteEnabled) { VocabularyActivation() }
             SelectionToolbarIcon(
                 label = "Delete selected",
                 icon = "trash",
                 enabled = deleteEnabled,
                 colors = deleteColors,
-                modifier = deleteKeyboard(deleteEnabled, deleteFocusRequester, onDelete),
-                onClick = onDelete,
+                modifier = deleteKeyboard(deleteEnabled, deleteFocusRequester, onDelete).then(activation.modifier),
+                onClick = { if (deleteEnabled) activation.dispatch(onDelete) },
             )
         },
     )
