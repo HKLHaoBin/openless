@@ -1,8 +1,15 @@
 package com.openless.app.mainui.compose.secondary.vocabulary
 
+import android.view.KeyEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.openless.app.mainui.compose.designsystem.OpenLessAccessibilityPreferences
@@ -209,6 +216,101 @@ class VocabularyGallerySemanticsTest {
         compose.onNodeWithContentDescription("Confirm").assertIsEnabled()
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithTag("vocabulary.input").assertDoesNotExist()
+    }
+
+    @Test fun politeCountTracksSelectionWithoutMergingToolbarActions() {
+        mount()
+        compose.onNodeWithContentDescription("Vocabulary menu").performClick()
+        compose.onNodeWithText("Select words").performClick()
+        fun count(expected: String) {
+            compose.onNodeWithText(expected).assertExists()
+            compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expected))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assertHasNoClickAction()
+        }
+        count("0 selected")
+        compose.onNodeWithContentDescription("Select all").performClick()
+        count("2 selected")
+        compose.onNodeWithTag("vocabulary.gallery.second").performClick()
+        count("1 selected")
+        compose.onNodeWithContentDescription("Share selected with keyboard (unavailable)")
+            .assertHasClickAction().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Delete selected").assertHasClickAction().assertIsEnabled()
+    }
+
+    @Test fun deleteRequiresOneFocusedKeyPairAndCancelRestoresTheTarget() {
+        lateinit var view: View
+        lateinit var clearFocus: () -> Unit
+        var deletes = 0
+        compose.setContent {
+            view = LocalView.current
+            val focus = LocalFocusManager.current
+            clearFocus = { focus.clearFocus(force = true) }
+            OpenLessTheme {
+                VocabularySecondary(state.value) {
+                    if (it is VocabularyEvent.Input && it.action == VocabularyAction.Delete) deletes++
+                    state.value = state.value.reduce(it).state
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Vocabulary menu").performClick()
+        compose.onNodeWithText("Select words").performClick()
+        val delete = compose.onNodeWithContentDescription("Delete selected", useUnmergedTree = true)
+        delete.assertIsNotEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("Select all").performClick()
+        delete.requestFocus()
+        delete.assertIsFocused()
+        val enter = KeyEvent.KEYCODE_ENTER
+        fun down(repeat: Int = 0) = view.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, enter, repeat))
+        fun up(code: Int = enter) = view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        compose.runOnIdle {
+            up()
+            down()
+            view.dispatchKeyEvent(KeyEvent.changeFlags(KeyEvent(KeyEvent.ACTION_UP, enter), KeyEvent.FLAG_CANCELED))
+            up()
+            down()
+            up(KeyEvent.KEYCODE_SPACE)
+            assertEquals(0, deletes)
+            down()
+            clearFocus()
+        }
+        delete.assertIsNotFocused().requestFocus()
+        delete.assertIsFocused()
+        compose.runOnIdle {
+            down(repeat = 1)
+            up()
+            assertEquals(0, deletes)
+            down()
+        }
+        compose.onNodeWithContentDescription("Deselect all").performClick()
+        delete.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Select all").performClick()
+        delete.requestFocus()
+        compose.runOnIdle {
+            up()
+            down(); down(repeat = 1)
+            assertEquals(0, deletes)
+            up(); up()
+            assertEquals(1, deletes)
+            assertEquals(VocabularyPanel.DeleteSelected, state.value.panel)
+            assertNull(state.value.pending)
+        }
+        delete.assertIsNotEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Cancel").assertIsFocused().performClick()
+        delete.assertIsEnabled().assertIsFocused()
+        compose.runOnIdle {
+            assertEquals(1, deletes)
+            assertEquals(setOf("first", "second"), state.value.selected)
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            up(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(2, deletes)
+        }
+        compose.onNodeWithText("Delete (2)").performClick()
+        delete.assertIsNotEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals(2, deletes)
+            assertEquals(setOf("first", "second"), (state.value.pending as VocabularyEffect.Delete).ids)
+        }
     }
 
     @Test fun checkedRowsSurviveConfirmationCancelAndOnlyAcknowledgedRowsLeave() {

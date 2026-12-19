@@ -121,6 +121,17 @@ class VocabularyRouteContractTest {
         assertEquals(listOf("manual"), filterVocabularyRows(projected.vocabulary, activeFilter).map { it.id })
     }
 
+    @Test fun rootBackgroundsAndSwitchStateKeepTheirComposeExtensions() {
+        val route = locateComposeRoot().resolve("routes/vocab/VocabularyRoute.kt").readText()
+        val imports = route.lineSequence().filter { it.startsWith("import ") }.toSet()
+        assertTrue("import androidx.compose.foundation.background" in imports)
+        assertTrue(".background(tokens.colors.canvas)" in route)
+        assertTrue(".background(tokens.colors.glassContainer)" in route)
+        assertTrue("import androidx.compose.ui.semantics.stateDescription" in imports)
+        val toggle = route.substringAfter(".testTag(VocabularyRouteSemantics.toggle(row.id))", "")
+        assertTrue("stateDescription = if (row.enabled) \"Enabled\" else \"Disabled\"" in toggle)
+    }
+
     @Test fun listSemanticsBindToTheRouteLazyColumnWithoutChangingItsLayout() {
         val source = locateComposeRoot().resolve("routes/vocab/VocabularyRoute.kt").readText()
         val list = source.substringAfter("LazyColumn(").substringBefore(") {")

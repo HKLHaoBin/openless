@@ -1,12 +1,23 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -76,11 +87,42 @@ fun OpenLessSelectionToolbar(
                 icon = "trash",
                 enabled = deleteEnabled,
                 colors = deleteColors,
-                focusRequester = deleteFocusRequester,
+                modifier = deleteKeyboard(deleteEnabled, deleteFocusRequester, onDelete),
                 onClick = onDelete,
             )
         },
     )
+}
+
+@Composable
+private fun deleteKeyboard(enabled: Boolean, requester: FocusRequester?, onDelete: () -> Unit): Modifier {
+    // ButtonCore owns pointer and accessibility clicks. Only pair hardware keys here.
+    var focused by remember(enabled) { mutableStateOf(false) }
+    var armed by remember(enabled) { mutableStateOf<Key?>(null) }
+    return (requester?.let(Modifier::focusRequester) ?: Modifier)
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) armed = null
+        }
+        .onKeyEvent { event ->
+            if (!enabled || !focused) return@onKeyEvent false
+            when (event.key) {
+                Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> Unit
+                else -> return@onKeyEvent false
+            }
+            val native = event.nativeKeyEvent
+            when {
+                native.isCanceled -> armed = null
+                event.type == KeyEventType.KeyDown && native.repeatCount == 0 -> armed = event.key
+                event.type == KeyEventType.KeyUp -> {
+                    val activate = armed == event.key && native.repeatCount == 0
+                    armed = null
+                    if (activate) onDelete()
+                }
+            }
+            true
+        }
+        .focusable(enabled = enabled)
 }
 
 @Composable
@@ -89,16 +131,14 @@ private fun SelectionToolbarIcon(
     icon: String,
     enabled: Boolean,
     colors: MochiButtonColors,
-    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     MochiBarIconButton(
         onClick = onClick,
         enabled = enabled,
         colors = colors,
-        modifier = Modifier
-            .then(focusRequester?.let(Modifier::focusRequester) ?: Modifier)
-            .semantics { contentDescription = label },
+        modifier = modifier.semantics { contentDescription = label },
         contentKey = icon,
     ) {
         MochiLucideIcon(

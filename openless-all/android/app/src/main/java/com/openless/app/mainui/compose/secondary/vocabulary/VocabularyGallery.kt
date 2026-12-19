@@ -86,6 +86,7 @@ internal fun VocabularySecondaryContent(
     val menuOwnsBack = state.panel == VocabularyPanel.Menu && anchor != null
     VocabularyBack(!state.locked && !menuOwnsBack && (modal || state.selecting)) { send(VocabularyAction.Cancel) }
     val enabled = !state.locked && !modal
+    val active = enabled && state.selecting && state.selected.isNotEmpty()
     val animatedSlide by animateFloatAsState(if (state.selecting) 1f else 0f,
         tween(motion.selection, easing = WordGeometry.settle), label = "selection")
     val slide = motion.selectionProgress(state.selecting, animatedSlide)
@@ -94,7 +95,7 @@ internal fun VocabularySecondaryContent(
     var previous by remember { mutableStateOf(state.panel) }
     LaunchedEffect(state.panel) {
         if (!modal && !state.locked) {
-            if (previous == VocabularyPanel.DeleteSelected && state.selecting) deleteFocus.requestFocus()
+            if (previous == VocabularyPanel.DeleteSelected && active) deleteFocus.requestFocus()
             if (previous == VocabularyPanel.Add && !state.selecting) addFocus.requestFocus()
         }
         previous = state.panel
@@ -129,9 +130,9 @@ internal fun VocabularySecondaryContent(
                 GalleryRows(state, motion, slide, enabled, onEvent, Modifier.weight(1f, fill = false))
             }
             if (slide > 0f || state.selecting) {
-                val active = enabled && state.selecting && state.selected.isNotEmpty()
+                val selectionTitle = "${state.selected.size} selected"
                 OpenLessSelectionToolbar(
-                    title = "${state.selected.size} selected",
+                    title = selectionTitle,
                     edgeColor = t.colors.canvas,
                     destructiveContentColor = t.colors.error,
                     disabledContentColor = t.colors.disabledContent,
@@ -141,7 +142,12 @@ internal fun VocabularySecondaryContent(
                     onShare = { send(VocabularyAction.Share) },
                     onDelete = { send(VocabularyAction.Delete) },
                     deleteFocusRequester = deleteFocus,
-                    modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                    modifier = Modifier.align(Alignment.BottomCenter).semantics {
+                        if (state.selecting) {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = selectionTitle
+                        }
+                    }.graphicsLayer {
                         alpha = slide
                         translationY = (1f - slide) * (size.height + WordGeometry.barBottom.toPx())
                     },

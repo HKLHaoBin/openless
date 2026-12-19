@@ -1,5 +1,6 @@
 package com.openless.app.mainui.compose.routes.vocab
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
