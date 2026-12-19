@@ -359,7 +359,7 @@ private fun Modifier.controlKeys(
 
 // Only the fork recognizes gestures. Its two vocabulary controls synchronously
 // call the same function from child Main and from their accessibility actions.
-internal class VocabularyActivation {
+internal class VocabularyActivation(private val segmented: Boolean = false) {
     private var observer: Observer? = null
     val modifier: Modifier = Watch(this).motionEventSpy { event ->
         // Compose filters changes by hit path. Also reject a second finger on
@@ -380,6 +380,7 @@ internal class VocabularyActivation {
         private var delivering = false
         private var release = false
         private var consumedInMain = false
+        private var thumbDownOnly = false
         private var unframed: Job? = null
 
         override fun interceptOutOfBoundsChildEvents() = true
@@ -399,6 +400,7 @@ internal class VocabularyActivation {
         fun reject() {
             owner = null
             release = false
+            thumbDownOnly = false
         }
 
         override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
@@ -415,13 +417,17 @@ internal class VocabularyActivation {
                     release = owner != null && change?.changedToUp() == true
                 }
                 PointerEventPass.Main -> {
-                    // The fork consumes valid ups and thumb moves itself.
+                    // After the fork, before ancestors. Only the thumb consumes
+                    // a fresh segment down. Invalidate that proof on any move.
                     consumedInMain = change?.isConsumed == true
+                    thumbDownOnly = binding.segmented && owner != null && consumedInMain &&
+                        change?.changedToDownIgnoreConsumed() == true
                     delivering = false
                     release = false
                 }
                 PointerEventPass.Final -> {
-                    if (!consumedInMain && change?.isConsumed == true && change.previousPressed) reject()
+                    // Newly consumed here includes a parent taking a non-thumb down.
+                    if (!consumedInMain && change?.isConsumed == true) reject()
                     if (pointerEvent.changes.none { it.pressed }) {
                         tracking = false
                         reject()
@@ -435,7 +441,10 @@ internal class VocabularyActivation {
                 if (!release) return
                 release = false
                 action()
-            } else if (!tracking) {
+            } else if (!tracking || thumbDownOnly) {
+                // Without a move, the pinned thumb release targets current and
+                // never calls onSelect, even on synthetic up. An out-of-pass
+                // callback here is semantic. ButtonCore has no such guarantee.
                 action()
             } else {
                 // No real Initial: either an independent accessibility click or
@@ -498,7 +507,7 @@ fun OpenLessSegmentedControl(
     // which rejects canceled/synthetic releases; Semantics selections are
     // independent activations and bypass it (candidate semantics preserved on
     // the sourced contract).
-    val vocabActivation = remember(enabled, labels.size) { VocabularyActivation() }
+    val vocabActivation = remember(enabled, labels.size) { VocabularyActivation(segmented = true) }
     val vocabSourcedSelect: (Int, MochiSegmentSelectionSource) -> Unit = { index, source ->
         if (source == MochiSegmentSelectionSource.Touch) {
             vocabActivation.dispatch { sourcedSelect(index, source) }

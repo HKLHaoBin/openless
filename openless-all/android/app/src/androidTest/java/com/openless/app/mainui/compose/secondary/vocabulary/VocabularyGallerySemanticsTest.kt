@@ -1,6 +1,9 @@
 package com.openless.app.mainui.compose.secondary.vocabulary
 
+import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -13,6 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -370,6 +375,90 @@ class VocabularyGallerySemanticsTest {
                 this.up(1 - firstUp)
             }
         }
+    }
+
+    @Test fun filterRejectsOnlyTheTapWhoseDownWasTakenByParentInMain() {
+        var consumedDowns = 0
+        var cleanUps = 0
+        mountRoute(modifier = Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    // Observe the clean up before the fork consumes it. This
+                    // ancestor consumes only the first still-available down.
+                    val initial = awaitPointerEvent(PointerEventPass.Initial)
+                    if (initial.changes.singleOrNull()?.changedToUp() == true) cleanUps++
+                    val change = awaitPointerEvent(PointerEventPass.Main).changes.singleOrNull()
+                    if (consumedDowns == 0 && change?.changedToDown() == true) {
+                        change.consume()
+                        if (change.isConsumed) consumedDowns++
+                    }
+                }
+            }
+        })
+        val filters = compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS)
+        filters.performTouchInput { down(center); up() }
+        compose.runOnIdle {
+            assertEquals(1, consumedDowns)
+            assertEquals(1, cleanUps)
+            assertEquals(emptyList<VocabularyRouteIntent>(), intents)
+        }
+        tab("All").assertIsSelected()
+        filters.performTouchInput { click(center) }
+        tab("Automatic").assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(listOf(VocabularyRouteIntent.SetFilter(VocabularyFilter.AUTOMATIC)), intents)
+        }
+        filters.performTouchInput {
+            down(center)
+            moveTo(Offset(width * 5f / 6f, center.y))
+            up()
+        }
+        tab("Manual").assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(1, consumedDowns)
+            assertEquals(3, cleanUps)
+            assertEquals(listOf(VocabularyFilter.AUTOMATIC, VocabularyFilter.MANUAL)
+                .map { VocabularyRouteIntent.SetFilter(it) }, intents)
+        }
+    }
+
+    @Test fun stationaryThumbCancelCannotRevokeAnIndependentSemanticSelection() {
+        var thumbClaimedDown = false
+        mountRoute(modifier = Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Main).changes.singleOrNull()
+                    if (change?.changedToDownIgnoreConsumed() == true) thumbClaimedDown = change.isConsumed
+                }
+            }
+        })
+        val point = tab("All").assertIsSelected().fetchSemanticsNode().boundsInRoot.center
+        val select = requireNotNull(tab("Automatic").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val expected = listOf(VocabularyRouteIntent.SetFilter(VocabularyFilter.AUTOMATIC))
+        // No idle boundary or Main job between semantic activation and ACTION_CANCEL.
+        compose.runOnIdle {
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    keyHost.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            try {
+                assertEquals(true, thumbClaimedDown)
+                assertEquals(true, select())
+                assertEquals(expected, intents)
+            } finally {
+                touch(MotionEvent.ACTION_CANCEL)
+            }
+            assertEquals(expected, intents)
+        }
+        tab("Automatic").assertIsSelected()
+        compose.runOnIdle { assertEquals(expected, intents) }
     }
 
     @Test fun filterRejectsCanceledTapsAndDragsThenAcceptsEachInputOnce() {
