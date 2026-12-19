@@ -40,7 +40,9 @@ import com.openless.app.mainui.compose.routes.settings.SettingsRouteSaveFailure
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteSnapshot
 import com.openless.app.mainui.compose.routes.styles.StyleRouteEffect
 import com.openless.app.mainui.compose.routes.styles.StyleRouteIntent
-import com.openless.app.mainui.compose.routes.styles.StyleRoutePage
+import com.openless.app.mainui.compose.routes.styles.StyleReadFailure
+import com.openless.app.mainui.compose.routes.styles.StyleReadProjection
+import com.openless.app.mainui.compose.routes.styles.submitStyleCopy
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRestoration
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
@@ -446,19 +448,42 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         startupScope ?: gateway.openScope().also { startupScope = it }
 
     private fun dispatchComposeStyleEffect(effect: StyleRouteEffect) {
+        val host = composeHost ?: return
+        val bridge = host.state.bridge
+        val ready = active && !host.state.recoveryClosed &&
+            bridge.lifecycle == com.openless.app.mainui.compose.bridge.LifecycleState.STARTED &&
+            bridge.connection == com.openless.app.mainui.compose.bridge.ConnectionState.READY &&
+            bridge.route.equals("style", ignoreCase = true) &&
+            bridge.capabilities?.commands?.contains("list_style_packs") == true
         when (effect) {
-            is StyleRouteEffect.Load -> gateway.invoke(
-                composeFeatureScope(), "list_style_packs", decode = NativeScreenData::styles,
-            ) { result ->
-                val intent = result.fold(
-                    onSuccess = { page ->
-                        val typed = StyleRoutePage.fromNative(page)
-                        if (typed == null) StyleRouteIntent.LoadFailed(effect.generation, "Invalid style response")
-                        else StyleRouteIntent.LoadSucceeded(effect.generation, typed)
-                    },
-                    onFailure = { StyleRouteIntent.LoadFailed(effect.generation, it.message.orEmpty()) },
-                )
-                composeHost?.dispatch(ComposeHostIntent.Style(intent))
+            is StyleRouteEffect.Load -> {
+                if (!ready) {
+                    host.dispatch(ComposeHostIntent.Style(
+                        StyleRouteIntent.LoadFailed(effect.generation, StyleReadFailure.UNAVAILABLE),
+                    ))
+                    return
+                }
+                gateway.invoke(composeFeatureScope(), "list_style_packs", decode = StyleReadProjection::decode) { result ->
+                    if (active && composeHost === host) {
+                        host.dispatch(ComposeHostIntent.Style(StyleReadProjection.result(effect.generation, result)))
+                    }
+                }
+            }
+            is StyleRouteEffect.Copy -> {
+                val result = submitStyleCopy(host.state.style, effect) { text ->
+                    if (!ready || !resumed || bridge.section != "my-styles" ||
+                        host.state.primaryNavigation.fabMenuOpen || host.state.historySecondary != null
+                    ) return@submitStyleCopy false
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        ?: return@submitStyleCopy false
+                    val clip = android.content.ClipData.newPlainText("OpenLess", text)
+                    clip.description.extras = android.os.PersistableBundle().apply {
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    true // Accepted by the platform call; never read the clipboard back.
+                }
+                host.dispatch(ComposeHostIntent.Style(result))
             }
             // Removal has no verified native command in this slice. Report the
             // unsupported action without replacing the loaded page with a load error.

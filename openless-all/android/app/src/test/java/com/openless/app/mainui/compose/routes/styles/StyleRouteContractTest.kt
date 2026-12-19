@@ -1,7 +1,5 @@
 package com.openless.app.mainui.compose.routes.styles
 
-import com.openless.app.mainui.screens.NativeScreenData
-import com.openless.app.mainui.screens.NativeStyle
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -33,18 +31,23 @@ class StyleRouteContractTest {
     }
 
     @Test
-    fun reducerRejectsCraftedBuiltInRemovalButAllowsUserStyleRemoval() {
+    fun neitherBuiltInNorUserStyleRemovalMayReachAnEffect() {
         val state = StyleRouteState(
             content = StyleRouteContent.Ready(
-                StyleRoutePage(2, listOf(item("builtin.raw"), item("clean"))),
+                StyleRoutePage(2, listOf(item("builtin.raw", removable = false), item("clean"))),
             ),
             editMode = true,
         )
-        assertTrue(reduceStyleRoute(state, StyleRouteIntent.RequestRemoveStyle("builtin.raw")).effect == null)
-        assertTrue(
-            reduceStyleRoute(state, StyleRouteIntent.RequestRemoveStyle("clean")).effect is StyleRouteEffect.RequestRemoval,
-        )
+        assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.RequestRemoveStyle("builtin.raw")))
+        val rejected = reduceStyleRoute(state, StyleRouteIntent.RequestRemoveStyle("clean"))
+        assertNull(rejected.effect)
+        assertEquals(STYLE_ROUTE_REMOVAL_UNAVAILABLE, rejected.state.selectionNotice)
+        assertEquals(state.content, rejected.state.content)
     }
+
+    private fun row(id: String, kind: String = "imported", active: Boolean = false) = JSONObject()
+        .put("id", id).put("name", "Name").put("description", "description").put("enabled", true)
+        .put("kind", kind).put("active", active)
 
     @Test
     fun nativeBuiltInStyleIdsRemainProtectedWithoutProtectingUserStyles() {
@@ -55,18 +58,18 @@ class StyleRouteContractTest {
             "builtin.formal",
             "openless.intent-reconstruction",
         ).forEach { id ->
-            assertFalse(StyleRouteItem.fromNative(NativeStyle(id, id, "description", true)).removable)
+            assertFalse(StyleReadProjection.decode(JSONArray().put(row(id, "builtin"))).items.single().removable)
         }
-        assertTrue(StyleRouteItem.fromNative(NativeStyle("raw", "raw", "description", true)).removable)
-        assertTrue(StyleRouteItem.fromNative(NativeStyle("builtin.custom", "custom", "description", true)).removable)
-        assertTrue(StyleRouteItem.fromNative(NativeStyle("user.custom", "custom", "description", true)).removable)
+        val page = StyleReadProjection.decode(JSONArray().put(row("builtin.custom")).put(row("new", "builtin")))
+        assertTrue(page.items.first().removable)
+        assertFalse(page.items.last().removable)
     }
 
     @Test
     fun nativeStyleIdentityIsPreservedBeyondDisplayTextLimit() {
         val id = "style-${"x".repeat(STYLE_ROUTE_MAX_ERROR_LENGTH + 1)}"
 
-        assertEquals(id, StyleRouteItem.fromNative(NativeStyle(id, "name", "description", true)).id)
+        assertEquals(id, StyleReadProjection.decode(JSONArray().put(row(id))).items.single().id)
     }
 
     @Test
@@ -81,13 +84,8 @@ class StyleRouteContractTest {
 
     @Test
     fun nativeActiveFlagOwnsTheActiveStyleIdentity() {
-        val payload = JSONArray()
-            .put(JSONObject().put("id", "builtin.raw").put("name", "Raw")
-                .put("description", "").put("enabled", true).put("active", true))
-            .put(JSONObject().put("id", "custom.one").put("name", "Custom")
-                .put("description", "").put("enabled", true).put("active", false))
-        val native = NativeScreenData.styles(payload)
-        val page = StyleRoutePage.fromNative(native) ?: error("Style page was not admitted")
+        val payload = JSONArray().put(row("builtin.raw", "builtin", true)).put(row("custom.one"))
+        val page = StyleReadProjection.decode(payload)
 
         assertEquals(listOf(true, false), page.items.map { it.active })
         val loaded = reduceStyleRoute(
@@ -95,22 +93,18 @@ class StyleRouteContractTest {
             StyleRouteIntent.LoadSucceeded(0L, page),
         ).state
         assertEquals("builtin.raw", loaded.activeStyleId)
+        val restore = StyleRouteIntent.Restore("", true, "custom.one")
+        assertNull(reduceStyleRoute(StyleRouteState.initial(), restore).state.activeStyleId)
+        assertEquals("builtin.raw", reduceStyleRoute(loaded, restore).state.activeStyleId)
     }
 
     @Test
     fun missingNativeActiveFlagNeverClaimsAnActiveStyle() {
-        val payload = JSONArray().put(
-            JSONObject().put("id", "builtin.raw").put("name", "Raw")
-                .put("description", "").put("enabled", true),
-        )
-        val page = StyleRoutePage.fromNative(NativeScreenData.styles(payload))
-            ?: error("Style page was not admitted")
-
-        assertFalse(page.items.single().active)
-        assertNull(
-            reduceStyleRoute(StyleRouteState.initial(), StyleRouteIntent.LoadSucceeded(0L, page))
-                .state.activeStyleId,
-        )
+        val payload = JSONArray().put(row("builtin.raw", "builtin").apply { remove("active") })
+        val intent = StyleReadProjection.result(0L, runCatching { StyleReadProjection.decode(payload) })
+        val failed = reduceStyleRoute(StyleRouteState.initial(), intent).state
+        assertEquals(StyleRouteContent.Error(StyleReadFailure.MISSING), failed.content)
+        assertNull(failed.activeStyleId)
     }
 
     @Test
@@ -132,8 +126,8 @@ class StyleRouteContractTest {
         assertEquals(STYLE_ROUTE_SELECTION_UNAVAILABLE, rejected.state.selectionNotice)
         assertNull(rejected.effect)
 
-        // The backend-reported active pack stays a no-op instead of an error.
-        assertEquals(loaded, reduceStyleRoute(rejected.state, StyleRouteIntent.SelectStyle("builtin.raw")).state)
+        // A direct attempt to deactivate the current pack is also rejected.
+        assertEquals(rejected, reduceStyleRoute(loaded, StyleRouteIntent.SelectStyle("builtin.raw")))
         // Unknown identities stay silent no-ops.
         assertEquals(loaded, reduceStyleRoute(loaded, StyleRouteIntent.SelectStyle("missing")).state)
     }
@@ -197,6 +191,25 @@ class StyleRouteContractTest {
         assertEquals("The local list data is invalid.", styleRouteReasonCopy("Invalid native list", false))
         assertEquals("本地设置快照无效。", styleRouteReasonCopy("Invalid settings snapshot", true))
         assertEquals("The local settings snapshot is invalid.", styleRouteReasonCopy("Invalid settings snapshot", false))
+    }
+
+    @Test
+    fun productionRouteReadsTheFullArrayAndSubmitsCopiesOnlyThroughTheActivity() {
+        val compose = locateRouteRoot().parent
+        val shell = compose.resolve("host/ComposeMochiShell.kt").readText()
+        assertTrue(shell.substringAfter("private fun PrimaryContent(").contains("StyleRoute("))
+        val activity = compose.parent.parent.resolve("MainActivity.kt").readText()
+            .substringAfter("private fun dispatchComposeStyleEffect(").substringBefore("private fun dispatchComposeSettingsEffect(")
+        assertTrue(activity.contains("\"list_style_packs\", decode = StyleReadProjection::decode"))
+        assertTrue(activity.contains("StyleReadProjection.result(effect.generation, result)"))
+        assertTrue(activity.contains("submitStyleCopy(host.state.style, effect)"))
+        assertEquals(1, activity.split("clipboard.setPrimaryClip(").size - 1)
+        assertFalse(activity.contains("getPrimaryClip"))
+        val route = compose.resolve("routes/styles/StyleRoute.kt").readText()
+        assertTrue(route.contains("OpenLessStyleCard("))
+        assertTrue(route.contains("StyleRouteIntent.Open(item.id, state.requestGeneration)"))
+        assertFalse(route.contains("StyleRouteIntent.SelectStyle("))
+        assertFalse(route.contains("StyleRouteIntent.RequestRemoveStyle("))
     }
 
     private fun item(id: String, removable: Boolean = true) = StyleRouteItem(
