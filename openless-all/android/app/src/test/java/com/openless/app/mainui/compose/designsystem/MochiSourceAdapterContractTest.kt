@@ -340,6 +340,23 @@ class MochiSourceAdapterContractTest {
     }
 
     @Test
+    fun vocabularyKeysDoNotReplaceForkGesturesOrEditableActions() {
+        val keys = actionsSource.substringAfter("fun Modifier.controlKeys(").substringBefore("\n}")
+        keys.requireParts("remember(enabled, value)", "if (!focused) armed = null", ".focusable(enabled = enabled)",
+            "if (!enabled || !focused)", "native.isCanceled -> armed = null", "native.repeatCount == 0",
+            "KeyEventType.KeyUp", "armed == event.key")
+        val release = keys.substringAfter("val commit =")
+        assertTrue(release.indexOf("armed = null") in 0 until release.indexOf("activate(event.key)"))
+        val controls = actionsSource.substringAfter("fun OpenLessSegmentedControl(")
+        controls.requireParts("MochiSegmentedControl(", "onSelect = select", "horizontal = true",
+            "MochiSwitch(", "onCheckedChange = change", "controlKeys(enabled, checked) { change(!checked) }",
+            "MochiTextField(", "onValueChange = onValueChange")
+        for (owner in listOf(".clickable(", ".pointerInput(", "ObserveRelease(", "onClick {", "setText {")) {
+            assertFalse(owner, owner in keys || owner in controls)
+        }
+    }
+
+    @Test
     fun vocabularyVisibleControlsCrossTheOpenLessBoundaryIntoThePinnedFork() {
         val route = compose.resolve("routes/vocab/VocabularyRoute.kt").readText()
         route.requireParts("OpenLessSegmentedControl(", "OpenLessListRow(", "OpenLessSwitch(")

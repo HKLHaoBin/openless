@@ -251,7 +251,7 @@ private fun GalleryRows(
                     OpenLessSwitch(
                         checked = word.enabled,
                         enabled = enabled && !state.locked,
-                        modifier = Modifier.semantics {
+                        modifier = Modifier.semantics(mergeDescendants = true) {
                             contentDescription = if (word.enabled) "Disable ${word.phrase}" else "Enable ${word.phrase}"
                             stateDescription = if (word.enabled) "Enabled" else "Disabled"
                         },

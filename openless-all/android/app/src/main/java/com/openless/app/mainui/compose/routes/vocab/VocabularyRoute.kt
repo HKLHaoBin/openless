@@ -253,6 +253,7 @@ fun VocabularyRoute(
             item {
                 VocabularyFilters(
                     activeFilter = activeFilter,
+                    enabled = state.mutation == MutationState.IDLE && !state.vocabularyLoading,
                     onFilterSelected = selectFilter,
                     chinese = chinese,
                 )
@@ -370,12 +371,14 @@ private fun LazyListScope.vocabularyRows(
 @Composable
 private fun VocabularyFilters(
     activeFilter: VocabularyFilter,
+    enabled: Boolean,
     onFilterSelected: (VocabularyFilter) -> Unit,
     chinese: Boolean,
 ) {
     OpenLessSegmentedControl(
         selectedIndex = VocabularyFilter.entries.indexOf(activeFilter),
         labels = VocabularyFilter.entries.map { it.displayLabel(chinese) },
+        enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.FILTERS),
@@ -413,7 +416,7 @@ private fun VocabularyCard(
                 enabled = !busy,
                 modifier = Modifier
                     .testTag(VocabularyRouteSemantics.toggle(row.id))
-                    .semantics {
+                    .semantics(mergeDescendants = true) {
                         contentDescription = if (row.enabled) {
                             if (chinese) "禁用 ${row.phrase}" else "Disable ${row.phrase}"
                         } else {

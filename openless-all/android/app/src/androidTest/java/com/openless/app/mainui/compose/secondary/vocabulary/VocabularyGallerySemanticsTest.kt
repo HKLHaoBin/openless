@@ -4,18 +4,35 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.LayoutDirection
+import com.openless.app.mainui.compose.bridge.ConnectionState
+import com.openless.app.mainui.compose.bridge.Issue14UiState
+import com.openless.app.mainui.compose.bridge.LifecycleState
+import com.openless.app.mainui.compose.bridge.MutationState
 import com.openless.app.mainui.compose.designsystem.OpenLessAccessibilityPreferences
 import com.openless.app.mainui.compose.designsystem.OpenLessAppearance
 import com.openless.app.mainui.compose.designsystem.OpenLessMochiAdapter
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.routes.vocab.VocabularyFilter
+import com.openless.app.mainui.compose.routes.vocab.VocabularyRoute
+import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteIntent
+import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteSemantics
+import com.openless.app.mainui.screens.NativeMainCapabilities
+import com.openless.app.mainui.screens.NativeVocabulary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -102,34 +119,48 @@ class VocabularyGallerySemanticsTest {
         }
     }
 
+    private val insideInput = hasAnyAncestor(hasTestTag("vocabulary.input"))
+    private fun editor() = compose.onNode(insideInput and hasSetTextAction(), useUnmergedTree = true)
+        .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.InsertTextAtCursor))
+
     @Test fun rapidReopenRestoresFocusButDraftChangesDoNotStealIt() {
+        lateinit var inputMode: InputModeManager
         compose.setContent {
+            inputMode = LocalInputModeManager.current
             OpenLessTheme {
                 VocabularySecondary(state.value) { state.value = state.value.reduce(it).state }
             }
         }
         val add = compose.onNodeWithContentDescription("Add word")
-        val field = compose.onNodeWithTag("vocabulary.input")
         add.performClick()
-        field.assertIsFocused()
+        editor().assertIsFocused()
         compose.mainClock.autoAdvance = false
         try {
             compose.onNodeWithContentDescription("Close").performClick()
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithTag("vocabulary.input", useUnmergedTree = true)
                 .assertIsNotEnabled()
+            // A disabled BasicTextField retains EditableText but removes its write actions.
+            compose.onNode(insideInput and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText),
+                useUnmergedTree = true).assertIsNotEnabled()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetText))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.InsertTextAtCursor))
             add.performClick()
             compose.mainClock.advanceTimeByFrame()
         } finally {
             compose.mainClock.autoAdvance = true
         }
-        field.assertIsFocused().performTextInput("New")
-        compose.onNodeWithContentDescription("Close").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        editor().assertIsFocused().performTextInput("New")
+        compose.runOnIdle { assertEquals("New", state.value.draft) }
+        compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithContentDescription("Close").requestFocus().assertIsFocused()
         compose.runOnIdle {
             // The fork input now lives in the DecorView overlay, not the Activity content focus owner.
             state.value = state.value.reduce(state.value.input(VocabularyAction.Edit("Newer"))).state
         }
-        field.assertIsNotFocused()
+        editor().assertIsNotFocused()
+        compose.onNodeWithContentDescription("Close").assertIsFocused()
+        compose.runOnIdle { assertEquals("Newer", state.value.draft) }
     }
 
     @Test fun backUsesLatestScopeAndHandlerAndYieldsWhenLockedIdleOrDisposed() {
@@ -208,14 +239,197 @@ class VocabularyGallerySemanticsTest {
     @Test fun duplicateIsAnnouncedAndConfirmDisabledUntilCorrected() {
         mount()
         compose.onNodeWithContentDescription("Add word").performClick()
-        compose.onNodeWithTag("vocabulary.input").performTextInput(" alpha ")
+        editor().performTextInput(" alpha ")
+        compose.runOnIdle { assertEquals(" alpha ", state.value.draft) }
         compose.onNodeWithContentDescription("Confirm").assertIsNotEnabled()
         compose.onNodeWithTag("vocabulary.toast").assertExists().assertHasNoClickAction()
         compose.onNodeWithContentDescription("Add word", useUnmergedTree = true).assertIsNotEnabled()
-        compose.onNodeWithTag("vocabulary.input").performTextReplacement("Another")
+        editor().performTextReplacement("Another")
+        compose.runOnIdle { assertEquals("Another", state.value.draft) }
         compose.onNodeWithContentDescription("Confirm").assertIsEnabled()
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithTag("vocabulary.input").assertDoesNotExist()
+    }
+
+    private val switchRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+    private lateinit var keyHost: View
+    private val first = NativeVocabulary("first", "Alpha", "", enabled = true)
+    private val second = NativeVocabulary("second", "Beta", "note", enabled = false)
+    private val routeState = mutableStateOf(Issue14UiState(
+        lifecycle = LifecycleState.STARTED, connection = ConnectionState.READY,
+        capabilities = NativeMainCapabilities(setOf("list_vocab", "set_vocab_enabled"), false, false, false),
+        vocabulary = listOf(first, second), vocabularyTotal = 2,
+    ))
+    private val intents = mutableListOf<VocabularyRouteIntent>()
+
+    private fun mountRoute(direction: LayoutDirection = LayoutDirection.Ltr) {
+        compose.setContent {
+            keyHost = LocalView.current
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                OpenLessTheme {
+                    VocabularyRoute(routeState.value, onIntent = { intents.add(it) }, onBridgeIntent = {})
+                }
+            }
+        }
+    }
+
+    private fun down(code: Int, repeat: Int = 0) {
+        keyHost.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, repeat))
+    }
+
+    private fun up(code: Int, canceled: Boolean = false) {
+        val event = KeyEvent(KeyEvent.ACTION_UP, code)
+        keyHost.dispatchKeyEvent(if (canceled) KeyEvent.changeFlags(event, KeyEvent.FLAG_CANCELED) else event)
+    }
+
+    private fun press(code: Int) = compose.runOnIdle {
+        down(code)
+        down(code, repeat = 1)
+        up(code)
+        up(code)
+    }
+
+    private fun rejectInvalidPairs(target: SemanticsNodeInteraction, other: SemanticsNodeInteraction, code: Int) {
+        target.requestFocus().assertIsFocused()
+        compose.runOnIdle {
+            up(code)
+            down(code, repeat = 1)
+            up(code)
+            down(code)
+            up(code, canceled = true)
+            down(code)
+        }
+        other.requestFocus().assertIsFocused()
+        target.assertIsNotFocused().requestFocus().assertIsFocused()
+        compose.runOnIdle {
+            up(code)
+            assertEquals(emptyList<VocabularyRouteIntent>(), intents)
+            down(code)
+            routeState.value = routeState.value.copy(mutation = MutationState.IN_FLIGHT)
+        }
+        target.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.RequestFocus))
+        compose.runOnIdle { routeState.value = routeState.value.copy(mutation = MutationState.IDLE) }
+        target.requestFocus().assertIsFocused()
+        compose.runOnIdle {
+            up(code)
+            assertEquals(emptyList<VocabularyRouteIntent>(), intents)
+        }
+    }
+
+    @Test fun rootSwitchKeepsItsMergedRoleAndOnlyDispatchesTheTargetRow() {
+        mountRoute()
+        val toggle = compose.onNodeWithTag(VocabularyRouteSemantics.toggle(first.id))
+        compose.onNodeWithTag(VocabularyRouteSemantics.row(first.id)).assertHasNoClickAction()
+        toggle.assert(switchRole).assertIsOn().assertHasClickAction()
+            .assert(hasContentDescription("Disable Alpha"))
+        rejectInvalidPairs(toggle, compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS), KeyEvent.KEYCODE_ENTER)
+        press(KeyEvent.KEYCODE_ENTER)
+        compose.runOnIdle { assertEquals(listOf(VocabularyRouteIntent.ToggleEnabled(first)), intents) }
+        compose.onNodeWithTag(VocabularyRouteSemantics.toggle(second.id)).assert(switchRole).assertIsOff()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals(listOf(first, second).map { VocabularyRouteIntent.ToggleEnabled(it) }, intents)
+            routeState.value = routeState.value.copy(mutation = MutationState.IN_FLIGHT)
+        }
+        toggle.assertIsNotEnabled().assertHasNoClickAction()
+    }
+
+    private fun tab(label: String) = compose.onNode(hasText(label) and
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+
+    @Test fun filterKeysSelectRealTabsAndProjectOnlyMatchingRows() {
+        mountRoute()
+        val filters = compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS)
+        val right = KeyEvent.KEYCODE_DPAD_RIGHT
+        rejectInvalidPairs(filters, compose.onNodeWithTag(VocabularyRouteSemantics.toggle(first.id)), right)
+        tab("All").assertIsSelected()
+        press(right)
+        tab("Automatic").assertIsSelected().assertHasClickAction()
+        compose.onNodeWithTag(VocabularyRouteSemantics.row(first.id)).assertExists()
+        compose.onNodeWithTag(VocabularyRouteSemantics.row(second.id)).assertDoesNotExist()
+        filters.assertIsFocused()
+        press(right)
+        tab("Manual").assertIsSelected()
+        compose.onNodeWithTag(VocabularyRouteSemantics.row(first.id)).assertDoesNotExist()
+        compose.onNodeWithTag(VocabularyRouteSemantics.row(second.id)).assertExists()
+        press(right) // beyond the last tab
+        press(KeyEvent.KEYCODE_SPACE)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        tab("Automatic").assertIsSelected()
+        tab("All").performSemanticsAction(SemanticsActions.OnClick)
+        tab("All").assertIsSelected()
+        compose.runOnIdle {
+            val expected = listOf(VocabularyFilter.AUTOMATIC, VocabularyFilter.MANUAL,
+                VocabularyFilter.MANUAL, VocabularyFilter.AUTOMATIC, VocabularyFilter.ALL)
+            assertEquals(expected.map { VocabularyRouteIntent.SetFilter(it) }, intents)
+            routeState.value = routeState.value.copy(mutation = MutationState.IN_FLIGHT)
+        }
+        tab("Manual").assertIsNotEnabled().assertHasNoClickAction()
+    }
+
+    @Test fun rtlLeftAdvancesOneLogicalFilter() {
+        mountRoute(LayoutDirection.Rtl)
+        compose.onNodeWithTag(VocabularyRouteSemantics.FILTERS).requestFocus().assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        tab("Automatic").assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf(VocabularyRouteIntent.SetFilter(VocabularyFilter.AUTOMATIC)), intents) }
+    }
+
+    @Test fun galleryEditAndToggleRemainDistinctAcrossModalBusyAndSelectionStates() {
+        val actions = mutableListOf<VocabularyAction>()
+        compose.setContent {
+            keyHost = LocalView.current
+            OpenLessTheme {
+                VocabularySecondary(state.value) {
+                    if (it is VocabularyEvent.Input) actions.add(it.action)
+                    state.value = state.value.reduce(it).state
+                }
+            }
+        }
+        val row = compose.onNodeWithTag("vocabulary.gallery.first")
+        val toggle = compose.onNodeWithContentDescription("Disable Alpha")
+        toggle.assert(switchRole).assertIsOn().assertHasClickAction().requestFocus().assertIsFocused()
+        compose.runOnIdle { down(KeyEvent.KEYCODE_SPACE) }
+        row.assert(hasContentDescription("Edit Alpha")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals(listOf(VocabularyAction.EditWord(state.value.words.first())), actions)
+            assertEquals(VocabularyPanel.Edit, state.value.panel)
+            assertNull(state.value.pending)
+        }
+        compose.onNodeWithContentDescription("Disable Alpha", useUnmergedTree = true)
+            .assertIsNotEnabled().assertHasNoClickAction()
+        compose.onNodeWithContentDescription("Close").performClick()
+        toggle.requestFocus().assertIsFocused()
+        compose.runOnIdle {
+            up(KeyEvent.KEYCODE_SPACE)
+            assertNull(state.value.pending)
+            actions.clear()
+        }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsNotEnabled().assertHasNoClickAction()
+        compose.runOnIdle {
+            assertEquals(listOf(VocabularyAction.ToggleEnabled("first", false)), actions)
+            assertEquals(VocabularyPanel.None, state.value.panel)
+            val request = state.value.pending as VocabularyEffect.SetEnabled
+            assertEquals("first", request.id)
+            assertEquals(false, request.enabled)
+            state.value = state.value.reduce(VocabularyEvent.Reply(request, VocabularyResult.Applied)).state
+        }
+        compose.onNodeWithContentDescription("Enable Alpha").assert(switchRole).assertIsOff()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals(listOf(false, true).map { VocabularyAction.ToggleEnabled("first", it) }, actions)
+            val request = state.value.pending as VocabularyEffect.SetEnabled
+            state.value = state.value.reduce(VocabularyEvent.Reply(request, VocabularyResult.Applied)).state
+        }
+        compose.onNodeWithContentDescription("Vocabulary menu").performClick()
+        compose.onNodeWithText("Select words").performClick()
+        compose.onNode(switchRole, useUnmergedTree = true).assertDoesNotExist()
+        row.performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals(setOf("first"), state.value.selected)
+            assertNull(state.value.pending)
+        }
     }
 
     @Test fun politeCountTracksSelectionWithoutMergingToolbarActions() {

@@ -316,6 +316,40 @@ private fun OpenLessSegmentedFocusAction(
             }
         }
         .focusable(enabled = enabled)
+
+// The fork owns touch and semantic actions. Consume both halves of a hardware
+// activation here so a nested switch cannot also activate its editable row.
+@Composable
+private fun Modifier.controlKeys(
+    enabled: Boolean,
+    value: Any,
+    horizontal: Boolean = false,
+    activate: (Key) -> Unit,
+): Modifier {
+    var focused by remember(enabled) { mutableStateOf(false) }
+    var armed by remember(enabled, value) { mutableStateOf<Key?>(null) }
+    return onFocusChanged {
+        focused = it.isFocused
+        if (!focused) armed = null
+    }.onKeyEvent { event ->
+        if (!enabled || !focused) return@onKeyEvent false
+        val handled = when (event.key) {
+            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> true
+            Key.DirectionLeft, Key.DirectionRight -> horizontal
+            else -> false
+        }
+        val native = event.nativeKeyEvent
+        when {
+            !handled || native.isCanceled -> armed = null
+            event.type == KeyEventType.KeyDown && native.repeatCount == 0 -> armed = event.key
+            event.type == KeyEventType.KeyUp -> {
+                val commit = armed == event.key && native.repeatCount == 0
+                armed = null
+                if (commit) activate(event.key)
+            }
+        }
+        handled
+    }.focusable(enabled = enabled)
 }
 
 /** OpenLess-owned boundary for the pinned fork's real segmented control. */
@@ -527,10 +561,11 @@ fun OpenLessSwitch(
     modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val change: (Boolean) -> Unit = { if (enabled && it != checked) onCheckedChange(it) }
     MochiSwitch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
+        onCheckedChange = change,
+        modifier = modifier.controlKeys(enabled, checked) { change(!checked) },
         enabled = enabled,
     )
 }

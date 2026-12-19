@@ -11,6 +11,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -134,7 +135,10 @@ private fun AddSheet(state: VocabularySecondaryState, enabled: Boolean, send: (V
             .padding(horizontal = WordGeometry.sheetSide), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(WordGeometry.gap)) {
             OpenLessTextField(state.draft, { send(VocabularyAction.Edit(it)) },
-                Modifier.weight(1f).focusRequester(focus).testTag("vocabulary.input").semantics {
+                // Skip the fork's clickable container in keyboard mode. Its child
+                // BasicTextField remains a focus target and owns all text actions.
+                Modifier.weight(1f).focusRequester(focus).focusProperties { canFocus = false }.testTag("vocabulary.input").semantics {
+                    if (!enabled) disabled()
                     contentDescription = if (editing) {
                         "Edit word, up to 20 characters"
                     } else {
