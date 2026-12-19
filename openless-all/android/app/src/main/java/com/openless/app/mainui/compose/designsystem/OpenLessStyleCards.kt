@@ -15,6 +15,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.node.ModifierNodeElement
@@ -162,25 +163,68 @@ internal fun OpenLessStyleWindow(title: String, onDismiss: () -> Unit, content: 
 
 // MochiSegmentedControl treats any !pressed as release, including synthetic
 // cancellation. Observe eligibility only, never consume or calculate a second index.
-private class TabRelease { var allowed = true }
+private class TabRelease { var allowed = false }
 
-private class TabObserver(var gate: TabRelease) : Modifier.Node(), PointerInputModifierNode {
+private class TabObserver(gate: TabRelease) : Modifier.Node(), PointerInputModifierNode {
+    var gate = gate
+        set(value) {
+            if (field === value) return
+            field.allowed = false
+            field = value
+            field.allowed = isAttached && owner == null
+        }
     private var owner: PointerId? = null
     private var rejected = false
+    private var cleanDown = false
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         val changes = pointerEvent.changes
-        if (pass == PointerEventPass.Initial) {
-            if (owner == null) owner = changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
-            if (changes.size != 1) rejected = true
-            val change = changes.firstOrNull { it.id == owner }
-            gate.allowed = !rejected && change?.changedToUp() == true
-        } else if (pass == PointerEventPass.Final && changes.none { it.pressed }) reset()
+        when (pass) {
+            PointerEventPass.Initial -> {
+                if (owner == null) owner = changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
+                val change = changes.singleOrNull()?.takeIf { it.id == owner }
+                if (change == null) rejected = true
+                cleanDown = !rejected && change?.changedToDown() == true
+                // Close the hold exception before the fork sees ANY further event.
+                gate.allowed = !rejected && change?.changedToUp() == true
+            }
+            PointerEventPass.Main -> {
+                // The pinned control is the only inner gesture owner. Only its thumb
+                // consumes Down. Before another event it cannot have dragged, so even
+                // a child-first synthetic Up targets current and emits no selection.
+                // A callback in this interval is the real tab semantics action.
+                gate.allowed = cleanDown && changes.singleOrNull()?.isConsumed == true
+                cleanDown = false
+                // Off-thumb or after motion, cancel can emit the very same index as
+                // semantics before we see onCancelPointerInput. No source bit exists.
+            }
+            PointerEventPass.Final -> if (changes.none { it.pressed }) reset()
+        }
     }
 
-    private fun reset() { owner = null; rejected = false; gate.allowed = true }
+    private fun reset(available: Boolean = isAttached) {
+        owner = null
+        rejected = false
+        cleanDown = false
+        gate.allowed = available
+    }
+
+    // Configuration notifications run outer-first, unlike system cancellation.
+    // Keep a live stream rejected through the inner node's synthetic release.
+    private fun invalidatePress() {
+        if (owner != null) {
+            rejected = true
+            cleanDown = false
+            gate.allowed = false
+        }
+    }
+
+    override fun onDensityChange() = invalidatePress()
+    override fun onViewConfigurationChange() = invalidatePress()
     override fun onCancelPointerInput() = reset()
-    override fun onDetach() = reset()
+    override fun onAttach() = reset()
+    override fun onReset() = reset(available = false)
+    override fun onDetach() = reset(available = false)
 }
 
 private data class ObserveTab(val gate: TabRelease) : ModifierNodeElement<TabObserver>() {

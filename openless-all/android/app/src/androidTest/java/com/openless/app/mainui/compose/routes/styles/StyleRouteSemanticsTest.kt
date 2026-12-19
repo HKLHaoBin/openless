@@ -1,11 +1,17 @@
 package com.openless.app.mainui.compose.routes.styles
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -18,6 +24,98 @@ class StyleRouteSemanticsTest {
                 removable = index != 0, active = active && index == 0, prompt = "prompt $index")
         }
         return StyleRouteState(content = StyleRouteContent.Ready(StyleRoutePage(items.size, items)))
+    }
+
+    private val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+    private val switches = mutableListOf<StyleRouteIntent.Switch>()
+
+    private fun showReader(): androidx.compose.runtime.State<StyleRouteState> {
+        val initial = ready()
+        val state = mutableStateOf(reduceStyleRoute(initial,
+            StyleRouteIntent.Open("id0", initial.requestGeneration)).state)
+        compose.setContent {
+            OpenLessTheme {
+                val snapshot = state.value
+                val reader = snapshot.reader
+                if (reader != null) {
+                    StyleDetail(requireNotNull(snapshot.detail), reader, snapshot, StyleLabels(false)) { intent ->
+                        if (intent is StyleRouteIntent.Switch) switches.add(intent)
+                        state.value = reduceStyleRoute(state.value, intent).state
+                    }
+                }
+            }
+        }
+        return state
+    }
+
+    @Test fun semanticSelectionWhileHoldingPromptReachesReaderBeforeCancel() {
+        val state = showReader()
+        val prompt = requireNotNull(state.value.reader)
+        val selected = compose.onNode(tab and isSelected())
+        val other = compose.onNode(tab and isNotSelected())
+        selected.assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            selected.performTouchInput { down(center) }
+            other.performSemanticsAction(SemanticsActions.OnClick) { action -> assertTrue(action()) }
+            compose.runOnIdle {
+                assertEquals(listOf(StyleRouteIntent.Switch(prompt, StylePart.EXAMPLES)), switches)
+                assertEquals(StylePart.EXAMPLES, state.value.reader?.part)
+                assertSame(prompt.session, state.value.reader?.session)
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNode(hasAnyChild(tab)).performTouchInput { cancel() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        val examples = compose.runOnIdle {
+            assertEquals(1, switches.size)
+            requireNotNull(state.value.reader).also { assertEquals(StylePart.EXAMPLES, it.part) }
+        }
+        other.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(listOf(StyleRouteIntent.Switch(prompt, StylePart.EXAMPLES),
+                StyleRouteIntent.Switch(examples, StylePart.PROMPT)), switches)
+            assertEquals(StylePart.PROMPT, state.value.reader?.part)
+            assertSame(state.value, reduceStyleRoute(state.value, switches.first()).state)
+        }
+    }
+
+    @Test fun cancelledTapCancelledDragAndSecondPointerDoNotCommitOrPoisonNextDrag() {
+        val state = showReader()
+        val prompt = requireNotNull(state.value.reader)
+        val control = compose.onNode(hasAnyChild(tab))
+        val origin = control.fetchSemanticsNode().boundsInRoot.topLeft
+        val start = compose.onNode(tab and isSelected()).fetchSemanticsNode().boundsInRoot.center - origin
+        val end = compose.onNode(tab and isNotSelected()).fetchSemanticsNode().boundsInRoot.center - origin
+        control.performTouchInput { down(end); cancel() }
+        control.performTouchInput { down(start); moveTo(end); cancel() }
+        control.performTouchInput { down(0, end); down(1, start); up(1); up(0) }
+        compose.runOnIdle {
+            assertTrue(switches.isEmpty())
+            assertSame(prompt, state.value.reader)
+        }
+        control.performTouchInput { down(start); moveTo(end); up() }
+        compose.runOnIdle {
+            assertEquals(listOf(StyleRouteIntent.Switch(prompt, StylePart.EXAMPLES)), switches)
+            assertEquals(StylePart.EXAMPLES, state.value.reader?.part)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun focusedArrowTowardExamplesDispatchesOnce() {
+        val state = showReader()
+        val prompt = requireNotNull(state.value.reader)
+        val control = compose.onNode(hasAnyChild(tab))
+        val from = compose.onNode(tab and isSelected()).fetchSemanticsNode().boundsInRoot.center.x
+        val to = compose.onNode(tab and isNotSelected()).fetchSemanticsNode().boundsInRoot.center.x
+        control.requestFocus().assertIsFocused().performKeyInput {
+            pressKey(if (to > from) Key.DirectionRight else Key.DirectionLeft)
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(StyleRouteIntent.Switch(prompt, StylePart.EXAMPLES)), switches)
+            assertEquals(StylePart.EXAMPLES, state.value.reader?.part)
+        }
     }
 
     @Test fun currentAndEditDoNotResizeOrActivateTheSiblingSlot() {
