@@ -539,13 +539,13 @@ object OpenLessTheme {
 data class OpenLessComponentState(
     val enabled: Boolean = true,
     val selected: Boolean = false,
-    /** Visual accent only; unlike [selected], this does not publish selection semantics. */
-    val accent: Boolean = false,
     val busy: Boolean = false,
     val focused: Boolean = false,
     val error: String? = null,
     val contentDescription: String? = null,
     val stateDescription: String? = null,
+    /** Visual accent only; unlike [selected], this does not publish selection semantics. */
+    val accent: Boolean = false,
 )
 
 object OpenLessSemantics {

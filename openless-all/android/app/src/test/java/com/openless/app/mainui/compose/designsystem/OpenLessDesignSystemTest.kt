@@ -68,6 +68,36 @@ class OpenLessDesignSystemTest {
     }
 
     @Test
+    fun positionalConstructorAndCopyKeepBusyThird() {
+        val saving = OpenLessComponentState(true, false, true)
+        assertTrue(saving.busy)
+        assertFalse(saving.accent)
+        assertEquals(saving, OpenLessComponentState().copy(true, false, true))
+
+        val action = OpenLessComponentState(accent = true)
+        assertTrue(action.accent)
+        assertFalse(action.selected)
+        assertFalse(action.busy)
+        assertEquals(saving.copy(accent = true), action.copy(true, false, true))
+    }
+
+    @Test
+    fun componentStateDestructuringKeepsLegacyOrder() {
+        val state = OpenLessComponentState(
+            enabled = false, selected = true, busy = true, focused = false,
+            error = "Invalid", contentDescription = "Save", stateDescription = "Saving",
+        )
+        val (enabled, selected, busy, focused, error, description, status) = state
+        assertFalse(enabled)
+        assertTrue(selected)
+        assertTrue(busy)
+        assertFalse(focused)
+        assertEquals("Invalid", error)
+        assertEquals("Save", description)
+        assertEquals("Saving", status)
+    }
+
+    @Test
     fun canvasAndMotionDoNotDependOnSamplingOrTransparency() {
         val sky = OpenLessMochiAdapter.tokens()
         val plain = OpenLessMochiAdapter.tokens(OpenLessAppearance(lightCanvas = OpenLessLightCanvas.PLAIN), true)
