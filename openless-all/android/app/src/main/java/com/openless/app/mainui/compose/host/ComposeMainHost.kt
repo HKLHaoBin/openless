@@ -21,6 +21,7 @@ import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
+import com.openless.app.mainui.compose.keyboard.applyCapability
 import com.openless.app.mainui.compose.keyboard.reduceKeyboardSettings
 import com.openless.app.mainui.compose.secondary.history.QUERY_CODE_POINT_LIMIT
 import com.openless.app.mainui.compose.navigation.FabRoute

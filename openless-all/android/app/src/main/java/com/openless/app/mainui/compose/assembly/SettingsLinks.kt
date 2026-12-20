@@ -17,8 +17,8 @@ internal enum class SettingsEntry(val title: String) {
     Installation("Installation");
 
     companion object {
-        /** Existing settings-root link row. P01 shortcuts own the additional destinations. */
-        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Developer)
+        /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
+        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
     }
 }
 

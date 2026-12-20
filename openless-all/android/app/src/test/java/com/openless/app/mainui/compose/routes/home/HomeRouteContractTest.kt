@@ -119,11 +119,14 @@ class HomeRouteContractTest {
             listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Typing, SettingsEntry.Installation),
             destinations,
         )
-        assertEquals(listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer), SettingsEntry.links)
+        assertEquals(
+            listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Developer),
+            SettingsEntry.links,
+        )
         assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Voice))
         assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Keyboard))
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Typing) != null)
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Installation) != null)
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Typing))
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Installation))
     }
 
     @Test fun mountedHomeRouteRendersStatisticsCardAndFourIndependentShortcutCards() {

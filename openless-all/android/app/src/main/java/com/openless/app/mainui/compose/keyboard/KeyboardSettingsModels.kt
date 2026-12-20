@@ -10,7 +10,7 @@ import androidx.compose.runtime.Immutable
  * unreadable capability query must render [AvailabilityState.Unknown]; it must
  * never be presented as enabled or as the default keyboard.
  */
-internal enum class AvailabilityState {
+enum class AvailabilityState {
     /** Queried successfully and the capability applies to OpenLess. */
     Available,
 
@@ -23,7 +23,7 @@ internal enum class AvailabilityState {
 
 /** One immutable, presentation-only capability row. No Android framework object crosses this contract. */
 @Immutable
-internal data class KeyboardCapabilityState(
+data class KeyboardCapabilityState(
     val enabled: AvailabilityState = AvailabilityState.Unknown,
     val default: AvailabilityState = AvailabilityState.Unknown,
     /** True while a system settings portal request is in flight; old state stays visible and untouched. */
@@ -68,7 +68,7 @@ internal data class KeyboardCapabilityState(
 }
 
 /** User intents only. Every side effect (IME query, system settings intent, Activity launch) runs at the host/port. */
-internal sealed interface KeyboardSettingsIntent {
+sealed interface KeyboardSettingsIntent {
     /** Refresh the two capability records from the native seam. */
     data object Refresh : KeyboardSettingsIntent
 
@@ -84,7 +84,7 @@ internal sealed interface KeyboardSettingsIntent {
 
 /** Typing preference rows owned by this destination. Values mirror the existing keyboard settings Activity until a dedicated native store lands. */
 @Immutable
-internal data class TypingPreferencesState(
+data class TypingPreferencesState(
     val defaultLayout: String = "",
     val autoLearn: Boolean = false,
     val syncDictionary: Boolean = false,
@@ -92,12 +92,12 @@ internal data class TypingPreferencesState(
 
 /** Typed reduction for the #72 destination. Pure and immutable; no platform call lives here. */
 @Immutable
-internal data class KeyboardSettingsState(
+data class KeyboardSettingsState(
     val keyboard: KeyboardCapabilityState = KeyboardCapabilityState.INITIAL,
     val typing: TypingPreferencesState = TypingPreferencesState(),
 )
 
-internal sealed interface KeyboardSettingsEffect {
+sealed interface KeyboardSettingsEffect {
     /** Query IME enabled/default state through the native seam. */
     data object QueryState : KeyboardSettingsEffect
 
@@ -105,7 +105,7 @@ internal sealed interface KeyboardSettingsEffect {
     data object OpenSystemSettings : KeyboardSettingsEffect
 }
 
-internal data class KeyboardSettingsReduction(
+data class KeyboardSettingsReduction(
     val state: KeyboardSettingsState,
     val effect: KeyboardSettingsEffect?,
 )
@@ -115,15 +115,23 @@ internal data class KeyboardSettingsReduction(
  * portal path keeps the previous capability record; no success state is written
  * from a request alone.
  */
-internal fun reduceKeyboardSettings(
+fun reduceKeyboardSettings(
     state: KeyboardSettingsState,
     intent: KeyboardSettingsIntent,
 ): KeyboardSettingsReduction = when (intent) {
     KeyboardSettingsIntent.Refresh -> KeyboardSettingsReduction(state, KeyboardSettingsEffect.QueryState)
 
     KeyboardSettingsIntent.OpenSystemSettings -> {
-        val busy = state.keyboard.copyCapability(openingSystemSettings = true)
-        KeyboardSettingsReduction(state.copy(keyboard = busy), KeyboardSettingsEffect.OpenSystemSettings)
+        // The busy record requires an already queried capability record; when both
+        // records are Unknown the entry stays disabled and no busy state is written.
+        val recordQueried = state.keyboard.enabled != AvailabilityState.Unknown ||
+            state.keyboard.default != AvailabilityState.Unknown
+        val nextKeyboard = if (recordQueried) {
+            state.keyboard.copyCapability(openingSystemSettings = true)
+        } else {
+            state.keyboard
+        }
+        KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), KeyboardSettingsEffect.OpenSystemSettings)
     }
 
     KeyboardSettingsIntent.SystemSettingsReturned -> {
@@ -140,7 +148,7 @@ internal fun reduceKeyboardSettings(
 }
 
 /** Apply a fresh capability record returned by the native seam. Out-of-generation results are dropped by the owner. */
-internal fun KeyboardSettingsState.applyCapability(
+fun KeyboardSettingsState.applyCapability(
     enabled: AvailabilityState,
     default: AvailabilityState,
 ): KeyboardSettingsState = copy(

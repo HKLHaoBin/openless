@@ -7,14 +7,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection
-import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch
 
 /**
  * #72 Compose destination shared by the Typing (`typingPrefs`) and Installation
@@ -29,6 +30,9 @@ internal fun KeyboardSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
+    val busy = state.keyboard.openingSystemSettings
+    val recordQueried = state.keyboard.enabled != AvailabilityState.Unknown ||
+        state.keyboard.default != AvailabilityState.Unknown
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -42,14 +46,32 @@ internal fun KeyboardSettingsScreen(
                 subtitle = "在系统输入法列表中允许 OpenLess",
                 value = state.keyboard.enabledLabel,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ROW_ENABLED),
-                enabled = !state.keyboard.openingSystemSettings,
+                enabled = !busy,
             )
             OpenLessListActionRow(
                 title = "设为默认键盘",
                 subtitle = "当前输入方法的独立状态，与是否启用分开",
                 value = state.keyboard.defaultLabel,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ROW_DEFAULT),
-                enabled = !state.keyboard.openingSystemSettings,
+                enabled = !busy,
+            )
+        }
+
+        OpenLessListSection(header = "启用步骤", modifier = Modifier.fillMaxWidth()) {
+            OpenLessListActionRow(
+                title = "第一步：启用键盘",
+                subtitle = "在系统输入法列表中允许 OpenLess",
+                enabled = !busy,
+            )
+            OpenLessListActionRow(
+                title = "第二步：设为默认",
+                subtitle = "在系统输入法列表中将 OpenLess 选为当前输入方法",
+                enabled = !busy,
+            )
+            OpenLessListActionRow(
+                title = "第三步：返回应用",
+                subtitle = "回到应用后自动重新查询启用与默认状态",
+                enabled = !busy,
             )
         }
 
@@ -84,8 +106,8 @@ internal fun KeyboardSettingsScreen(
         }
 
         OpenLessSemanticButton(
-            label = if (state.keyboard.openingSystemSettings) "正在打开系统设置…" else "打开系统设置",
-            state = OpenLessComponentState(enabled = !state.keyboard.openingSystemSettings, busy = state.keyboard.openingSystemSettings),
+            label = if (busy) "正在打开系统设置…" else "打开系统设置",
+            state = OpenLessComponentState(enabled = recordQueried && !busy, busy = busy),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS),

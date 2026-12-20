@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.keyboard
 
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,10 +65,10 @@ class KeyboardSettingsContractTest {
 
     @Test
     fun unavailablePortalReturnsToPreviousRecordAndHasNoSideEffect() {
-        val previous = keyboardState(AvailabilityState.Unknown, AvailabilityState.Unknown, opening = true)
+        val previous = keyboardState(AvailabilityState.Available, AvailabilityState.Unknown, opening = true)
         val settled = reduceKeyboardSettings(previous, KeyboardSettingsIntent.SystemSettingsUnavailable)
         assertFalse(settled.state.keyboard.openingSystemSettings)
-        assertEquals(AvailabilityState.Unknown, settled.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Available, settled.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unknown, settled.state.keyboard.default)
         assertNull(settled.effect)
     }

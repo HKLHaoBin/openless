@@ -53,12 +53,14 @@ internal class AndroidKeyboardCapabilityPort(
     }.getOrDefault(AvailabilityState.Unknown)
 
     override fun queryDefault(): AvailabilityState = runCatching {
-        val manager = inputMethodManager ?: return AvailabilityState.Unknown
-        val currentId = manager.currentInputMethodId
-        if (currentId.isNullOrBlank()) {
+        val defaultId = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
+        )
+        if (defaultId.isNullOrBlank()) {
             AvailabilityState.Unknown
         } else {
-            currentId.startsWith("$IME_SERVICE_PACKAGE/", ignoreCase = true).toAvailability()
+            defaultId.startsWith("$IME_SERVICE_PACKAGE/", ignoreCase = true).toAvailability()
         }
     }.getOrDefault(AvailabilityState.Unknown)
 
