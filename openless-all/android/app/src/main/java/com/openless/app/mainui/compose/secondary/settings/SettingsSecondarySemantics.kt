@@ -42,14 +42,19 @@ object SettingsSecondarySemantics {
 data class SettingsSecondaryStaticContract(
     val portalZIndex: Float = SETTINGS_SECONDARY_PORTAL_Z_INDEX,
     val pickerZIndex: Float = SETTINGS_SECONDARY_PICKER_Z_INDEX,
-    val keyboardSnapCount: Int = DictusSnapLevel.entries.size,
+    /** #67 P14: discrete haptic and volume tiers each have four steps. */
+    val keyboardFeedbackStepCount: Int = DictusHapticLevel.entries.size,
+    /** #67 P14: height slider step count between 90% and 120% at 5% steps (7 positions). */
+    val keyboardHeightStepCount: Int =
+        (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT + 1,
     val sheetCornerRadiusDp: Int = 32,
     val sheetMasksUnderlyingPage: Boolean = true,
     val toastBlocksPointerInput: Boolean = false,
 ) {
     init {
         require(portalZIndex > pickerZIndex)
-        require(keyboardSnapCount == 4)
+        require(keyboardFeedbackStepCount == 4)
+        require(keyboardHeightStepCount == 7)
         require(sheetCornerRadiusDp == 32)
     }
 }

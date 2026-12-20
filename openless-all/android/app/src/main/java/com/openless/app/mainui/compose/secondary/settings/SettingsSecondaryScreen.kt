@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
@@ -49,8 +51,13 @@ import androidx.compose.animation.core.tween
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessSlider
+import com.openless.app.mainui.compose.designsystem.OpenLessStepSlider
+import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsSecondaryScreen(
@@ -90,10 +97,14 @@ fun SettingsSecondaryScreen(
     )
     val keyboardMatches = settingsSecondarySectionMatches(
         normalizedQuery,
-        listOf("keyboard", "height", "position", "vibration", "volume", "dictus", "reset") +
+        listOf(
+            "keyboard", "height", "position", "vibration", "haptic", "volume", "sound",
+            "key sound", "dictus", "reset", "top bar", "bottom right",
+        ) +
             settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
-            DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
-            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
+            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) },
     )
     val developerMatches = settingsSecondarySectionMatches(
         normalizedQuery,
@@ -227,68 +238,159 @@ private fun KeyboardSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
 ) {
-    val tokens = OpenLessTheme.tokens
+    val enabled = !state.isOverlayOpen
     SettingsSecondarySection("Keyboard", SettingsSecondarySemantics.KEYBOARD_SECTION) {
         DictusKeyboardPreview(state.keyboard, Modifier.testTag(SettingsSecondarySemantics.DICTUS_PREVIEW))
-        SnapControl("Keyboard height", state.keyboard.height, SettingsSecondarySemantics.KEYBOARD_HEIGHT, enabled = !state.isOverlayOpen) {
-            onIntent(SettingsSecondaryIntent.SetKeyboardHeight(it))
-        }
-        VoiceButtonPositionControl(state.keyboard.voiceButtonPosition, enabled = !state.isOverlayOpen) {
+        VoicePositionRow(state.keyboard.voiceButtonPosition, enabled) {
             onIntent(SettingsSecondaryIntent.SetVoiceButtonPosition(it))
         }
-        SnapControl("Vibration", state.keyboard.vibration, SettingsSecondarySemantics.VIBRATION, enabled = !state.isOverlayOpen) {
-            onIntent(SettingsSecondaryIntent.SetVibration(it))
+        KeyboardHeightRow(state.keyboard.heightPercent, enabled) { percent ->
+            onIntent(SettingsSecondaryIntent.SetKeyboardHeight(percent))
         }
-        SnapControl("Volume", state.keyboard.volume, SettingsSecondarySemantics.VOLUME, enabled = !state.isOverlayOpen) {
-            onIntent(SettingsSecondaryIntent.SetVolume(it))
-        }
+        FeedbackTierRow(
+            label = "Vibration",
+            tag = SettingsSecondarySemantics.VIBRATION,
+            count = DictusHapticLevel.entries.size,
+            selectedStep = state.keyboard.vibration.step,
+            selectedLabel = state.keyboard.vibration.label,
+            enabled = enabled,
+        ) { step -> onIntent(SettingsSecondaryIntent.SetVibration(DictusHapticLevel.entries[step])) }
+        KeySoundRow(
+            soundOn = state.keyboard.soundOn,
+            volume = state.keyboard.volume,
+            enabled = enabled,
+            onSoundOn = { onIntent(SettingsSecondaryIntent.SetSoundOn(it)) },
+            onVolume = { step -> onIntent(SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.entries[step])) },
+        )
         OpenLessSemanticButton(
             label = "Reset keyboard",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Reset keyboard settings"),
+            state = OpenLessComponentState(enabled = enabled, contentDescription = "Reset keyboard settings"),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.KEYBOARD_RESET),
             onClick = { onIntent(SettingsSecondaryIntent.ResetKeyboard) },
         )
     }
 }
 
+/** Pinned fork accent used by the wireframe's DictusEngine microphone key (#3D7EFF). */
+private val DictusMicrophoneBlue = Color(0xFF3D7EFF)
+
+/**
+ * Non-interactive settings preview for DictusEngine. It renders the real QWERTY key layout, the
+ * mode capsule and the microphone placement, but holds no input connection and is not applied to
+ * the installed IME. Key row height follows the height percentage; the microphone switches
+ * between the top bar and the keyboard's bottom-right key area.
+ */
 @Composable
 private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifier = Modifier) {
     val tokens = OpenLessTheme.tokens
-    val height = state.height.previewHeightDp.dp
+    val rowHeight = KeyboardHeight.previewRowHeightDp(state.heightPercent).dp
+    val micInTopBar = state.voiceButtonPosition == DictusVoiceButtonPosition.TOP_BAR
     OpenLessGlassSurface(
-        modifier = modifier.fillMaxWidth().height(height),
-        contentDescription = "DictusEngine keyboard preview",
+        modifier = modifier.fillMaxWidth().semantics {
+            contentDescription = "DictusEngine keyboard preview; non-interactive, not applied to the input method"
+        },
     ) {
-        Column(Modifier.fillMaxSize().padding(tokens.spacing.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (state.voiceButtonPosition == DictusVoiceButtonPosition.LEFT) {
-                    DictusMicrophoneIcon()
-                    BasicText("DictusEngine", style = tokens.typography.subhead)
-                } else {
-                    BasicText("DictusEngine", style = tokens.typography.subhead)
-                    DictusMicrophoneIcon()
-                }
+        Column(
+            Modifier.fillMaxWidth().padding(tokens.spacing.card),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ModeCapsule()
+                if (micInTopBar) RoundMicrophoneButton() else Spacer(Modifier.size(30.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(8) { Box(Modifier.weight(1f).height(24.dp).background(tokens.colors.surfaceMuted, tokens.shapes.control)) }
+            PreviewKeyRow(rowHeight) { "qwertyuiop".forEach { KeyCap(it.toString(), rowHeight) } }
+            PreviewKeyRow(rowHeight, indented = true) { "asdfghjkl".forEach { KeyCap(it.toString(), rowHeight) } }
+            PreviewKeyRow(rowHeight) {
+                AuxiliaryCap("⇧", weight = 1.1f)
+                "zxcvbnm".forEach { KeyCap(it.toString(), rowHeight) }
+                AuxiliaryCap("⌫", weight = 1.1f)
+            }
+            PreviewKeyRow(rowHeight) {
+                AuxiliaryCap("123", weight = 1.18f)
+                AuxiliaryCap("◎", weight = 1.05f)
+                AuxiliaryCap("中", weight = 1.1f)
+                AuxiliaryCap("", weight = 4.45f)
+                if (!micInTopBar) MicrophoneKeyCap(weight = 1.35f)
+                AuxiliaryCap("↩", weight = 1.95f)
             }
         }
     }
 }
 
-private val ColorBlue = androidx.compose.ui.graphics.Color(0xFF3D7EFF)
-
 @Composable
-private fun DictusMicrophoneIcon() {
+private fun ModeCapsule() {
     val tokens = OpenLessTheme.tokens
-    Box(
-        Modifier.size(30.dp).background(ColorBlue, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) { BasicText("麦", style = tokens.typography.caption.copy(color = tokens.colors.onAccent)) }
+    Row(
+        Modifier
+            .height(30.dp)
+            .background(tokens.colors.surfaceMuted, tokens.shapes.pill)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        BasicText("Voice style", style = tokens.typography.footnote)
+        BasicText("▾", style = tokens.typography.footnote)
+    }
 }
 
 @Composable
-private fun VoiceButtonPositionControl(
+private fun RoundMicrophoneButton() {
+    Box(Modifier.size(30.dp).background(DictusMicrophoneBlue, CircleShape), contentAlignment = Alignment.Center) {
+        BasicText("mic", style = OpenLessTheme.tokens.typography.caption.copy(color = OpenLessTheme.tokens.colors.onAccent))
+    }
+}
+
+@Composable
+private fun PreviewKeyRow(rowHeight: androidx.compose.ui.unit.Dp, indented: Boolean = false, content: RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (indented) Spacer(Modifier.weight(0.5f))
+        content()
+        if (indented) Spacer(Modifier.weight(0.5f))
+    }
+}
+
+@Composable
+private fun RowScope.KeyCap(letter: String, rowHeight: androidx.compose.ui.unit.Dp) {
+    val tokens = OpenLessTheme.tokens
+    Box(
+        Modifier.weight(1f).height(rowHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(letter, style = tokens.typography.body)
+    }
+}
+
+@Composable
+private fun RowScope.AuxiliaryCap(label: String, weight: Float) {
+    val tokens = OpenLessTheme.tokens
+    Box(
+        Modifier.weight(weight).height(34.dp).background(tokens.colors.surfaceMuted, tokens.shapes.control),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(label, style = tokens.typography.footnote)
+    }
+}
+
+@Composable
+private fun RowScope.MicrophoneKeyCap(weight: Float) {
+    Box(
+        Modifier.weight(weight).height(34.dp).background(DictusMicrophoneBlue, OpenLessTheme.tokens.shapes.control),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText("mic", style = OpenLessTheme.tokens.typography.caption.copy(color = OpenLessTheme.tokens.colors.onAccent))
+    }
+}
+
+@Composable
+private fun VoicePositionRow(
     value: DictusVoiceButtonPosition,
     enabled: Boolean,
     onSelected: (DictusVoiceButtonPosition) -> Unit,
@@ -299,51 +401,115 @@ private fun VoiceButtonPositionControl(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BasicText(VOICE_BUTTON_POSITION_LABEL, style = tokens.typography.body)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DictusVoiceButtonPosition.entries.forEach { position ->
-                OpenLessSemanticButton(
-                    label = position.label,
-                    state = OpenLessComponentState(
-                        enabled = enabled,
-                        selected = value == position,
-                        contentDescription = "$VOICE_BUTTON_POSITION_LABEL: ${position.label}",
-                    ),
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelected(position) },
-                )
+        OpenLessSegmentedControl(
+            selectedIndex = DictusVoiceButtonPosition.entries.indexOf(value),
+            labels = DictusVoiceButtonPosition.entries.map { it.label },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            onSelect = { onSelected(DictusVoiceButtonPosition.entries[it]) },
+        )
+    }
+}
+
+@Composable
+private fun KeyboardHeightRow(
+    percent: Int,
+    enabled: Boolean,
+    onPercent: (Int) -> Unit,
+) {
+    val tokens = OpenLessTheme.tokens
+    val atDefault = percent == KeyboardHeight.DEFAULT_PERCENT
+    Column(
+        Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.KEYBOARD_HEIGHT),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BasicText("Keyboard height", style = tokens.typography.body)
+            Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card), verticalAlignment = Alignment.CenterVertically) {
+                BasicText("$percent%", style = tokens.typography.footnote)
+                if (!atDefault) {
+                    OpenLessSemanticButton(
+                        label = "Reset",
+                        state = OpenLessComponentState(enabled = enabled, contentDescription = "Reset keyboard height to 100 percent"),
+                        onClick = { onPercent(KeyboardHeight.DEFAULT_PERCENT) },
+                    )
+                }
             }
+        }
+        OpenLessSlider(
+            value = percent.toFloat(),
+            onValueChange = { raw -> onPercent(KeyboardHeight.fromPercent(raw.roundToInt())) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            valueRange = KeyboardHeight.MIN_PERCENT.toFloat()..KeyboardHeight.MAX_PERCENT.toFloat(),
+            steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            BasicText("${KeyboardHeight.MIN_PERCENT}%", style = tokens.typography.footnote)
+            BasicText("${KeyboardHeight.DEFAULT_PERCENT}%", style = tokens.typography.footnote)
+            BasicText("${KeyboardHeight.MAX_PERCENT}%", style = tokens.typography.footnote)
         }
     }
 }
 
 @Composable
-private fun <T> SnapControl(
+private fun FeedbackTierRow(
     label: String,
-    value: T,
     tag: String,
+    count: Int,
+    selectedStep: Int,
+    selectedLabel: String,
     enabled: Boolean,
-    onSelected: (DictusSnapLevel) -> Unit,
+    onStep: (Int) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    val selected = when (value) {
-        is DictusSnapLevel -> value
-        is DictusVoiceButtonPosition -> if (value == DictusVoiceButtonPosition.LEFT) DictusSnapLevel.MEDIUM_LOW else DictusSnapLevel.HIGH
-        else -> DictusSnapLevel.MEDIUM_LOW
-    }
     Column(Modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             BasicText(label, style = tokens.typography.body)
-            BasicText(selected.label, style = tokens.typography.footnote)
+            BasicText(selectedLabel, style = tokens.typography.footnote)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DictusSnapLevel.entries.forEach { level ->
-                OpenLessSemanticButton(
-                    label = level.label,
-                    state = OpenLessComponentState(enabled = enabled, selected = selected == level, contentDescription = "$label: ${level.label}"),
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelected(level) },
-                )
-            }
+        OpenLessStepSlider(
+            value = selectedStep,
+            count = count,
+            onValueChange = onStep,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun KeySoundRow(
+    soundOn: Boolean,
+    volume: DictusVolumeLevel,
+    enabled: Boolean,
+    onSoundOn: (Boolean) -> Unit,
+    onVolume: (Int) -> Unit,
+) {
+    val tokens = OpenLessTheme.tokens
+    Column(
+        Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOLUME),
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText("Key sound", style = tokens.typography.body)
+            OpenLessSwitch(checked = soundOn, enabled = enabled, onCheckedChange = onSoundOn)
+        }
+        // The volume tier folds away with the sound switch; the retained value reappears unchanged.
+        if (soundOn) {
+            FeedbackTierRow(
+                label = "Volume",
+                tag = SettingsSecondarySemantics.VOLUME,
+                count = DictusVolumeLevel.entries.size,
+                selectedStep = volume.step,
+                selectedLabel = volume.label,
+                enabled = enabled,
+                onStep = onVolume,
+            )
         }
     }
 }

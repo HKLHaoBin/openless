@@ -257,4 +257,18 @@ class MochiSourceAdapterContractTest {
         )
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
+
+    @Test
+    fun keyboardFeedbackControlsCrossTheOpenLessBoundaryIntoThePinnedFork() {
+        val screen = compose.resolve("secondary/settings/SettingsSecondaryScreen.kt").readText()
+        screen.requireParts(
+            "OpenLessSegmentedControl(", "OpenLessSwitch(", "OpenLessSlider(", "OpenLessStepSlider(",
+        )
+        api.requireParts("OpenLessSlider", "OpenLessStepSlider")
+        actionsSource.requireParts(
+            "MochiSlider(", "MochiStepSlider(",
+            "fun OpenLessSlider(", "fun OpenLessStepSlider(",
+        )
+        assertFalse(screen.contains("import ui.feice.mochi"))
+    }
 }

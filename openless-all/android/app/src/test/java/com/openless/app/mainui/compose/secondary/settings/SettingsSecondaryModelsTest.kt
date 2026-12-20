@@ -710,7 +710,7 @@ class SettingsSecondaryModelsTest {
                 SettingsSecondaryIntent.OpenProviderConfiguration(null),
                 SettingsSecondaryIntent.RequestMicrophonePermission,
                 SettingsSecondaryIntent.CheckVoiceModel,
-                SettingsSecondaryIntent.SetKeyboardHeight(DictusSnapLevel.HIGH),
+                SettingsSecondaryIntent.SetKeyboardHeight(120),
                 SettingsSecondaryIntent.SelectPipeline(PipelineMode.MULTIMODAL),
             ).forEach { action ->
                 assertEquals(SettingsSecondaryReduction(modal), reduceSettingsSecondary(modal, action))
@@ -737,14 +737,14 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun eachSavedHeightHasADistinctIncreasingPreview() {
-        val heights = DictusSnapLevel.entries.map { level ->
-            val changed = reduceSettingsSecondary(SettingsSecondaryUiState(), SettingsSecondaryIntent.SetKeyboardHeight(level))
-            val saved = (changed.effect as SettingsSecondaryEffect.AutoSave).snapshot.keyboard.height
-            assertEquals(level, saved)
-            saved.previewHeightDp
+    fun heightSliderSnapsToFivePercentStepsBetweenNinetyAndHundredTwenty() {
+        val bounds = mapOf(80 to 90, 90 to 90, 93 to 90, 100 to 100, 117 to 115, 120 to 120, 130 to 120)
+        bounds.forEach { raw, expected ->
+            val step = reduceSettingsSecondary(SettingsSecondaryUiState(), SettingsSecondaryIntent.SetKeyboardHeight(raw))
+            val saved = (step.effect as SettingsSecondaryEffect.AutoSave).snapshot.keyboard.heightPercent
+            assertEquals(expected, saved)
         }
-        assertEquals(listOf(92, 107, 122, 137), heights)
+        assertEquals(7, SettingsSecondaryStaticContract().keyboardHeightStepCount)
     }
 
     @Test
@@ -769,15 +769,49 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun keyboardResetRestoresFourStepDictusContractInPlace() {
+    fun keyboardResetRestoresDefaultHeightAndFeedbackTiersInPlace() {
+        val changed = reduceSettingsSecondary(
+            reduceSettingsSecondary(
+                SettingsSecondaryUiState(),
+                SettingsSecondaryIntent.SetKeyboardHeight(120),
+            ).state,
+            SettingsSecondaryIntent.SetVibration(DictusHapticLevel.STRONG),
+        ).state
+        val withVolume = reduceSettingsSecondary(
+            changed,
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+        ).state
+        val reset = reduceSettingsSecondary(withVolume, SettingsSecondaryIntent.ResetKeyboard)
+        assertEquals(KeyboardSettingsState.DEFAULT, reset.state.keyboard)
+        assertEquals(4, SettingsSecondaryStaticContract().keyboardFeedbackStepCount)
+        assertTrue(reset.effect is SettingsSecondaryEffect.AutoSave)
+    }
+
+    @Test
+    fun soundSwitchFoldsVolumeButRetainsTheTierAcrossToggle() {
+        val on = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MEDIUM),
+        ).state
+        val muted = reduceSettingsSecondary(on, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, muted.keyboard.volume)
+        val restored = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(restored.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, restored.keyboard.volume)
+        assertTrue(restored.effect is SettingsSecondaryEffect.AutoSave)
+    }
+
+    @Test
+    fun persistedSnapshotKeepsKeyboardPreviewStateSeparateFromAppliedImeState() {
         val changed = reduceSettingsSecondary(
             SettingsSecondaryUiState(),
-            SettingsSecondaryIntent.SetKeyboardHeight(DictusSnapLevel.HIGH),
-        ).state
-        val reset = reduceSettingsSecondary(changed, SettingsSecondaryIntent.ResetKeyboard)
-        assertEquals(KeyboardSettingsState.DEFAULT, reset.state.keyboard)
-        assertEquals(DictusSnapLevel.entries.size, SettingsSecondaryStaticContract().keyboardSnapCount)
-        assertTrue(reset.effect is SettingsSecondaryEffect.AutoSave)
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(changed.state.keyboard, changed.state.persisted().keyboard)
+        // No native IME read-back command exists in this seam; the reducer emits only the typed
+        // AutoSave snapshot and never marks these settings as applied to the installed keyboard.
+        assertFalse(changed.state.isOverlayOpen)
     }
 
     @Test

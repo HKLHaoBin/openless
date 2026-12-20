@@ -15,7 +15,8 @@ class SettingsSecondaryStaticContractTest {
         val contract = SettingsSecondaryStaticContract()
         assertEquals(68f, contract.portalZIndex, 0f)
         assertEquals(66f, contract.pickerZIndex, 0f)
-        assertEquals(4, contract.keyboardSnapCount)
+        assertEquals(4, contract.keyboardFeedbackStepCount)
+        assertEquals(7, contract.keyboardHeightStepCount)
         assertEquals(32, contract.sheetCornerRadiusDp)
         assertTrue(contract.sheetMasksUnderlyingPage)
         assertFalse(contract.toastBlocksPointerInput)
@@ -172,18 +173,27 @@ class SettingsSecondaryStaticContractTest {
             assertTrue(component.startsWith("enabled = !state.isOverlayOpen,") || component.startsWith("enabled = enabled,"))
         }
         assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent)"))
-        sections.lineSequence().filter { it.trimStart().startsWith("SnapControl(") ||
-            it.trimStart().startsWith("VoiceButtonPositionControl(")
-        }.forEach { assertTrue(it.contains("enabled = !state.isOverlayOpen")) }
+        assertTrue(sections.contains("val enabled = !state.isOverlayOpen"))
+        listOf(
+            "VoicePositionRow(",
+            "KeyboardHeightRow(",
+            "FeedbackTierRow(",
+            "KeySoundRow(",
+        ).forEach { row -> assertTrue(sections.contains(row)) }
         assertFalse(screen.substringAfter("private fun BoxScope.CaptureMethodPortal").contains("!state.isOverlayOpen"))
     }
 
     @Test
-    fun previewUsesTheSavedLevelWithoutClamping() {
+    fun previewRendersRealKeyboardLayoutAndMarksItselfNonInteractive() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val preview = screen.substringAfter("private fun DictusKeyboardPreview(").substringBefore("private val ColorBlue")
-        assertTrue(preview.contains("val height = state.height.previewHeightDp.dp"))
-        assertTrue(preview.contains("modifier.fillMaxWidth().height(height)"))
+        val preview = screen.substringAfter("private fun DictusKeyboardPreview(").substringBefore("private fun ModeCapsule(")
+        assertTrue(preview.contains("KeyboardHeight.previewRowHeightDp"))
+        assertTrue(preview.contains("voiceButtonPosition == DictusVoiceButtonPosition.TOP_BAR"))
+        assertTrue(preview.contains("qwertyuiop"))
+        assertTrue(preview.contains("asdfghjkl"))
+        assertTrue(preview.contains("zxcvbnm"))
+        assertTrue(preview.contains("non-interactive, not applied to the input method"))
+        assertFalse(preview.contains("clickable("))
     }
 
     @Test
@@ -259,19 +269,22 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
-    fun snapAndPositionLabelsOnlyExtendKeyboardSearch() {
+    fun tierAndPositionLabelsOnlyExtendKeyboardSearch() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val keyboard = screen.substringAfter("val keyboardMatches = settingsSecondarySectionMatches(", "")
             .substringBefore("val developerMatches")
         assertTrue(screen.contains("BasicText(VOICE_BUTTON_POSITION_LABEL,"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
-        assertTrue(keyboard.contains("DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertTrue(keyboard.contains("DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertTrue(keyboard.contains("DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
         assertTrue(keyboard.contains("DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
         val positions = DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }
-        assertEquals(listOf("left", "right"), positions)
-        val labels = DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } + positions
-        assertTrue(settingsSecondarySectionMatches("maxim", labels))
+        assertEquals(listOf("top bar", "bottom right"), positions)
+        val labels = DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            positions
+        assertTrue(settingsSecondarySectionMatches("light", labels))
         labels.forEach { label ->
             assertTrue(settingsSecondarySectionMatches(label, labels))
             assertFalse(settingsSecondaryProviderMatches("Cloud", label))

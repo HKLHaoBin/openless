@@ -66,6 +66,8 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as Pin
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSlider as PinnedOpenLessSlider
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessStepSlider as PinnedOpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch as PinnedOpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessTextField as PinnedOpenLessTextField
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
@@ -793,6 +795,46 @@ fun OpenLessSwitch(
         enabled = enabled,
         modifier = modifier,
         onCheckedChange = onCheckedChange,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's continuous slider. */
+@Composable
+fun OpenLessSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    PinnedOpenLessSlider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's discrete step slider. */
+@Composable
+fun OpenLessStepSlider(
+    value: Int,
+    count: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    PinnedOpenLessStepSlider(
+        value = value,
+        count = count,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
     )
 }
 

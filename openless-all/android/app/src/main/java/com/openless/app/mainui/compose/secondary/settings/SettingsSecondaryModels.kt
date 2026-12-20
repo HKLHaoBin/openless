@@ -54,26 +54,74 @@ data class VoiceSettingsState(
 
 internal const val VOICE_BUTTON_POSITION_LABEL = "Voice button position"
 
+/** #67 P14: voice button placement in the non-interactive settings preview. */
 enum class DictusVoiceButtonPosition(val stableId: String, val label: String) {
-    LEFT("left", "Left"),
-    RIGHT("right", "Right"),
+    TOP_BAR("top-bar", "Top bar"),
+    BOTTOM_RIGHT("bottom-right", "Bottom right"),
 }
 
-enum class DictusSnapLevel(val stableId: String, val label: String, val percent: Int) {
-    LOW("low", "Low", 25),
-    MEDIUM_LOW("medium-low", "Medium", 40),
-    MEDIUM_HIGH("medium-high", "High", 55),
-    HIGH("high", "Maximum", 70);
+/**
+ * #67 P14: discrete haptic feedback tier. The height slider uses an independent percentage
+ * scale; these four entries must never share that scale.
+ */
+enum class DictusHapticLevel(val stableId: String, val label: String) {
+    OFF("off", "Off"),
+    LIGHT("light", "Light"),
+    MEDIUM("medium", "Medium"),
+    STRONG("strong", "Strong");
 
-    internal val previewHeightDp: Int get() = 92 + (percent - LOW.percent)
+    internal val step: Int get() = entries.indexOf(this)
 }
 
+/** #67 P14: discrete key-tone volume tier. Folded out while the sound switch is off. */
+enum class DictusVolumeLevel(val stableId: String, val label: String) {
+    MUTED("muted", "Muted"),
+    LIGHT("light", "Light"),
+    MEDIUM("medium", "Medium"),
+    HIGH("high", "High");
+
+    internal val step: Int get() = entries.indexOf(this)
+}
+
+/** #67 P14 height slider: 90%–120% in 5% steps; reset returns in place to 100%. */
+internal object KeyboardHeight {
+    const val MIN_PERCENT = 90
+    const val MAX_PERCENT = 120
+    const val STEP_PERCENT = 5
+    const val DEFAULT_PERCENT = 100
+
+    fun clamp(percent: Int): Int {
+        val bounded = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+        val snapped = MIN_PERCENT + ((bounded - MIN_PERCENT) / STEP_PERCENT) * STEP_PERCENT
+        return snapped.coerceIn(MIN_PERCENT, MAX_PERCENT)
+    }
+
+    fun fromPercent(percent: Int): Int = clamp(percent)
+
+    /** Preview key-row height in dp, proportional to the percentage around the 100% baseline. */
+    internal fun previewRowHeightDp(percent: Int): Int {
+        val ratio = clamp(percent).toFloat() / DEFAULT_PERCENT
+        return (34f * ratio).toInt().coerceAtLeast(20)
+    }
+}
+
+/**
+ * #67 P14 keyboard settings contract.
+ *
+ * The preview in this section is a non-interactive settings preview: it does not establish an
+ * input connection and is not applied to the real IME. Preview-local appearance and the persisted
+ * settings snapshot are kept separate; the reducer only emits typed intents and an AutoSave
+ * snapshot for the existing persistence seam. No native command currently persists these fields
+ * (see r2-native-seams.md §#67), so a missing read-back command must be reported as a gap rather
+ * than faked as saved or applied.
+ */
 @Immutable
 data class KeyboardSettingsState(
-    val height: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
-    val voiceButtonPosition: DictusVoiceButtonPosition = DictusVoiceButtonPosition.RIGHT,
-    val vibration: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
-    val volume: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
+    val heightPercent: Int = KeyboardHeight.DEFAULT_PERCENT,
+    val voiceButtonPosition: DictusVoiceButtonPosition = DictusVoiceButtonPosition.TOP_BAR,
+    val vibration: DictusHapticLevel = DictusHapticLevel.MEDIUM,
+    val soundOn: Boolean = true,
+    val volume: DictusVolumeLevel = DictusVolumeLevel.MEDIUM,
 ) {
     companion object {
         val DEFAULT = KeyboardSettingsState()
@@ -732,10 +780,11 @@ sealed interface SettingsSecondaryIntent {
     data object OpenCaptureMethodPortal : SettingsSecondaryIntent
     data class SelectCaptureMethod(val method: CaptureMethod) : SettingsSecondaryIntent
 
-    data class SetKeyboardHeight(val level: DictusSnapLevel) : SettingsSecondaryIntent
+    data class SetKeyboardHeight(val percent: Int) : SettingsSecondaryIntent
     data class SetVoiceButtonPosition(val position: DictusVoiceButtonPosition) : SettingsSecondaryIntent
-    data class SetVibration(val level: DictusSnapLevel) : SettingsSecondaryIntent
-    data class SetVolume(val level: DictusSnapLevel) : SettingsSecondaryIntent
+    data class SetVibration(val level: DictusHapticLevel) : SettingsSecondaryIntent
+    data class SetSoundOn(val on: Boolean) : SettingsSecondaryIntent
+    data class SetVolume(val level: DictusVolumeLevel) : SettingsSecondaryIntent
     data object ResetKeyboard : SettingsSecondaryIntent
 
     data class SelectPipeline(val pipeline: PipelineMode) : SettingsSecondaryIntent
@@ -854,13 +903,17 @@ private fun reduceAdmittedIntent(
     )
 
     is SettingsSecondaryIntent.SetKeyboardHeight -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(height = intent.level)),
+        state.copy(keyboard = state.keyboard.copy(heightPercent = KeyboardHeight.clamp(intent.percent))),
     )
     is SettingsSecondaryIntent.SetVoiceButtonPosition -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(voiceButtonPosition = intent.position)),
     )
     is SettingsSecondaryIntent.SetVibration -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
+    )
+    is SettingsSecondaryIntent.SetSoundOn -> state.changeAndSave(
+        // The volume tier is retained while sound is off; the control simply folds away.
+        state.copy(keyboard = state.keyboard.copy(soundOn = intent.on)),
     )
     is SettingsSecondaryIntent.SetVolume -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(volume = intent.level)),
