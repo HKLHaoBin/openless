@@ -17,6 +17,11 @@ import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
 import com.openless.app.mainui.compose.history.HistoryUiState
+import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
+import com.openless.app.mainui.compose.keyboard.reduceKeyboardSettings
 import com.openless.app.mainui.compose.secondary.history.QUERY_CODE_POINT_LIMIT
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationIntent
@@ -59,6 +64,7 @@ sealed interface ComposeHostIntent {
     data class HistoryQueryChanged(val value: String) : ComposeHostIntent
     data class HistoryRecordOpened(val recordId: String) : ComposeHostIntent
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
+    data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -113,6 +119,7 @@ data class ComposeHostState(
         com.openless.app.mainui.compose.routes.vocab.VocabularyFilter.ALL,
     val style: StyleRouteState = StyleRouteState.initial(),
     val settings: SettingsRouteState = SettingsRouteState.initial(),
+    val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -194,6 +201,7 @@ class ComposeMainHost(
         },
         effectSink = { effect -> onHistoryEffect(ComposeHostHistoryEffect.History(effect)) },
     )
+    private val keyboardPort = AndroidKeyboardCapabilityPort(context.applicationContext)
     private val restorationLedger = ComposeHostRestorationLedger(
         initial = normalizedInitialRestoration,
         initialHistory = initialHistoryRestoration,
@@ -233,6 +241,16 @@ class ComposeMainHost(
                 recoveryClosed = closed,
             )
         }
+    }
+
+    /**
+     * Re-query IME capability after the app returns to the foreground, including
+     * after the system input-method settings portal closes. The previous
+     * capability record stays visible until the seam supplies a fresh result.
+     */
+    fun onReturnToForeground() {
+        if (closed) return
+        dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
     }
 
     fun onStop() {
@@ -386,6 +404,31 @@ class ComposeMainHost(
                 )
                 stateHolder.value = stateHolder.value.copy(settings = reduction.state)
                 reduction.effect?.let(onSettingsEffect)
+            }
+            is ComposeHostIntent.Keyboard -> {
+                val reduction = reduceKeyboardSettings(state.keyboard, intent.value)
+                stateHolder.value = stateHolder.value.copy(keyboard = reduction.state)
+                when (reduction.effect) {
+                    KeyboardSettingsEffect.QueryState -> {
+                        val enabled = keyboardPort.queryEnabled()
+                        val default = keyboardPort.queryDefault()
+                        stateHolder.value = stateHolder.value.copy(
+                            keyboard = stateHolder.value.keyboard.applyCapability(enabled, default),
+                        )
+                    }
+                    KeyboardSettingsEffect.OpenSystemSettings -> {
+                        val opened = keyboardPort.openSystemSettings()
+                        if (!opened) {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable,
+                                ).state,
+                            )
+                        }
+                    }
+                    null -> Unit
+                }
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(

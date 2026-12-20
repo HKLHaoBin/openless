@@ -6,6 +6,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsScreen
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
 import com.openless.app.mainui.compose.secondary.settings.*
 
 internal enum class PreviewStatus(val message: String) {
@@ -109,7 +112,23 @@ private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String
 }
 
 @Composable
-internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, close: () -> Unit) {
+internal fun SecondarySettings(
+    entry: SettingsEntry,
+    keyboardState: KeyboardSettingsState,
+    onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
+    returnToViews: () -> Unit,
+    close: () -> Unit,
+) {
+    if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
+        ChildPage(onBack = close, popsPage = true) {
+            KeyboardSettingsScreen(
+                state = keyboardState,
+                onIntent = onKeyboardIntent,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(entry, unavailableMessage, close)

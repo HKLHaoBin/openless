@@ -374,7 +374,9 @@ class AssemblyContractTest {
         assertFalse(source("assembly/SettingsLinks").contains("OverviewShortcuts("))
         listOf("HistoryFrame(", "HistorySecondaryScreen(",
             "VocabularyRouteIntent.Add -> openWords", "VocabularyRouteIntent.Menu -> openWords",
-            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(section, { onIntent(ComposeHostIntent.ReturnToViews) })",
+            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(",
+            "keyboardState = state.keyboard,", "onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },",
+            "returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },",
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
         val settings = source("assembly/SecondarySettings")

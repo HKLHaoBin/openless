@@ -32,13 +32,13 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
     }
 
 /**
- * Destinations whose settings pages are owned by later settings issues. They keep an
- * explicit truthful unavailable page instead of an empty filtered screen or fake success.
+ * Destinations whose settings pages are owned by later settings issues. The
+ * Typing and Installation entries resolve to the shared #72 keyboard destination;
+ * every remaining unavailable entry keeps an explicit truthful unavailable page.
  */
 internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String? = when (entry) {
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
-    SettingsEntry.Typing -> "当前版本尚未提供打字设置。"
-    SettingsEntry.Installation -> "当前版本尚未提供添加键盘步骤。"
+    SettingsEntry.Typing, SettingsEntry.Installation -> null
 }
 
 @Composable

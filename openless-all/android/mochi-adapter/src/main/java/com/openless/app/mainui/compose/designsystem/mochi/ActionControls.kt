@@ -34,6 +34,7 @@ import ui.feice.mochi.haptic.MochiHapticSpec
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
 import kotlinx.collections.immutable.toImmutableList
@@ -219,6 +220,49 @@ fun OpenLessListRow(
         title = title,
         modifier = modifier.then(semanticsModifier),
         subtitle = subtitle,
+        trailing = trailing,
+        enabled = enabled,
+        colors = MochiListDefaults.colors(),
+        leadingStyle = MochiListLeadingStyle.Symbol,
+    )
+}
+
+/** OpenLess-owned boundary for the pinned fork's real list section. */
+@Composable
+fun OpenLessListSection(
+    header: String?,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    content: @Composable () -> Unit,
+) {
+    MochiListSection(
+        modifier = modifier,
+        header = header,
+        footer = footer,
+        content = content,
+    )
+}
+
+/** OpenLess-owned boundary for the pinned fork's real list row with an explicit click owner. */
+@Composable
+fun OpenLessListActionRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    value: String? = null,
+    chevron: Boolean = false,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    semanticsModifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    MochiListRow(
+        title = title,
+        modifier = modifier.then(semanticsModifier),
+        onClick = onClick,
+        subtitle = subtitle,
+        value = value,
+        chevron = chevron,
         trailing = trailing,
         enabled = enabled,
         colors = MochiListDefaults.colors(),

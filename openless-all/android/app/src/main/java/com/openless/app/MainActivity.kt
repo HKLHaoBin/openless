@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         super.onResume()
         resumed = true
         if (hostMode == HostMode.COMPOSE) {
+            composeHost?.onReturnToForeground()
             recording?.setVisible(recordingVisibilityToken, false)
             return
         }
