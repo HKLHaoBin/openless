@@ -1,0 +1,282 @@
+package com.openless.app.mainui.compose.routes.about
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
+import com.openless.app.mainui.compose.designsystem.OpenLessListRow
+import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+
+/** Test tags and accessibility pane titles for the Help & about secondary pages (#74). */
+object AboutSettingsSemantics {
+    const val ROOT = "routes.about.root"
+
+    fun pane(entry: AboutSettingsEntry): String = "${ROOT}.${entry.routeKey}"
+    fun row(entry: AboutSettingsEntry): String = "${ROOT}.row.${entry.routeKey}"
+    fun helpTopic(id: String): String = "${ROOT}.help.topic.$id"
+
+    const val VERSION_LABEL = "${ROOT}.version-label"
+    const val VERSION_SOURCE = "${ROOT}.version-source"
+    const val LICENSE_ACKNOWLEDGMENT = "${ROOT}.license.acknowledgment"
+    const val LICENSE_LIBRARY = "${ROOT}.license.library"
+}
+
+/**
+ * Help page: three static guidance cards following `renderHelpScreen` in the
+ * approved wireframe. No external request, network call or native bridge lives here.
+ */
+@Composable
+internal fun HelpSettingsScreen(
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OpenLessTheme.tokens
+    OpenLessLargeTitlePage(
+        title = "Help",
+        modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Help)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        ) {
+            HelpTopic.topics.forEach { topic ->
+                OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .padding(tokens.spacing.card)
+                            .fillMaxWidth()
+                            .testTag(AboutSettingsSemantics.helpTopic(topic.id))
+                            .semantics { contentDescription = "${topic.title}; ${topic.body}" },
+                        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
+                            androidx.compose.foundation.text.BasicText(
+                                text = topic.title,
+                                style = tokens.typography.subhead,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        androidx.compose.foundation.text.BasicText(
+                            text = topic.body,
+                            style = tokens.typography.body,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Release notes page. Feature bullets mirror `renderReleaseNotesScreen`. */
+@Composable
+internal fun ReleaseNotesSettingsScreen(
+    version: AboutVersionInfo,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OpenLessTheme.tokens
+    OpenLessLargeTitlePage(
+        title = "Release notes",
+        modifier = modifier.fillMaxSize()
+            .testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.ReleaseNotes)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        ) {
+            SectionHeader("OpenLess · ${version.versionLabel}")
+            OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(tokens.spacing.card)) {
+                    ReleaseNoteRow("On-device dictation and full-pinyin keyboard")
+                    SectionDivider()
+                    ReleaseNoteRow("Style polish and real-time translation")
+                    SectionDivider()
+                    ReleaseNoteRow("Personal dictionary and encrypted sync")
+                }
+            }
+            androidx.compose.foundation.text.BasicText(
+                text = version.source,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(AboutSettingsSemantics.VERSION_SOURCE)
+                    .padding(vertical = tokens.spacing.card),
+                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
+            )
+        }
+    }
+}
+
+/** Privacy page: static data-handling statements mirroring `renderPrivacyScreen`. */
+@Composable
+internal fun PrivacySettingsScreen(
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OpenLessTheme.tokens
+    OpenLessLargeTitlePage(
+        title = "Privacy",
+        modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Privacy)),
+    ) {
+        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(tokens.spacing.card)) {
+                PrivacyRow("Audio is collected only while recording is active")
+                SectionDivider()
+                PrivacyRow("The clipboard is not read proactively")
+                SectionDivider()
+                PrivacyRow("Everyday typing content is not uploaded")
+            }
+        }
+    }
+}
+
+/** Licenses page: acknowledgments and third-party component attribution. */
+@Composable
+internal fun LicensesSettingsScreen(
+    attributions: LicenseAttributions,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OpenLessTheme.tokens
+    OpenLessLargeTitlePage(
+        title = "Open source licenses",
+        modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Licenses)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
+        ) {
+            OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    SectionHeader("Acknowledgments")
+                    attributions.acknowledgments.forEachIndexed { index, item ->
+                        OpenLessListRow(
+                            title = item.name,
+                            subtitle = item.license,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(AboutSettingsSemantics.LICENSE_ACKNOWLEDGMENT),
+                        )
+                        if (index != attributions.acknowledgments.lastIndex) SectionDivider()
+                    }
+                }
+            }
+            OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    SectionHeader("Third-party components")
+                    attributions.libraries.forEachIndexed { index, name ->
+                        OpenLessListRow(
+                            title = name,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(AboutSettingsSemantics.LICENSE_LIBRARY),
+                        )
+                        if (index != attributions.libraries.lastIndex) SectionDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** About landing row group rendered inside the settings root page. */
+@Composable
+internal fun AboutSettingsEntryList(
+    open: (AboutSettingsEntry) -> Unit,
+    modifier: Modifier = Modifier,
+    version: AboutVersionInfo = AboutVersionInfo.unresolved,
+) {
+    val tokens = OpenLessTheme.tokens
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(AboutSettingsSemantics.ROOT),
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+    ) {
+        SectionHeader("Help & about")
+        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column {
+                AboutSettingsEntry.entries.forEachIndexed { index, entry ->
+                    OpenLessSemanticButton(
+                        label = entry.title,
+                        state = OpenLessComponentState(
+                            contentDescription = "${entry.title}; ${entry.routeKey}",
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(AboutSettingsSemantics.row(entry)),
+                        onClick = { open(entry) },
+                    )
+                    if (index != AboutSettingsEntry.entries.lastIndex) SectionDivider()
+                }
+            }
+        }
+        androidx.compose.foundation.text.BasicText(
+            text = version.versionLabel,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(AboutSettingsSemantics.VERSION_LABEL)
+                .padding(vertical = tokens.spacing.card),
+            style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    val tokens = OpenLessTheme.tokens
+    androidx.compose.foundation.text.BasicText(
+        text = title,
+        style = tokens.typography.subhead,
+        modifier = Modifier.padding(horizontal = tokens.spacing.card),
+    )
+    Spacer(Modifier.height(tokens.spacing.card))
+}
+
+@Composable
+private fun SectionDivider() {
+    val tokens = OpenLessTheme.tokens
+    Spacer(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(tokens.colors.divider)
+            .padding(horizontal = tokens.spacing.card),
+    )
+}
+
+@Composable
+private fun ReleaseNoteRow(text: String) {
+    val tokens = OpenLessTheme.tokens
+    androidx.compose.foundation.text.BasicText(
+        text = text,
+        style = tokens.typography.body,
+        modifier = Modifier.fillMaxWidth().padding(vertical = tokens.spacing.card),
+    )
+}
+
+@Composable
+private fun PrivacyRow(text: String) {
+    val tokens = OpenLessTheme.tokens
+    androidx.compose.foundation.text.BasicText(
+        text = text,
+        style = tokens.typography.body,
+        modifier = Modifier.fillMaxWidth().padding(vertical = tokens.spacing.card),
+    )
+}

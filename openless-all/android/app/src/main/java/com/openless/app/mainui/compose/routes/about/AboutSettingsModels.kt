@@ -1,0 +1,148 @@
+package com.openless.app.mainui.compose.routes.about
+
+import androidx.compose.runtime.Immutable
+
+/**
+ * Destinations under the "Help & about" group of the settings root (Issue #74).
+ *
+ * The Compose candidate presents these as typed in-app pages. External platform
+ * actions (system settings, mail composition, third-party listings) stay with
+ * native owners; this enum only names the presentation destination.
+ */
+enum class AboutSettingsEntry(val title: String, val routeKey: String) {
+    Help("Help", "help"),
+    ReleaseNotes("Release notes", "release-notes"),
+    Privacy("Privacy", "privacy"),
+    Licenses("Open source licenses", "licenses");
+
+    companion object {
+        fun fromRouteKey(value: String): AboutSettingsEntry? =
+            entries.firstOrNull { it.routeKey.equals(value.trim(), ignoreCase = true) }
+    }
+}
+
+/**
+ * Static copy for a help card. Titles and bodies mirror the approved wireframe
+ * (`renderHelpScreen`); this file holds presentation data only, no capability.
+ */
+@Immutable
+data class HelpTopic(
+    val id: String,
+    val title: String,
+    val body: String,
+) {
+    init {
+        require(id.isNotBlank()) { "Help topic id must not be blank" }
+        require(title.isNotBlank()) { "Help topic title must not be blank" }
+        require(body.isNotBlank()) { "Help topic body must not be blank" }
+    }
+
+    companion object {
+        /** Three help cards: keyboard enable, style & translation, history & dictionary. */
+        val topics: List<HelpTopic> = listOf(
+            HelpTopic(
+                id = "keyboard",
+                title = "Enable keyboard",
+                body = "Enable the keyboard and full access in system settings.",
+            ),
+            HelpTopic(
+                id = "style-and-translation",
+                title = "Style & translation",
+                body = "Switch between polish modes and target languages on the Styles page.",
+            ),
+            HelpTopic(
+                id = "history-and-dictionary",
+                title = "History & dictionary",
+                body = "Transcription records and frequently used words are retained on this device.",
+            ),
+        )
+    }
+}
+
+/** A third-party acknowledgment entry shown on the licenses page. */
+@Immutable
+data class LicenseAcknowledgment(
+    val name: String,
+    val license: String,
+) {
+    init {
+        require(name.isNotBlank()) { "License acknowledgment name must not be blank" }
+        require(license.isNotBlank()) { "License acknowledgment license must not be blank" }
+    }
+}
+
+/**
+ * Static license attribution list. Contents follow the approved wireframe
+ * (`renderLicenseScreen`). Real license texts and dependency notices live in
+ * the app's packaged NOTICE / LICENSE resources; this contract only publishes
+ * names and license identifiers for the attribution list.
+ */
+@Immutable
+data class LicenseAttributions(
+    val acknowledgments: List<LicenseAcknowledgment>,
+    val libraries: List<String>,
+) {
+    init {
+        require(acknowledgments.all { it.name.isNotBlank() && it.license.isNotBlank() }) {
+            "Every acknowledgment needs a name and license"
+        }
+        require(libraries.all { it.isNotBlank() }) { "Library names must not be blank" }
+    }
+
+    val allNonEmpty: Boolean
+        get() = acknowledgments.isNotEmpty() && libraries.isNotEmpty()
+
+    companion object {
+        val current: LicenseAttributions = LicenseAttributions(
+            acknowledgments = listOf(
+                LicenseAcknowledgment("Dictus iOS", "MIT"),
+                LicenseAcknowledgment("ios-keyboard-dictation", "MIT"),
+            ),
+            libraries = listOf(
+                "sherpa-onnx", "onnxruntime", "librime", "rime-ice",
+                "SymSpell", "pinyin-simp", "marisa-trie",
+                "yaml-cpp", "leveldb", "opencc", "rapidjson",
+            ),
+        )
+    }
+}
+
+/**
+ * Version display value for the About page.
+ *
+ * Production source-of-truth: the packaged `versionName` from `app/build.gradle.kts`,
+ * which resolves the `openlessVersionName` Gradle property and otherwise falls back
+ * to `app/package.json` `version` (currently `2.0.3-Beta.4`). That Gradle value is
+ * only available at build time, so this contract keeps a guarded placeholder for the
+ * Compose candidate instead of inventing a release version. `OpenLessBuildInfo.VERSION`
+ * (`kotlin/OpenLessBuildInfo.kt`, `"1.79"`) is the debug-build bump marker documented
+ * in its own KDoc; it is NOT the app release version and must not be promoted here.
+ */
+@Immutable
+data class AboutVersionInfo(
+    val versionLabel: String,
+    val source: String,
+) {
+    init {
+        require(versionLabel.isNotBlank()) { "Version label must not be blank" }
+        require(source.isNotBlank()) { "Version source must not be blank" }
+    }
+
+    companion object {
+        /**
+         * Placeholder used by the Compose candidate until a build-time Gradle adapter
+         * supplies the packaged `versionName`. Kept explicit so the UI can distinguish
+         * "no version resolved yet" from a real release string.
+         */
+        const val UNRESOLVED_VERSION = "Version unavailable"
+
+        const val VERSION_SOURCE_GRADLE_VERSION_NAME =
+            "Packaged versionName from app/build.gradle.kts (openlessVersionName property, " +
+                "else app/package.json version)"
+
+        val unresolved: AboutVersionInfo = AboutVersionInfo(
+            versionLabel = UNRESOLVED_VERSION,
+            source = VERSION_SOURCE_GRADLE_VERSION_NAME,
+        )
+    }
+}

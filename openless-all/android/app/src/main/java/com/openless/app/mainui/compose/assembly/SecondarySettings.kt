@@ -6,6 +6,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
+import com.openless.app.mainui.compose.routes.about.HelpSettingsScreen
+import com.openless.app.mainui.compose.routes.about.LicenseAttributions
+import com.openless.app.mainui.compose.routes.about.LicensesSettingsScreen
+import com.openless.app.mainui.compose.routes.about.PrivacySettingsScreen
+import com.openless.app.mainui.compose.routes.about.ReleaseNotesSettingsScreen
 import com.openless.app.mainui.compose.secondary.settings.*
 
 internal enum class PreviewStatus(val message: String) {
@@ -93,6 +100,39 @@ private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (en
 }
 
 /**
+ * Help & about secondary pages for Issue #74. Each page owns its own back action via
+ * [ChildPage]; the host's saveable entry selection restores the exact page on return.
+ * Content is static presentation data; external links and mail composition remain
+ * native-owned and are not opened from Compose.
+ */
+@Composable
+private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
+    val aboutEntry = when (entry) {
+        SettingsEntry.Help -> AboutSettingsEntry.Help
+        SettingsEntry.ReleaseNotes -> AboutSettingsEntry.ReleaseNotes
+        SettingsEntry.Privacy -> AboutSettingsEntry.Privacy
+        SettingsEntry.Licenses -> AboutSettingsEntry.Licenses
+        else -> return
+    }
+    val version = AboutVersionInfo.unresolved
+    val attributions = LicenseAttributions.current
+    ChildPage(onBack = close, popsPage = true) {
+        when (aboutEntry) {
+            AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f))
+            AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
+                version = version,
+                modifier = Modifier.weight(1f),
+            )
+            AboutSettingsEntry.Privacy -> PrivacySettingsScreen(Modifier.weight(1f))
+            AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
+                attributions = attributions,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/**
  * Settings pages owned by later settings issues have no implementation at the pinned
  * base. The typed destination still pushes, owns its own back action and reports the
  * gap truthfully instead of showing an empty search result or a fake success state.
@@ -113,6 +153,10 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(entry, unavailableMessage, close)
+        return
+    }
+    if (SettingsEntry.aboutLinks.contains(entry)) {
+        AboutSettingsPage(entry, close)
         return
     }
     var modelId by rememberSaveable { mutableLongStateOf(0L) }

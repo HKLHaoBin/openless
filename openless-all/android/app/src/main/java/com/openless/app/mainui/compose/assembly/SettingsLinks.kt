@@ -8,17 +8,26 @@ import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
 
 internal enum class SettingsEntry(val title: String) {
     Voice("Voice"),
     Keyboard("Keyboard"),
     Developer("Developer"),
     Typing("Typing"),
-    Installation("Installation");
+    Installation("Installation"),
+    Help("Help"),
+    ReleaseNotes("Release notes"),
+    Privacy("Privacy"),
+    Licenses("Open source licenses");
 
     companion object {
         /** Existing settings-root link row. P01 shortcuts own the additional destinations. */
         val links: List<SettingsEntry> = listOf(Voice, Keyboard, Developer)
+
+        /** Help & about group destinations owned by Issue #74. */
+        val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
     }
 }
 
@@ -39,6 +48,8 @@ internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
     SettingsEntry.Typing -> "当前版本尚未提供打字设置。"
     SettingsEntry.Installation -> "当前版本尚未提供添加键盘步骤。"
+    // Help & about pages are rendered by the #74 secondary screen; no unavailable fallback here.
+    SettingsEntry.Help, SettingsEntry.ReleaseNotes, SettingsEntry.Privacy, SettingsEntry.Licenses -> null
 }
 
 @Composable
@@ -50,4 +61,23 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
         }
         OpenLessSemanticButton("History", onClick = history)
     }
+}
+
+/**
+ * Help & about entry group rendered below the settings root content (Issue #74).
+ * The existing horizontal shortcut row keeps its prior composition; this group adds
+ * the four typed secondary destinations without changing Voice/Keyboard/Developer.
+ */
+@Composable
+internal fun AboutSettingsLinks(open: (SettingsEntry) -> Unit) {
+    AboutSettingsEntryList(open = { entry ->
+        open(entry.toSettingsEntry())
+    })
+}
+
+internal fun AboutSettingsEntry.toSettingsEntry(): SettingsEntry = when (this) {
+    AboutSettingsEntry.Help -> SettingsEntry.Help
+    AboutSettingsEntry.ReleaseNotes -> SettingsEntry.ReleaseNotes
+    AboutSettingsEntry.Privacy -> SettingsEntry.Privacy
+    AboutSettingsEntry.Licenses -> SettingsEntry.Licenses
 }

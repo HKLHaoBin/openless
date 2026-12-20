@@ -1,0 +1,126 @@
+package com.openless.app.mainui.compose.routes.about
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.readText
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Static contract for the Issue #74 Help & about destinations: typed entry keys,
+ * non-empty version/privacy/license content, and the Compose boundary rules.
+ */
+class AboutSettingsContractTest {
+
+    @Test
+    fun entriesExposeStableRouteKeysAndResolveBackToThemselves() {
+        assertEquals(4, AboutSettingsEntry.entries.size)
+        val keys = AboutSettingsEntry.entries.map { it.routeKey }
+        assertEquals(setOf("help", "release-notes", "privacy", "licenses"), keys.toSet())
+        AboutSettingsEntry.entries.forEach { entry ->
+            assertEquals(entry, AboutSettingsEntry.fromRouteKey(entry.routeKey))
+            assertEquals(entry, AboutSettingsEntry.fromRouteKey(entry.routeKey.uppercase()))
+        }
+        assertEquals(null, AboutSettingsEntry.fromRouteKey("feedback"))
+        assertEquals(null, AboutSettingsEntry.fromRouteKey(""))
+    }
+
+    @Test
+    fun helpTopicsCarryNonEmptyTitlesAndBodiesInWireframeOrder() {
+        val topics = HelpTopic.topics
+        assertEquals(3, topics.size)
+        assertEquals(listOf("keyboard", "style-and-translation", "history-and-dictionary"), topics.map { it.id })
+        topics.forEach { topic ->
+            assertTrue(topic.title.isNotBlank())
+            assertTrue(topic.body.isNotBlank())
+        }
+    }
+
+    @Test
+    fun licenseAttributionsPublishNonEmptyAcknowledgmentsAndLibraries() {
+        val attributions = LicenseAttributions.current
+        assertTrue(attributions.allNonEmpty)
+        attributions.acknowledgments.forEach { item ->
+            assertTrue(item.name.isNotBlank())
+            assertTrue(item.license.isNotBlank())
+        }
+        attributions.libraries.forEach { name -> assertTrue(name.isNotBlank()) }
+    }
+
+    @Test
+    fun unresolvedVersionDistinguishesMissingVersionFromARealReleaseString() {
+        val version = AboutVersionInfo.unresolved
+        assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, version.versionLabel)
+        assertTrue(version.source.isNotBlank())
+        assertNotNull(version.source)
+        assertFalse(version.versionLabel.isBlank())
+    }
+
+    @Test
+    fun sourceFilesKeepFeatureLayerFreeOfDirectMochiImportsAndNetworkCalls() {
+        val root = locateAboutRoot()
+        val models = root.resolve("AboutSettingsModels.kt").readText()
+        val screen = root.resolve("AboutSettingsScreen.kt").readText()
+
+        listOf(models, screen).forEach { source ->
+            assertFalse(source.contains("import ui.feice.mochi"))
+            assertFalse(source.contains("http://"))
+            assertFalse(source.contains("https://"))
+            assertFalse(source.contains("HttpURLConnection"))
+            assertFalse(source.contains("Socket("))
+        }
+        // Version source must cite the packaged versionName; the debug BuildInfo marker
+        // must not be promoted to a release version label.
+        assertTrue(models.contains("VERSION_SOURCE_GRADLE_VERSION_NAME"))
+        assertTrue(models.contains("versionName"))
+        assertFalse(models.contains("OpenLessBuildInfo.VERSION"))
+    }
+
+    @Test
+    fun assemblyWiresEveryAboutEntryAndExposesTheGroupToTheSettingsRoot() {
+        val assemblyRoot = locateAssemblyRoot()
+        val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
+        val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
+        val shell = assemblyRoot.resolve("../host/ComposeMochiShell.kt").normalize().readText()
+
+        assertTrue(links.contains("val aboutLinks: List<SettingsEntry>"))
+        AboutSettingsEntry.entries.forEach { entry ->
+            assertTrue(links.contains("SettingsEntry.${entry.name}"))
+            assertTrue(secondary.contains(entry.name))
+        }
+        assertTrue(secondary.contains("AboutSettingsPage(entry, close)"))
+        assertTrue(shell.contains("AboutSettingsLinks(openSettings)"))
+        // Feedback contact target has no route or real address in the wireframe; it must
+        // not be fabricated as an entry here.
+        assertFalse(links.contains("Feedback"))
+        assertFalse(secondary.contains("Feedback"))
+    }
+
+    @Test
+    fun testTagsCoverEveryPaneEntryAndTheVersionLabel() {
+        val screen = locateAboutRoot().resolve("AboutSettingsScreen.kt").readText()
+        AboutSettingsEntry.entries.forEach { entry ->
+            assertTrue(screen.contains("pane(AboutSettingsEntry.${entry.name})"))
+        }
+        assertTrue(screen.contains("AboutSettingsSemantics.VERSION_LABEL"))
+    }
+
+    private fun locateAboutRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes/about") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate about source root from $cwd")
+    }
+
+    private fun locateAssemblyRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/assembly") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate assembly source root from $cwd")
+    }
+}
