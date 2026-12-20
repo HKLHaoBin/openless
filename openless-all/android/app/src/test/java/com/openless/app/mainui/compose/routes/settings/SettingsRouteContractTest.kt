@@ -348,6 +348,51 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun appearanceSectionUsesProductFacadeComponentsWithoutThirdPartyImport() {
+        val routeRoot = locateRouteRoot()
+        val route = routeRoot.resolve("SettingsRoute.kt").readText()
+        route.requireParts(
+            "OpenLessSeedSwatch(",
+            "OpenLessSegmentedControl(",
+            "OpenLessListRow(",
+            "OpenLessAccentOption.entries",
+            "SettingsRouteSemantics.row(\"canvas\")",
+            "SettingsRouteSemantics.row(\"language\")",
+        )
+        assertFalse(route.contains("ui.feice.mochi"))
+        assertFalse(route.contains("MochiSeedSwatch"))
+    }
+
+    @Test
+    fun frozenReducerAddsNoAccentCanvasLocaleIntentOrDraftField() {
+        val models = locateRouteRoot().resolve("SettingsRouteModels.kt").readText()
+        listOf("SetAccent", "SetCanvas", "SetLocale", "SetLanguage", "SetAccentColor").forEach {
+            assertFalse("Reducer must not gain a $it intent", models.contains(it))
+        }
+        val draft = models.substringAfter("data class SettingsRouteDraft(").substringBefore(") {")
+        listOf("baseRevision", "theme", "retentionDaysText", "debugAudio").forEach {
+            assertTrue(draft.contains(it))
+        }
+        assertFalse(draft.contains("accent"))
+        assertFalse(draft.contains("canvas"))
+        assertFalse(draft.contains("locale"))
+    }
+
+    @Test
+    fun appearancePreviewIsSectionLocalAndNeverReportedPersisted() {
+        val route = locateRouteRoot().resolve("SettingsRoute.kt").readText()
+        route.requireParts(
+            "rememberSaveable { mutableIntStateOf(0) }",
+            "not persisted or applied globally",
+            "if (state.canEdit)",
+        )
+        // The local preview indices must never ride a save intent or the frozen draft.
+        assertFalse(route.contains("SettingsRouteIntent.SetAccent"))
+        assertFalse(route.contains("SettingsRouteIntent.SetCanvas"))
+        assertFalse(route.contains("SettingsRouteIntent.SetLocale"))
+    }
+
+    @Test
     fun searchSectionsUseDisplayedValuesForVisibilityAndEmptyState() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
 
@@ -373,6 +418,10 @@ class SettingsRouteContractTest {
         assertTrue(!source.contains("android.content.Context"))
         assertTrue(!source.contains("Activity"))
         assertTrue(!source.contains("JNI"))
+    }
+
+    private fun String.requireParts(vararg parts: String) {
+        parts.forEach { assertTrue("Missing: $it", contains(it)) }
     }
 
     private fun locateRouteRoot(): Path {

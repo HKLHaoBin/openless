@@ -213,6 +213,8 @@ fun OpenLessListRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    chevron: Boolean = false,
     semanticsModifier: Modifier = Modifier,
 ) {
     MochiListRow(
@@ -221,6 +223,8 @@ fun OpenLessListRow(
         subtitle = subtitle,
         trailing = trailing,
         enabled = enabled,
+        onClick = onClick,
+        chevron = chevron,
         colors = MochiListDefaults.colors(),
         leadingStyle = MochiListLeadingStyle.Symbol,
     )

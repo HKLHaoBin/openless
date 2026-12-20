@@ -63,6 +63,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
 import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
@@ -768,6 +769,8 @@ fun OpenLessListRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    chevron: Boolean = false,
     semanticsModifier: Modifier = Modifier,
 ) {
     PinnedOpenLessListRow(
@@ -776,6 +779,50 @@ fun OpenLessListRow(
         subtitle = subtitle,
         enabled = enabled,
         trailing = trailing,
+        onClick = onClick,
+        chevron = chevron,
+        semanticsModifier = semanticsModifier,
+    )
+}
+
+/**
+ * Fixed accent seed options owned by the product design system. Feature code
+ * must not define raw accent colors; the list carries stable ids, accessible
+ * labels and the pinned seed value.
+ */
+@Immutable
+data class OpenLessAccentOption(
+    val id: String,
+    val label: String,
+    val seed: Color,
+) {
+    companion object {
+        val entries: List<OpenLessAccentOption> = listOf(
+            OpenLessAccentOption("blue", "OpenLess Blue", Color(0xFF2B5EED)),
+            OpenLessAccentOption("sky", "Sky Blue", Color(0xFF0A84FF)),
+            OpenLessAccentOption("teal", "Azure Teal", Color(0xFF0EA5E9)),
+            OpenLessAccentOption("indigo", "Indigo Violet", Color(0xFF5856D6)),
+            OpenLessAccentOption("emerald", "Emerald", Color(0xFF10B981)),
+        )
+    }
+}
+
+/** Public OpenLess facade over the pinned fork's accent seed swatch. */
+@Composable
+fun OpenLessSeedSwatch(
+    seed: Color,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    semanticsModifier: Modifier = Modifier,
+) {
+    PinnedOpenLessSeedSwatch(
+        seed = seed,
+        selected = selected,
+        label = label,
+        onClick = onClick,
+        modifier = modifier,
         semanticsModifier = semanticsModifier,
     )
 }

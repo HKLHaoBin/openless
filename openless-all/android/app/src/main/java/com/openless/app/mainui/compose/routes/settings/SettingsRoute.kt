@@ -13,16 +13,25 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.openless.app.mainui.compose.designsystem.OpenLessAccentOption
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.OpenLessLightCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
+import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSeedSwatch
+import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 
@@ -213,6 +222,30 @@ private fun SettingsRetentionSection(
     }
 }
 
+/**
+ * Local-only language preview choices. The native settings seam has no locale
+ * command or read-back yet, so this list must not be persisted through the
+ * frozen settings draft or reported as applied to the dock, title or menu.
+ */
+private data class SettingsRouteUiLanguage(val id: String, val label: String)
+
+private val settingsRouteUiLanguages: List<SettingsRouteUiLanguage> = listOf(
+    SettingsRouteUiLanguage("en", "English"),
+    SettingsRouteUiLanguage("zh", "中文"),
+)
+
+/**
+ * Parallel labels for the fixed canvas enum. The selected index stays local
+ * until the native canvas persistence seam lands; it is not written to the
+ * host appearance model from this section.
+ */
+private val settingsRouteCanvasOptions: List<OpenLessLightCanvas> = listOf(
+    OpenLessLightCanvas.SKY,
+    OpenLessLightCanvas.PLAIN,
+)
+
+private val settingsRouteCanvasLabels: List<String> = listOf("Sky gradient", "Plain gray-white")
+
 @Composable
 private fun SettingsAppearanceSection(
     state: SettingsRouteState,
@@ -222,6 +255,17 @@ private fun SettingsAppearanceSection(
 ) {
     if (!visible) return
     val tokens = OpenLessTheme.tokens
+    // Accent, canvas and locale have no native persistence command or read-back
+    // seam yet (r2-native-seams §4, #68). These indices are section-local UI
+    // previews only; nothing here is reported as saved or applied globally.
+    var accentIndex by rememberSaveable { mutableIntStateOf(0) }
+    var canvasIndex by rememberSaveable { mutableIntStateOf(0) }
+    var languageIndex by rememberSaveable { mutableIntStateOf(0) }
+    val accents = OpenLessAccentOption.entries
+    val accent = accents.getOrElse(accentIndex) { accents.first() }
+    val language = settingsRouteUiLanguages.getOrElse(languageIndex) { settingsRouteUiLanguages.first() }
+    val activeCanvas = settingsRouteCanvasOptions.getOrElse(canvasIndex) { settingsRouteCanvasOptions.first() }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -253,6 +297,72 @@ private fun SettingsAppearanceSection(
                 }
             }
         }
+        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(tokens.spacing.card),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    BasicText(text = "Accent color", style = tokens.typography.body)
+                    BasicText(
+                        text = accent.label,
+                        style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
+                    accents.forEachIndexed { index, option ->
+                        OpenLessSeedSwatch(
+                            seed = option.seed,
+                            selected = index == accentIndex,
+                            label = option.label,
+                            onClick = { if (state.canEdit) accentIndex = index },
+                            modifier = Modifier.testTag(SettingsRouteSemantics.row("accent-${option.id}")),
+                        )
+                    }
+                }
+            }
+        }
+        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(tokens.spacing.card),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                BasicText(text = "Light background", style = tokens.typography.body)
+                OpenLessSegmentedControl(
+                    selectedIndex = settingsRouteCanvasOptions.indexOf(activeCanvas),
+                    labels = settingsRouteCanvasLabels,
+                    enabled = state.canEdit,
+                    onSelect = { if (state.canEdit) canvasIndex = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsRouteSemantics.row("canvas")),
+                )
+            }
+        }
+        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            OpenLessListRow(
+                title = "Interface language",
+                enabled = state.canEdit,
+                trailing = {
+                    BasicText(
+                        text = language.label,
+                        style = tokens.typography.body.copy(color = tokens.colors.contentSecondary),
+                    )
+                },
+                onClick = {
+                    if (state.canEdit) languageIndex = (languageIndex + 1) % settingsRouteUiLanguages.size
+                },
+                chevron = true,
+                modifier = Modifier.testTag(SettingsRouteSemantics.row("language")),
+            )
+        }
+        BasicText(
+            text = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
+            style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
+        )
     }
 }
 

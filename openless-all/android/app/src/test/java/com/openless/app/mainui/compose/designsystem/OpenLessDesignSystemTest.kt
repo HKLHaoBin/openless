@@ -125,4 +125,23 @@ class OpenLessDesignSystemTest {
         assertEquals(tokens.colors.surface, tokens.glass.container)
         assertEquals(0f, tokens.glass.blurRadius.value)
     }
+
+    @Test
+    fun accentOptionsKeepThePinnedFiveSeedsWithStableAccessibleLabels() {
+        val entries = OpenLessAccentOption.entries
+        assertEquals(5, entries.size)
+        assertEquals(
+            listOf(
+                Color(0xFF2B5EED),
+                Color(0xFF0A84FF),
+                Color(0xFF0EA5E9),
+                Color(0xFF5856D6),
+                Color(0xFF10B981),
+            ),
+            entries.map { it.seed },
+        )
+        assertEquals(5, entries.map { it.id }.distinct().size)
+        assertTrue(entries.all { it.label.isNotBlank() })
+        assertEquals(5, entries.map { it.seed }.distinct().size)
+    }
 }
