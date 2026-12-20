@@ -15,7 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -318,6 +318,7 @@ private fun SettingsAppearanceSection(
                             seed = option.seed,
                             selected = index == accentIndex,
                             label = option.label,
+                            enabled = state.canEdit,
                             onClick = { if (state.canEdit) accentIndex = index },
                             modifier = Modifier.testTag(SettingsRouteSemantics.row("accent-${option.id}")),
                         )

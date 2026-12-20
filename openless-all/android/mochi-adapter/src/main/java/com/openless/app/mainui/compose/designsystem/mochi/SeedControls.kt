@@ -1,5 +1,6 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -16,6 +17,8 @@ import ui.feice.mochi.picker.MochiSeedSwatch
  * OpenLess-owned boundary around the pinned fork's accent seed swatch.
  * The fork's generic content description is cleared so the product caller
  * owns the TalkBack label and selected state on the outer semantics node.
+ * The outer node stays an activatable button; when [enabled] is false the
+ * click action and the inner selection feedback are both suppressed.
  */
 @Composable
 fun OpenLessSeedSwatch(
@@ -25,10 +28,12 @@ fun OpenLessSeedSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     semanticsModifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Box(
         modifier = modifier
             .then(semanticsModifier)
+            .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = label
@@ -38,7 +43,7 @@ fun OpenLessSeedSwatch(
         MochiSeedSwatch(
             seed = seed,
             selected = selected,
-            onClick = onClick,
+            onClick = { if (enabled) onClick() },
             modifier = Modifier.clearAndSetSemantics {},
         )
     }

@@ -816,6 +816,7 @@ fun OpenLessSeedSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     semanticsModifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     PinnedOpenLessSeedSwatch(
         seed = seed,
@@ -824,6 +825,7 @@ fun OpenLessSeedSwatch(
         onClick = onClick,
         modifier = modifier,
         semanticsModifier = semanticsModifier,
+        enabled = enabled,
     )
 }
 
