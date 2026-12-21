@@ -104,16 +104,17 @@ private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (en
     else -> entry.title
 }
 
-/** Saveable identity for a selected license detail: name and license are stable strings. */
-private val LicenseDetailSaver = Saver<MutableState<LicenseDetail?>, Any>(
-    save = { state -> state.value?.let { listOf(it.name, it.license) } },
+/**
+ * Saveable identity for a selected license detail: name and license are stable strings.
+ * The saver stores and restores the detail value held inside the MutableState; it does not
+ * save the MutableState shell itself, which is what rememberSaveable's stateSaver expects.
+ */
+private val LicenseDetailSaver = Saver<LicenseDetail?, Any>(
+    save = { detail -> detail?.let { listOf(it.name, it.license) } },
     restore = { saved ->
-        val fields = saved as? List<*>
-        if (fields == null || fields.size != 2) {
-            mutableStateOf<LicenseDetail?>(null)
-        } else {
-            mutableStateOf(LicenseDetail(fields[0] as String, fields[1] as String))
-        }
+        val fields = saved as? List<*> ?: return@Saver null
+        if (fields.size != 2) return@Saver null
+        LicenseDetail(fields[0] as String, fields[1] as String)
     },
 )
 
@@ -148,13 +149,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     var privacyLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
+    // No packaged privacy policy body ships in the Compose asset seam yet. The reader returns null
+    // without opening a fabricated asset path; resolvePrivacy then reports the policy as unavailable
+    // with a retryable failure. Retry re-invokes this reader instead of reusing a placeholder body.
     val privacyReader = remember {
-        LicenseDetailLoad.LicenseTextReader { target ->
-            val context = OpenLessAppContext.context ?: return@LicenseTextReader null
-            runCatching {
-                context.assets.open(privacyPolicyAssetPath(target)).bufferedReader().use { it.readText() }
-            }.getOrNull()
-        }
+        LicenseDetailLoad.LicenseTextReader { null }
     }
 
     LaunchedEffect(privacyReader) {
@@ -189,7 +188,10 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
             close()
         }
     }
-    ChildPage(onBack = ::onSecondaryBack, popsPage = selectedLicense == null) {
+    // The child page owns a two-step back action: detail → list, then list → close. The page
+    // always counts as a pop-level page so the edge swipe can begin on the detail pane; the
+    // back callback clears only the current detail level instead of popping two levels at once.
+    ChildPage(onBack = ::onSecondaryBack, popsPage = true) {
         val detail = selectedLicense
         if (detail != null) {
             LicenseDetailScreen(
@@ -224,23 +226,21 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
  * Verifiable packaged mapping from a recorded license attribution to the bundled asset carrying its
  * notice. Returns null when this attribution has no shipped packaged notice: third-party component
  * clauses remain pending the native NOTICE seam and must not be fabricated in the Compose layer.
- * The packaged notices already present at the asset root are `LICENSE.txt`, `LICENSE-MaterialKolor.txt`
- * and `NOTICE.txt`; they belong to the mochi-compose dependencies and are not attributed to the
- * recorded acknowledgments above.
+ *
+ * Only MaterialKolor (material-color-utilities, MIT) has its packaged MIT notice shipped as
+ * `LICENSE-MaterialKolor.txt`. Recorded runtime components such as sherpa-onnx, onnxruntime,
+ * librime, rime-ice, SymSpell, pinyin-simp, marisa-trie, yaml-cpp, leveldb, opencc and rapidjson
+ * have no shipped Compose-readable notice yet; they resolve to the retryable unavailable failure
+ * instead of reading a blank or synthesized body.
  */
 private fun licenseAssetPath(target: LicenseDetail): String? {
     val normalized = target.textKey
     return when {
-        normalized.contains("materialkolor") -> "LICENSE-MaterialKolor.txt"
+        normalized.contains("materialkolor") || normalized.contains("material-color") ->
+            "LICENSE-MaterialKolor.txt"
         else -> null
     }
 }
-
-/** Packaged privacy policy asset path. The policy seam is separate from license attribution notices. */
-private const val PRIVACY_POLICY_ASSET_PATH = "mochi/privacy-policy.txt"
-
-private fun privacyPolicyAssetPath(@Suppress("UNUSED_PARAMETER") target: LicenseDetail): String =
-    PRIVACY_POLICY_ASSET_PATH
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned

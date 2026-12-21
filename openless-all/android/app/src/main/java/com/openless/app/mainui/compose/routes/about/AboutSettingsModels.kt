@@ -107,6 +107,7 @@ data class LicenseAttributions(
                 "sherpa-onnx", "onnxruntime", "librime", "rime-ice",
                 "SymSpell", "pinyin-simp", "marisa-trie",
                 "yaml-cpp", "leveldb", "opencc", "rapidjson",
+                "MaterialKolor",
             ),
         )
     }

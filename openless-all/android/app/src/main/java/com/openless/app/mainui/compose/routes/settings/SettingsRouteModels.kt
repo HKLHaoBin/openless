@@ -62,6 +62,14 @@ enum class SettingsRowDestination {
     Help, ReleaseNotes, Privacy, Licenses,
 }
 
+/** Shared search keywords for an about destination, reused by the ready snapshot rows and the load-state fallback group. */
+internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
+    AboutSettingsEntry.Help -> "help guidance keyboard documentation"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security"
+    AboutSettingsEntry.Licenses -> "license notice attribution third-party components"
+}
+
 @Immutable
 data class SettingsRouteSearchSections(
     val input: List<SettingsRouteSearchRow>,
@@ -124,12 +132,7 @@ fun settingsRouteSearchSections(
                 SettingsRouteSearchRow(
                     id = entry.routeKey,
                     title = entry.title,
-                    keywords = when (entry) {
-                        AboutSettingsEntry.Help -> "help guidance keyboard"
-                        AboutSettingsEntry.ReleaseNotes -> "release notes version changelog"
-                        AboutSettingsEntry.Privacy -> "privacy data handling permission"
-                        AboutSettingsEntry.Licenses -> "license notice attribution third-party components"
-                    },
+                    keywords = aboutEntrySearchKeywords(entry),
                     destination = when (entry) {
                         AboutSettingsEntry.Help -> SettingsRowDestination.Help
                         AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes

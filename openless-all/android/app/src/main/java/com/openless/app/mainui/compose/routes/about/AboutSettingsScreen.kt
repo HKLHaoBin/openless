@@ -292,6 +292,7 @@ internal fun AboutSettingsEntryList(
     modifier: Modifier = Modifier,
     version: AboutVersionInfo,
     visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
+    showVersion: Boolean = true,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -310,7 +311,9 @@ internal fun AboutSettingsEntryList(
                     OpenLessSemanticButton(
                         label = entry.title,
                         state = OpenLessComponentState(
-                            contentDescription = "${entry.title}; ${entry.routeKey}",
+                            // The internal route key stays in the test tag only; the accessibility
+                            // description exposes the visible destination title, not the wire key.
+                            contentDescription = entry.title,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -321,14 +324,16 @@ internal fun AboutSettingsEntryList(
                 }
             }
         }
-        androidx.compose.foundation.text.BasicText(
-            text = version.versionLabel,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(AboutSettingsSemantics.VERSION_LABEL)
-                .padding(vertical = tokens.spacing.card),
-            style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
-        )
+        if (showVersion) {
+            androidx.compose.foundation.text.BasicText(
+                text = version.versionLabel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(AboutSettingsSemantics.VERSION_LABEL)
+                    .padding(vertical = tokens.spacing.card),
+                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
+            )
+        }
     }
 }
 

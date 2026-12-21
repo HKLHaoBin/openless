@@ -406,7 +406,10 @@ class SettingsRouteContractTest {
         assertEquals(null, edited.pendingSave)
 
         val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
-        assertTrue(source.contains("onOpenAboutEntry(entry.toSettingsEntry())"))
+        // The route callback receives the AboutSettingsEntry directly; the legacy enum mapping
+        // happens once at the host shell boundary, so no second conversion occurs on the row click.
+        assertTrue(source.contains("onOpenAboutEntry: (AboutSettingsEntry) -> Unit"))
+        assertFalse(source.contains("entry.toSettingsEntry()"))
         // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
         // dispatched from the about entry row.
         val aboutBlock = source.substringAfter("AboutSettingsLinks(")

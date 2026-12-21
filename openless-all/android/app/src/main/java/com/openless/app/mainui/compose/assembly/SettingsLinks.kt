@@ -68,19 +68,24 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
  * Help & about entry group rendered below the settings root content (Issue #74).
  * The existing horizontal shortcut row keeps its prior composition; this group adds
  * the four typed secondary destinations without changing Voice/Keyboard/Developer.
+ * The open callback receives the [AboutSettingsEntry] directly; the one-time mapping
+ * to a [SettingsEntry] lives at the host shell boundary, not inside this group.
  */
 @Composable
 internal fun AboutSettingsLinks(
-    open: (SettingsEntry) -> Unit,
+    open: (AboutSettingsEntry) -> Unit,
     visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
+    showVersion: Boolean = true,
 ) {
     AboutSettingsEntryList(
-        open = { entry -> open(entry.toSettingsEntry()) },
+        open = open,
         version = AboutVersionInfo.fromBuildConfig(),
         visibleEntries = visibleEntries,
+        showVersion = showVersion,
     )
 }
 
+/** Host-boundary mapping from an about destination to its legacy shortcut enum entry. */
 internal fun AboutSettingsEntry.toSettingsEntry(): SettingsEntry = when (this) {
     AboutSettingsEntry.Help -> SettingsEntry.Help
     AboutSettingsEntry.ReleaseNotes -> SettingsEntry.ReleaseNotes

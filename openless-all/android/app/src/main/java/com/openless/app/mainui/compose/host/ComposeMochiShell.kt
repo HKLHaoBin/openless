@@ -322,7 +322,7 @@ private fun PrimaryContent(
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     modifier = Modifier.weight(1f),
-                    onOpenAboutEntry = openSettings,
+                    onOpenAboutEntry = { entry -> openSettings(entry.toSettingsEntry()) },
                     linksContent = {
                         SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
                     },

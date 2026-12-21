@@ -26,7 +26,6 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
-import com.openless.app.mainui.compose.assembly.SettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 
 object SettingsRouteSemantics {
@@ -62,7 +61,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
     linksContent: @Composable () -> Unit = {},
-    onOpenAboutEntry: (SettingsEntry) -> Unit = {},
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -76,7 +75,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.fillMaxWidth(), linksContent)
+        SettingsRouteContent(state, onIntent, Modifier.fillMaxWidth(), linksContent, onOpenAboutEntry)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -91,6 +90,7 @@ private fun SettingsRouteContent(
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
     linksContent: @Composable () -> Unit,
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val load = state.load) {
@@ -117,8 +117,20 @@ private fun SettingsRouteContent(
         )
         is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
     }
-    // Snapshot-independent shortcuts and the Help & about group stay reachable in every load
-    // state (Loading, Error, Unavailable, Ready); they are not part of the snapshot search rows.
+    // The Help & about group renders once, outside the load-state `when`, so it stays reachable
+    // in Loading, Error and Unavailable states without depending on a successful snapshot load.
+    val query = state.query.trim()
+    val visibleAboutEntries = AboutSettingsEntry.entries.filter { entry ->
+        query.isBlank() ||
+            entry.title.contains(query, ignoreCase = true) ||
+            aboutEntrySearchKeywords(entry).contains(query, ignoreCase = true)
+    }
+    AboutSettingsLinks(
+        open = onOpenAboutEntry,
+        visibleEntries = visibleAboutEntries,
+        showVersion = query.isBlank(),
+    )
+    // Snapshot-independent legacy shortcut row keeps its prior composition; it renders once.
     linksContent()
 }
 
@@ -133,9 +145,6 @@ private fun SettingsReadyContent(
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
     val query = state.query.trim()
     val matchedSections = settingsRouteSearchSections(snapshot, query, draft)
-    val visibleAboutEntries = matchedSections.about.mapNotNull { row ->
-        AboutSettingsEntry.fromRouteKey(row.id)
-    }
 
     Column(
         modifier = modifier
@@ -150,10 +159,6 @@ private fun SettingsReadyContent(
             BasicText("No settings match this search.", style = tokens.typography.body)
         }
         SettingsFeedback(state, onIntent)
-        AboutSettingsLinks(
-            open = { entry -> onOpenAboutEntry(entry.toSettingsEntry()) },
-            visibleEntries = visibleAboutEntries,
-        )
     }
 }
 
