@@ -393,6 +393,69 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun appearancePreviewFlowsThroughRouteIntoShellConsumersWithoutLocalScopeLeak() {
+        val composeRoot = locateComposeRoot()
+        val route = composeRoot.resolve("routes/settings/SettingsRoute.kt").readText()
+        // Root route hands the holder and its update callback down the content chain.
+        route.requireParts(
+            "appearancePreview: OpenLessAppearancePreview",
+            "onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit",
+            "preview: OpenLessAppearancePreview",
+            "onPreviewChange: (OpenLessAppearancePreview) -> Unit",
+        )
+        // The section activates preview changes only through the forwarded callback;
+        // the reducer/draft still gain no accent/canvas/locale intent.
+        assertFalse(route.contains("SettingsRouteIntent.SetAccent"))
+        assertFalse(route.contains("SettingsRouteIntent.SetCanvas"))
+        assertFalse(route.contains("SettingsRouteIntent.SetLocale"))
+
+        val shell = composeRoot.resolve("host/ComposeMochiShell.kt").readText()
+        // The holder is passed explicitly to PrimaryContent and FloatingChrome instead
+        // of being read from a local variable inside another composable's scope.
+        shell.requireParts(
+            "appearancePreview: MutableState<OpenLessAppearancePreview>",
+            "appearancePreview.value, { appearancePreview.value = it }",
+            "FloatingChrome(state, onIntent, appearancePreview.value)",
+            "private fun FloatingChrome(",
+            "appearancePreview: OpenLessAppearancePreview",
+        )
+        // Chrome labels follow the chosen preview language only; the system locale
+        // must not be OR-ed into the preview choice.
+        val floatingChrome = shell.substringAfter("private fun FloatingChrome(")
+        assertTrue(floatingChrome.contains("appearancePreview.languageTag == \"zh\""))
+        assertFalse(floatingChrome.contains("LocalConfiguration"))
+        assertFalse(floatingChrome.contains("|| LocalConfiguration"))
+
+        val assembly = composeRoot.resolve("assembly/PrimaryAssembly.kt").readText()
+        // Display values are not reverted by the non-editable fence: accent seed and
+        // language tag pass through independently of canEdit; the incoming canvas
+        // remains the fallback when the preview has not selected another canvas.
+        assembly.requireParts(
+            "accentSeed: Color = Color.Unspecified",
+            "languageTag: String? = preview.languageTag",
+            "lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas",
+            "accentSeed = accentSeed",
+            "languageTag = languageTag",
+        )
+        assertFalse(assembly.contains("accentSeed.takeIf"))
+        assertFalse(assembly.contains("languageTag.takeIf"))
+    }
+
+    @Test
+    fun disabledSeedSwatchDoesNotMountInnerInteractiveLibraryLayer() {
+        val source = locateAdapterRoot().resolve("SeedControls.kt").readText()
+        source.requireParts(
+            "if (enabled) {",
+            "MochiSeedSwatch(",
+            "background(seed)",
+            "clearAndSetSemantics {}",
+        )
+        // The inner pinned swatch must not keep its own gated click wrapper that
+        // still lets library selection feedback fire while disabled.
+        assertFalse(source.contains("onClick = { if (enabled) onClick() }"))
+    }
+
+    @Test
     fun searchSectionsUseDisplayedValuesForVisibilityAndEmptyState() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
 
@@ -430,5 +493,26 @@ class SettingsRouteContractTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate route source root from $cwd")
+    }
+
+    private fun locateComposeRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate compose source root from $cwd")
+    }
+
+    private fun locateAdapterRoot(): Path {
+        val composeRoot = locateComposeRoot()
+        val candidate = composeRoot.resolve("designsystem/mochi/SeedControls.kt")
+        if (Files.exists(candidate)) return candidate.parent
+        // The adapter module sits beside the app module in the Android project root.
+        val androidRoot = generateSequence(composeRoot) { it.parent }
+            .firstOrNull { Files.isDirectory(it.resolve("mochi-adapter")) }
+            ?: error("Cannot locate mochi-adapter source root from $composeRoot")
+        return androidRoot.resolve(
+            "mochi-adapter/src/main/java/com/openless/app/mainui/compose/designsystem/mochi",
+        )
     }
 }

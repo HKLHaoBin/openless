@@ -1,7 +1,9 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -27,9 +29,11 @@ private val SwatchTouchTarget = 48.dp
  * The fork's generic content description is cleared so the product caller
  * owns the TalkBack label and selected state on the outer semantics node.
  * The outer node stays an activatable button; when [enabled] is false the
- * click action and the inner selection feedback are both suppressed. The outer
- * node also reserves the full minimum touch target so a fixed draw swatch
- * remains tappable on narrow rows.
+ * pinned interactive swatch is not mounted at all, so neither the outer click
+ * action nor the inner library selection feedback fires. Clearing semantics
+ * alone cannot disable the inner pointer, which is why the inner interactive
+ * layer is omitted in the disabled state. The outer node also reserves the full
+ * minimum touch target so a fixed draw swatch remains tappable on narrow rows.
  */
 @Composable
 fun OpenLessSeedSwatch(
@@ -52,14 +56,24 @@ fun OpenLessSeedSwatch(
                 contentDescription = label
                 this.selected = selected
             },
+        contentAlignment = Alignment.Center,
     ) {
-        MochiSeedSwatch(
-            seed = seed,
-            selected = selected,
-            onClick = { if (enabled) onClick() },
-            modifier = Modifier
-                .size(SwatchDrawSize)
-                .clearAndSetSemantics {},
-        )
+        if (enabled) {
+            MochiSeedSwatch(
+                seed = seed,
+                selected = selected,
+                onClick = onClick,
+                modifier = Modifier
+                    .size(SwatchDrawSize)
+                    .clearAndSetSemantics {},
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(SwatchDrawSize)
+                    .background(seed)
+                    .clearAndSetSemantics {},
+            )
+        }
     }
 }

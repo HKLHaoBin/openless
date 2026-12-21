@@ -42,7 +42,7 @@ internal fun shellAppearance(
     lightCanvas: OpenLessLightCanvas,
     preview: OpenLessAppearancePreview = OpenLessAppearancePreview(),
     accentSeed: Color = Color.Unspecified,
-    languageTag: String = preview.languageTag,
+    languageTag: String? = preview.languageTag,
 ): OpenLessAppearance {
     val inherited = OpenLessTheme.tokens
     val dark = when (settings.draft?.theme ?: (settings.load as? SettingsRouteLoad.Ready)?.snapshot?.theme) {
@@ -54,11 +54,15 @@ internal fun shellAppearance(
     // consumption point for the current composition only. They remain
     // section-local previews until the native appearance persistence and
     // read-back seam lands; they do not ride a save intent or the frozen draft.
+    // Edit permission (canEdit) gates whether an edit may ride an intent; it
+    // must not revert the visible preview value. The incoming [lightCanvas]
+    // stays the fallback whenever the preview has not selected another canvas.
+    val previewCanvas = preview.canvas
     return OpenLessAppearance(
         dark = dark,
-        lightCanvas = preview.canvas.takeIf { settings.canEdit } ?: lightCanvas,
-        accentSeed = accentSeed.takeIf { settings.canEdit && it != Color.Unspecified },
-        languageTag = languageTag.takeIf { settings.canEdit },
+        lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas,
+        accentSeed = accentSeed,
+        languageTag = languageTag,
         accessibility = inherited.appearance.accessibility.copy(
             reduceMotion = inherited.motion.reduced || !ValueAnimator.areAnimatorsEnabled(),
             reduceTransparency = inherited.motion.reducedTransparency,

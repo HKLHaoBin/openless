@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -45,6 +44,7 @@ import com.openless.app.mainui.compose.bridge.ConnectionState
 import com.openless.app.mainui.compose.components.dock.DockRootPage
 import com.openless.app.mainui.compose.components.dock.GlobalDockAndFab
 import com.openless.app.mainui.compose.designsystem.PrimaryDockLayout
+import com.openless.app.mainui.compose.designsystem.OpenLessAppearancePreview
 import com.openless.app.mainui.compose.designsystem.OpenLessCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
@@ -127,7 +127,7 @@ fun ComposeMochiShell(
         hardwareAccelerated = LocalView.current.isHardwareAccelerated,
         modifier = modifier,
         receded = detail,
-        floating = { if (primary) FloatingChrome(state, onIntent) },
+        floating = { if (primary) FloatingChrome(state, onIntent, appearancePreview.value) },
     ) {
         OpenLessPageLayer(transparent = !wordPage) {
             DockRootPage(state.primaryNavigation.selectedDockItem.takeIf { primary }) {
@@ -139,7 +139,10 @@ fun ComposeMochiShell(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                             )
                         } else safe
-                        ComposeMochiShellContent(state, onIntent, safe, source, words, preferences, primary, detail)
+                        ComposeMochiShellContent(
+                            state, onIntent, safe, source, words, preferences, primary, detail,
+                            appearancePreview,
+                        )
                     }
                 }
             }
@@ -190,6 +193,7 @@ private fun ComposeMochiShellContent(
     preferencesState: MutableState<SettingsEntry?>,
     primary: Boolean,
     detail: Boolean,
+    appearancePreview: MutableState<OpenLessAppearancePreview>,
 ) {
     // A terminal host only accepts ReturnToViews. A restored sheet or FAB must not trap focus.
     if (state.recoveryClosed) {
@@ -217,7 +221,11 @@ private fun ComposeMochiShellContent(
         if (primary || settings || (route.id == PrimaryRouteId.HOME && (section != null || fromFab))) {
             Box(sourceModifier) {
                 if (primary) PrimaryBack(state, onIntent)
-                PrimaryContent(state, onIntent, primary, detail, { words = it }, { preferences = it }, wordList)
+                PrimaryContent(
+                    state, onIntent, primary, detail,
+                    { words = it }, { preferences = it }, wordList,
+                    appearancePreview.value, { appearancePreview.value = it },
+                )
             }
         }
     }) {
@@ -301,6 +309,8 @@ private fun PrimaryContent(
     openWords: (WordEntry) -> Unit,
     openSettings: (SettingsEntry) -> Unit,
     wordList: SaveableStateHolder,
+    appearancePreview: OpenLessAppearancePreview,
+    onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val connectionCopy = when (state.bridge.connection) {
@@ -330,8 +340,8 @@ private fun PrimaryContent(
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     modifier = Modifier.weight(1f),
-                    appearancePreview = appearancePreview.value,
-                    onAppearancePreviewChange = { appearancePreview.value = it },
+                    appearancePreview = appearancePreview,
+                    onAppearancePreviewChange = onAppearancePreviewChange,
                 )
                 SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
@@ -451,9 +461,14 @@ private fun PrimaryContent(
 }
 
 @Composable
-private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent) -> Unit) {
-    val previewZh = appearancePreview.value.languageTag == "zh"
-    val chinese = previewZh || LocalConfiguration.current.locales[0]?.language == "zh"
+private fun FloatingChrome(
+    state: ComposeHostState,
+    onIntent: (ComposeHostIntent) -> Unit,
+    appearancePreview: OpenLessAppearancePreview,
+) {
+    // The chosen preview language owns the chrome labels; the system locale is
+    // not OR-ed in, so a Chinese system showing English still renders English.
+    val chinese = appearancePreview.languageTag == "zh"
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
     val fabFocusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }

@@ -124,9 +124,11 @@ class MochiSourceAdapterContractTest {
     fun persistentSceneRecordsOnlyTheBackgroundAndPageBeforeFloatingChrome() {
         val shell = compose.resolve("host/ComposeMochiShell.kt").readText()
         val rootCall = shell.substringAfter("fun ComposeMochiShell(").substringBefore("fun ComposeHostFallbackNotice(")
-        rootCall.requireParts("OpenLessCanvas(", "shellAppearance(state.settings, lightCanvas)",
+        rootCall.requireParts("OpenLessCanvas(", "shellAppearance(", "settings = state.settings",
+            "lightCanvas = lightCanvas",
             "LocalView.current.isHardwareAccelerated", "receded = detail", "HistoryDetailPhase.Closed",
-            "floating = { if (primary) FloatingChrome(state, onIntent) }", "key(state.bridge.route", "safeDrawingPadding()")
+            "floating = { if (primary) FloatingChrome(state, onIntent, appearancePreview.value) }",
+            "key(state.bridge.route", "safeDrawingPadding()")
         assertTrue(rootCall.indexOf("OpenLessCanvas(") < rootCall.indexOf("key(state.bridge.route"))
         assertTrue(rootCall.indexOf("key(state.bridge.route") < rootCall.indexOf("safeDrawingPadding()"))
         assertFalse(rootCall.contains("fabMenuOpen") || rootCall.contains("graphicsLayer") || rootCall.contains("220.dp"))
@@ -146,7 +148,8 @@ class MochiSourceAdapterContractTest {
         shell.substringAfter("private fun FloatingChrome(").requireParts("start = PrimaryDockLayout.side",
             "end = PrimaryDockLayout.side", "bottom = PrimaryDockLayout.bottom")
         compose.resolve("assembly/PrimaryAssembly.kt").readText().requireParts("OpenLessGlassSurface(",
-            "OpenLessFloatingRole.MENU", "inherited.motion.reducedTransparency", "lightCanvas = lightCanvas")
+            "OpenLessFloatingRole.MENU", "inherited.motion.reducedTransparency",
+            "lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas")
         val canvas = design.resolve("OpenLessCanvas.kt").readText()
         canvas.requireParts("OpenLessTheme(tokens)", "MochiBackdropLayers(", "CanvasBackground(tokens, receded || portal.recessed)",
             "val portal = remember { OpenLessPortalHost() }", "LocalOpenLessPortal provides portal",
