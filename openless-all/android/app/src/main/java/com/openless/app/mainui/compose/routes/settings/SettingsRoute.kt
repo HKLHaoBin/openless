@@ -119,16 +119,14 @@ private fun SettingsRouteContent(
     }
     // The Help & about group renders once, outside the load-state `when`, so it stays reachable
     // in Loading, Error and Unavailable states without depending on a successful snapshot load.
-    val query = state.query.trim()
-    val visibleAboutEntries = AboutSettingsEntry.entries.filter { entry ->
-        query.isBlank() ||
-            entry.title.contains(query, ignoreCase = true) ||
-            aboutEntrySearchKeywords(entry).contains(query, ignoreCase = true)
-    }
+    // Its visible entries come from the same shared matcher as the Ready snapshot rows; the group
+    // is the single clickable destination list (Issue #74, review 2).
+    val aboutRows = aboutSearchRows(state.query)
+    val visibleAboutEntries = aboutRows.mapNotNull { row -> AboutSettingsEntry.fromRouteKey(row.id) }
     AboutSettingsLinks(
         open = onOpenAboutEntry,
         visibleEntries = visibleAboutEntries,
-        showVersion = query.isBlank(),
+        showVersion = state.query.isBlank(),
     )
     // Snapshot-independent legacy shortcut row keeps its prior composition; it renders once.
     linksContent()
@@ -154,7 +152,8 @@ private fun SettingsReadyContent(
         if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input)
         SettingsAppearanceSection(state, draft, onIntent, visible = matchedSections.appearance.isNotEmpty())
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about)
+        // About destinations render only through the single clickable AboutSettingsLinks group
+        // above; the static non-clickable about section was removed to avoid a duplicated list.
         if (!matchedSections.hasVisibleSections) {
             BasicText("No settings match this search.", style = tokens.typography.body)
         }

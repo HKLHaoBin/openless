@@ -9,11 +9,17 @@ import androidx.compose.runtime.Immutable
  * actions (system settings, mail composition, third-party listings) stay with
  * native owners; this enum only names the presentation destination.
  */
-enum class AboutSettingsEntry(val title: String, val routeKey: String) {
-    Help("Help", "help"),
-    ReleaseNotes("Release notes", "release-notes"),
-    Privacy("Privacy", "privacy"),
-    Licenses("Open source licenses", "licenses");
+enum class AboutSettingsEntry(
+    /** Visible localized destination title shown on the button and in the search row. */
+    val title: String,
+    /** English identity retained so English-language search terms still match the destination. */
+    val englishTitle: String,
+    val routeKey: String,
+) {
+    Help("帮助中心", "Help", "help"),
+    ReleaseNotes("版本说明", "Release notes", "release-notes"),
+    Privacy("隐私与数据", "Privacy", "privacy"),
+    Licenses("开源许可", "Open source licenses", "licenses");
 
     companion object {
         fun fromRouteKey(value: String): AboutSettingsEntry? =
@@ -42,18 +48,18 @@ data class HelpTopic(
         val topics: List<HelpTopic> = listOf(
             HelpTopic(
                 id = "keyboard",
-                title = "Enable keyboard",
-                body = "Open system keyboard settings, enable OpenLess, then select it as the active input method.",
+                title = "键盘与完全访问",
+                body = "在系统设置 → 通用 → 键盘中添加 OpenLess，然后在输入框长按地球键切换。基础中文和英文打字不需要完全访问；共享偏好和语音控制需要。",
             ),
             HelpTopic(
                 id = "style-and-translation",
-                title = "Style & translation",
-                body = "Switch between polish modes and target languages on the Styles page.",
+                title = "风格、翻译与帮写",
+                body = "在风格库查看、导入或安装市场风格，从详情选择使用。翻译和帮写需要先配置支持的文字模型；帮写结果预览后确认插入。",
             ),
             HelpTopic(
                 id = "history-and-dictionary",
-                title = "History & dictionary",
-                body = "Transcription records and frequently used words are retained on this device.",
+                title = "历史与词典",
+                body = "历史可查看、复制原文和处理结果；配置文字模型后可重新润色预览。已确认并启用的词条可在允许完全访问后共享给中文输入词典。",
             ),
         )
     }
@@ -138,7 +144,7 @@ sealed interface LicenseDetailLoad {
         }
     }
 
-    data class Failed(val message: String) : LicenseDetailLoad {
+    data class Failed(val message: String, val retryable: Boolean = true) : LicenseDetailLoad {
         init {
             require(message.isNotBlank()) { "License failure message must not be blank" }
         }
@@ -202,14 +208,16 @@ sealed interface LicenseDetailLoad {
          * Resolves the privacy policy body through its own packaged policy reader. Unlike license
          * targets the policy page is not an attribution record, so it must not be gated by the
          * third-party attribution table: a packaged non-blank body reaches [Ready]; a missing,
-         * blank or unopenable body reaches [Failed] with a retryable message that re-invokes the
-         * reader on retry.
+         * blank or unopenable body reaches [Failed] marked non-retryable. No packaged policy source
+         * ships yet, so a retry would keep re-invoking an empty reader and cannot recover; the UI
+         * therefore shows the unavailable notice without an invalid retry button.
          */
         fun resolvePrivacy(reader: LicenseTextReader): LicenseDetailLoad {
             val body = reader.read(PrivacyPolicyTarget)?.trim().orEmpty()
             return if (body.isBlank()) {
                 Failed(
-                    "Packaged privacy policy is missing or blank. Retry, or check the packaged policy notice.",
+                    "隐私政策正文尚未打包到本版本；当前版本不提供政策协议正文。",
+                    retryable = false,
                 )
             } else {
                 Ready("Privacy policy\n\n$body")

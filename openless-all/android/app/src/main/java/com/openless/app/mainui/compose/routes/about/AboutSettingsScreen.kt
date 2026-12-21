@@ -49,7 +49,7 @@ internal fun HelpSettingsScreen(
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
-        title = "Help",
+        title = AboutSettingsEntry.Help.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Help)),
     ) {
         Column(
@@ -93,7 +93,7 @@ internal fun ReleaseNotesSettingsScreen(
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
-        title = "Release notes",
+        title = AboutSettingsEntry.ReleaseNotes.title,
         modifier = modifier.fillMaxSize()
             .testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.ReleaseNotes)),
     ) {
@@ -112,14 +112,8 @@ internal fun ReleaseNotesSettingsScreen(
                     }
                 }
             }
-            androidx.compose.foundation.text.BasicText(
-                text = version.source,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(AboutSettingsSemantics.VERSION_SOURCE)
-                    .padding(vertical = tokens.spacing.card),
-                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
-            )
+            // The packaged real version label stays visible; the internal Gradle version-name
+            // provenance note (`version.source`) is a build-time detail and is not rendered here.
         }
     }
 }
@@ -137,12 +131,12 @@ internal fun PrivacySettingsScreen(
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
-        title = "Privacy",
+        title = AboutSettingsEntry.Privacy.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Privacy)),
     ) {
         when (licenseLoad) {
             LicenseDetailLoad.Loading -> androidx.compose.foundation.text.BasicText(
-                text = "Loading privacy policy…",
+                text = "正在加载隐私政策…",
                 style = tokens.typography.body,
             )
             is LicenseDetailLoad.Ready -> OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -165,12 +159,16 @@ internal fun PrivacySettingsScreen(
                         .testTag(AboutSettingsSemantics.LICENSE_DETAIL_MESSAGE),
                     style = tokens.typography.body,
                 )
-                OpenLessSemanticButton(
-                    label = "Retry",
-                    state = OpenLessComponentState(contentDescription = "Retry loading privacy policy"),
-                    modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
-                    onClick = onRetry,
-                )
+                // A missing packaged policy source cannot recover on retry; only retryable failures
+                // offer the retry button, so the unavailable privacy page never shows an invalid retry.
+                if (licenseLoad.retryable) {
+                    OpenLessSemanticButton(
+                        label = "Retry",
+                        state = OpenLessComponentState(contentDescription = "Retry loading privacy policy"),
+                        modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
+                        onClick = onRetry,
+                    )
+                }
             }
         }
     }
@@ -186,7 +184,7 @@ internal fun LicensesSettingsScreen(
     val tokens = OpenLessTheme.tokens
     val details = attributions.details
     OpenLessLargeTitlePage(
-        title = "Open source licenses",
+        title = AboutSettingsEntry.Licenses.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Licenses)),
     ) {
         Column(
@@ -304,7 +302,7 @@ internal fun AboutSettingsEntryList(
         // A filtered query with no matching about entry renders neither the group title nor the
         // version label; the empty "no settings match" state in the root page owns that feedback.
         if (visibleEntries.isEmpty()) return@Column
-        SectionHeader("Help & about")
+        SectionHeader("帮助与关于")
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
                 visibleEntries.forEachIndexed { index, entry ->

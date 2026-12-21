@@ -51,9 +51,13 @@ data class SettingsRouteSearchRow(
     val destination: SettingsRowDestination = SettingsRowDestination.Appearance,
 ) {
     fun matches(query: String): Boolean {
-        val normalizedQuery = query.trim()
-        return normalizedQuery.isBlank() ||
-            "$title $keywords ${value.orEmpty()}".contains(normalizedQuery, ignoreCase = true)
+        val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return true
+        val corpus = "$title $keywords ${value.orEmpty()}".lowercase()
+        // Every whitespace-separated token must hit the title, keywords or displayed value, so a
+        // multi-word query such as "licenses license" matches across fields instead of only the
+        // static row text.
+        return tokens.all { token -> corpus.contains(token.lowercase()) }
     }
 }
 
@@ -62,12 +66,16 @@ enum class SettingsRowDestination {
     Help, ReleaseNotes, Privacy, Licenses,
 }
 
-/** Shared search keywords for an about destination, reused by the ready snapshot rows and the load-state fallback group. */
+/**
+ * Shared search keywords for an about destination, reused by the ready snapshot rows and the
+ * load-state fallback group. English terms keep English-language search working; the Chinese
+ * terms keep localized queries (帮助中心 / 协议 / 安全) matching the same destination.
+ */
 internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
-    AboutSettingsEntry.Help -> "help guidance keyboard documentation"
-    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates"
-    AboutSettingsEntry.Privacy -> "privacy data handling permission security"
-    AboutSettingsEntry.Licenses -> "license notice attribution third-party components"
+    AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助 文档 键盘"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 版本 更新 日志"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security 隐私 协议 安全 数据"
+    AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
 }
 
 @Immutable
@@ -127,23 +135,29 @@ fun settingsRouteSearchSections(
         ),
         // Help & about destinations appear in the same shared search as the snapshot rows, so the
         // about list visibility and the empty "no match" state stay consistent (Issue #74, review 3).
-        about = matched(
-            AboutSettingsEntry.entries.map { entry ->
-                SettingsRouteSearchRow(
-                    id = entry.routeKey,
-                    title = entry.title,
-                    keywords = aboutEntrySearchKeywords(entry),
-                    destination = when (entry) {
-                        AboutSettingsEntry.Help -> SettingsRowDestination.Help
-                        AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes
-                        AboutSettingsEntry.Privacy -> SettingsRowDestination.Privacy
-                        AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
-                    },
-                )
-            },
-        ),
+        about = aboutSearchRows(query),
     )
 }
+
+/**
+ * Static about destination rows, independent of the loaded snapshot. Shared by the Ready snapshot
+ * content and the load-state fallback group so the clickable entry list and the filtered rows use
+ * the same matching result instead of two separate filters.
+ */
+internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
+    AboutSettingsEntry.entries.map { entry ->
+        SettingsRouteSearchRow(
+            id = entry.routeKey,
+            title = entry.title,
+            keywords = "${entry.englishTitle} ${aboutEntrySearchKeywords(entry)}",
+            destination = when (entry) {
+                AboutSettingsEntry.Help -> SettingsRowDestination.Help
+                AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes
+                AboutSettingsEntry.Privacy -> SettingsRowDestination.Privacy
+                AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
+            },
+        )
+    }.filter { it.matches(query) }
 
 @Immutable
 data class SettingsRouteDraft(

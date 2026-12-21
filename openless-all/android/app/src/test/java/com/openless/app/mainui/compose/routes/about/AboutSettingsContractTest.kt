@@ -168,6 +168,24 @@ class AboutSettingsContractTest {
     }
 
     @Test
+    fun packagedNoticeSeamsMapRealResourceAndAssetAndPrivacyFailureIsNonRetryable() {
+        val assemblyRoot = locateAssemblyRoot()
+        val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
+        // MaterialKolor notice reads from the packaged META-INF java resource; librime reads the
+        // staged rime/librime-LICENSE app asset verified by app/build.gradle.kts.
+        assertTrue(secondary.contains("META-INF/openless-mochi/LICENSE-MaterialKolor.txt"))
+        assertTrue(secondary.contains("rime/librime-LICENSE"))
+
+        val aboutRoot = locateAboutRoot()
+        val screen = aboutRoot.resolve("AboutSettingsScreen.kt").readText()
+        // The privacy retry button appears only for retryable failures; a missing packaged policy
+        // source renders the unavailable notice without an invalid retry.
+        assertTrue(screen.contains("licenseLoad.retryable"))
+        val models = aboutRoot.resolve("AboutSettingsModels.kt").readText()
+        assertTrue(models.contains("retryable = false"))
+    }
+
+    @Test
     fun testTagsCoverEveryPaneEntryAndTheVersionLabel() {
         val screen = locateAboutRoot().resolve("AboutSettingsScreen.kt").readText()
         AboutSettingsEntry.entries.forEach { entry ->

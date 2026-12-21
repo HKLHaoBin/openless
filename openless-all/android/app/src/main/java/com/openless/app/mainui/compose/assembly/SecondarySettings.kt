@@ -141,17 +141,21 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     val licenseReader = remember(attributions) {
         LicenseDetailLoad.LicenseTextReader { target ->
             val context = OpenLessAppContext.context ?: return@LicenseTextReader null
-            val path = licenseAssetPath(target) ?: return@LicenseTextReader null
+            val source = licenseSource(target) ?: return@LicenseTextReader null
             runCatching {
-                context.assets.open(path).bufferedReader().use { it.readText() }
-            }.getOrNull()
+                val stream = when (source) {
+                    is LicenseSource.Resource -> context.classLoader.getResourceAsStream(source.path)
+                    is LicenseSource.Asset -> context.assets.open(source.path)
+                } ?: return@LicenseTextReader null
+                stream.bufferedReader().use { it.readText() }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
         }
     }
     var privacyLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
-    // No packaged privacy policy body ships in the Compose asset seam yet. The reader returns null
-    // without opening a fabricated asset path; resolvePrivacy then reports the policy as unavailable
-    // with a retryable failure. Retry re-invokes this reader instead of reusing a placeholder body.
+    // No packaged privacy policy body ships in the Compose seam yet. The reader returns null
+    // without opening a fabricated path; resolvePrivacy reports the policy as a non-retryable
+    // unavailable notice, so the UI never offers a retry that cannot recover the missing source.
     val privacyReader = remember {
         LicenseDetailLoad.LicenseTextReader { null }
     }
@@ -222,22 +226,30 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
 }
 
+/** Packaged seam carrying a recorded license notice: a classLoader java resource or an app asset. */
+private sealed interface LicenseSource {
+    data class Resource(val path: String) : LicenseSource
+    data class Asset(val path: String) : LicenseSource
+}
+
 /**
- * Verifiable packaged mapping from a recorded license attribution to the bundled asset carrying its
- * notice. Returns null when this attribution has no shipped packaged notice: third-party component
+ * Verifiable packaged mapping from a recorded license attribution to the bundled notice carrying its
+ * clauses. Returns null when this attribution has no shipped packaged notice: third-party component
  * clauses remain pending the native NOTICE seam and must not be fabricated in the Compose layer.
  *
- * Only MaterialKolor (material-color-utilities, MIT) has its packaged MIT notice shipped as
- * `LICENSE-MaterialKolor.txt`. Recorded runtime components such as sherpa-onnx, onnxruntime,
- * librime, rime-ice, SymSpell, pinyin-simp, marisa-trie, yaml-cpp, leveldb, opencc and rapidjson
- * have no shipped Compose-readable notice yet; they resolve to the retryable unavailable failure
- * instead of reading a blank or synthesized body.
+ * MaterialKolor (material-color-utilities, MIT) ships its notice as a packaged java resource under
+ * `META-INF/openless-mochi/`; librime ships its staged license as the generated `rime/librime-LICENSE`
+ * app asset checked by `app/build.gradle.kts`. sherpa-onnx, onnxruntime, rime-ice, SymSpell,
+ * pinyin-simp, marisa-trie, yaml-cpp, leveldb, opencc and rapidjson have no shipped Compose-readable
+ * notice yet; they resolve to the retryable unavailable failure instead of a blank or synthesized body.
  */
-private fun licenseAssetPath(target: LicenseDetail): String? {
+private fun licenseSource(target: LicenseDetail): LicenseSource? {
     val normalized = target.textKey
     return when {
         normalized.contains("materialkolor") || normalized.contains("material-color") ->
-            "LICENSE-MaterialKolor.txt"
+            LicenseSource.Resource("META-INF/openless-mochi/LICENSE-MaterialKolor.txt")
+        normalized.contains("librime") ->
+            LicenseSource.Asset("rime/librime-LICENSE")
         else -> null
     }
 }

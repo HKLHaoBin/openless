@@ -383,7 +383,9 @@ class SettingsRouteContractTest {
         val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         assertTrue(source.contains("OpenLessSearchField"))
         assertTrue(source.contains("Input & voice"))
-        assertTrue(source.contains("Help & about"))
+        // The about destinations render only through the single clickable AboutSettingsLinks group;
+        // the localized group header lives in the About entry list screen, not the route source.
+        assertTrue(source.contains("AboutSettingsLinks"))
         assertTrue(source.contains("SETTINGS_ROUTE_VERSION"))
         assertTrue(source.contains("dockClearance"))
         assertTrue(source.contains("settingsFeedbackOffersReload(feedback)"))
