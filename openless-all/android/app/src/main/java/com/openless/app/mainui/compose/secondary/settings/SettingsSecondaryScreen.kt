@@ -44,11 +44,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.tween
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.OpenLessFixedGlyph
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
@@ -57,7 +59,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
-import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsSecondaryScreen(
@@ -102,9 +104,13 @@ fun SettingsSecondaryScreen(
             "key sound", "dictus", "reset", "top bar", "bottom right",
         ) +
             settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
+            settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL_ZH) +
             DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) } +
             DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
-            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) },
+            DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) } +
+            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) },
     )
     val developerMatches = settingsSecondarySectionMatches(
         normalizedQuery,
@@ -239,37 +245,39 @@ private fun KeyboardSettingsSection(
     onIntent: (SettingsSecondaryIntent) -> Unit,
 ) {
     val enabled = !state.isOverlayOpen
-    SettingsSecondarySection("Keyboard", SettingsSecondarySemantics.KEYBOARD_SECTION) {
+    val copy = SettingsSecondaryCopy(settingsSecondaryChinese())
+    SettingsSecondarySection(copy.keyboardTitle, SettingsSecondarySemantics.KEYBOARD_SECTION) {
         DictusKeyboardPreview(state.keyboard, Modifier.testTag(SettingsSecondarySemantics.DICTUS_PREVIEW))
-        VoicePositionRow(state.keyboard.voiceButtonPosition, enabled) {
+        VoicePositionRow(state.keyboard.voiceButtonPosition, copy, enabled) {
             onIntent(SettingsSecondaryIntent.SetVoiceButtonPosition(it))
         }
-        KeyboardHeightRow(state.keyboard.heightPercent, enabled) { percent ->
+        KeyboardHeightRow(state.keyboard.heightPercent, copy, enabled) { percent ->
             onIntent(SettingsSecondaryIntent.SetKeyboardHeight(percent))
         }
         FeedbackTierRow(
-            label = "Vibration",
+            label = copy.vibrationTitle,
             tag = SettingsSecondarySemantics.VIBRATION,
-            description = "Vibration strength slider",
+            description = copy.vibrationDescription,
             count = DictusHapticLevel.entries.size,
             selectedStep = state.keyboard.vibration.step,
-            selectedLabel = state.keyboard.vibration.label,
-            tierLabels = DictusHapticLevel.entries.map { it.label },
-            accessibilityPrefix = "Vibration",
+            selectedLabel = state.keyboard.vibration.displayLabel(copy.chinese),
+            tierLabels = DictusHapticLevel.entries.map { it.displayLabel(copy.chinese) },
+            accessibilityPrefix = copy.vibrationTitle,
             enabled = enabled,
         ) { step -> onIntent(SettingsSecondaryIntent.SetVibration(DictusHapticLevel.entries[step])) }
         KeySoundRow(
             soundOn = state.keyboard.soundOn,
             volume = state.keyboard.volume,
+            copy = copy,
             enabled = enabled,
             onSoundOn = { onIntent(SettingsSecondaryIntent.SetSoundOn(it)) },
             onVolume = { step -> onIntent(SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.entries[step])) },
         )
         OpenLessSemanticButton(
-            label = "Reset keyboard",
+            label = copy.resetKeyboard,
             state = OpenLessComponentState(
                 enabled = enabled,
-                contentDescription = "Reset all keyboard settings: height, microphone position, vibration and sound volume",
+                contentDescription = copy.resetKeyboardDescription,
             ),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.KEYBOARD_RESET),
             onClick = { onIntent(SettingsSecondaryIntent.ResetKeyboard) },
@@ -336,6 +344,35 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
  */
 private const val KEYBOARD_PREVIEW_MODE_LABEL = "口语精简"
 
+/** Interface-language detection for the settings seam; stable semantic IDs (testTags) never translate. */
+private fun settingsSecondaryChinese(): Boolean =
+    LocalConfiguration.current.locales[0]?.language == "zh"
+
+/**
+ * Product-facing keyboard-section copy. Visible labels, search keywords and read-screen names
+ * follow the active interface language; enum `stableId` values and testTags stay unchanged.
+ */
+private data class SettingsSecondaryCopy(val chinese: Boolean) {
+    val keyboardTitle: String = text("键盘", "Keyboard")
+    val heightTitle: String = text("键盘高度", "Keyboard height")
+    val heightReset: String = text("重置", "Reset")
+    val heightResetDescription: String = text("将键盘高度重置为 100%", "Reset keyboard height to 100 percent")
+    val heightSliderDescription: String = text("键盘高度滑块", "Keyboard height slider")
+    val vibrationTitle: String = text("震动", "Vibration")
+    val vibrationDescription: String = text("震动强度滑块", "Vibration strength slider")
+    val keySoundTitle: String = text("按键音", "Key sound")
+    val keySoundSwitchDescription: String = text("按键音开关", "Key sound switch")
+    val volumeTitle: String = text("音量", "Volume")
+    val volumeDescription: String = text("按键音音量滑块", "Key sound volume slider")
+    val resetKeyboard: String = text("重置键盘", "Reset keyboard")
+    val resetKeyboardDescription: String = text(
+        "重置全部键盘设置：高度、麦克风位置、震动和音量",
+        "Reset all keyboard settings: height, microphone position, vibration and sound volume",
+    )
+
+    private fun text(zh: String, en: String): String = if (chinese) zh else en
+}
+
 @Composable
 private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL) {
     val tokens = OpenLessTheme.tokens
@@ -370,7 +407,7 @@ private fun RoundMicrophoneHalo() {
                 .background(DictusMicrophoneBlue, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            PosterGlyph("mic", 10.dp, tokens.colors.onAccent)
+            OpenLessFixedGlyph("mic", 10.dp, tokens.colors.onAccent)
         }
     }
 }
@@ -386,7 +423,7 @@ private fun HideCollapsePill() {
             .border(0.5.dp, tokens.colors.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        PosterGlyph("chevron-up", 10.dp, tokens.colors.contentSecondary)
+        OpenLessFixedGlyph("chevron-up", 10.dp, tokens.colors.contentSecondary)
     }
 }
 
@@ -435,13 +472,14 @@ private fun RowScope.MicrophoneKeyCap(weight: Float, rowHeight: androidx.compose
         Modifier.weight(weight).height(rowHeight).background(DictusMicrophoneBlue, tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
-        PosterGlyph("mic", 10.dp, tokens.colors.onAccent)
+        OpenLessFixedGlyph("mic", 10.dp, tokens.colors.onAccent)
     }
 }
 
 @Composable
 private fun VoicePositionRow(
     value: DictusVoiceButtonPosition,
+    copy: SettingsSecondaryCopy,
     enabled: Boolean,
     onSelected: (DictusVoiceButtonPosition) -> Unit,
 ) {
@@ -450,10 +488,13 @@ private fun VoicePositionRow(
         Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_BUTTON_POSITION),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BasicText(VOICE_BUTTON_POSITION_LABEL, style = tokens.typography.body)
+        BasicText(
+            if (copy.chinese) VOICE_BUTTON_POSITION_LABEL_ZH else VOICE_BUTTON_POSITION_LABEL,
+            style = tokens.typography.body,
+        )
         OpenLessSegmentedControl(
             selectedIndex = DictusVoiceButtonPosition.entries.indexOf(value),
-            labels = DictusVoiceButtonPosition.entries.map { it.label },
+            labels = DictusVoiceButtonPosition.entries.map { it.displayLabel(copy.chinese) },
             modifier = Modifier.fillMaxWidth(),
             enabled = enabled,
             onSelect = { onSelected(DictusVoiceButtonPosition.entries[it]) },
@@ -464,6 +505,7 @@ private fun VoicePositionRow(
 @Composable
 private fun KeyboardHeightRow(
     percent: Int,
+    copy: SettingsSecondaryCopy,
     enabled: Boolean,
     onPercent: (Int) -> Unit,
 ) {
@@ -474,13 +516,13 @@ private fun KeyboardHeightRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BasicText("Keyboard height", style = tokens.typography.body)
+            BasicText(copy.heightTitle, style = tokens.typography.body)
             Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card), verticalAlignment = Alignment.CenterVertically) {
                 BasicText("$percent%", style = tokens.typography.footnote)
                 if (!atDefault) {
                     OpenLessSemanticButton(
-                        label = "Reset",
-                        state = OpenLessComponentState(enabled = enabled, contentDescription = "Reset keyboard height to 100 percent"),
+                        label = copy.heightReset,
+                        state = OpenLessComponentState(enabled = enabled, contentDescription = copy.heightResetDescription),
                         onClick = { onPercent(KeyboardHeight.DEFAULT_PERCENT) },
                     )
                 }
@@ -489,7 +531,7 @@ private fun KeyboardHeightRow(
         OpenLessSlider(
             value = percent.toFloat(),
             onValueChange = { raw -> onPercent(KeyboardHeight.fromPercent(raw.roundToInt())) },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Keyboard height slider" },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = copy.heightSliderDescription },
             enabled = enabled,
             valueRange = KeyboardHeight.MIN_PERCENT.toFloat()..KeyboardHeight.MAX_PERCENT.toFloat(),
             steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
@@ -554,6 +596,7 @@ private fun FeedbackTierRow(
 private fun KeySoundRow(
     soundOn: Boolean,
     volume: DictusVolumeLevel,
+    copy: SettingsSecondaryCopy,
     enabled: Boolean,
     onSoundOn: (Boolean) -> Unit,
     onVolume: (Int) -> Unit,
@@ -568,25 +611,25 @@ private fun KeySoundRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicText("Key sound", style = tokens.typography.body)
+            BasicText(copy.keySoundTitle, style = tokens.typography.body)
             OpenLessSwitch(
                 checked = soundOn,
                 enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "Key sound switch" },
+                modifier = Modifier.semantics { contentDescription = copy.keySoundSwitchDescription },
                 onCheckedChange = onSoundOn,
             )
         }
         // The volume tier folds away with the sound switch; the retained value reappears unchanged.
         if (soundOn) {
             FeedbackTierRow(
-                label = "Volume",
+                label = copy.volumeTitle,
                 tag = SettingsSecondarySemantics.VOLUME_TIER,
-                description = "Key sound volume slider",
+                description = copy.volumeDescription,
                 count = DictusVolumeLevel.entries.size,
                 selectedStep = volume.step,
-                selectedLabel = volume.label,
-                tierLabels = DictusVolumeLevel.entries.map { it.label },
-                accessibilityPrefix = "Volume",
+                selectedLabel = volume.displayLabel(copy.chinese),
+                tierLabels = DictusVolumeLevel.entries.map { it.displayLabel(copy.chinese) },
+                accessibilityPrefix = copy.volumeTitle,
                 enabled = enabled,
                 onStep = onVolume,
             )

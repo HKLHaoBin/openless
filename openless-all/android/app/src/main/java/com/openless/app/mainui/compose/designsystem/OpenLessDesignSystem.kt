@@ -59,6 +59,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiFabGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFloatingMaterial
 import com.openless.app.mainui.compose.designsystem.mochi.MochiIconAction
 import com.openless.app.mainui.compose.designsystem.mochi.MochiProgress
+import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
 import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
@@ -617,6 +618,16 @@ fun OpenLessSearchField(
 @Composable
 fun OpenLessFabIcon(expanded: Boolean, enabled: Boolean) {
     MochiFabGlyph(expanded, enabled, OpenLessTheme.tokens.colors.disabledContent)
+}
+
+/**
+ * Pinned-fork Lucide glyph exposed through the OpenLess design boundary. Feature screens must use
+ * this public facade instead of importing the `designsystem.mochi` adapter directly; the caller
+ * owns the accessible name and the stable test tag.
+ */
+@Composable
+fun OpenLessFixedGlyph(name: String, size: Dp, tint: Color) {
+    PosterGlyph(name, size, tint)
 }
 
 @Composable

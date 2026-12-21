@@ -219,15 +219,22 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("private fun RoundMicrophoneHalo()"))
         assertTrue(screen.contains("private fun HideCollapsePill()"))
         assertTrue(screen.contains("if (micInTopBar) RoundMicrophoneHalo() else HideCollapsePill()"))
-        assertTrue(screen.contains("PosterGlyph(\"mic\""))
-        assertTrue(screen.contains("PosterGlyph(\"chevron-up\""))
+        // Feature screens consume the glyph through the OpenLess design-system public facade;
+        // the `designsystem.mochi` adapter import stays confined to the designsystem directory.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"mic\""))
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"chevron-up\""))
+        assertFalse(screen.contains("designsystem.mochi.PosterGlyph"))
         // Mode capsule falls back to the wireframe default 口语精简 when no active style is bound.
         assertTrue(screen.contains("private const val KEYBOARD_PREVIEW_MODE_LABEL = \"口语精简\""))
         assertFalse(screen.contains("KEYBOARD_PREVIEW_MODE_LABEL = \"Voice style\""))
-        // Stable position and tier labels plus read-screen names remain English; the Chinese
-        // literals above are preview-only visible key names, not localized enum labels.
+        // Canonical English labels keep their fixed stable values; zhLabel backs the Chinese
+        // display and search copy, while stableId never translates.
         assertEquals("Top bar", DictusVoiceButtonPosition.TOP_BAR.label)
         assertEquals("Bottom right", DictusVoiceButtonPosition.BOTTOM_RIGHT.label)
+        assertEquals("顶栏", DictusVoiceButtonPosition.TOP_BAR.zhLabel)
+        assertEquals("右下角", DictusVoiceButtonPosition.BOTTOM_RIGHT.zhLabel)
+        assertEquals("top-bar", DictusVoiceButtonPosition.TOP_BAR.stableId)
+        assertEquals("bottom-right", DictusVoiceButtonPosition.BOTTOM_RIGHT.stableId)
     }
 
     @Test
@@ -317,14 +324,22 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val keyboard = screen.substringAfter("val keyboardMatches = settingsSecondarySectionMatches(", "")
             .substringBefore("val developerMatches")
-        assertTrue(screen.contains("BasicText(VOICE_BUTTON_POSITION_LABEL,"))
+        assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL_ZH"))
+        assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
+        assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL_ZH)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
+        assertEquals("语音按键位置", VOICE_BUTTON_POSITION_LABEL_ZH)
         assertTrue(keyboard.contains("DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
         assertTrue(keyboard.contains("DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
         assertTrue(keyboard.contains("DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertTrue(keyboard.contains("DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
+        assertTrue(keyboard.contains("DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
+        assertTrue(keyboard.contains("DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
         val positions = DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }
         assertEquals(listOf("top bar", "bottom right"), positions)
+        val zhPositions = DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }
+        assertEquals(listOf("顶栏", "右下角"), zhPositions)
         val labels = DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
             DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
             positions
@@ -336,10 +351,27 @@ class SettingsSecondaryStaticContractTest {
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+        // Canonical English tier labels remain pinned; display labels switch by interface language.
+        assertEquals(
+            DictusHapticLevel.entries.map { it.label },
+            DictusHapticLevel.entries.map { it.displayLabel(chinese = false) },
+        )
+        assertEquals(
+            DictusVolumeLevel.entries.map { it.label },
+            DictusVolumeLevel.entries.map { it.displayLabel(chinese = false) },
+        )
+        assertEquals(
+            DictusHapticLevel.entries.map { it.zhLabel },
+            DictusHapticLevel.entries.map { it.displayLabel(chinese = true) },
+        )
+        assertEquals(
+            DictusVolumeLevel.entries.map { it.zhLabel },
+            DictusVolumeLevel.entries.map { it.displayLabel(chinese = true) },
+        )
         // Each feedback tier row exposes four clickable labelled controls; every tier carries its
         // own read-screen name, and the preview mode capsule announces its explicit default mode.
-        assertTrue(screen.contains("tierLabels = DictusHapticLevel.entries.map { it.label }"))
-        assertTrue(screen.contains("tierLabels = DictusVolumeLevel.entries.map { it.label }"))
+        assertTrue(screen.contains("tierLabels = DictusHapticLevel.entries.map { it.displayLabel(copy.chinese) }"))
+        assertTrue(screen.contains("tierLabels = DictusVolumeLevel.entries.map { it.displayLabel(copy.chinese) }"))
         assertTrue(screen.contains("contentDescription = \"\$accessibilityPrefix: \$tierLabel\""))
         assertTrue(screen.contains("contentDescription = \"Keyboard mode: \$modeLabel\""))
     }

@@ -54,34 +54,46 @@ data class VoiceSettingsState(
 )
 
 internal const val VOICE_BUTTON_POSITION_LABEL = "Voice button position"
+internal const val VOICE_BUTTON_POSITION_LABEL_ZH = "语音按键位置"
 
-/** #67 P14: voice button placement in the non-interactive settings preview. */
-enum class DictusVoiceButtonPosition(val stableId: String, val label: String) {
-    TOP_BAR("top-bar", "Top bar"),
-    BOTTOM_RIGHT("bottom-right", "Bottom right"),
+/**
+ * #67 P14: voice button placement in the non-interactive settings preview. `stableId` is the
+ * persistent identity and never translates; `label` keeps the English canonical name while
+ * `zhLabel` backs the Chinese display and search copy.
+ */
+enum class DictusVoiceButtonPosition(val stableId: String, val label: String, val zhLabel: String) {
+    TOP_BAR("top-bar", "Top bar", "顶栏"),
+    BOTTOM_RIGHT("bottom-right", "Bottom right", "右下角");
+
+    /** Display copy follows the active interface language; the stable id stays unchanged. */
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
 }
 
 /**
  * #67 P14: discrete haptic feedback tier. The height slider uses an independent percentage
  * scale; these four entries must never share that scale.
  */
-enum class DictusHapticLevel(val stableId: String, val label: String) {
-    OFF("off", "Off"),
-    LIGHT("light", "Light"),
-    MEDIUM("medium", "Medium"),
-    STRONG("strong", "Strong");
+enum class DictusHapticLevel(val stableId: String, val label: String, val zhLabel: String) {
+    OFF("off", "Off", "关闭"),
+    LIGHT("light", "Light", "轻微"),
+    MEDIUM("medium", "Medium", "中等"),
+    STRONG("strong", "Strong", "较强");
 
     internal val step: Int get() = entries.indexOf(this)
+
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
 }
 
 /** #67 P14: discrete key-tone volume tier. Folded out while the sound switch is off. */
-enum class DictusVolumeLevel(val stableId: String, val label: String) {
-    MUTED("muted", "Muted"),
-    LIGHT("light", "Light"),
-    MEDIUM("medium", "Medium"),
-    HIGH("high", "High");
+enum class DictusVolumeLevel(val stableId: String, val label: String, val zhLabel: String) {
+    MUTED("muted", "Muted", "静音"),
+    LIGHT("light", "Light", "轻微"),
+    MEDIUM("medium", "Medium", "中等"),
+    HIGH("high", "High", "较高");
 
     internal val step: Int get() = entries.indexOf(this)
+
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
 }
 
 /** #67 P14 height slider: 90%–120% in 5% steps; reset returns in place to 100%. */
