@@ -405,6 +405,22 @@ class SettingsRouteContractTest {
         ).state
         assertTrue(failed.hasUnresolvedSaveFence)
 
+        // A success delivered to the stale pre-retry generation must be ignored: it
+        // must not unlock the fence, clear the pending save, or override the draft.
+        val staleGeneration = uncertain.requestGeneration
+        val staleSnapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val staleIgnored = reduceSettingsRoute(
+            failed,
+            SettingsRouteIntent.LoadSucceeded(staleGeneration, staleSnapshot),
+        ).state
+        assertTrue(staleIgnored.hasUnresolvedSaveFence)
+        assertFalse(staleIgnored.canEdit)
+        assertEquals(uncertain.feedback, staleIgnored.feedback)
+        assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
+        assertEquals(uncertain.draft?.theme, staleIgnored.draft?.theme)
+        assertEquals(uncertain.draft?.retentionDaysText, staleIgnored.draft?.retentionDaysText)
+        assertEquals(uncertain.draft?.debugAudio, staleIgnored.draft?.debugAudio)
+
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
         val recovered = reduceSettingsRoute(
             failed,
@@ -544,7 +560,7 @@ class SettingsRouteContractTest {
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         route.requireParts(
             "OpenLessAppearancePreview",
-            "not persisted or applied globally",
+            "Unsaved choices are not persisted",
             "if (state.canEdit)",
         )
         // The local preview indices must never ride a save intent or the frozen draft.
@@ -601,12 +617,14 @@ class SettingsRouteContractTest {
         assertTrue(floatingChrome.contains("\"en\" -> false"))
         // The unset-preview branch resolves to the systemZh locale flag, not a fixed
         // LocalConfiguration spelling; verify the real language branch instead.
-        // The platform locale list exposes count/lookup as methods, so the empty-list
-        // guard is resolved through an accessor instead of a Kotlin List property;
-        // the contract pins the empty-list guard semantics, not the source spelling.
+        // The platform locale list (android.os.LocaleList) exposes the public
+        // size()/isEmpty() count APIs and get(int) lookup, not a Kotlin List
+        // property or a getSize() getter; the empty-list guard must use the public
+        // empty-list predicate. The contract pins the guard semantics, not spelling.
         assertTrue(floatingChrome.contains("null -> systemZh"))
         val localeGuard = floatingChrome.substringAfter("val locales").substringBefore("val chinese")
-        assertTrue(localeGuard.contains("getSize()"))
+        assertTrue(localeGuard.contains("isEmpty()"))
+        assertFalse(floatingChrome.contains("getSize()"))
         assertFalse(floatingChrome.contains("locales.size"))
         assertFalse(floatingChrome.contains("|| LocalConfiguration"))
 
@@ -840,6 +858,23 @@ class SettingsRouteContractTest {
         assertTrue(failedLoad.hasUnresolvedSaveFence)
         assertFalse(failedLoad.canEdit)
         assertEquals(null, failedLoad.saveRequest())
+
+        // A success for the stale pre-retry generation is dropped: it must not clear
+        // the fence, release the pending save, or overwrite the retained uncommitted
+        // draft before the authoritative next-generation read arrives.
+        val staleGeneration = uncertain.requestGeneration
+        val staleSnapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val staleIgnored = reduceSettingsRoute(
+            failedLoad,
+            SettingsRouteIntent.LoadSucceeded(staleGeneration, staleSnapshot),
+        ).state
+        assertTrue(staleIgnored.hasUnresolvedSaveFence)
+        assertFalse(staleIgnored.canEdit)
+        assertEquals(uncertain.feedback, staleIgnored.feedback)
+        assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
+        assertEquals(uncertain.draft?.theme, staleIgnored.draft?.theme)
+        assertEquals(uncertain.draft?.retentionDaysText, staleIgnored.draft?.retentionDaysText)
+        assertEquals(uncertain.draft?.debugAudio, staleIgnored.draft?.debugAudio)
 
         // The authoritative read reconciles the pending save; retained non-theme
         // edits survive at the new revision instead of being replaced by the read-back.

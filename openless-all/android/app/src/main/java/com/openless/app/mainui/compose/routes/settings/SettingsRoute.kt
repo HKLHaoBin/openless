@@ -94,9 +94,12 @@ private fun SettingsRouteContent(
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
+    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val copy = settingsRouteCopy(chinese)
     when (val load = state.load) {
         SettingsRouteLoad.Loading -> BasicText(
-            text = "Loading settings…",
+            text = copy.loadingSettings,
             modifier = modifier.testTag(SettingsRouteSemantics.LOADING),
             style = tokens.typography.body,
         )
@@ -104,15 +107,18 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.ERROR),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
-            BasicText(text = "Could not load settings: ${load.message}", style = tokens.typography.footnote)
+            BasicText(
+                text = "${copy.loadErrorPrefix}${load.message}",
+                style = tokens.typography.footnote,
+            )
             OpenLessSemanticButton(
-                label = "Retry",
-                state = OpenLessComponentState(contentDescription = "Retry loading settings"),
+                label = copy.retryLabel,
+                state = OpenLessComponentState(contentDescription = copy.retryDescription),
                 onClick = { onIntent(SettingsRouteIntent.RetryLoad) },
             )
         }
         is SettingsRouteLoad.Unavailable -> BasicText(
-            text = "Unavailable: ${load.reason}",
+            text = "${copy.unavailablePrefix}${load.reason}",
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
@@ -161,7 +167,7 @@ private fun SettingsReadyContent(
             onPreviewChange = onPreviewChange,
             lightCanvas = lightCanvas,
         )
-        SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
+        SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty(), chinese = chinese)
         if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about)
         if (!matchedSections.hasVisibleSections) {
             BasicText(copy.noMatches, style = tokens.typography.body)
@@ -186,22 +192,24 @@ private fun SettingsRetentionSection(
     draft: SettingsRouteDraft,
     onIntent: (SettingsRouteIntent) -> Unit,
     visible: Boolean,
+    chinese: Boolean,
 ) {
     if (!visible) return
     val tokens = OpenLessTheme.tokens
+    val copy = settingsRouteCopy(chinese)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(SettingsRouteSemantics.section("retention")),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        BasicText(text = "History & audio", style = tokens.typography.subhead)
+        BasicText(text = copy.retentionSectionTitle, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(tokens.spacing.card),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
             ) {
-                BasicText(text = "History retention days", style = tokens.typography.body)
+                BasicText(text = copy.retentionDaysLabel, style = tokens.typography.body)
                 BasicTextField(
                     value = draft.retentionDaysText,
                     onValueChange = { onIntent(SettingsRouteIntent.SetRetentionDaysText(it)) },
@@ -220,11 +228,13 @@ private fun SettingsRetentionSection(
                     BasicText(text = it, style = tokens.typography.footnote.copy(color = tokens.colors.error))
                 }
                 OpenLessSemanticButton(
-                    label = if (draft.debugAudio) "Debug audio: On" else "Debug audio: Off",
+                    label = if (draft.debugAudio) copy.debugAudioOnLabel else copy.debugAudioOffLabel,
                     state = OpenLessComponentState(
                         enabled = state.canEdit,
                         selected = draft.debugAudio,
-                        contentDescription = "Retain debug audio: ${if (draft.debugAudio) "On" else "Off"}",
+                        contentDescription = if (draft.debugAudio) {
+                            copy.debugAudioOnDescription
+                        } else copy.debugAudioOffDescription,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -232,11 +242,11 @@ private fun SettingsRetentionSection(
                     onClick = { onIntent(SettingsRouteIntent.SetDebugAudio(!draft.debugAudio)) },
                 )
                 OpenLessSemanticButton(
-                    label = if (state.feedback is SettingsRouteFeedback.Saving) "Saving…" else "Save settings",
+                    label = if (state.feedback is SettingsRouteFeedback.Saving) copy.savingLabel else copy.saveLabel,
                     state = OpenLessComponentState(
                         enabled = state.saveRequest() != null,
                         busy = state.feedback is SettingsRouteFeedback.Saving,
-                        contentDescription = "Save settings",
+                        contentDescription = copy.saveDescription,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -249,9 +259,9 @@ private fun SettingsRetentionSection(
 }
 
 /**
- * Local-only language preview choices. The native settings seam has no locale
- * command or read-back yet, so this list must not be persisted through the
- * frozen settings draft or reported as applied to the dock, title or menu.
+ * Session-scoped language preview choices. The choice applies within the
+ * running session only; it is never persisted through the frozen settings
+ * draft or reported as a saved dock, title or menu appearance.
  */
 private data class SettingsRouteUiLanguage(val id: String, val label: String)
 
@@ -261,9 +271,9 @@ private val settingsRouteUiLanguages: List<SettingsRouteUiLanguage> = listOf(
 )
 
 /**
- * Parallel labels for the fixed canvas enum. The selected index stays local
- * until the native canvas persistence seam lands; it is not written to the
- * host appearance model from this section.
+ * Parallel labels for the fixed canvas enum. The selected index applies within
+ * the running session only; it is not written to the host appearance model
+ * from this section.
  */
 private val settingsRouteCanvasOptions: List<OpenLessLightCanvas> = listOf(
     OpenLessLightCanvas.SKY,
@@ -304,10 +314,10 @@ private fun SettingsAppearanceSection(
 ) {
     if (!visible) return
     val tokens = OpenLessTheme.tokens
-    // Accent, canvas and locale have no native persistence command or read-back
-    // seam yet (r2-native-seams §4, #68). The indices live in the host-provided
-    // preview holder; they are section-local UI previews only, and nothing here
-    // is reported as saved or applied to the dock, title or menu globally.
+    // Accent, canvas and locale live in the host-provided preview holder as
+    // session-scoped UI previews: they drive the current session's canvas and
+    // navigation appearance, but nothing here is reported as saved or persisted
+    // to the dock, title or menu.
     val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
     val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
     val copy = settingsRouteCopy(chinese)
@@ -479,6 +489,28 @@ private data class SettingsRouteCopy(
     val previewNote: String,
     val themeSaved: String,
     val settingsSaved: String,
+    val loadingSettings: String,
+    val loadErrorPrefix: String,
+    val unavailablePrefix: String,
+    val retryLabel: String,
+    val retryDescription: String,
+    val retentionSectionTitle: String,
+    val retentionDaysLabel: String,
+    val debugAudioOnLabel: String,
+    val debugAudioOffLabel: String,
+    val debugAudioOnDescription: String,
+    val debugAudioOffDescription: String,
+    val savingLabel: String,
+    val saveLabel: String,
+    val saveDescription: String,
+    val savingFeedback: String,
+    val saveFailedPrefix: String,
+    val conflictMessage: String,
+    val noChangesMessage: String,
+    val reloadLabel: String,
+    val dismissLabel: String,
+    val reloadDescription: String,
+    val dismissDescription: String,
 )
 
 private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese) SettingsRouteCopy(
@@ -496,9 +528,31 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     inputVoice = "输入与语音",
     helpAbout = "帮助与关于",
     noMatches = "没有匹配的设置。",
-    previewNote = "强调色、底布和语言为本地预览；在原生设置接口落地前不会持久化或全局应用。",
+    previewNote = "强调色、底布和语言在当前会话内即时生效；未保存的选择不会持久化，重启后恢复为默认值。",
     themeSaved = "主题已保存（修订 %1\$s）。",
     settingsSaved = "设置已保存（修订 %1\$s）。",
+    loadingSettings = "正在加载设置…",
+    loadErrorPrefix = "无法加载设置：",
+    unavailablePrefix = "暂不可用：",
+    retryLabel = "重试",
+    retryDescription = "重新加载设置",
+    retentionSectionTitle = "历史与音频",
+    retentionDaysLabel = "历史保留天数",
+    debugAudioOnLabel = "调试音频：开",
+    debugAudioOffLabel = "调试音频：关",
+    debugAudioOnDescription = "保留调试音频：开",
+    debugAudioOffDescription = "保留调试音频：关",
+    savingLabel = "正在保存…",
+    saveLabel = "保存设置",
+    saveDescription = "保存设置",
+    savingFeedback = "正在保存设置…",
+    saveFailedPrefix = "保存失败：",
+    conflictMessage = "设置已在别处变更。保存此草稿前请先重新加载。",
+    noChangesMessage = "没有需要保存的设置更改。",
+    reloadLabel = "重新加载设置",
+    dismissLabel = "关闭",
+    reloadDescription = "编辑前重新加载设置",
+    dismissDescription = "关闭设置反馈",
 ) else SettingsRouteCopy(
     title = "Settings",
     searchPlaceholder = "Search settings…",
@@ -514,9 +568,31 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     inputVoice = "Input & voice",
     helpAbout = "Help & about",
     noMatches = "No settings match this search.",
-    previewNote = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
+    previewNote = "Accent color, background and language apply immediately within the current session. Unsaved choices are not persisted and return to the defaults after a restart.",
     themeSaved = "Theme saved (revision %1\$s).",
     settingsSaved = "Settings saved (revision %1\$s).",
+    loadingSettings = "Loading settings…",
+    loadErrorPrefix = "Could not load settings: ",
+    unavailablePrefix = "Unavailable: ",
+    retryLabel = "Retry",
+    retryDescription = "Retry loading settings",
+    retentionSectionTitle = "History & audio",
+    retentionDaysLabel = "History retention days",
+    debugAudioOnLabel = "Debug audio: On",
+    debugAudioOffLabel = "Debug audio: Off",
+    debugAudioOnDescription = "Retain debug audio: On",
+    debugAudioOffDescription = "Retain debug audio: Off",
+    savingLabel = "Saving…",
+    saveLabel = "Save settings",
+    saveDescription = "Save settings",
+    savingFeedback = "Saving settings…",
+    saveFailedPrefix = "Save failed: ",
+    conflictMessage = "Settings changed elsewhere. Reload before saving this draft.",
+    noChangesMessage = "No settings changes to save.",
+    reloadLabel = "Reload settings",
+    dismissLabel = "Dismiss",
+    reloadDescription = "Reload settings before editing",
+    dismissDescription = "Dismiss settings feedback",
 )
 
 @Composable
@@ -574,16 +650,16 @@ private fun SettingsFeedback(
     val copy = settingsRouteCopy(chinese)
     val message = when (feedback) {
         SettingsRouteFeedback.Idle -> ""
-        SettingsRouteFeedback.Saving -> "Saving settings…"
+        SettingsRouteFeedback.Saving -> copy.savingFeedback
         is SettingsRouteFeedback.Saved -> if (feedback.themeOnly) {
             copy.themeSaved.format(feedback.revision)
         } else {
             copy.settingsSaved.format(feedback.revision)
         }
-        is SettingsRouteFeedback.Error -> "Save failed: ${feedback.message}"
-        is SettingsRouteFeedback.Conflict -> "Settings changed elsewhere. Reload before saving this draft."
+        is SettingsRouteFeedback.Error -> "${copy.saveFailedPrefix}${feedback.message}"
+        is SettingsRouteFeedback.Conflict -> copy.conflictMessage
         is SettingsRouteFeedback.Validation -> feedback.message
-        SettingsRouteFeedback.NoChanges -> "No settings changes to save."
+        SettingsRouteFeedback.NoChanges -> copy.noChangesMessage
         is SettingsRouteFeedback.Uncertain -> feedback.message
     }
     Column(
@@ -601,11 +677,11 @@ private fun SettingsFeedback(
             feedback is SettingsRouteFeedback.Error
         ) {
             OpenLessSemanticButton(
-                label = if (offersReload) "Reload settings" else "Dismiss",
+                label = if (offersReload) copy.reloadLabel else copy.dismissLabel,
                 state = OpenLessComponentState(
                     contentDescription = if (offersReload) {
-                        "Reload settings before editing"
-                    } else "Dismiss settings feedback",
+                        copy.reloadDescription
+                    } else copy.dismissDescription,
                 ),
                 onClick = {
                     if (offersReload) {

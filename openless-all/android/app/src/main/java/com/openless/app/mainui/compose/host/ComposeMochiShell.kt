@@ -118,10 +118,11 @@ fun ComposeMochiShell(
     val detail = !state.recoveryClosed && state.history.detail != HistoryDetailPhase.Closed && (state.historySecondary != null ||
         (primary && ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id == PrimaryRouteId.HISTORY))
     // Session-scope preview holder. The indices survive a configuration-change
-    // recreation through the saved instance bundle, but a restored preview is
-    // still a session-only appearance choice: it never rides the frozen settings
-    // draft, a save intent, or any persisted/global application. Saved settings
-    // state lives independently in the settings reducer.
+    // recreation through the saved instance bundle. Within the running session
+    // the preview drives the shell canvas and navigation appearance, but it
+    // never rides the frozen settings draft, a save intent, or persisted storage;
+    // choices that were never saved do not reappear after a restart. Saved
+    // settings state lives independently in the settings reducer.
     val appearancePreview = rememberSaveable(saver = AppearancePreviewStateSaver) {
         mutableStateOf(OpenLessAppearancePreview())
     }
@@ -491,11 +492,11 @@ private fun FloatingChrome(
     // not chosen a language (null), defer to the system locale instead of
     // pinning English; an explicit English choice still renders English. The
     // platform locale list is an android.os.LocaleList, not a Kotlin List: its
-    // element count and lookup are methods (getSize()/get(int)), not Kotlin List
-    // properties; guard an empty list and a missing first entry instead of
-    // calling a missing firstOrNull() member.
+    // public count/empty APIs are size()/isEmpty() and its lookup is get(int),
+    // not Kotlin List properties; guard an empty list and a missing first entry
+    // instead of calling a missing firstOrNull() member.
     val locales = LocalConfiguration.current.locales
-    val systemZh = if (locales.getSize() == 0) {
+    val systemZh = if (locales.isEmpty()) {
         false
     } else {
         locales[0]?.language?.startsWith("zh") ?: false
