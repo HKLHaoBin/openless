@@ -515,6 +515,19 @@ class SettingsRouteContractTest {
         val commentedBlock = balancedCallArguments(commentedOut, "AboutSettingsLinks(")
         assertFalse(aboutBlockBindsRealCallback(commentedBlock))
 
+        // Negative (review 6449927345 item 3): the callback name appears only inside a string
+        // printed by a lambda; the real top-level `open` argument is that lambda, which never
+        // navigates. The parser must ignore the reference inside the string literal.
+        val stringMasked = """
+            AboutSettingsLinks(
+                open = { println("open = onOpenAboutEntry,") },
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val stringMaskedBlock = balancedCallArguments(stringMasked, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(stringMaskedBlock))
+
         // Positive: a parenthesized bare reference still binds the real callback; the complete
         // argument must equal the host callback, not merely start with its name.
         val parenthesized = """
@@ -610,22 +623,84 @@ class SettingsRouteContractTest {
     /**
      * True when the inspected call block binds its `open` argument to the real host callback.
      *
-     * The check verifies the complete top-level `open` argument, not just the parameter prefix: the
-     * assignment must bind `onOpenAboutEntry` as the whole right-hand side (a bare reference,
-     * optionally parenthesized), so a same-prefix lambda that swallows the event — e.g.
-     * `open = onOpenAboutEntry.let { { _: AboutSettingsEntry -> Unit } }` — no longer matches
-     * even though it shares the `onOpenAboutEntry` prefix (review 6444747813 item 3).
+     * The check parses the top-level `open = ...` argument out of the call block (string/char
+     * literals, brackets and comments respected) and verifies the whole right-hand side: it must
+     * be the bare `onOpenAboutEntry` reference, optionally parenthesized. A lambda that merely
+     * prints the callback name inside a string, or a same-prefix chain such as
+     * `open = onOpenAboutEntry.let { { _: AboutSettingsEntry -> Unit } }`, does not navigate and
+     * must be rejected; a match inside a string literal never satisfies the check
+     * (review 6444747813 item 3; review 6449927345 item 3).
      *
      * Comments are removed before matching: a commented-out `/* open = onOpenAboutEntry, */`
-     * occurrence must not satisfy the check while the actual top-level argument is an empty lambda
-     * (review 6448271822 item 3). String/char literals are preserved while comments are stripped.
+     * occurrence must not satisfy the check while the actual top-level argument is an empty lambda.
      */
     private fun aboutBlockBindsRealCallback(block: String): Boolean {
-        val code = block.stripCodeComments()
-        val match = Regex("open\\s*=\\s*(\\([^()]*\\)|onOpenAboutEntry)\\s*(,|$)")
-            .find(code) ?: return false
-        val rhs = match.groupValues[1]
+        val rhs = topLevelOpenArgument(block) ?: return false
         return rhs == "onOpenAboutEntry" || Regex("^\\(\\s*onOpenAboutEntry\\s*\\)$").matches(rhs)
+    }
+
+    /**
+     * Returns the trimmed right-hand side of the top-level `open` named argument in [block], or
+     * null when no top-level `open =` assignment exists. String/char literals and balanced
+     * brackets are skipped, so a callback reference appearing only inside a printed string cannot
+     * be read as the bound argument.
+     */
+    private fun topLevelOpenArgument(block: String): String? {
+        val code = block.stripCodeComments()
+        var index = 0
+        var inLiteral = false
+        var quote = ' '
+        var depth = 0
+        while (index < code.length) {
+            val c = code[index]
+            if (inLiteral) {
+                if (c == '\\') { index += 2; continue }
+                if (c == quote) inLiteral = false
+                index++
+                continue
+            }
+            when {
+                c == '"' || c == '\'' -> { inLiteral = true; quote = c; index++ }
+                c in "([{" -> { depth++; index++ }
+                c in ")]}" -> { depth--; index++ }
+                c == ',' && depth == 0 -> index++
+                else -> {
+                    val identifierBoundary = index == 0 ||
+                        (!code[index - 1].isLetterOrDigit() && code[index - 1] != '_')
+                    if (depth == 0 && identifierBoundary && code.startsWith("open", index)) {
+                        var j = index + 4
+                        while (j < code.length && code[j].isWhitespace()) j++
+                        if (j < code.length && code[j] == '=') {
+                            var rhsStart = j + 1
+                            while (rhsStart < code.length && code[rhsStart].isWhitespace()) rhsStart++
+                            var k = rhsStart
+                            var lit = false
+                            var q = ' '
+                            var bracketDepth = 0
+                            while (k < code.length) {
+                                val rc = code[k]
+                                if (lit) {
+                                    if (rc == '\\') { k += 2; continue }
+                                    if (rc == q) lit = false
+                                    k++
+                                    continue
+                                }
+                                when {
+                                    rc == '"' || rc == '\'' -> { lit = true; q = rc; k++ }
+                                    rc in "([{" -> { bracketDepth++; k++ }
+                                    rc in ")]}" -> { bracketDepth--; k++ }
+                                    rc == ',' && bracketDepth == 0 -> break
+                                    else -> k++
+                                }
+                            }
+                            return code.substring(rhsStart, k).trim()
+                        }
+                    }
+                    index++
+                }
+            }
+        }
+        return null
     }
 
     /** Removes `/* … */` and `// …` comments while leaving string/char literal contents intact. */

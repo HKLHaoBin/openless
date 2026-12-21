@@ -88,15 +88,17 @@ class AboutSettingsContractTest {
             attributions.libraries.any { it == detail.name }
         }
         assertEquals(attributions.libraries.size, libraryDetails.size)
-        libraryDetails.forEach { detail ->
-            val expected = LicenseAttributions.declaredLibraryLicenses[detail.name] ?: UNDECLARED_LICENSE_TYPE
-            assertEquals(expected, detail.license)
+        // Independent expectations rather than values read back from the implementation map:
+        // MaterialKolor material-color-utilities declares MIT (NOTICE.txt:17 cites
+        // LICENSE-MaterialKolor.txt, whose first line is the MIT License header); every other
+        // library row stays attribution-only with the undeclared marker (review 6449927345 item 1).
+        val kolor = libraryDetails.firstOrNull { it.name == "MaterialKolor" }
+        assertNotNull(kolor)
+        assertEquals("MIT", kolor!!.license)
+        libraryDetails.filter { it.name != "MaterialKolor" }.forEach { detail ->
+            assertEquals(UNDECLARED_LICENSE_TYPE, detail.license)
             assertFalse(detail.license.equals("Open source notice", ignoreCase = true))
         }
-        // MaterialKolor material-color-utilities declares MIT: NOTICE.txt:17 cites
-        // LICENSE-MaterialKolor.txt, whose first line is the MIT License header.
-        val kolor = attributions.details.first { it.name == "MaterialKolor" }
-        assertEquals("MIT", kolor.license)
     }
 
     @Test

@@ -41,7 +41,7 @@ import kotlin.math.abs
 private class BackTarget(val slide: Slide?, val pop: Boolean, val action: () -> (() -> Unit)?)
 private val LocalTargetOwner = staticCompositionLocalOf<ShellBackOwner?> { null }
 private val LocalSlide = staticCompositionLocalOf<Slide?> { null }
-private val LocalFront = compositionLocalOf { true }
+internal val LocalFront = compositionLocalOf { true }
 
 private class Slide(enter: Boolean) {
     var fraction by mutableFloatStateOf(if (enter) 1f else 0f)
@@ -136,10 +136,16 @@ private class ShellBackOwner(
 @Composable
 internal fun LocalBack(enabled: Boolean, pop: Boolean = false, action: (() -> Unit)?) {
     val owner = LocalTargetOwner.current ?: return
-    if (!enabled || !LocalFront.current) return
+    val front = LocalFront.current
+    if (!enabled || !front) return
     val slide = LocalSlide.current
     val latest by rememberUpdatedState(action)
-    DisposableEffect(owner, slide, pop, action == null) {
+    // The foreground layer participates in the effect keys: when a detail layer disposes and the
+    // source layer returns to the front, this effect re-runs and re-registers the source back
+    // target. Without `front` in the keys the outer effect never re-composes after the detail
+    // cleared `owner.target`, so the list back handler stayed unregistered and the next back
+    // delegated outward with no edge-swipe target (review 6449927345 item 2).
+    DisposableEffect(owner, slide, pop, action == null, front) {
         val target = BackTarget(slide, pop) { latest }
         owner.target = target
         onDispose {

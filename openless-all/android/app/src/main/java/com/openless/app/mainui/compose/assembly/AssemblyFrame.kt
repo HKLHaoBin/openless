@@ -54,10 +54,16 @@ internal fun ChildPage(
 ) {
     val dispatcher = LocalView.current.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
     LocalBack(enabled = true, pop = popsPage, action = onBack)
+    // Only the foreground layer draws its back toolbar: a retained source layer covered by a
+    // detail layer must not render a second back button, and its back handler is registered only
+    // while it is front (review 6449927345 item 2).
+    val front = LocalFront.current
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth()) {
-            OpenLessBackButton { if (dispatcher != null) dispatcher.onBackPressed() else onBack?.invoke() }
-            actions()
+        if (front) {
+            Row(Modifier.fillMaxWidth()) {
+                OpenLessBackButton { if (dispatcher != null) dispatcher.onBackPressed() else onBack?.invoke() }
+                actions()
+            }
         }
         content()
     }
