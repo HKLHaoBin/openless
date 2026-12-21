@@ -382,7 +382,7 @@ fun reduceSettingsRoute(
             SettingsRouteReduction(
                 state.copy(
                     load = SettingsRouteLoad.Ready(intent.snapshot),
-                    draft = SettingsRouteDraft.from(intent.snapshot),
+                    draft = retainUncommittedEdits(state, pending.request.edits, intent.snapshot),
                     feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision),
                     pendingSave = null,
                 ),
@@ -477,13 +477,60 @@ private fun setThemeWithAutoSave(
     val edits = SettingsRouteEdits(theme = theme)
     val request = SettingsRouteSaveRequest(snapshot.revision, edits)
     val generation = state.saveGeneration + 1L
+    // The selected theme enters the draft immediately so the control and the shell
+    // appearance show the choice before the write completes; retention-day and
+    // debug-audio edits already sitting in the draft stay untouched and unconfirmed.
     return SettingsRouteReduction(
         state.copy(
+            draft = draft.copy(theme = theme),
             feedback = SettingsRouteFeedback.Saving,
             saveGeneration = generation,
             pendingSave = SettingsRoutePendingSave(generation, request),
         ),
         SettingsRouteEffect.Save(request, generation),
+    )
+}
+
+/**
+ * After an accepted commit the authoritative read-back owns every submitted field.
+ * A field the request did not submit keeps a pending user edit only when that edit
+ * still differs from the previous authoritative document; a field already matching
+ * the old snapshot follows the read-back instead of pinning a stale draft value. The
+ * draft revision advances to the new snapshot revision. An Uncertain outcome never
+ * reaches this merge: its draft stays behind the unresolved fence untouched.
+ */
+private fun retainUncommittedEdits(
+    state: SettingsRouteState,
+    submitted: SettingsRouteEdits,
+    snapshot: SettingsRouteSnapshot,
+): SettingsRouteDraft {
+    val oldSnapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
+    val draft = state.draft
+    val authoritative = SettingsRouteDraft.from(snapshot)
+    if (draft == null || oldSnapshot == null) return authoritative
+    val retainedDaysText = if (submitted.retentionDays == null &&
+        draft.retentionDays != oldSnapshot.retentionDays
+    ) {
+        draft.retentionDaysText
+    } else {
+        authoritative.retentionDaysText
+    }
+    val retainedAudio = if (submitted.debugAudio == null &&
+        draft.debugAudio != oldSnapshot.debugAudio
+    ) {
+        draft.debugAudio
+    } else {
+        authoritative.debugAudio
+    }
+    val retainedTheme = if (submitted.theme == null && draft.theme != oldSnapshot.theme) {
+        draft.theme
+    } else {
+        authoritative.theme
+    }
+    return authoritative.copy(
+        theme = retainedTheme,
+        retentionDaysText = retainedDaysText,
+        debugAudio = retainedAudio,
     )
 }
 

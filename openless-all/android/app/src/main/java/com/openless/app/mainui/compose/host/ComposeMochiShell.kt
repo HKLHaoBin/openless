@@ -122,7 +122,7 @@ fun ComposeMochiShell(
     // still a session-only appearance choice: it never rides the frozen settings
     // draft, a save intent, or any persisted/global application. Saved settings
     // state lives independently in the settings reducer.
-    val appearancePreview = rememberSaveable(stateSaver = AppearancePreviewStateSaver) {
+    val appearancePreview = rememberSaveable(saver = AppearancePreviewStateSaver) {
         mutableStateOf(OpenLessAppearancePreview())
     }
     OpenLessCanvas(
@@ -360,7 +360,7 @@ private fun PrimaryContent(
                 SettingsLinks(
                     openSettings,
                     { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
-                    languageTag = appearancePreview.value.languageTag,
+                    languageTag = appearancePreview.languageTag,
                 )
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
             }
@@ -487,14 +487,13 @@ private fun FloatingChrome(
     // An explicit preview language owns the chrome labels. When the preview has
     // not chosen a language (null), defer to the system locale instead of
     // pinning English; an explicit English choice still renders English.
+    val systemZh = LocalConfiguration.current.locales.firstOrNull()?.language
+        ?.startsWith("zh") ?: false
     val chinese = when (val tag = appearancePreview.languageTag) {
         "zh" -> true
         "en" -> false
-        null -> LocalConfiguration.current.locales[0].language.startsWith("zh")
-        else -> {
-            val systemZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
-            tag.startsWith("zh", ignoreCase = true) || systemZh
-        }
+        null -> systemZh
+        else -> tag.startsWith("zh", ignoreCase = true) || systemZh
     }
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
@@ -562,8 +561,8 @@ private val AppearancePreviewStateSaver = Saver<MutableState<OpenLessAppearanceP
         mutableStateOf(
             OpenLessAppearancePreview(
                 accentIndex = (fields?.getOrNull(0) as? Int) ?: OpenLessAppearancePreview.UNSET,
-                canvasIndex = (fields.getOrNull(1) as? Int) ?: OpenLessAppearancePreview.UNSET,
-                languageIndex = (fields.getOrNull(2) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                canvasIndex = (fields?.getOrNull(1) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                languageIndex = (fields?.getOrNull(2) as? Int) ?: OpenLessAppearancePreview.UNSET,
             ),
         )
     },

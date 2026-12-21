@@ -23,7 +23,7 @@ class SettingsRouteContractTest {
         // A single theme selection starts the existing Save effect. The request
         // carries only the theme: retention-day and debug-audio draft edits stay
         // unconfirmed and must not ride this write.
-        val themed = reduceSettingsRoute(edited.state, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val themed = reduceSettingsRoute(edited, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
         val effect = themed.effect as SettingsRouteEffect.Save
         assertEquals(4L, effect.request.expectedRevision)
         assertEquals(SettingsRouteTheme.DARK, effect.request.edits.theme)
@@ -599,6 +599,72 @@ class SettingsRouteContractTest {
         assertEquals(null, retryEffect.request.edits.theme)
         assertEquals(60, retryEffect.request.edits.retentionDays)
         assertEquals(true, retryEffect.request.edits.debugAudio)
+    }
+
+    @Test
+    fun successfulThemeCommitRetainsPendingNonThemeEditsAtNewRevision() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val mixedDays = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val mixedAudio = reduceSettingsRoute(mixedDays, SettingsRouteIntent.SetDebugAudio(true)).state
+        val saving = reduceSettingsRoute(mixedAudio, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val effect = saving.effect as SettingsRouteEffect.Save
+        // The theme-only request never submitted retention days or debug audio.
+        assertEquals(null, effect.request.edits.retentionDays)
+        assertEquals(null, effect.request.edits.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, effect.request.edits.theme)
+
+        // Read-back reflects the persisted document only: theme advanced; days and
+        // audio still hold the previous persisted values. The pending draft edits
+        // survive the commit and move to the new revision instead of being overwritten.
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
+        val completed = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveSucceeded(effect.generation, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), completed.load)
+        assertEquals(5L, completed.draft?.baseRevision)
+        assertEquals(60, completed.draft?.retentionDays)
+        assertEquals(true, completed.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, completed.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Saved(5L), completed.feedback)
+        assertEquals(null, completed.pendingSave)
+
+        // Re-entry: the retained non-theme edits ride the next manual Save; the
+        // already-committed theme does not re-enter that request.
+        val retry = reduceSettingsRoute(completed, SettingsRouteIntent.Save)
+        val retryEffect = retry.effect as SettingsRouteEffect.Save
+        assertEquals(null, retryEffect.request.edits.theme)
+        assertEquals(60, retryEffect.request.edits.retentionDays)
+        assertEquals(true, retryEffect.request.edits.debugAudio)
+    }
+
+    @Test
+    fun uncertainSaveLeavesMixedDraftUntouchedBehindTheUnresolvedFence() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val mixedDays = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val mixedAudio = reduceSettingsRoute(mixedDays, SettingsRouteIntent.SetDebugAudio(true)).state
+        val saving = reduceSettingsRoute(mixedAudio, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val effect = saving.effect as SettingsRouteEffect.Save
+
+        // An Uncertain outcome owns no authoritative answer: the mixed draft must
+        // stay intact behind the unresolved fence; nothing here rewrites the theme,
+        // days or audio.
+        val uncertain = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(effect.generation, SettingsRouteSaveFailure.Uncertain("unknown outcome")),
+        ).state
+        assertEquals(SettingsRouteTheme.DARK, uncertain.draft?.theme)
+        assertEquals(60, uncertain.draft?.retentionDays)
+        assertEquals(true, uncertain.draft?.debugAudio)
+        assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
+        assertFalse(uncertain.canEdit)
+        assertEquals(null, uncertain.pendingSave)
     }
 
     @Test

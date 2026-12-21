@@ -86,10 +86,10 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
     }
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (entry) {
-    SettingsEntry.Typing -> "打字设置"
-    SettingsEntry.Installation -> "添加键盘"
-    else -> entry.english
+private fun unavailableDestinationTitle(entry: SettingsEntry, chinese: Boolean): String = when (entry) {
+    SettingsEntry.Typing -> if (chinese) "打字设置" else "Typing"
+    SettingsEntry.Installation -> if (chinese) "添加键盘" else "Installation"
+    else -> if (chinese) entry.chinese else entry.english
 }
 
 /**
@@ -98,10 +98,15 @@ private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (en
  * gap truthfully instead of showing an empty search result or a fake success state.
  */
 @Composable
-private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit) {
+private fun UnavailableSettingsDestination(
+    entry: SettingsEntry,
+    title: String,
+    message: String,
+    close: () -> Unit,
+) {
     ChildPage(onBack = close, popsPage = true) {
         OpenLessEmptyState(
-            title = unavailableDestinationTitle(entry),
+            title = title,
             message = message,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -115,13 +120,21 @@ internal fun SecondarySettings(
     close: () -> Unit,
     languageTag: String? = null,
 ) {
-    val unavailableMessage = settingsDestinationUnavailableMessage(entry)
-    if (unavailableMessage != null) {
-        UnavailableSettingsDestination(entry, unavailableMessage, close)
-        return
-    }
+    // Resolve the preview language before the unavailable-page early return so the
+    // placeholder destination title and description follow the same locale as the
+    // editable secondary settings instead of bypassing the language choice.
     val chinese = languageTag?.let { it == "zh" } ?:
         java.util.Locale.getDefault().language.startsWith("zh")
+    val unavailableMessage = settingsDestinationUnavailableMessage(entry)
+    if (unavailableMessage != null) {
+        UnavailableSettingsDestination(
+            entry,
+            unavailableDestinationTitle(entry, chinese),
+            unavailableMessage,
+            close,
+        )
+        return
+    }
     val entryLabel = if (chinese) entry.chinese else entry.english
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }

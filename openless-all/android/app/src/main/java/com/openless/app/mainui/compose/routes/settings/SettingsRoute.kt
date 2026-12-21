@@ -270,7 +270,27 @@ private val settingsRouteCanvasOptions: List<OpenLessLightCanvas> = listOf(
     OpenLessLightCanvas.PLAIN,
 )
 
-private val settingsRouteCanvasLabels: List<String> = listOf("Sky gradient", "Plain gray-white")
+private val settingsRouteCanvasLabelsEn: List<String> = listOf("Sky gradient", "Plain gray-white")
+private val settingsRouteCanvasLabelsZh: List<String> = listOf("天蓝渐变", "素净灰白")
+
+private fun settingsRouteCanvasLabels(chinese: Boolean): List<String> =
+    if (chinese) settingsRouteCanvasLabelsZh else settingsRouteCanvasLabelsEn
+
+private fun SettingsRouteTheme.themeLabel(chinese: Boolean): String = when (this) {
+    SettingsRouteTheme.SYSTEM -> if (chinese) "跟随系统" else "System"
+    SettingsRouteTheme.LIGHT -> if (chinese) "浅色" else "Light"
+    SettingsRouteTheme.DARK -> if (chinese) "深色" else "Dark"
+}
+
+private fun accentDisplayLabel(option: OpenLessAccentOption, chinese: Boolean): String =
+    if (!chinese) option.label else when (option.id) {
+        "blue" -> "OpenLess 蓝"
+        "sky" -> "天蓝"
+        "teal" -> "青蓝"
+        "indigo" -> "靛紫"
+        "emerald" -> "翠绿"
+        else -> option.label
+    }
 
 @Composable
 private fun SettingsAppearanceSection(
@@ -294,6 +314,7 @@ private fun SettingsAppearanceSection(
     val accentIndex = preview.accentIndex
     val languageIndex = preview.languageIndex
     val accents = OpenLessAccentOption.entries
+    val canvasLabels = settingsRouteCanvasLabels(chinese)
     // An unset accent/canvas/language preview resolves to null and defers to
     // the shell fallback; the row label and swatch ring follow the effective
     // preview value instead of pinning the first list entry.
@@ -306,6 +327,12 @@ private fun SettingsAppearanceSection(
     // control coerce -1 to the first list entry (SKY) while PLAIN is inherited.
     val effectiveCanvas = preview.canvas ?: lightCanvas
     val canvasSelectedIndex = settingsRouteCanvasOptions.indexOf(effectiveCanvas).takeIf { it >= 0 } ?: -1
+    // When the accent preview is unset the applied seed still matches the active
+    // palette default; the matching swatch keeps its ring and selected semantics
+    // instead of staying unselected merely because no explicit index was chosen.
+    val paletteAccent = OpenLessTheme.tokens.colors.accent
+    val effectiveAccentIndex = if (accentIndex >= 0) accentIndex
+        else accents.indexOfFirst { it.seed == paletteAccent }.takeIf { it >= 0 } ?: -1
 
     Column(
         modifier = Modifier
@@ -323,11 +350,11 @@ private fun SettingsAppearanceSection(
                 Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
                     SettingsRouteTheme.values().forEach { theme ->
                         OpenLessSemanticButton(
-                            label = theme.label,
+                            label = theme.themeLabel(chinese),
                             state = OpenLessComponentState(
                                 enabled = state.canEdit,
                                 selected = draft.theme == theme,
-                                contentDescription = "${copy.theme}: ${theme.label}",
+                                contentDescription = "${copy.theme}: ${theme.themeLabel(chinese)}",
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -349,7 +376,7 @@ private fun SettingsAppearanceSection(
                 ) {
                     BasicText(text = copy.accentColor, style = tokens.typography.body)
                     BasicText(
-                        text = accent?.label ?: copy.accentDefault,
+                        text = accent?.let { accentDisplayLabel(it, chinese) } ?: copy.accentDefault,
                         style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
                     )
                 }
@@ -363,8 +390,8 @@ private fun SettingsAppearanceSection(
                     accents.forEachIndexed { index, option ->
                         OpenLessSeedSwatch(
                             seed = option.seed,
-                            selected = accentIndex >= 0 && index == accentIndex,
-                            label = option.label,
+                            selected = index == effectiveAccentIndex,
+                            label = accentDisplayLabel(option, chinese),
                             enabled = state.canEdit,
                             onClick = {
                                 if (state.canEdit) onPreviewChange(preview.copy(accentIndex = index))
@@ -390,14 +417,14 @@ private fun SettingsAppearanceSection(
                     BasicText(
                         text = settingsRouteCanvasOptions.indexOf(effectiveCanvas)
                             .takeIf { it >= 0 }
-                            ?.let { settingsRouteCanvasLabels[it] }
+                            ?.let { canvasLabels[it] }
                             ?: copy.canvasDefault,
                         style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
                     )
                 }
                 OpenLessSegmentedControl(
                     selectedIndex = canvasSelectedIndex,
-                    labels = settingsRouteCanvasLabels,
+                    labels = canvasLabels,
                     enabled = state.canEdit,
                     onSelect = { if (state.canEdit) onPreviewChange(preview.copy(canvasIndex = it)) },
                     modifier = Modifier
