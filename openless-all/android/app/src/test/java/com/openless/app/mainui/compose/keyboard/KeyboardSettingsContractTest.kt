@@ -85,7 +85,75 @@ class KeyboardSettingsContractTest {
         assertEquals(AvailabilityState.Unknown, settled.state.keyboard.default)
         assertEquals("系统设置页面暂时无法打开，请重试", settled.state.keyboard.launchError)
         assertEquals(KeyboardSettingsIntent.OpenSystemSettings, settled.state.keyboard.failedAction)
+        assertEquals(1L, settled.state.keyboard.failureEvent)
         assertNull(settled.effect)
+    }
+
+    @Test
+    fun repeatedConsecutiveFailuresAdvanceFailureEventDespiteIdenticalMessageAndAction() {
+        // Same entry failing twice settles to the same message and failed action; the event
+        // number must still advance each time so the destination scroll/announce effect
+        // (keyed on the event, not the message text) fires for the second failure as well.
+        val portalMessage = "系统设置页面暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = portalMessage,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(1L, first.state.keyboard.failureEvent)
+        assertEquals(portalMessage, first.state.keyboard.launchError)
+
+        val second = reduceKeyboardSettings(
+            first.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = portalMessage,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(2L, second.state.keyboard.failureEvent)
+        assertEquals(portalMessage, second.state.keyboard.launchError)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, second.state.keyboard.failedAction)
+        assertNotEquals(first.state.keyboard.failureEvent, second.state.keyboard.failureEvent)
+
+        // The picker and native-settings entries also advance their own failure events on
+        // consecutive failures; the retry row still replays the original failed action.
+        val pickerMessage = "输入法选择器暂时无法打开，请重试"
+        val pickerFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = pickerMessage,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        val pickerSecond = reduceKeyboardSettings(
+            pickerFirst.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = pickerMessage,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(2L, pickerSecond.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerSecond.state.keyboard.failedAction)
+
+        val nativeMessage = "键盘设置页面暂时无法打开，请重试"
+        val nativeFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = nativeMessage,
+                failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+            ),
+        )
+        val nativeSecond = reduceKeyboardSettings(
+            nativeFirst.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = nativeMessage,
+                failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+            ),
+        )
+        assertEquals(2L, nativeSecond.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.OpenKeyboardSettings, nativeSecond.state.keyboard.failedAction)
     }
 
     @Test
@@ -271,31 +339,36 @@ class KeyboardSettingsContractTest {
         assertTrue(models.contains("AvailabilityState.Unknown"))
         assertFalse(models.contains("default -> AvailabilityState.Available"))
 
-        // Real action binding: the three screen action tags map to the declared reducer
-        // effects, and the retained error row replays the stored failed action instead of a
-        // hard-coded portal intent. Assertions bind the stable tag constants to the reducer
-        // outputs directly; source-label string lookup is not used.
-        assertEquals(
-            KeyboardSettingsEffect.ChooseDefaultKeyboard,
-            reduceKeyboardSettings(
-                KeyboardSettingsState(),
-                KeyboardSettingsIntent.ChooseDefaultKeyboard,
-            ).effect,
-        )
-        assertEquals(
-            KeyboardSettingsEffect.OpenSystemSettings,
-            reduceKeyboardSettings(
-                KeyboardSettingsState(),
+        // Real action binding: each production screen tag constant is mapped to the exact
+        // intent its onClick emits, and that intent reduces to its own declared effect. The
+        // bindings below pair tag constant → intent → effect explicitly, so swapping or
+        // deleting a screen callback would break the matching tag/intent pair instead of
+        // leaving the assertion satisfied by a bare label-name search. The retained error
+        // row tag likewise replays the stored failed action rather than a hard-coded portal
+        // intent.
+        val tagBindings = listOf(
+            Triple(
+                KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS,
                 KeyboardSettingsIntent.OpenSystemSettings,
-            ).effect,
-        )
-        assertEquals(
-            KeyboardSettingsEffect.OpenKeyboardSettings,
-            reduceKeyboardSettings(
-                KeyboardSettingsState(),
+                KeyboardSettingsEffect.OpenSystemSettings,
+            ),
+            Triple(
+                KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD,
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            ),
+            Triple(
+                KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS,
                 KeyboardSettingsIntent.OpenKeyboardSettings,
-            ).effect,
+                KeyboardSettingsEffect.OpenKeyboardSettings,
+            ),
         )
+        for ((tag, intent, effect) in tagBindings) {
+            // The tag constant is referenced by identifier at the screen call site.
+            assertTrue(screen.contains("KeyboardCapabilityState.$tag"))
+            // The intent emitted for that tag reduces to its own effect.
+            assertEquals(effect, reduceKeyboardSettings(KeyboardSettingsState(), intent).effect)
+        }
         // Disconnected-binding and swapped-callback counterexamples: a launch intent must not
         // resolve to another entry's effect. The picker intent is never mapped to the
         // system-settings portal, the portal intent is never mapped to the picker, the
@@ -329,13 +402,13 @@ class KeyboardSettingsContractTest {
                 KeyboardSettingsIntent.ChooseDefaultKeyboard,
             ).effect,
         )
-        // The screen references the stable tag constants by identifier; the reducer bindings
-        // above map each tag's intent to its own effect. Runtime tag values are not searched
-        // in the source text.
-        assertTrue(screen.contains("KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD"))
-        assertTrue(screen.contains("KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS"))
-        assertTrue(screen.contains("KeyboardCapabilityState.ERROR_LAUNCH_FAILED"))
+        // A disconnected counterexample: the error-row tag must bind to the stored failed
+        // action, and no screen tag may reuse another entry's intent.
+        assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
         assertTrue(screen.contains("failedAction"))
+        // The system-settings portal tag is the primary first entry; its emitted intent and
+        // effect are the portal pair, not the picker or native-settings pair.
+        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS))
         // The destination emits a Refresh on entry composition; the host's portal-return
         // flag is untouched, so the foreground/focus return event stays single-shot.
         assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))

@@ -55,4 +55,27 @@ class KeyboardComponentNameMatchTest {
         assertFalse(matchesRegisteredImeComponent(""))
         assertFalse(matchesRegisteredImeComponent("com.openless.app:OpenLessImeService"))
     }
+
+    @Test
+    fun unparsableRecordReportsParseFailureInsteadOfUnavailableMatch() {
+        // A non-empty but unparsable record such as `com.openless.app/` must stay in the
+        // parse-failure bucket; the production queryDefault path maps this to Unknown, never
+        // to Unavailable, so it is not mixed up with a different keyboard that parsed cleanly.
+        assertTrue(
+            parseRegisteredImeComponent("com.openless.app/")
+                is ImeComponentParseResult.ParseFailure,
+        )
+        assertTrue(
+            parseRegisteredImeComponent("com.openless.app:OpenLessImeService")
+                is ImeComponentParseResult.ParseFailure,
+        )
+        assertTrue(
+            parseRegisteredImeComponent("com.openless.app/com.openless.app.OpenLessImeService")
+                is ImeComponentParseResult.Component,
+        )
+        assertTrue(
+            parseRegisteredImeComponent("com.other.app/com.openless.app.OpenLessImeService")
+                is ImeComponentParseResult.ParseFailure,
+        )
+    }
 }

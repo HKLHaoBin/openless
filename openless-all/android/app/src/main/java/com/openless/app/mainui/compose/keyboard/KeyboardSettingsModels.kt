@@ -36,6 +36,14 @@ data class KeyboardCapabilityState(
     val launchError: String? = null,
     /** The original failed action, retained so the retry row replays the same entry. Null when no error. */
     val failedAction: KeyboardSettingsIntent? = null,
+    /**
+     * Monotonic sequence number of the most recent launch failure. Every failed dispatch
+     * increments it, so two consecutive failures that settle to the same message and the
+     * same action still produce a distinct value; the destination's scroll/announce effect
+     * keys on this event instead of the message text, which would stay unchanged and skip
+     * the second feedback pass. Zero means no failure has been recorded.
+     */
+    val failureEvent: Long = 0L,
 ) {
     val enabledLabel: String
         get() = stateLabel(enabled)
@@ -49,12 +57,14 @@ data class KeyboardCapabilityState(
         openingSystemSettings: Boolean = this.openingSystemSettings,
         launchError: String? = this.launchError,
         failedAction: KeyboardSettingsIntent? = this.failedAction,
+        failureEvent: Long = this.failureEvent,
     ): KeyboardCapabilityState = copy(
         enabled = enabled,
         default = default,
         openingSystemSettings = openingSystemSettings,
         launchError = launchError,
         failedAction = failedAction,
+        failureEvent = failureEvent,
     )
 
     private fun stateLabel(state: AvailabilityState): String = when (state) {
@@ -223,17 +233,25 @@ fun reduceKeyboardSettings(
     is KeyboardSettingsIntent.SystemSettingsUnavailable -> {
         // Keep the previous capability record and mirrored preferences; expose the
         // failure as a retained, accessible error with the original failed action so the
-        // retry row replays the same portal, picker or native settings entry.
+        // retry row replays the same portal, picker or native settings entry. The failure
+        // event number advances on every dispatch even when the message and action are
+        // identical to the previous failure, so repeated consecutive failures still
+        // trigger a fresh visible feedback and announcement pass.
         val settled = state.keyboard.copyCapability(
             openingSystemSettings = false,
             launchError = intent.message,
             failedAction = intent.failedAction,
+            failureEvent = state.keyboard.failureEvent + 1L,
         )
         KeyboardSettingsReduction(state.copy(keyboard = settled), null)
     }
 
     KeyboardSettingsIntent.ClearLaunchError -> {
-        val cleared = state.keyboard.copyCapability(launchError = null, failedAction = null)
+        val cleared = state.keyboard.copyCapability(
+            launchError = null,
+            failedAction = null,
+            failureEvent = 0L,
+        )
         KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
     }
 }
@@ -257,6 +275,7 @@ fun KeyboardSettingsState.applyCapability(
         default = default,
         openingSystemSettings = false,
         launchError = null,
+        failureEvent = 0L,
     ),
 )
 

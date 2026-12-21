@@ -49,7 +49,10 @@ internal fun KeyboardSettingsScreen(
     // When a launch failure settles, bring the retained error and its retry row back to the
     // top of the viewport; the row also publishes a polite live region so the failure is
     // announced even when the user opened the failing entry from the bottom of the list.
-    LaunchedEffect(state.keyboard.launchError) {
+    // The effect keys on the failure event number rather than the message: two consecutive
+    // failures of the same entry settle to the same message, and an effect keyed on the
+    // unchanged text would skip the second scroll and announcement pass.
+    LaunchedEffect(state.keyboard.failureEvent) {
         if (state.keyboard.launchError != null) scroll.scrollTo(0)
     }
     Column(

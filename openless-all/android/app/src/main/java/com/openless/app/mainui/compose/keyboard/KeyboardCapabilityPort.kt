@@ -56,21 +56,45 @@ private const val IME_SERVICE_CLASS = "com.openless.app.OpenLessImeService"
 private const val KEYBOARD_PREFS_STORE = "openless_ime_ui"
 
 /**
- * Production matching predicate for the registered OpenLess IME component. Package and
- * class are compared exactly, case-sensitively; the manifest short class fragment
- * `.OpenLessImeService` expands to the FQCN and matches, while a lowercase fragment,
- * a case-mismatched class, another package, or an unparsable record does not. Kept as a
- * single shared function so platform-semantic tests exercise this exact path without
- * duplicating the comparison logic.
+ * Result of parsing a flattened IME component record from the secure settings store.
+ * [Component] means the framework parsed a `package/class` pair and the caller may compare
+ * package and class; [ParseFailure] means the record was non-empty but could not be parsed,
+ * so the comparison must not run and the capability stays [AvailabilityState.Unknown]
+ * instead of being reported as unavailable.
  */
-internal fun matchesRegisteredImeComponent(flatId: String): Boolean {
-    val component = ComponentName.unflattenFromString(flatId) ?: return false
-    val shortClassName = IME_SERVICE_CLASS.substringAfterLast('.')
-    return component.packageName == IME_SERVICE_PACKAGE && (
-        component.className == IME_SERVICE_CLASS ||
-            component.className == ".$shortClassName"
-        )
+internal sealed interface ImeComponentParseResult {
+    data object ParseFailure : ImeComponentParseResult
+    data class Component(val packageName: String, val className: String) : ImeComponentParseResult
 }
+
+/**
+ * Production parsing path for a flattened IME component record. Package and class are
+ * compared exactly, case-sensitively only after the framework successfully parses the
+ * record; the manifest short class fragment `.OpenLessImeService` expands to the FQCN and
+ * matches, while a lowercase fragment, a case-mismatched class, another package, or an
+ * unparsable record does not. Kept as a single shared function so platform-semantic tests
+ * exercise this exact path without duplicating the comparison logic.
+ */
+internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResult {
+    val component = ComponentName.unflattenFromString(flatId)
+        ?: return ImeComponentParseResult.ParseFailure
+    val shortClassName = IME_SERVICE_CLASS.substringAfterLast('.')
+    val matchesPackage = component.packageName == IME_SERVICE_PACKAGE
+    val matchesClass = component.className == IME_SERVICE_CLASS ||
+        component.className == ".$shortClassName"
+    return ImeComponentParseResult.Component(
+        packageName = component.packageName,
+        className = component.className,
+    ).takeIf { matchesPackage && matchesClass }
+        ?: ImeComponentParseResult.ParseFailure
+}
+
+/**
+ * Production matching predicate retained for existing callers/platform tests; delegates to
+ * [parseRegisteredImeComponent] so the comparison is not duplicated.
+ */
+internal fun matchesRegisteredImeComponent(flatId: String): Boolean =
+    parseRegisteredImeComponent(flatId) is ImeComponentParseResult.Component
 
 /**
  * Default constructor used by the host when no seam substitution is needed. The
@@ -97,22 +121,35 @@ internal class AndroidKeyboardCapabilityPort(
             context.contentResolver,
             Settings.Secure.DEFAULT_INPUT_METHOD,
         )
-        if (defaultId.isNullOrBlank()) {
-            AvailabilityState.Unknown
-        } else {
-            // Parse the registered IME component and compare package and class exactly,
-            // case-sensitively. A malformed record such as `com.openless.app/` does not
-            // match; an unparsable record reports Unknown instead of Unavailable. The
-            // manifest registers the service by its short class name, so a flattened id
-            // carrying `.OpenLessImeService` expands to the full class name and matches;
-            // a lowercase service fragment such as `.openlessimeservice` must not be
-            // accepted.
-            matchesRegisteredImeComponent(defaultId).toAvailability()
+        when {
+            // No stored default record: there is no evidence either way, so keep Unknown
+            // rather than reporting Unavailable.
+            defaultId.isNullOrBlank() -> AvailabilityState.Unknown
+            else -> {
+                // Parse the record through the framework first. Package and class are
+                // compared exactly, case-sensitively, only after a successful parse; a
+                // malformed record such as `com.openless.app/` or any other unparsable
+                // string reports Unknown, not Unavailable, so it is not mixed up with a
+                // different keyboard that resolved cleanly. The manifest registers the
+                // service by its short class name, so a flattened id carrying
+                // `.OpenLessImeService` expands to the full class name and matches; a
+                // lowercase service fragment such as `.openlessimeservice` must not be
+                // accepted.
+                when (parseRegisteredImeComponent(defaultId)) {
+                    is ImeComponentParseResult.Component -> AvailabilityState.Available
+                    is ImeComponentParseResult.ParseFailure -> AvailabilityState.Unknown
+                }
+            }
         }
     }.getOrDefault(AvailabilityState.Unknown)
 
     override fun queryTypingPreferences(): TypingPreferenceRecord = runCatching {
         val prefs = context.getSharedPreferences(KEYBOARD_PREFS_STORE, Context.MODE_PRIVATE)
+        // A missing preference key still reads back through the supplied fallback boolean,
+        // and `readable` stays true as long as the store itself opened; the four mirrored
+        // rows expose that read result through the destination's unknown/readable judgment.
+        // The record carries no separate real-default evidence: an empty store or a store
+        // missing some keys does not imply OpenLess is enabled or the default keyboard.
         TypingPreferenceRecord(
             hapticEnabled = prefs.getBoolean("key_haptic_enabled", true),
             cloudPinyinEnabled = prefs.getBoolean("cloud_pinyin_enabled", false),
