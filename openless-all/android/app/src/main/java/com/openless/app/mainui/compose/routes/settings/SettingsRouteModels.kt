@@ -392,6 +392,11 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SaveFailed -> if (state.pendingSaveFor(intent.generation) == null) {
         SettingsRouteReduction(state)
     } else {
+        // The draft stays behind the failure so a later retry can resubmit the
+        // same edit. Presentation rollback to the authoritative snapshot on a
+        // definitive Error/Conflict happens in the assembly; an Uncertain
+        // outcome keeps the draft behind the unresolved fence and waits for an
+        // authoritative read instead of a blind retry.
         SettingsRouteReduction(
             state.copy(feedback = intent.failure.toFeedback(), pendingSave = null),
         )

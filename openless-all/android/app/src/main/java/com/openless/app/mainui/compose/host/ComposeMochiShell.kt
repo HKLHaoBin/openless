@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -115,13 +117,17 @@ fun ComposeMochiShell(
     // HistoryDetailSheet is a real 82%-height sheet. The FAB flyout is not.
     val detail = !state.recoveryClosed && state.history.detail != HistoryDetailPhase.Closed && (state.historySecondary != null ||
         (primary && ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id == PrimaryRouteId.HISTORY))
+    // Session-scope preview holder: plain remember (not rememberSaveable) so the
+    // appearance preview never survives recreation as if it were a persisted
+    // setting. Saved settings state lives independently in the settings reducer;
+    // a preview selection must not be reported as a saved item.
     val appearancePreview = remember { mutableStateOf(OpenLessAppearancePreview()) }
     OpenLessCanvas(
         appearance = shellAppearance(
             settings = state.settings,
             lightCanvas = lightCanvas,
             preview = appearancePreview.value,
-            accentSeed = appearancePreview.value.accent.seed,
+            accentSeed = appearancePreview.value.accent?.seed ?: Color.Unspecified,
             languageTag = appearancePreview.value.languageTag,
         ),
         hardwareAccelerated = LocalView.current.isHardwareAccelerated,
@@ -466,9 +472,14 @@ private fun FloatingChrome(
     onIntent: (ComposeHostIntent) -> Unit,
     appearancePreview: OpenLessAppearancePreview,
 ) {
-    // The chosen preview language owns the chrome labels; the system locale is
-    // not OR-ed in, so a Chinese system showing English still renders English.
-    val chinese = appearancePreview.languageTag == "zh"
+    // An explicit preview language owns the chrome labels. When the preview has
+    // not chosen a language (null), defer to the system locale instead of
+    // pinning English; an explicit English choice still renders English.
+    val chinese = when (appearancePreview.languageTag) {
+        "zh" -> true
+        "en" -> false
+        null -> LocalConfiguration.current.locales[0].language.startsWith("zh")
+    }
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
     val fabFocusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }

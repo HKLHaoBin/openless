@@ -1,11 +1,12 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,9 +21,11 @@ import ui.feice.mochi.picker.MochiSeedSwatch
 
 /** Swatch draw diameter: the pinned fork draws an intrinsic-less Spacer, so the
  *  outer Box owns an explicit size before the selection ring and seed fill can
- *  have a measurable draw area. The touch target stays the standard minimum. */
+ *  have a measurable draw area. The outer node keeps the standard minimum touch
+ *  target; the inner draw swatch stays centered inside it. */
 private val SwatchDrawSize = 32.dp
 private val SwatchTouchTarget = 48.dp
+private val SwatchRingWidth = 2.dp
 
 /**
  * OpenLess-owned boundary around the pinned fork's accent seed swatch.
@@ -32,8 +35,10 @@ private val SwatchTouchTarget = 48.dp
  * pinned interactive swatch is not mounted at all, so neither the outer click
  * action nor the inner library selection feedback fires. Clearing semantics
  * alone cannot disable the inner pointer, which is why the inner interactive
- * layer is omitted in the disabled state. The outer node also reserves the full
- * minimum touch target so a fixed draw swatch remains tappable on narrow rows.
+ * layer is omitted in the disabled state. The disabled draw layer still keeps
+ * the circular seed fill and the selected ring (non-interactive) so the
+ * current choice remains discernible while saving or unresolved; the outer
+ * node reserves the full minimum touch target for narrow rows.
  */
 @Composable
 fun OpenLessSeedSwatch(
@@ -48,8 +53,7 @@ fun OpenLessSeedSwatch(
     Box(
         modifier = modifier
             .then(semanticsModifier)
-            .defaultMinSize(SwatchTouchTarget, SwatchTouchTarget)
-            .size(SwatchDrawSize)
+            .size(SwatchTouchTarget)
             .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -71,7 +75,8 @@ fun OpenLessSeedSwatch(
             Box(
                 Modifier
                     .size(SwatchDrawSize)
-                    .background(seed)
+                    .then(if (selected) Modifier.border(SwatchRingWidth, seed, CircleShape) else Modifier)
+                    .background(seed, CircleShape)
                     .clearAndSetSemantics {},
             )
         }

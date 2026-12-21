@@ -842,22 +842,30 @@ fun OpenLessSeedSwatch(
  * native appearance persistence and read-back seam lands there is no persisted
  * model: these indices are section-local previews for the current composition
  * only and never ride a save intent or the frozen settings draft.
+ *
+ * [UNSET] distinguishes "the user has not chosen anything yet" from an explicit
+ * override. An unset accent/canvas/language resolves to `null` so the shell can
+ * fall back to the incoming appearance (palette default, system locale) instead
+ * of silently pinning the first list entry (English, SKY, first seed).
  */
 @Immutable
 data class OpenLessAppearancePreview(
-    val accentIndex: Int = 0,
-    val canvasIndex: Int = 0,
-    val languageIndex: Int = 0,
+    val accentIndex: Int = UNSET,
+    val canvasIndex: Int = UNSET,
+    val languageIndex: Int = UNSET,
 ) {
-    val accent: OpenLessAccentOption
-        get() = OpenLessAccentOption.entries.getOrElse(accentIndex) { OpenLessAccentOption.entries.first() }
+    val accent: OpenLessAccentOption?
+        get() = OpenLessAccentOption.entries.getOrNull(accentIndex)
 
-    val canvas: OpenLessLightCanvas
-        get() = listOf(OpenLessLightCanvas.SKY, OpenLessLightCanvas.PLAIN)
-            .getOrElse(canvasIndex) { OpenLessLightCanvas.SKY }
+    val canvas: OpenLessLightCanvas?
+        get() = listOf(OpenLessLightCanvas.SKY, OpenLessLightCanvas.PLAIN).getOrNull(canvasIndex)
 
-    val languageTag: String
-        get() = listOf("en", "zh").getOrElse(languageIndex) { "en" }
+    val languageTag: String?
+        get() = listOf("en", "zh").getOrNull(languageIndex)
+
+    companion object {
+        const val UNSET: Int = -1
+    }
 }
 
 /** Public OpenLess facade over the pinned fork's switch. */

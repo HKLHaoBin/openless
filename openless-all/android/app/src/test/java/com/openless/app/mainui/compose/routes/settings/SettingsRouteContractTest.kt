@@ -3,6 +3,9 @@ package com.openless.app.mainui.compose.routes.settings
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
+import com.openless.app.mainui.compose.designsystem.OpenLessAccentOption
+import com.openless.app.mainui.compose.designsystem.OpenLessAppearancePreview
+import com.openless.app.mainui.compose.designsystem.OpenLessLightCanvas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -358,6 +361,9 @@ class SettingsRouteContractTest {
             "OpenLessAccentOption.entries",
             "SettingsRouteSemantics.row(\"canvas\")",
             "SettingsRouteSemantics.row(\"language\")",
+            "Modifier.weight(1f)",
+            "Arrangement.SpaceBetween",
+            "settingsRouteCopy(chinese)",
         )
         assertFalse(route.contains("ui.feice.mochi"))
         assertFalse(route.contains("MochiSeedSwatch"))
@@ -419,23 +425,33 @@ class SettingsRouteContractTest {
             "private fun FloatingChrome(",
             "appearancePreview: OpenLessAppearancePreview",
         )
-        // Chrome labels follow the chosen preview language only; the system locale
-        // must not be OR-ed into the preview choice.
+        // The preview holder is plain session-scope remember, not rememberSaveable:
+        // it must not survive recreation as if it were a persisted setting.
+        val holderLine = shell.lines().first { it.contains("appearancePreview = remember") }
+        assertFalse(holderLine.contains("rememberSaveable"))
+        // An explicit preview language owns the chrome labels; an unset preview
+        // (null) defers to the system locale instead of pinning English. The
+        // system locale must not be OR-ed into an explicit English choice.
         val floatingChrome = shell.substringAfter("private fun FloatingChrome(")
-        assertTrue(floatingChrome.contains("appearancePreview.languageTag == \"zh\""))
-        assertFalse(floatingChrome.contains("LocalConfiguration"))
+        assertTrue(floatingChrome.contains("\"zh\" -> true"))
+        assertTrue(floatingChrome.contains("\"en\" -> false"))
+        assertTrue(floatingChrome.contains("null -> LocalConfiguration.current"))
         assertFalse(floatingChrome.contains("|| LocalConfiguration"))
 
         val assembly = composeRoot.resolve("assembly/PrimaryAssembly.kt").readText()
         // Display values are not reverted by the non-editable fence: accent seed and
-        // language tag pass through independently of canEdit; the incoming canvas
-        // remains the fallback when the preview has not selected another canvas.
+        // language tag pass through independently of canEdit; an unset preview canvas
+        // resolves to null and falls back to the incoming lightCanvas, while an
+        // explicit preview canvas wins (including when the incoming was PLAIN).
         assembly.requireParts(
             "accentSeed: Color = Color.Unspecified",
             "languageTag: String? = preview.languageTag",
-            "lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas",
+            "lightCanvas = previewCanvas ?: lightCanvas",
             "accentSeed = accentSeed",
             "languageTag = languageTag",
+            "snapshotTheme = (settings.load as? SettingsRouteLoad.Ready)?.snapshot?.theme",
+            "definitiveFailure = settings.feedback is SettingsRouteFeedback.Error",
+            "resolvedTheme",
         )
         assertFalse(assembly.contains("accentSeed.takeIf"))
         assertFalse(assembly.contains("languageTag.takeIf"))
@@ -447,12 +463,82 @@ class SettingsRouteContractTest {
         source.requireParts(
             "if (enabled) {",
             "MochiSeedSwatch(",
-            "background(seed)",
+            "background(seed, CircleShape)",
             "clearAndSetSemantics {}",
+            ".size(SwatchTouchTarget)",
+            "CircleShape",
         )
-        // The inner pinned swatch must not keep its own gated click wrapper that
-        // still lets library selection feedback fire while disabled.
+        // The disabled draw layer keeps the circular fill and selected ring, but
+        // stays non-interactive: no gated click wrapper that lets library
+        // selection feedback fire while saving or unresolved.
         assertFalse(source.contains("onClick = { if (enabled) onClick() }"))
+    }
+
+    @Test
+    fun saveFailureKeepsDraftForRetryAndUncertainFenceHoldsTheEditedTheme() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val themed = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        ).state
+        val saving = reduceSettingsRoute(themed, SettingsRouteIntent.Save)
+        val effect = saving.effect as SettingsRouteEffect.Save
+
+        // The draft stays retained so a later retry can resubmit the same edit;
+        // the assembly presents the snapshot theme on a definitive Error/Conflict.
+        val error = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(effect.generation, SettingsRouteSaveFailure.Error("offline")),
+        ).state
+        assertEquals(SettingsRouteTheme.DARK, error.draft?.theme)
+        assertTrue(error.feedback is SettingsRouteFeedback.Error)
+        assertTrue(error.canEdit)
+        assertEquals(null, error.pendingSave)
+
+        val conflict = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(
+                effect.generation,
+                SettingsRouteSaveFailure.Conflict(expectedRevision = 4L, actualRevision = 5L),
+            ),
+        ).state
+        assertEquals(SettingsRouteTheme.DARK, conflict.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Conflict(4L, 5L), conflict.feedback)
+        assertTrue(conflict.canEdit)
+        assertEquals(null, conflict.pendingSave)
+
+        val uncertain = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(
+                effect.generation,
+                SettingsRouteSaveFailure.Uncertain("unknown outcome"),
+            ),
+        ).state
+        // Uncertain keeps the edited draft behind the unresolved fence; it waits
+        // for an authoritative read and must not be retried blindly.
+        assertEquals(SettingsRouteTheme.DARK, uncertain.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
+        assertFalse(uncertain.canEdit)
+        assertEquals(null, uncertain.pendingSave)
+    }
+
+    @Test
+    fun unsetPreviewDefersToShellFallbackInsteadOfPinningFirstEntry() {
+        val unset = OpenLessAppearancePreview()
+        assertEquals(OpenLessAppearancePreview.UNSET, unset.accentIndex)
+        assertEquals(OpenLessAppearancePreview.UNSET, unset.canvasIndex)
+        assertEquals(OpenLessAppearancePreview.UNSET, unset.languageIndex)
+        assertEquals(null, unset.accent)
+        assertEquals(null, unset.canvas)
+        assertEquals(null, unset.languageTag)
+
+        val chosen = unset.copy(accentIndex = 2, canvasIndex = 1, languageIndex = 0)
+        assertEquals(OpenLessAccentOption.entries[2], chosen.accent)
+        assertEquals(OpenLessLightCanvas.PLAIN, chosen.canvas)
+        assertEquals("en", chosen.languageTag)
+
+        // An out-of-range index also resolves to null rather than the first entry.
+        assertEquals(null, unset.copy(accentIndex = 9).accent)
     }
 
     @Test

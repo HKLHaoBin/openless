@@ -45,7 +45,19 @@ internal fun shellAppearance(
     languageTag: String? = preview.languageTag,
 ): OpenLessAppearance {
     val inherited = OpenLessTheme.tokens
-    val dark = when (settings.draft?.theme ?: (settings.load as? SettingsRouteLoad.Ready)?.snapshot?.theme) {
+    val snapshotTheme = (settings.load as? SettingsRouteLoad.Ready)?.snapshot?.theme
+    // A definitive Error/Conflict failure was not written, so the presentation
+    // falls back to the authoritative snapshot theme; the retained draft still
+    // allows a later retry. An Uncertain outcome keeps the draft behind the
+    // unresolved fence until an authoritative read arrives.
+    val definitiveFailure = settings.feedback is SettingsRouteFeedback.Error ||
+        settings.feedback is SettingsRouteFeedback.Conflict
+    val resolvedTheme = if (definitiveFailure) {
+        snapshotTheme ?: settings.draft?.theme
+    } else {
+        settings.draft?.theme ?: snapshotTheme
+    }
+    val dark = when (resolvedTheme) {
         SettingsRouteTheme.LIGHT -> false
         SettingsRouteTheme.DARK -> true
         else -> isSystemInDarkTheme()
@@ -55,12 +67,13 @@ internal fun shellAppearance(
     // section-local previews until the native appearance persistence and
     // read-back seam lands; they do not ride a save intent or the frozen draft.
     // Edit permission (canEdit) gates whether an edit may ride an intent; it
-    // must not revert the visible preview value. The incoming [lightCanvas]
-    // stays the fallback whenever the preview has not selected another canvas.
+    // must not revert the visible preview value. An unset preview canvas resolves
+    // to null and falls back to the incoming [lightCanvas]; an explicit preview
+    // canvas wins, including when the incoming value was already PLAIN.
     val previewCanvas = preview.canvas
     return OpenLessAppearance(
         dark = dark,
-        lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas,
+        lightCanvas = previewCanvas ?: lightCanvas,
         accentSeed = accentSeed,
         languageTag = languageTag,
         accessibility = inherited.appearance.accessibility.copy(

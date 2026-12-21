@@ -149,7 +149,7 @@ class MochiSourceAdapterContractTest {
             "end = PrimaryDockLayout.side", "bottom = PrimaryDockLayout.bottom")
         compose.resolve("assembly/PrimaryAssembly.kt").readText().requireParts("OpenLessGlassSurface(",
             "OpenLessFloatingRole.MENU", "inherited.motion.reducedTransparency",
-            "lightCanvas = if (previewCanvas == lightCanvas) lightCanvas else previewCanvas")
+            "lightCanvas = previewCanvas ?: lightCanvas")
         val canvas = design.resolve("OpenLessCanvas.kt").readText()
         canvas.requireParts("OpenLessTheme(tokens)", "MochiBackdropLayers(", "CanvasBackground(tokens, receded || portal.recessed)",
             "val portal = remember { OpenLessPortalHost() }", "LocalOpenLessPortal provides portal",

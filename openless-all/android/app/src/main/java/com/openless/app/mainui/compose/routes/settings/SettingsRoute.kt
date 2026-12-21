@@ -62,15 +62,18 @@ fun SettingsRoute(
     onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
+    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = appearancePreview.languageTag?.let { it == "zh" } ?: systemChinese
+    val copy = settingsRouteCopy(chinese)
     OpenLessLargeTitlePage(
-        title = "Settings",
+        title = copy.title,
         modifier = modifier.fillMaxSize().testTag(SettingsRouteSemantics.ROOT),
     ) {
         OpenLessSearchField(
             query = state.query,
             onQueryChange = { onIntent(SettingsRouteIntent.SearchChanged(it)) },
-            placeholder = "Search settings…",
-            contentDescription = "Search settings",
+            placeholder = copy.searchPlaceholder,
+            contentDescription = copy.searchDescription,
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
         SettingsRouteContent(state, onIntent, Modifier.weight(1f), appearancePreview, onAppearancePreviewChange)
@@ -278,13 +281,19 @@ private fun SettingsAppearanceSection(
     // seam yet (r2-native-seams §4, #68). The indices live in the host-provided
     // preview holder; they are section-local UI previews only, and nothing here
     // is reported as saved or applied to the dock, title or menu globally.
+    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val copy = settingsRouteCopy(chinese)
     val accentIndex = preview.accentIndex
     val canvasIndex = preview.canvasIndex
     val languageIndex = preview.languageIndex
     val accents = OpenLessAccentOption.entries
-    val accent = accents.getOrElse(accentIndex) { accents.first() }
-    val language = settingsRouteUiLanguages.getOrElse(languageIndex) { settingsRouteUiLanguages.first() }
-    val activeCanvas = settingsRouteCanvasOptions.getOrElse(canvasIndex) { settingsRouteCanvasOptions.first() }
+    val accent = preview.accent ?: accents.first()
+    val language = preview.languageTag?.let { tag ->
+        settingsRouteUiLanguages.firstOrNull { it.id == tag }
+    } ?: settingsRouteUiLanguages.first()
+    val activeCanvas = preview.canvas ?: settingsRouteCanvasOptions.first()
+    val canvasSelectedIndex = if (canvasIndex >= 0) canvasIndex else -1
 
     Column(
         modifier = Modifier
@@ -292,13 +301,13 @@ private fun SettingsAppearanceSection(
             .testTag(SettingsRouteSemantics.section("appearance")),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        BasicText(text = "Appearance", style = tokens.typography.subhead)
+        BasicText(text = copy.appearance, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(tokens.spacing.card),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
             ) {
-                BasicText(text = "Theme", style = tokens.typography.body)
+                BasicText(text = copy.theme, style = tokens.typography.body)
                 Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
                     SettingsRouteTheme.values().forEach { theme ->
                         OpenLessSemanticButton(
@@ -306,7 +315,7 @@ private fun SettingsAppearanceSection(
                             state = OpenLessComponentState(
                                 enabled = state.canEdit,
                                 selected = draft.theme == theme,
-                                contentDescription = "Theme: ${theme.label}",
+                                contentDescription = "${copy.theme}: ${theme.label}",
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -326,13 +335,19 @@ private fun SettingsAppearanceSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    BasicText(text = "Accent color", style = tokens.typography.body)
+                    BasicText(text = copy.accentColor, style = tokens.typography.body)
                     BasicText(
                         text = accent.label,
                         style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
+                // Weighted cells share the available width so all five 48dp touch
+                // targets stay reachable on narrow (320dp) screens; the 32dp draw
+                // swatch stays centered inside its cell.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     accents.forEachIndexed { index, option ->
                         OpenLessSeedSwatch(
                             seed = option.seed,
@@ -342,7 +357,9 @@ private fun SettingsAppearanceSection(
                             onClick = {
                                 if (state.canEdit) onPreviewChange(preview.copy(accentIndex = index))
                             },
-                            modifier = Modifier.testTag(SettingsRouteSemantics.row("accent-${option.id}")),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag(SettingsRouteSemantics.row("accent-${option.id}")),
                         )
                     }
                 }
@@ -353,9 +370,9 @@ private fun SettingsAppearanceSection(
                 modifier = Modifier.padding(tokens.spacing.card),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
             ) {
-                BasicText(text = "Light background", style = tokens.typography.body)
+                BasicText(text = copy.lightBackground, style = tokens.typography.body)
                 OpenLessSegmentedControl(
-                    selectedIndex = settingsRouteCanvasOptions.indexOf(activeCanvas),
+                    selectedIndex = canvasSelectedIndex,
                     labels = settingsRouteCanvasLabels,
                     enabled = state.canEdit,
                     onSelect = { if (state.canEdit) onPreviewChange(preview.copy(canvasIndex = it)) },
@@ -367,7 +384,7 @@ private fun SettingsAppearanceSection(
         }
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             OpenLessListRow(
-                title = "Interface language",
+                title = copy.interfaceLanguage,
                 enabled = state.canEdit,
                 trailing = {
                     BasicText(
@@ -377,7 +394,8 @@ private fun SettingsAppearanceSection(
                 },
                 onClick = {
                     if (state.canEdit) {
-                        val next = (languageIndex + 1) % settingsRouteUiLanguages.size
+                        val current = if (languageIndex >= 0) languageIndex else -1
+                        val next = (current + 1).mod(settingsRouteUiLanguages.size)
                         onPreviewChange(preview.copy(languageIndex = next))
                     }
                 },
@@ -386,11 +404,45 @@ private fun SettingsAppearanceSection(
             )
         }
         BasicText(
-            text = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
+            text = copy.previewNote,
             style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
         )
     }
 }
+
+private data class SettingsRouteCopy(
+    val title: String,
+    val searchPlaceholder: String,
+    val searchDescription: String,
+    val appearance: String,
+    val theme: String,
+    val accentColor: String,
+    val lightBackground: String,
+    val interfaceLanguage: String,
+    val previewNote: String,
+)
+
+private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese) SettingsRouteCopy(
+    title = "设置",
+    searchPlaceholder = "搜索设置…",
+    searchDescription = "搜索设置",
+    appearance = "外观",
+    theme = "主题",
+    accentColor = "强调色",
+    lightBackground = "浅色底布",
+    interfaceLanguage = "界面语言",
+    previewNote = "强调色、底布和语言为本地预览；在原生设置接口落地前不会持久化或全局应用。",
+) else SettingsRouteCopy(
+    title = "Settings",
+    searchPlaceholder = "Search settings…",
+    searchDescription = "Search settings",
+    appearance = "Appearance",
+    theme = "Theme",
+    accentColor = "Accent color",
+    lightBackground = "Light background",
+    interfaceLanguage = "Interface language",
+    previewNote = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
+)
 
 @Composable
 private fun SettingsSection(
