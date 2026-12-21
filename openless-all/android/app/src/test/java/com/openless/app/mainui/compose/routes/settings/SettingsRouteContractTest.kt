@@ -73,7 +73,7 @@ class SettingsRouteContractTest {
 
         assertEquals(SettingsRouteLoad.Ready(authoritative), completed.load)
         assertEquals(SettingsRouteDraft.from(authoritative), completed.draft)
-        assertEquals(SettingsRouteFeedback.Saved(5L), completed.feedback)
+        assertEquals(SettingsRouteFeedback.Saved(5L, true), completed.feedback)
         assertEquals(null, completed.pendingSave)
         assertEquals(0L, completed.requestGeneration)
         assertEquals(null, completed.saveRequest())
@@ -114,7 +114,7 @@ class SettingsRouteContractTest {
             SettingsRouteIntent.SaveSucceeded(effect.generation, authoritative),
         ).state
         assertEquals(SettingsRouteLoad.Ready(authoritative), completed.load)
-        assertEquals(SettingsRouteFeedback.Saved(5L), completed.feedback)
+        assertEquals(SettingsRouteFeedback.Saved(5L, true), completed.feedback)
         assertEquals(null, completed.pendingSave)
     }
 
@@ -132,8 +132,20 @@ class SettingsRouteContractTest {
         val effect = saving.effect as SettingsRouteEffect.Save
         assertEquals(SettingsRouteEdits(null, 45, true), effect.request.edits)
 
+        // The request does not submit the theme. A read-back whose theme differs is
+        // still a legitimate completion: an unsubmitted field is not part of the
+        // reflected-request check, so this must not be treated as a mismatch.
+        val themeDifference = SettingsRouteSnapshot(SettingsRouteTheme.LIGHT, 45, true, 5L)
+        val themeAccepted = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveSucceeded(effect.generation, themeDifference),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(themeDifference), themeAccepted.load)
+        assertEquals(SettingsRouteFeedback.Saved(5L, false), themeAccepted.feedback)
+        assertEquals(null, themeAccepted.pendingSave)
+
+        // Only a submitted field that differs in the read-back rejects the completion.
         val mismatched = listOf(
-            SettingsRouteSnapshot(SettingsRouteTheme.LIGHT, 45, true, 5L),
             SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 44, true, 5L),
             SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 45, false, 5L),
         )
@@ -190,10 +202,15 @@ class SettingsRouteContractTest {
     @Test
     fun saveFailuresLeaveTypedEditableOrUncertainStatesAndIgnoreStaleCompletions() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
-        val saving = reduceSettingsRoute(
+        // Retained non-theme edits sit in the draft before the theme-only write, so
+        // the definitive theme rollback leaves a real second-generation manual Save
+        // instead of a NoChanges empty request.
+        val mixedDays = reduceSettingsRoute(
             SettingsRouteState.ready(snapshot),
-            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
-        )
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val mixedAudio = reduceSettingsRoute(mixedDays, SettingsRouteIntent.SetDebugAudio(true)).state
+        val saving = reduceSettingsRoute(mixedAudio, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
         val effect = saving.effect as SettingsRouteEffect.Save
 
         val error = reduceSettingsRoute(
@@ -204,6 +221,9 @@ class SettingsRouteContractTest {
         assertTrue(error.canEdit)
         assertEquals(saving.state.load, error.load)
         assertEquals(null, error.pendingSave)
+        assertEquals(SettingsRouteTheme.SYSTEM, error.draft?.theme)
+        assertEquals(60, error.draft?.retentionDays)
+        assertEquals(true, error.draft?.debugAudio)
 
         val conflict = reduceSettingsRoute(
             saving.state,
@@ -253,9 +273,14 @@ class SettingsRouteContractTest {
             ).state,
         )
 
-        // A stale failure cannot clear or complete the newer in-flight save.
+        // A real second-generation manual Save batches the retained non-theme edits;
+        // a stale failure from the older generation cannot clear or complete it.
         val secondSaving = reduceSettingsRoute(error, SettingsRouteIntent.Save)
         assertEquals(2L, secondSaving.state.saveGeneration)
+        val secondEffect = secondSaving.effect as SettingsRouteEffect.Save
+        assertEquals(null, secondEffect.request.edits.theme)
+        assertEquals(60, secondEffect.request.edits.retentionDays)
+        assertEquals(true, secondEffect.request.edits.debugAudio)
         val staleFailure = reduceSettingsRoute(
             secondSaving.state,
             SettingsRouteIntent.SaveFailed(effect.generation, SettingsRouteSaveFailure.Error("late")),
@@ -465,7 +490,10 @@ class SettingsRouteContractTest {
         val floatingChrome = shell.substringAfter("private fun FloatingChrome(")
         assertTrue(floatingChrome.contains("\"zh\" -> true"))
         assertTrue(floatingChrome.contains("\"en\" -> false"))
-        assertTrue(floatingChrome.contains("null -> LocalConfiguration.current"))
+        // The unset-preview branch resolves to the systemZh locale flag, not a fixed
+        // LocalConfiguration spelling; verify the real language branch instead.
+        assertTrue(floatingChrome.contains("null -> systemZh"))
+        assertTrue(floatingChrome.contains("locales.size == 0"))
         assertFalse(floatingChrome.contains("|| LocalConfiguration"))
 
         val assembly = composeRoot.resolve("assembly/PrimaryAssembly.kt").readText()
@@ -629,7 +657,7 @@ class SettingsRouteContractTest {
         assertEquals(60, completed.draft?.retentionDays)
         assertEquals(true, completed.draft?.debugAudio)
         assertEquals(SettingsRouteTheme.DARK, completed.draft?.theme)
-        assertEquals(SettingsRouteFeedback.Saved(5L), completed.feedback)
+        assertEquals(SettingsRouteFeedback.Saved(5L, true), completed.feedback)
         assertEquals(null, completed.pendingSave)
 
         // Re-entry: the retained non-theme edits ride the next manual Save; the
@@ -664,7 +692,53 @@ class SettingsRouteContractTest {
         assertEquals(true, uncertain.draft?.debugAudio)
         assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
         assertFalse(uncertain.canEdit)
-        assertEquals(null, uncertain.pendingSave)
+        // The unresolved request stays pending behind the fence instead of being
+        // cleared; a later authoritative read reconciles it without a blind retry.
+        assertEquals(effect.generation, uncertain.pendingSave?.generation)
+        assertEquals(effect.request, uncertain.pendingSave?.request)
+    }
+
+    @Test
+    fun uncertainReconciliationKeepsRetainedEditsAtNewRevisionAfterAuthoritativeRead() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val mixedDays = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val mixedAudio = reduceSettingsRoute(mixedDays, SettingsRouteIntent.SetDebugAudio(true)).state
+        val saving = reduceSettingsRoute(mixedAudio, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val effect = saving.effect as SettingsRouteEffect.Save
+
+        val uncertain = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(effect.generation, SettingsRouteSaveFailure.Uncertain("unknown outcome")),
+        ).state
+
+        // A failed reconciliation keeps the unresolved fence; the draft cannot issue
+        // a duplicate write while the outcome is unconfirmed.
+        val reloading = reduceSettingsRoute(uncertain, SettingsRouteIntent.RetryLoad)
+        val failedLoad = reduceSettingsRoute(
+            reloading.state,
+            SettingsRouteIntent.LoadFailed(reloading.state.requestGeneration, "offline"),
+        ).state
+        assertTrue(failedLoad.hasUnresolvedSaveFence)
+        assertFalse(failedLoad.canEdit)
+        assertEquals(null, failedLoad.saveRequest())
+
+        // The authoritative read reconciles the pending save; retained non-theme
+        // edits survive at the new revision instead of being replaced by the read-back.
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
+        val recovered = reduceSettingsRoute(
+            failedLoad,
+            SettingsRouteIntent.LoadSucceeded(failedLoad.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
+        assertEquals(5L, recovered.draft?.baseRevision)
+        assertEquals(60, recovered.draft?.retentionDays)
+        assertEquals(true, recovered.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, recovered.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Idle, recovered.feedback)
+        assertEquals(null, recovered.pendingSave)
     }
 
     @Test

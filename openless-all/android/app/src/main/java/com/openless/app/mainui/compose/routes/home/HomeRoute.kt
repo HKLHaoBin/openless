@@ -68,8 +68,13 @@ fun HomeRoute(
     onScrollPositionChanged: (ScrollPositionPx) -> Unit = {},
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    // The preview language chosen in settings owns the empty-state copy; an unset
+    // preview defers to the system locale instead of pinning Chinese.
+    val chinese = languageTag?.let { it == "zh" } ?:
+        java.util.Locale.getDefault().language.startsWith("zh")
     val scroll = rememberScrollState(initialScrollPosition.value)
     val currentScrollPositionChanged by rememberUpdatedState(onScrollPositionChanged)
     LaunchedEffect(scroll) {
@@ -88,7 +93,7 @@ fun HomeRoute(
         ) {
             HomePosters()
             HomeAvailability(state, onIntent)
-            HomeStatistics(state, onIntent, onShortcut)
+            HomeStatistics(state, onIntent, onShortcut, chinese)
             HomeShortcutGrid(onShortcut)
             if (reserveDockClearance) Spacer(modifier = Modifier.height(tokens.spacing.dockClearance))
         }
@@ -142,6 +147,7 @@ private fun HomeStatistics(
     state: OverviewUiState,
     onIntent: (OverviewIntent) -> Unit,
     onShortcut: (OverviewShortcutDestination) -> Unit,
+    chinese: Boolean,
 ) {
     when (val statistics = overviewStatisticsState(state)) {
         OverviewStatisticsState.Loading -> OpenLessStatisticsCard(
@@ -151,9 +157,9 @@ private fun HomeStatistics(
         )
         is OverviewStatisticsState.Error -> HomeStatisticsUnavailable(statistics, onIntent)
         OverviewStatisticsState.FirstUse -> OpenLessEmptyState(
-            title = "还没有输入数据",
+            title = if (chinese) "还没有输入数据" else "No input yet",
             iconName = "chart-column",
-            actionLabel = "开始使用",
+            actionLabel = if (chinese) "开始使用" else "Get started",
             onAction = { onShortcut(OverviewShortcutDestination.Installation) },
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_EMPTY),
         )

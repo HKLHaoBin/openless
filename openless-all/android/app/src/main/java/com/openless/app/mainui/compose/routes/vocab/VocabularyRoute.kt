@@ -114,8 +114,13 @@ fun VocabularyRoute(
     onScrollPositionChanged: (ScrollPositionPx) -> Unit = {},
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    // The preview language chosen in settings owns the auxiliary action
+    // descriptions; an unset preview defers to the system locale instead of English.
+    val chinese = languageTag?.let { it == "zh" } ?:
+        java.util.Locale.getDefault().language.startsWith("zh")
     var activeFilter by remember(filter) { mutableStateOf(filter) }
     val selectFilter: (VocabularyFilter) -> Unit = { candidate ->
         applyVocabularyFilterSelection(candidate, { activeFilter = it }, onIntent)
@@ -193,7 +198,7 @@ fun VocabularyRoute(
         ) {
             VocabularyTopButton(
                 label = "+",
-                description = "Add new word",
+                description = if (chinese) "添加新词" else "Add new word",
                 tag = VocabularyRouteSemantics.ADD,
                 onClick = { onIntent(VocabularyRouteIntent.Add) },
                 accent = true,
@@ -201,7 +206,7 @@ fun VocabularyRoute(
             Spacer(modifier = Modifier.size(8.dp))
             VocabularyTopButton(
                 label = "···",
-                description = "Vocabulary menu",
+                description = if (chinese) "词典菜单" else "Vocabulary menu",
                 tag = VocabularyRouteSemantics.MENU,
                 onClick = { onIntent(VocabularyRouteIntent.Menu) },
             )

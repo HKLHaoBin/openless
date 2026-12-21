@@ -564,7 +564,11 @@ private fun SettingsFeedback(state: SettingsRouteState, onIntent: (SettingsRoute
     val message = when (feedback) {
         SettingsRouteFeedback.Idle -> ""
         SettingsRouteFeedback.Saving -> "Saving settings…"
-        is SettingsRouteFeedback.Saved -> "Settings saved (revision ${feedback.revision})."
+        is SettingsRouteFeedback.Saved -> if (feedback.themeOnly) {
+            "Theme saved (revision ${feedback.revision})."
+        } else {
+            "Settings saved (revision ${feedback.revision})."
+        }
         is SettingsRouteFeedback.Error -> "Save failed: ${feedback.message}"
         is SettingsRouteFeedback.Conflict -> "Settings changed elsewhere. Reload before saving this draft."
         is SettingsRouteFeedback.Validation -> feedback.message

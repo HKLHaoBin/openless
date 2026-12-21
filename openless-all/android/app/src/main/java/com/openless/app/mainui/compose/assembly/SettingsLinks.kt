@@ -34,11 +34,12 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
 /**
  * Destinations whose settings pages are owned by later settings issues. They keep an
  * explicit truthful unavailable page instead of an empty filtered screen or fake success.
+ * The message follows the resolved preview language instead of staying fixed in Chinese.
  */
-internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String? = when (entry) {
+internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry, chinese: Boolean): String? = when (entry) {
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
-    SettingsEntry.Typing -> "当前版本尚未提供打字设置。"
-    SettingsEntry.Installation -> "当前版本尚未提供添加键盘步骤。"
+    SettingsEntry.Typing -> if (chinese) "当前版本尚未提供打字设置。" else "Typing settings are not available in this version."
+    SettingsEntry.Installation -> if (chinese) "当前版本尚未提供添加键盘步骤。" else "Keyboard setup steps are not available in this version."
 }
 
 @Composable

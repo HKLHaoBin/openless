@@ -344,6 +344,7 @@ private fun PrimaryContent(
                     state = state.style,
                     onIntent = { value -> onIntent(ComposeHostIntent.Style(value)) },
                     modifier = Modifier.weight(1f),
+                    languageTag = appearancePreview.languageTag,
                 )
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
             }
@@ -388,6 +389,7 @@ private fun PrimaryContent(
                                 onIntent(ComposeHostIntent.Bridge(scrollPositionRestoreIntent(state.bridge, position)))
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
+                            languageTag = appearancePreview.languageTag,
                         )
                     }
                     PrimaryRouteId.HISTORY -> key(state.bridge.route, state.bridge.section) {
@@ -425,6 +427,7 @@ private fun PrimaryContent(
                                     onIntent(ComposeHostIntent.Bridge(scrollPositionRestoreIntent(state.bridge, position)))
                                 },
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                                languageTag = appearancePreview.languageTag,
                             )
                         }
                         if (placeholder) {
@@ -486,9 +489,16 @@ private fun FloatingChrome(
 ) {
     // An explicit preview language owns the chrome labels. When the preview has
     // not chosen a language (null), defer to the system locale instead of
-    // pinning English; an explicit English choice still renders English.
-    val systemZh = LocalConfiguration.current.locales.firstOrNull()?.language
-        ?.startsWith("zh") ?: false
+    // pinning English; an explicit English choice still renders English. The
+    // platform locale list is an android.os.LocaleList, not a Kotlin List: read
+    // it through its size/get accessors and guard an empty list and a blank first
+    // entry instead of calling a missing firstOrNull() member.
+    val locales = LocalConfiguration.current.locales
+    val systemZh = if (locales.size == 0) {
+        false
+    } else {
+        locales[0]?.language?.startsWith("zh") ?: false
+    }
     val chinese = when (val tag = appearancePreview.languageTag) {
         "zh" -> true
         "en" -> false

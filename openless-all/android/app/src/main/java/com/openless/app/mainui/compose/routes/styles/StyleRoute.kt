@@ -56,8 +56,13 @@ fun StyleRoute(
     onIntent: (StyleRouteIntent) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    // The preview language chosen in settings owns this route's labels and
+    // semantics; an unset preview defers to the system locale instead of English.
+    val chinese = languageTag?.let { it == "zh" } ?:
+        java.util.Locale.getDefault().language.startsWith("zh")
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -79,10 +84,18 @@ fun StyleRoute(
                 style = tokens.typography.largeTitle,
             )
             OpenLessSemanticButton(
-                label = if (state.editMode) "Done" else "Edit",
+                label = if (state.editMode) {
+                    if (chinese) "完成" else "Done"
+                } else {
+                    if (chinese) "编辑" else "Edit"
+                },
                 state = OpenLessComponentState(
                     selected = state.editMode,
-                    contentDescription = if (state.editMode) "Done editing styles" else "Edit styles",
+                    contentDescription = if (state.editMode) {
+                        if (chinese) "完成编辑风格" else "Done editing styles"
+                    } else {
+                        if (chinese) "编辑风格" else "Edit styles"
+                    },
                 ),
                 modifier = Modifier.testTag(StyleRouteSemantics.EDIT),
                 onClick = { onIntent(StyleRouteIntent.ToggleEdit) },
@@ -91,8 +104,8 @@ fun StyleRoute(
         OpenLessSearchField(
             query = state.query,
             onQueryChange = { onIntent(StyleRouteIntent.SearchChanged(it)) },
-            placeholder = "Search styles…",
-            contentDescription = "Search styles",
+            placeholder = if (chinese) "搜索风格…" else "Search styles…",
+            contentDescription = if (chinese) "搜索风格" else "Search styles",
             modifier = Modifier.testTag(StyleRouteSemantics.SEARCH),
         )
         state.selectionNotice?.let { notice ->

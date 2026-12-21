@@ -125,7 +125,7 @@ internal fun SecondarySettings(
     // editable secondary settings instead of bypassing the language choice.
     val chinese = languageTag?.let { it == "zh" } ?:
         java.util.Locale.getDefault().language.startsWith("zh")
-    val unavailableMessage = settingsDestinationUnavailableMessage(entry)
+    val unavailableMessage = settingsDestinationUnavailableMessage(entry, chinese)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(
             entry,

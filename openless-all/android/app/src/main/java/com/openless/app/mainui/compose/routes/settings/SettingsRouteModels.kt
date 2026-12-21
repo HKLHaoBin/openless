@@ -232,7 +232,7 @@ sealed interface SettingsRouteLoad {
 sealed interface SettingsRouteFeedback {
     data object Idle : SettingsRouteFeedback
     data object Saving : SettingsRouteFeedback
-    data class Saved(val revision: Long) : SettingsRouteFeedback
+    data class Saved(val revision: Long, val themeOnly: Boolean = false) : SettingsRouteFeedback
     data class Error(val message: String) : SettingsRouteFeedback
     data class Conflict(val expectedRevision: Long, val actualRevision: Long?) : SettingsRouteFeedback
     data class Validation(val message: String) : SettingsRouteFeedback
@@ -257,8 +257,10 @@ data class SettingsRouteState(
         require(pendingSave == null || pendingSave.generation == saveGeneration) {
             "Pending save must match the save generation"
         }
-        require(pendingSave == null || feedback is SettingsRouteFeedback.Saving) {
-            "Pending save requires saving feedback"
+        require(pendingSave == null || feedback is SettingsRouteFeedback.Saving ||
+            feedback is SettingsRouteFeedback.Uncertain
+        ) {
+            "Pending save requires saving or unresolved uncertain feedback"
         }
     }
 
@@ -353,10 +355,20 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.LoadSucceeded -> if (intent.generation != state.requestGeneration) {
         SettingsRouteReduction(state)
     } else {
+        // An authoritative read that reconciles an unresolved pending save keeps the
+        // retained non-submitted draft edits at the new revision instead of replacing
+        // the whole draft with the read-back. A load with no pending fence still
+        // rebuilds the draft from the authoritative snapshot.
+        val pending = state.pendingSave
+        val mergedDraft = if (pending != null) {
+            retainUncommittedEdits(state, pending.request.edits, intent.snapshot)
+        } else {
+            SettingsRouteDraft.from(intent.snapshot)
+        }
         SettingsRouteReduction(
             state.copy(
                 load = SettingsRouteLoad.Ready(intent.snapshot),
-                draft = SettingsRouteDraft.from(intent.snapshot),
+                draft = mergedDraft,
                 feedback = SettingsRouteFeedback.Idle,
                 pendingSave = null,
             ),
@@ -379,11 +391,13 @@ fun reduceSettingsRoute(
         if (pending == null || !pending.request.acceptsCompletion(intent.snapshot)) {
             SettingsRouteReduction(state)
         } else {
+            val themeOnly = pending.request.edits.retentionDays == null &&
+                pending.request.edits.debugAudio == null
             SettingsRouteReduction(
                 state.copy(
                     load = SettingsRouteLoad.Ready(intent.snapshot),
                     draft = retainUncommittedEdits(state, pending.request.edits, intent.snapshot),
-                    feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision),
+                    feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision, themeOnly),
                     pendingSave = null,
                 ),
             )
@@ -395,19 +409,25 @@ fun reduceSettingsRoute(
         // A definitive Error/Conflict was not written: roll the draft theme back
         // to the authoritative snapshot so the selected control and the shell
         // appearance agree on the last read value; the retained other draft
-        // fields still allow a later retry. An Uncertain outcome keeps the draft
-        // behind the unresolved fence and waits for an authoritative read
-        // instead of a blind retry.
+        // fields still allow a later retry. An Uncertain outcome keeps the pending
+        // save and the mixed draft behind the unresolved fence: it waits for an
+        // authoritative read instead of clearing the request, reloading over the
+        // draft, or allowing a blind duplicate write.
         val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
         val definitiveFailure = intent.failure is SettingsRouteSaveFailure.Error ||
             intent.failure is SettingsRouteSaveFailure.Conflict
+        val keepPending = intent.failure is SettingsRouteSaveFailure.Uncertain
         val rolledBackDraft = if (snapshot != null && definitiveFailure) {
             state.draft?.copy(theme = snapshot.theme)
         } else {
             state.draft
         }
         SettingsRouteReduction(
-            state.copy(draft = rolledBackDraft, feedback = intent.failure.toFeedback(), pendingSave = null),
+            state.copy(
+                draft = rolledBackDraft,
+                feedback = intent.failure.toFeedback(),
+                pendingSave = if (keepPending) state.pendingSave else null,
+            ),
         )
     }
     is SettingsRouteIntent.Restore -> {
@@ -505,24 +525,25 @@ private fun retainUncommittedEdits(
     snapshot: SettingsRouteSnapshot,
 ): SettingsRouteDraft {
     val oldSnapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
-    val draft = state.draft
+    val draft = state.draft ?: return SettingsRouteDraft.from(snapshot)
     val authoritative = SettingsRouteDraft.from(snapshot)
-    if (draft == null || oldSnapshot == null) return authoritative
     val retainedDaysText = if (submitted.retentionDays == null &&
-        draft.retentionDays != oldSnapshot.retentionDays
+        (oldSnapshot == null || draft.retentionDays != oldSnapshot.retentionDays)
     ) {
         draft.retentionDaysText
     } else {
         authoritative.retentionDaysText
     }
     val retainedAudio = if (submitted.debugAudio == null &&
-        draft.debugAudio != oldSnapshot.debugAudio
+        (oldSnapshot == null || draft.debugAudio != oldSnapshot.debugAudio)
     ) {
         draft.debugAudio
     } else {
         authoritative.debugAudio
     }
-    val retainedTheme = if (submitted.theme == null && draft.theme != oldSnapshot.theme) {
+    val retainedTheme = if (submitted.theme == null &&
+        (oldSnapshot == null || draft.theme != oldSnapshot.theme)
+    ) {
         draft.theme
     } else {
         authoritative.theme

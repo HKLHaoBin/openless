@@ -120,10 +120,10 @@ class HomeRouteContractTest {
             destinations,
         )
         assertEquals(listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer), SettingsEntry.links)
-        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Voice))
-        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Keyboard))
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Typing) != null)
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Installation) != null)
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Voice, false))
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Keyboard, false))
+        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Typing, false) != null)
+        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Installation, false) != null)
     }
 
     @Test fun mountedHomeRouteRendersStatisticsCardAndFourIndependentShortcutCards() {
@@ -149,7 +149,7 @@ class HomeRouteContractTest {
         assertTrue(links.contains("SettingsEntry.links.forEach"))
 
         val secondary = root.resolve("assembly/SecondarySettings.kt").readText()
-        assertTrue(secondary.contains("settingsDestinationUnavailableMessage(entry)"))
+        assertTrue(secondary.contains("settingsDestinationUnavailableMessage(entry, chinese)"))
         assertTrue(secondary.contains("OpenLessEmptyState("))
     }
 
