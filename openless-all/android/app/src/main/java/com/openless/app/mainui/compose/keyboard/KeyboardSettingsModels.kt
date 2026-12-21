@@ -28,13 +28,13 @@ data class KeyboardCapabilityState(
     val default: AvailabilityState = AvailabilityState.Unknown,
     /** True while a system settings portal request is in flight; old state stays visible and untouched. */
     val openingSystemSettings: Boolean = false,
+    /**
+     * Non-null when the most recent portal request could not be launched. The previous
+     * capability record and preference rows stay untouched; the message is an accessible
+     * retryable error, not a silent failure. Null means no launch error.
+     */
+    val launchError: String? = null,
 ) {
-    init {
-        require(!(openingSystemSettings && enabled == AvailabilityState.Unknown && default == AvailabilityState.Unknown)) {
-            "Opening system settings requires an already queried or explicitly unknown capability record"
-        }
-    }
-
     val enabledLabel: String
         get() = stateLabel(enabled)
 
@@ -45,10 +45,12 @@ data class KeyboardCapabilityState(
         enabled: AvailabilityState = this.enabled,
         default: AvailabilityState = this.default,
         openingSystemSettings: Boolean = this.openingSystemSettings,
+        launchError: String? = this.launchError,
     ): KeyboardCapabilityState = copy(
         enabled = enabled,
         default = default,
         openingSystemSettings = openingSystemSettings,
+        launchError = launchError,
     )
 
     private fun stateLabel(state: AvailabilityState): String = when (state) {
@@ -64,31 +66,77 @@ data class KeyboardCapabilityState(
         const val ROW_ENABLED = "keyboard.capability.enabled"
         const val ROW_DEFAULT = "keyboard.capability.default"
         const val ACTION_OPEN_SYSTEM_SETTINGS = "keyboard.action.openSystemSettings"
+        const val ACTION_CHOOSE_DEFAULT_KEYBOARD = "keyboard.action.chooseDefaultKeyboard"
+        const val ACTION_OPEN_KEYBOARD_SETTINGS = "keyboard.action.openKeyboardSettings"
+        const val ERROR_LAUNCH_FAILED = "keyboard.error.launchFailed"
     }
 }
 
 /** User intents only. Every side effect (IME query, system settings intent, Activity launch) runs at the host/port. */
 sealed interface KeyboardSettingsIntent {
-    /** Refresh the two capability records from the native seam. */
+    /** Refresh the two capability records and typing preferences from the native seam. */
     data object Refresh : KeyboardSettingsIntent
 
     /** Open the system input-method settings portal through the native owner. */
     data object OpenSystemSettings : KeyboardSettingsIntent
 
+    /** Open the system input-method picker so the user can select OpenLess as the default keyboard. */
+    data object ChooseDefaultKeyboard : KeyboardSettingsIntent
+
+    /** Open the existing native keyboard settings Activity (`OpenLessKeyboardSettingsActivity`). */
+    data object OpenKeyboardSettings : KeyboardSettingsIntent
+
     /** A system settings request returned; the screen must re-query capability state on return. */
     data object SystemSettingsReturned : KeyboardSettingsIntent
 
     /** The portal request could not be launched; capability state is unchanged and the result is unknown pending a new query. */
-    data object SystemSettingsUnavailable : KeyboardSettingsIntent
+    data class SystemSettingsUnavailable(val message: String) : KeyboardSettingsIntent
+
+    /** Clear the retained launch error after the user retries the portal. */
+    data object ClearLaunchError : KeyboardSettingsIntent
 }
 
-/** Typing preference rows owned by this destination. Values mirror the existing keyboard settings Activity until a dedicated native store lands. */
+/**
+ * Readability of one typing preference mirrored from the existing native keyboard
+ * settings store. [PreferenceAvailability] separates a real read result from an
+ * unreadable/unavailable field; a missing seam must never be presented as a default
+ * boolean or an empty configured layout.
+ */
+enum class PreferenceAvailability {
+    /** Preference read successfully from the native store. */
+    Readable,
+
+    /** The native store or field is unavailable; the row must be marked unknown rather than showing a default. */
+    Unavailable,
+}
+
+/** Typing preference rows owned by this destination. Values mirror the existing keyboard settings Activity. */
 @Immutable
 data class TypingPreferencesState(
-    val defaultLayout: String = "",
-    val autoLearn: Boolean = false,
-    val syncDictionary: Boolean = false,
-)
+    val hapticEnabled: Boolean = false,
+    val cloudPinyinEnabled: Boolean = false,
+    val publicDictionaryUpdates: Boolean = false,
+    val englishSuggestionsEnabled: Boolean = false,
+    /** Whether the four mirrored preferences could be read from the native store. */
+    val availability: PreferenceAvailability = PreferenceAvailability.Unavailable,
+) {
+    val readable: Boolean
+        get() = availability == PreferenceAvailability.Readable
+
+    /** Label for a mirrored boolean row; unknown rows expose the unread state instead of a default switch. */
+    fun switchLabel(checked: Boolean): String = when (availability) {
+        PreferenceAvailability.Readable -> if (checked) "已开启" else "未开启"
+        PreferenceAvailability.Unavailable -> "未知"
+    }
+
+    companion object {
+        /** The stable Compose test tags for the mirrored typing preference rows. */
+        const val ROW_HAPTIC = "keyboard.typing.hapticEnabled"
+        const val ROW_CLOUD_PINYIN = "keyboard.typing.cloudPinyinEnabled"
+        const val ROW_PUBLIC_DICTIONARY = "keyboard.typing.publicDictionaryUpdates"
+        const val ROW_ENGLISH_SUGGESTIONS = "keyboard.typing.englishSuggestionsEnabled"
+    }
+}
 
 /** Typed reduction for the #72 destination. Pure and immutable; no platform call lives here. */
 @Immutable
@@ -103,6 +151,12 @@ sealed interface KeyboardSettingsEffect {
 
     /** Launch the system input-method settings portal through the native owner. */
     data object OpenSystemSettings : KeyboardSettingsEffect
+
+    /** Launch the system input-method picker through the native owner. */
+    data object ChooseDefaultKeyboard : KeyboardSettingsEffect
+
+    /** Launch the existing native keyboard settings Activity through the native owner. */
+    data object OpenKeyboardSettings : KeyboardSettingsEffect
 }
 
 data class KeyboardSettingsReduction(
@@ -121,18 +175,29 @@ fun reduceKeyboardSettings(
 ): KeyboardSettingsReduction = when (intent) {
     KeyboardSettingsIntent.Refresh -> KeyboardSettingsReduction(state, KeyboardSettingsEffect.QueryState)
 
-    KeyboardSettingsIntent.OpenSystemSettings -> {
-        // The busy record requires an already queried capability record; when both
-        // records are Unknown the entry stays disabled and no busy state is written.
-        val recordQueried = state.keyboard.enabled != AvailabilityState.Unknown ||
-            state.keyboard.default != AvailabilityState.Unknown
-        val nextKeyboard = if (recordQueried) {
-            state.keyboard.copyCapability(openingSystemSettings = true)
+    KeyboardSettingsIntent.OpenSystemSettings,
+    KeyboardSettingsIntent.ChooseDefaultKeyboard -> {
+        // Launch capability is decoupled from the query result: even when both records
+        // are Unknown, the system portal/picker remains openable; busy is entered only
+        // after the reducer commits a launch effect, and repeated taps stay idle in busy.
+        if (state.keyboard.openingSystemSettings) {
+            KeyboardSettingsReduction(state, null)
         } else {
-            state.keyboard
+            val nextKeyboard = state.keyboard.copyCapability(
+                openingSystemSettings = true,
+                launchError = null,
+            )
+            val effect = if (intent is KeyboardSettingsIntent.ChooseDefaultKeyboard) {
+                KeyboardSettingsEffect.ChooseDefaultKeyboard
+            } else {
+                KeyboardSettingsEffect.OpenSystemSettings
+            }
+            KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), effect)
         }
-        KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), KeyboardSettingsEffect.OpenSystemSettings)
     }
+
+    KeyboardSettingsIntent.OpenKeyboardSettings ->
+        KeyboardSettingsReduction(state, KeyboardSettingsEffect.OpenKeyboardSettings)
 
     KeyboardSettingsIntent.SystemSettingsReturned -> {
         // Return from the system portal: clear the busy flag and re-query. Old
@@ -141,9 +206,19 @@ fun reduceKeyboardSettings(
         KeyboardSettingsReduction(state.copy(keyboard = settled), KeyboardSettingsEffect.QueryState)
     }
 
-    KeyboardSettingsIntent.SystemSettingsUnavailable -> {
-        val settled = state.keyboard.copyCapability(openingSystemSettings = false)
+    is KeyboardSettingsIntent.SystemSettingsUnavailable -> {
+        // Keep the previous capability record and mirrored preferences; expose the
+        // failure as a retained, accessible error with a retryable portal action.
+        val settled = state.keyboard.copyCapability(
+            openingSystemSettings = false,
+            launchError = intent.message,
+        )
         KeyboardSettingsReduction(state.copy(keyboard = settled), null)
+    }
+
+    KeyboardSettingsIntent.ClearLaunchError -> {
+        val cleared = state.keyboard.copyCapability(launchError = null)
+        KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
     }
 }
 
@@ -152,5 +227,27 @@ fun KeyboardSettingsState.applyCapability(
     enabled: AvailabilityState,
     default: AvailabilityState,
 ): KeyboardSettingsState = copy(
-    keyboard = keyboard.copyCapability(enabled = enabled, default = default, openingSystemSettings = false),
+    keyboard = keyboard.copyCapability(
+        enabled = enabled,
+        default = default,
+        openingSystemSettings = false,
+        launchError = null,
+    ),
+)
+
+/** Apply the mirrored typing preferences read from the native keyboard settings store. */
+fun KeyboardSettingsState.applyTypingPreferences(
+    hapticEnabled: Boolean,
+    cloudPinyinEnabled: Boolean,
+    publicDictionaryUpdates: Boolean,
+    englishSuggestionsEnabled: Boolean,
+    available: Boolean,
+): KeyboardSettingsState = copy(
+    typing = TypingPreferencesState(
+        hapticEnabled = hapticEnabled,
+        cloudPinyinEnabled = cloudPinyinEnabled,
+        publicDictionaryUpdates = publicDictionaryUpdates,
+        englishSuggestionsEnabled = englishSuggestionsEnabled,
+        availability = if (available) PreferenceAvailability.Readable else PreferenceAvailability.Unavailable,
+    ),
 )

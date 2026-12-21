@@ -22,8 +22,14 @@ class KeyboardSettingsContractTest {
         enabled: AvailabilityState = AvailabilityState.Unknown,
         default: AvailabilityState = AvailabilityState.Unknown,
         opening: Boolean = false,
+        launchError: String? = null,
     ) = KeyboardSettingsState(
-        keyboard = KeyboardCapabilityState(enabled = enabled, default = default, openingSystemSettings = opening),
+        keyboard = KeyboardCapabilityState(
+            enabled = enabled,
+            default = default,
+            openingSystemSettings = opening,
+            launchError = launchError,
+        ),
     )
 
     @Test
@@ -64,13 +70,89 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
-    fun unavailablePortalReturnsToPreviousRecordAndHasNoSideEffect() {
+    fun unavailablePortalReturnsToPreviousRecordAndRetainsAccessibleError() {
         val previous = keyboardState(AvailabilityState.Available, AvailabilityState.Unknown, opening = true)
-        val settled = reduceKeyboardSettings(previous, KeyboardSettingsIntent.SystemSettingsUnavailable)
+        val settled = reduceKeyboardSettings(
+            previous,
+            KeyboardSettingsIntent.SystemSettingsUnavailable("系统设置页面暂时无法打开，请重试"),
+        )
         assertFalse(settled.state.keyboard.openingSystemSettings)
         assertEquals(AvailabilityState.Available, settled.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unknown, settled.state.keyboard.default)
+        assertEquals("系统设置页面暂时无法打开，请重试", settled.state.keyboard.launchError)
         assertNull(settled.effect)
+    }
+
+    @Test
+    fun doubleUnknownStillAllowsPortalLaunchAndRepeatedTapStaysIdleWhileBusy() {
+        val unknown = keyboardState()
+        val opening = reduceKeyboardSettings(unknown, KeyboardSettingsIntent.OpenSystemSettings)
+        assertTrue(opening.state.keyboard.openingSystemSettings)
+        assertEquals(AvailabilityState.Unknown, opening.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Unknown, opening.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, opening.effect)
+
+        val secondTap = reduceKeyboardSettings(opening.state, KeyboardSettingsIntent.OpenSystemSettings)
+        assertTrue(secondTap.state.keyboard.openingSystemSettings)
+        assertNull(secondTap.effect)
+    }
+
+    @Test
+    fun chooseDefaultKeyboardEmitsPickerEffectIndependentlyOfCapabilityRecord() {
+        val unknown = keyboardState()
+        val picker = reduceKeyboardSettings(unknown, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+        assertTrue(picker.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, picker.effect)
+    }
+
+    @Test
+    fun launchErrorIsClearedOnRetryWithoutRewritingCapabilityRecord() {
+        val failed = keyboardState(
+            AvailabilityState.Available,
+            AvailabilityState.Unknown,
+            opening = false,
+            launchError = "输入法选择器暂时无法打开，请重试",
+        )
+        val retry = reduceKeyboardSettings(failed, KeyboardSettingsIntent.OpenSystemSettings)
+        assertNull(retry.state.keyboard.launchError)
+        assertTrue(retry.state.keyboard.openingSystemSettings)
+        assertEquals(AvailabilityState.Available, retry.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Unknown, retry.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retry.effect)
+
+        val cleared = reduceKeyboardSettings(failed, KeyboardSettingsIntent.ClearLaunchError)
+        assertNull(cleared.state.keyboard.launchError)
+        assertFalse(cleared.state.keyboard.openingSystemSettings)
+        assertNull(cleared.effect)
+    }
+
+    @Test
+    fun typingPreferencesMirrorNativeStoreAndUnavailableIsNotFilledWithDefaults() {
+        val readable = KeyboardSettingsState().applyTypingPreferences(
+            hapticEnabled = true,
+            cloudPinyinEnabled = false,
+            publicDictionaryUpdates = true,
+            englishSuggestionsEnabled = false,
+            available = true,
+        )
+        assertEquals(PreferenceAvailability.Readable, readable.typing.availability)
+        assertTrue(readable.typing.readable)
+        assertTrue(readable.typing.hapticEnabled)
+        assertFalse(readable.typing.cloudPinyinEnabled)
+        assertTrue(readable.typing.publicDictionaryUpdates)
+        assertFalse(readable.typing.englishSuggestionsEnabled)
+        assertEquals("已开启", readable.typing.switchLabel(readable.typing.hapticEnabled))
+
+        val unavailable = KeyboardSettingsState().applyTypingPreferences(
+            hapticEnabled = false,
+            cloudPinyinEnabled = false,
+            publicDictionaryUpdates = false,
+            englishSuggestionsEnabled = false,
+            available = false,
+        )
+        assertEquals(PreferenceAvailability.Unavailable, unavailable.typing.availability)
+        assertFalse(unavailable.typing.readable)
+        assertEquals("未知", unavailable.typing.switchLabel(false))
     }
 
     @Test
@@ -101,10 +183,24 @@ class KeyboardSettingsContractTest {
         assertTrue(port.contains("queryEnabled()"))
         assertTrue(port.contains("queryDefault()"))
         assertTrue(port.contains("openSystemSettings()"))
+        assertTrue(port.contains("queryTypingPreferences()"))
+        assertTrue(port.contains("openDefaultKeyboardPicker()"))
+        assertTrue(port.contains("openKeyboardSettingsActivity()"))
+
+        // Default IME comparison parses the registered component instead of a package prefix.
+        assertTrue(port.contains("ComponentName.unflattenFromString"))
+        assertTrue(port.contains("component.packageName.equals(IME_SERVICE_PACKAGE"))
+        assertTrue(port.contains("component.className.equals(IME_SERVICE_CLASS"))
 
         // Unknown is explicit; success is never inferred from a request.
         assertTrue(models.contains("AvailabilityState.Unknown"))
         assertFalse(models.contains("default -> AvailabilityState.Available"))
+
+        // The screen exposes the real system picker entry, native settings entry and retryable error.
+        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD))
+        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS))
+        assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
+        assertTrue(models.contains("applyTypingPreferences"))
 
         // Shared destination: both entries map to the same keyboard screen.
         val assemblyRoot = root.parent.resolve("assembly")

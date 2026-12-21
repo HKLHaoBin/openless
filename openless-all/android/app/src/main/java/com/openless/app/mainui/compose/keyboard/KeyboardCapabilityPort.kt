@@ -1,7 +1,11 @@
 package com.openless.app.mainui.compose.keyboard
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
+import com.openless.app.OpenLessKeyboardSettingsActivity
 
 /**
  * Native platform seam for #72. The Compose layer receives immutable
@@ -17,20 +21,39 @@ interface KeyboardCapabilityPort {
     /** Query whether the OpenLess IME is the current default input method. */
     fun queryDefault(): AvailabilityState
 
+    /** Read the typing preferences mirrored from the existing native keyboard settings store. */
+    fun queryTypingPreferences(): TypingPreferenceRecord
+
     /**
      * Launch the system input-method settings portal. Returns `false` when the
      * portal cannot be launched; the caller keeps the previous capability record.
      */
     fun openSystemSettings(): Boolean
+
+    /** Launch the system input-method picker so OpenLess can be selected as the default keyboard. */
+    fun openDefaultKeyboardPicker(): Boolean
+
+    /** Launch the existing native keyboard settings Activity. */
+    fun openKeyboardSettingsActivity(): Boolean
 }
+
+/** Immutable mirror of the native keyboard settings store; [readable] separates a real read from an unavailable field. */
+data class TypingPreferenceRecord(
+    val hapticEnabled: Boolean,
+    val cloudPinyinEnabled: Boolean,
+    val publicDictionaryUpdates: Boolean,
+    val englishSuggestionsEnabled: Boolean,
+    val readable: Boolean,
+)
 
 /**
  * IME identity derived from the registered `OpenLessImeService` component. The
- * enabled/default comparison matches the service package and class; label or
+ * enabled/default comparison matches the service package and exact class; label or
  * subtype text must not decide capability.
  */
 private const val IME_SERVICE_PACKAGE = "com.openless.app"
 private const val IME_SERVICE_CLASS = "com.openless.app.OpenLessImeService"
+private const val KEYBOARD_PREFS_STORE = "openless_ime_ui"
 
 /**
  * Default constructor used by the host when no seam substitution is needed. The
@@ -53,20 +76,62 @@ internal class AndroidKeyboardCapabilityPort(
     }.getOrDefault(AvailabilityState.Unknown)
 
     override fun queryDefault(): AvailabilityState = runCatching {
-        val defaultId = android.provider.Settings.Secure.getString(
+        val defaultId = Settings.Secure.getString(
             context.contentResolver,
-            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
+            Settings.Secure.DEFAULT_INPUT_METHOD,
         )
         if (defaultId.isNullOrBlank()) {
             AvailabilityState.Unknown
         } else {
-            defaultId.startsWith("$IME_SERVICE_PACKAGE/", ignoreCase = true).toAvailability()
+            // Parse the registered IME component and compare package and class
+            // exactly. A malformed record such as `com.openless.app/` does not
+            // match; an unparsable record reports Unknown instead of Unavailable.
+            val component = ComponentName.unflattenFromString(defaultId)
+                ?: return AvailabilityState.Unknown
+            val matches = component.packageName.equals(IME_SERVICE_PACKAGE, ignoreCase = true) &&
+                component.className.equals(IME_SERVICE_CLASS, ignoreCase = true)
+            matches.toAvailability()
         }
     }.getOrDefault(AvailabilityState.Unknown)
 
+    override fun queryTypingPreferences(): TypingPreferenceRecord = runCatching {
+        val prefs = context.getSharedPreferences(KEYBOARD_PREFS_STORE, Context.MODE_PRIVATE)
+        TypingPreferenceRecord(
+            hapticEnabled = prefs.getBoolean("key_haptic_enabled", true),
+            cloudPinyinEnabled = prefs.getBoolean("cloud_pinyin_enabled", false),
+            publicDictionaryUpdates = prefs.getBoolean("public_dictionary_updates", true),
+            englishSuggestionsEnabled = prefs.getBoolean("english_suggestions_enabled", true),
+            readable = true,
+        )
+    }.getOrDefault(
+        TypingPreferenceRecord(
+            hapticEnabled = false,
+            cloudPinyinEnabled = false,
+            publicDictionaryUpdates = false,
+            englishSuggestionsEnabled = false,
+            readable = false,
+        ),
+    )
+
     override fun openSystemSettings(): Boolean = runCatching {
-        val intent = android.content.Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.packageManager.resolveActivity(intent, 0) ?: return false
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    override fun openDefaultKeyboardPicker(): Boolean = runCatching {
+        val intent = Intent(Settings.ACTION_INPUT_METHOD_PICKER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.packageManager.resolveActivity(intent, 0) ?: return false
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    override fun openKeyboardSettingsActivity(): Boolean = runCatching {
+        val intent = Intent(context, OpenLessKeyboardSettingsActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.packageManager.resolveActivity(intent, 0) ?: return false
         context.startActivity(intent)
         true

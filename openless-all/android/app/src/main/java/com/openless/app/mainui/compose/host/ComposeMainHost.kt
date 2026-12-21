@@ -22,6 +22,7 @@ import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
 import com.openless.app.mainui.compose.keyboard.applyCapability
+import com.openless.app.mainui.compose.keyboard.applyTypingPreferences
 import com.openless.app.mainui.compose.keyboard.reduceKeyboardSettings
 import com.openless.app.mainui.compose.secondary.history.QUERY_CODE_POINT_LIMIT
 import com.openless.app.mainui.compose.navigation.FabRoute
@@ -413,8 +414,16 @@ class ComposeMainHost(
                     KeyboardSettingsEffect.QueryState -> {
                         val enabled = keyboardPort.queryEnabled()
                         val default = keyboardPort.queryDefault()
+                        val preferences = keyboardPort.queryTypingPreferences()
                         stateHolder.value = stateHolder.value.copy(
                             keyboard = stateHolder.value.keyboard.applyCapability(enabled, default),
+                        )
+                        stateHolder.value = stateHolder.value.applyTypingPreferences(
+                            hapticEnabled = preferences.hapticEnabled,
+                            cloudPinyinEnabled = preferences.cloudPinyinEnabled,
+                            publicDictionaryUpdates = preferences.publicDictionaryUpdates,
+                            englishSuggestionsEnabled = preferences.englishSuggestionsEnabled,
+                            available = preferences.readable,
                         )
                     }
                     KeyboardSettingsEffect.OpenSystemSettings -> {
@@ -423,7 +432,29 @@ class ComposeMainHost(
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
-                                    KeyboardSettingsIntent.SystemSettingsUnavailable,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable("系统设置页面暂时无法打开，请重试"),
+                                ).state,
+                            )
+                        }
+                    }
+                    KeyboardSettingsEffect.ChooseDefaultKeyboard -> {
+                        val opened = keyboardPort.openDefaultKeyboardPicker()
+                        if (!opened) {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable("输入法选择器暂时无法打开，请重试"),
+                                ).state,
+                            )
+                        }
+                    }
+                    KeyboardSettingsEffect.OpenKeyboardSettings -> {
+                        val opened = keyboardPort.openKeyboardSettingsActivity()
+                        if (!opened) {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable("键盘设置页面暂时无法打开，请重试"),
                                 ).state,
                             )
                         }
