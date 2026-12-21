@@ -3,6 +3,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +53,7 @@ fun SettingsRoute(
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    linksContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -65,7 +67,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.weight(1f))
+        SettingsRouteContent(state, onIntent, Modifier.weight(1f), linksContent)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -79,6 +81,7 @@ private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
+    linksContent: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val load = state.load) {
@@ -103,7 +106,7 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
-        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
+        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier, linksContent)
     }
 }
 
@@ -113,6 +116,7 @@ private fun SettingsReadyContent(
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
+    linksContent: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
@@ -142,6 +146,7 @@ private fun SettingsReadyContent(
             )
         }
         SettingsFeedback(state, onIntent)
+        linksContent()
     }
 }
 

@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -36,6 +34,9 @@ object AboutSettingsSemantics {
     const val VERSION_SOURCE = "${ROOT}.version-source"
     const val LICENSE_ACKNOWLEDGMENT = "${ROOT}.license.acknowledgment"
     const val LICENSE_LIBRARY = "${ROOT}.license.library"
+    const val LICENSE_DETAIL = "${ROOT}.license.detail"
+    const val LICENSE_DETAIL_RETRY = "${ROOT}.license.detail.retry"
+    const val LICENSE_DETAIL_MESSAGE = "${ROOT}.license.detail.message"
 }
 
 /**
@@ -52,9 +53,7 @@ internal fun HelpSettingsScreen(
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Help)),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             HelpTopic.topics.forEach { topic ->
@@ -149,29 +148,36 @@ internal fun PrivacySettingsScreen(
 @Composable
 internal fun LicensesSettingsScreen(
     attributions: LicenseAttributions,
+    onOpenLicense: (LicenseDetail) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
+    val details = attributions.details
     OpenLessLargeTitlePage(
         title = "Open source licenses",
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Licenses)),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
         ) {
             OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     SectionHeader("Acknowledgments")
                     attributions.acknowledgments.forEachIndexed { index, item ->
+                        val detail = details.first { it.name == item.name }
                         OpenLessListRow(
                             title = item.name,
                             subtitle = item.license,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag(AboutSettingsSemantics.LICENSE_ACKNOWLEDGMENT),
+                        )
+                        OpenLessSemanticButton(
+                            label = "View license: ${item.name}",
+                            state = OpenLessComponentState(contentDescription = "Open license for ${item.name}"),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onOpenLicense(detail) },
                         )
                         if (index != attributions.acknowledgments.lastIndex) SectionDivider()
                     }
@@ -181,15 +187,67 @@ internal fun LicensesSettingsScreen(
                 Column {
                     SectionHeader("Third-party components")
                     attributions.libraries.forEachIndexed { index, name ->
+                        val detail = details.first { it.name == name }
                         OpenLessListRow(
                             title = name,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag(AboutSettingsSemantics.LICENSE_LIBRARY),
                         )
+                        OpenLessSemanticButton(
+                            label = "View license: $name",
+                            state = OpenLessComponentState(contentDescription = "Open license for $name"),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onOpenLicense(detail) },
+                        )
                         if (index != attributions.libraries.lastIndex) SectionDivider()
                     }
                 }
+            }
+        }
+    }
+}
+
+/** License detail pane: load outcome, retry and back live beside the list; text seam stays native-owned. */
+@Composable
+internal fun LicenseDetailScreen(
+    target: LicenseDetail,
+    load: LicenseDetailLoad,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = OpenLessTheme.tokens
+    OpenLessLargeTitlePage(
+        title = target.name,
+        modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.LICENSE_DETAIL),
+    ) {
+        when (load) {
+            LicenseDetailLoad.Loading -> androidx.compose.foundation.text.BasicText(
+                text = "Loading license…",
+                style = tokens.typography.body,
+            )
+            is LicenseDetailLoad.Ready -> androidx.compose.foundation.text.BasicText(
+                text = load.text,
+                modifier = Modifier.fillMaxWidth(),
+                style = tokens.typography.body,
+            )
+            is LicenseDetailLoad.Failed -> Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                androidx.compose.foundation.text.BasicText(
+                    text = load.message,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(AboutSettingsSemantics.LICENSE_DETAIL_MESSAGE),
+                    style = tokens.typography.body,
+                )
+                OpenLessSemanticButton(
+                    label = "Retry",
+                    state = OpenLessComponentState(contentDescription = "Retry loading license"),
+                    modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
+                    onClick = onRetry,
+                )
             }
         }
     }
@@ -200,7 +258,7 @@ internal fun LicensesSettingsScreen(
 internal fun AboutSettingsEntryList(
     open: (AboutSettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
-    version: AboutVersionInfo = AboutVersionInfo.unresolved,
+    version: AboutVersionInfo,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(

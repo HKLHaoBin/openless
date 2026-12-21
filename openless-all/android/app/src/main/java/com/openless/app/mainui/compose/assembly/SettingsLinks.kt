@@ -10,6 +10,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
+import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
 
 internal enum class SettingsEntry(val title: String) {
     Voice("Voice"),
@@ -70,9 +71,10 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
  */
 @Composable
 internal fun AboutSettingsLinks(open: (SettingsEntry) -> Unit) {
-    AboutSettingsEntryList(open = { entry ->
-        open(entry.toSettingsEntry())
-    })
+    AboutSettingsEntryList(
+        open = { entry -> open(entry.toSettingsEntry()) },
+        version = AboutVersionInfo.fromBuildConfig(),
+    )
 }
 
 internal fun AboutSettingsEntry.toSettingsEntry(): SettingsEntry = when (this) {

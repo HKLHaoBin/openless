@@ -10,6 +10,8 @@ import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
 import com.openless.app.mainui.compose.routes.about.HelpSettingsScreen
 import com.openless.app.mainui.compose.routes.about.LicenseAttributions
+import com.openless.app.mainui.compose.routes.about.LicenseDetail
+import com.openless.app.mainui.compose.routes.about.LicenseDetailLoad
 import com.openless.app.mainui.compose.routes.about.LicensesSettingsScreen
 import com.openless.app.mainui.compose.routes.about.PrivacySettingsScreen
 import com.openless.app.mainui.compose.routes.about.ReleaseNotesSettingsScreen
@@ -114,20 +116,35 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         SettingsEntry.Licenses -> AboutSettingsEntry.Licenses
         else -> return
     }
-    val version = AboutVersionInfo.unresolved
+    val version = AboutVersionInfo.fromBuildConfig()
     val attributions = LicenseAttributions.current
+    var selectedLicense by remember { mutableStateOf<LicenseDetail?>(null) }
+    val licenseLoad: LicenseDetailLoad = selectedLicense?.let {
+        LicenseDetailLoad.Failed("License text is supplied by the packaged NOTICE/LICENSE seam and is not available in this preview.")
+    } ?: LicenseDetailLoad.Loading
     ChildPage(onBack = close, popsPage = true) {
-        when (aboutEntry) {
-            AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f))
-            AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
-                version = version,
+        val detail = selectedLicense
+        if (detail != null) {
+            LicenseDetailScreen(
+                target = detail,
+                load = licenseLoad,
+                onRetry = { /* License-text fetch retry stays with the packaged NOTICE/LICENSE native seam. */ },
                 modifier = Modifier.weight(1f),
             )
-            AboutSettingsEntry.Privacy -> PrivacySettingsScreen(Modifier.weight(1f))
-            AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
-                attributions = attributions,
-                modifier = Modifier.weight(1f),
-            )
+        } else {
+            when (aboutEntry) {
+                AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f))
+                AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
+                    version = version,
+                    modifier = Modifier.weight(1f),
+                )
+                AboutSettingsEntry.Privacy -> PrivacySettingsScreen(Modifier.weight(1f))
+                AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
+                    attributions = attributions,
+                    onOpenLicense = { selectedLicense = it },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

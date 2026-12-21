@@ -323,9 +323,11 @@ private fun PrimaryContent(
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     modifier = Modifier.weight(1f),
+                    linksContent = {
+                        SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
+                        AboutSettingsLinks(openSettings)
+                    },
                 )
-                SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
-                AboutSettingsLinks(openSettings)
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
             }
         } else {

@@ -73,10 +73,11 @@ class AboutSettingsContractTest {
             assertFalse(source.contains("Socket("))
         }
         // Version source must cite the packaged versionName; the debug BuildInfo marker
-        // must not be promoted to a release version label.
+        // must not be promoted to a release version label (comment mentions do not count).
+        val modelsCode = models.withoutComments()
         assertTrue(models.contains("VERSION_SOURCE_GRADLE_VERSION_NAME"))
         assertTrue(models.contains("versionName"))
-        assertFalse(models.contains("OpenLessBuildInfo.VERSION"))
+        assertFalse(modelsCode.contains("OpenLessBuildInfo.VERSION"))
     }
 
     @Test
@@ -94,9 +95,15 @@ class AboutSettingsContractTest {
         assertTrue(secondary.contains("AboutSettingsPage(entry, close)"))
         assertTrue(shell.contains("AboutSettingsLinks(openSettings)"))
         // Feedback contact target has no route or real address in the wireframe; it must
-        // not be fabricated as an entry here.
+        // not be fabricated as an entry here. The existing status Feedback(...) inline call
+        // in SecondarySettings is retained and is not a contact route.
         assertFalse(links.contains("Feedback"))
-        assertFalse(secondary.contains("Feedback"))
+        assertFalse(secondary.contains("SettingsEntry.Feedback"))
+    }
+
+    private fun String.withoutComments(): String {
+        val noBlock = replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+        return noBlock.lines().joinToString("\n") { it.substringBefore("//") }
     }
 
     @Test

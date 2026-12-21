@@ -43,7 +43,7 @@ data class HelpTopic(
             HelpTopic(
                 id = "keyboard",
                 title = "Enable keyboard",
-                body = "Enable the keyboard and full access in system settings.",
+                body = "Open system keyboard settings, enable OpenLess, then select it as the active input method.",
             ),
             HelpTopic(
                 id = "style-and-translation",
@@ -92,6 +92,11 @@ data class LicenseAttributions(
     val allNonEmpty: Boolean
         get() = acknowledgments.isNotEmpty() && libraries.isNotEmpty()
 
+    /** Clickable detail targets for the license/protocol entries; text fetch stays native-owned. */
+    val details: List<LicenseDetail>
+        get() = acknowledgments.map { LicenseDetail(it.name, it.license) } +
+            libraries.map { LicenseDetail(it, "Open source notice") }
+
     companion object {
         val current: LicenseAttributions = LicenseAttributions(
             acknowledgments = listOf(
@@ -104,6 +109,38 @@ data class LicenseAttributions(
                 "yaml-cpp", "leveldb", "opencc", "rapidjson",
             ),
         )
+    }
+}
+
+/** A selectable license/protocol entry shown on the detail pane (#74). */
+@Immutable
+data class LicenseDetail(
+    val name: String,
+    val license: String,
+) {
+    init {
+        require(name.isNotBlank()) { "License detail name must not be blank" }
+        require(license.isNotBlank()) { "License detail license must not be blank" }
+    }
+
+    val textKey: String get() = name.trim().lowercase()
+}
+
+/** Load state for the license detail pane. Text arrives through the packaged NOTICE/LICENSE seam. */
+@Immutable
+sealed interface LicenseDetailLoad {
+    data object Loading : LicenseDetailLoad
+
+    data class Ready(val text: String) : LicenseDetailLoad {
+        init {
+            require(text.isNotBlank()) { "License detail text must not be blank" }
+        }
+    }
+
+    data class Failed(val message: String) : LicenseDetailLoad {
+        init {
+            require(message.isNotBlank()) { "License failure message must not be blank" }
+        }
     }
 }
 
@@ -142,6 +179,15 @@ data class AboutVersionInfo(
 
         val unresolved: AboutVersionInfo = AboutVersionInfo(
             versionLabel = UNRESOLVED_VERSION,
+            source = VERSION_SOURCE_GRADLE_VERSION_NAME,
+        )
+
+        /**
+         * Real packaged version bound at the assembly layer from the generated `BuildConfig.VERSION_NAME`;
+         * the release notes page and the root entry list share this single value so they cannot drift.
+         */
+        fun fromBuildConfig(): AboutVersionInfo = AboutVersionInfo(
+            versionLabel = com.openless.app.BuildConfig.VERSION_NAME,
             source = VERSION_SOURCE_GRADLE_VERSION_NAME,
         )
     }
