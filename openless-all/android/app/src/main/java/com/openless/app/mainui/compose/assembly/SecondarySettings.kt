@@ -191,36 +191,27 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         privacyLoad = LicenseDetailLoad.Loading
         privacyLoad = LicenseDetailLoad.resolvePrivacy(privacyReader)
     }
-    fun onSecondaryBack() {
-        if (selectedLicense != null) {
-            selectedLicense = null
-            licenseLoad = LicenseDetailLoad.Loading
-        } else {
-            close()
-        }
+    // Two-level back: the detail destination sits on its own ShellLevel layer above the retained
+    // list source, so the edge-swipe preview and the commit both return to the original license
+    // list (the retained source layer) instead of exposing the settings root behind the detail.
+    // Detail back clears only the detail level; the outer list-level ChildPage closes the secondary
+    // page on a second back. No second edge listener is added: the single ShellStage gesture owns
+    // both levels, and reduced motion follows the existing ShellLevel motion branch.
+    fun onDetailBack() {
+        selectedLicense = null
+        licenseLoad = LicenseDetailLoad.Loading
     }
-    // The child page owns a two-step back action: detail → list, then list → close. The page
-    // always counts as a pop-level page so the edge swipe can begin on the detail pane; the
-    // back callback clears only the current detail level instead of popping two levels at once.
-    ChildPage(onBack = ::onSecondaryBack, popsPage = true) {
-        val detail = selectedLicense
-        if (detail != null) {
-            LicenseDetailScreen(
-                target = detail,
-                load = licenseLoad,
-                onRetry = ::retryLicense,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
+    ChildPage(onBack = close, popsPage = true) {
+        ShellLevel(open = selectedLicense != null, push = true, source = {
             when (aboutEntry) {
-                AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f), scroll = listScroll)
+                AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.fillMaxSize(), scroll = listScroll)
                 AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
                     version = version,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     scroll = listScroll,
                 )
                 AboutSettingsEntry.Privacy -> PrivacySettingsScreen(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     licenseLoad = privacyLoad,
                     onRetry = ::retryPrivacy,
                     scroll = listScroll,
@@ -228,8 +219,18 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                 AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
                     attributions = attributions,
                     onOpenLicense = ::openLicense,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     scroll = listScroll,
+                )
+            }
+        }) {
+            val detail = selectedLicense ?: return@ShellLevel
+            ChildPage(onBack = ::onDetailBack, popsPage = true) {
+                LicenseDetailScreen(
+                    target = detail,
+                    load = licenseLoad,
+                    onRetry = ::retryLicense,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

@@ -134,15 +134,30 @@ data class LicenseAttributions(
 
     /**
      * Clickable detail targets for the license/protocol entries; text fetch stays native-owned.
-     * Acknowledgments carry the verified packaged license identifier. Plain library attribution
-     * rows have no declared license type yet, so they use [UNDECLARED_LICENSE_TYPE] instead of a
-     * fabricated English notice string; the detail resolver renders a localized attribution notice
-     * for those rows rather than treating the marker as a license identifier (review 6444747813
-     * item 2).
+     * Acknowledgments carry the verified packaged license identifier. Library rows carry a
+     * declared identifier only when the packaged NOTICE/LICENSE notice verifies one; otherwise
+     * they use [UNDECLARED_LICENSE_TYPE] instead of a fabricated English notice string, and the
+     * detail resolver renders a localized attribution notice for those rows rather than treating
+     * the marker as a license identifier (review 6444747813 item 2; review 6448271822 item 2).
      */
     val details: List<LicenseDetail>
         get() = acknowledgments.map { LicenseDetail(it.name, it.license) } +
-            libraries.map { LicenseDetail(it, UNDECLARED_LICENSE_TYPE) }
+            libraries.map { name -> LicenseDetail(name, declaredLibraryLicense(name)) }
+
+    /**
+     * Verified packaged-declared license identifiers for third-party library rows.
+     *
+     * MaterialKolor material-color-utilities 4.1.1 declares MIT: `NOTICE.txt` line 17 references
+     * `LICENSE-MaterialKolor.txt`, whose first line is the MIT License header. Rows without a
+     * verifiable packaged declaration keep [UNDECLARED_LICENSE_TYPE] as an attribution-only marker
+     * until the native NOTICE seam ships their clauses; identifiers are never synthesized here.
+     */
+    internal val declaredLibraryLicenses: Map<String, String> = mapOf(
+        "MaterialKolor" to "MIT",
+    )
+
+    private fun declaredLibraryLicense(name: String): String =
+        declaredLibraryLicenses[name] ?: UNDECLARED_LICENSE_TYPE
 
     companion object {
         val current: LicenseAttributions = LicenseAttributions(

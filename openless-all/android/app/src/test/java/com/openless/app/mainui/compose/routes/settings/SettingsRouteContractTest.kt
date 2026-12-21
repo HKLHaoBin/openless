@@ -501,6 +501,20 @@ class SettingsRouteContractTest {
         val swallowedBlock = balancedCallArguments(swallowed, "AboutSettingsLinks(")
         assertFalse(aboutBlockBindsRealCallback(swallowedBlock))
 
+        // Negative (review 6448271822 item 3): the real binding appears only inside a block
+        // comment while the actual top-level `open` argument is an empty lambda. Stripped comments
+        // must not let the commented-out reference satisfy the real-binding check.
+        val commentedOut = """
+            AboutSettingsLinks(
+                /* open = onOpenAboutEntry, */
+                open = {},
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val commentedBlock = balancedCallArguments(commentedOut, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(commentedBlock))
+
         // Positive: a parenthesized bare reference still binds the real callback; the complete
         // argument must equal the host callback, not merely start with its name.
         val parenthesized = """
@@ -596,16 +610,63 @@ class SettingsRouteContractTest {
     /**
      * True when the inspected call block binds its `open` argument to the real host callback.
      *
-     * The check verifies the complete `open` argument, not just the parameter prefix: the
+     * The check verifies the complete top-level `open` argument, not just the parameter prefix: the
      * assignment must bind `onOpenAboutEntry` as the whole right-hand side (a bare reference,
      * optionally parenthesized), so a same-prefix lambda that swallows the event — e.g.
      * `open = onOpenAboutEntry.let { { _: AboutSettingsEntry -> Unit } }` — no longer matches
      * even though it shares the `onOpenAboutEntry` prefix (review 6444747813 item 3).
+     *
+     * Comments are removed before matching: a commented-out `/* open = onOpenAboutEntry, */`
+     * occurrence must not satisfy the check while the actual top-level argument is an empty lambda
+     * (review 6448271822 item 3). String/char literals are preserved while comments are stripped.
      */
     private fun aboutBlockBindsRealCallback(block: String): Boolean {
+        val code = block.stripCodeComments()
         val match = Regex("open\\s*=\\s*(\\([^()]*\\)|onOpenAboutEntry)\\s*(,|$)")
-            .find(block) ?: return false
+            .find(code) ?: return false
         val rhs = match.groupValues[1]
         return rhs == "onOpenAboutEntry" || Regex("^\\(\\s*onOpenAboutEntry\\s*\\)$").matches(rhs)
+    }
+
+    /** Removes `/* … */` and `// …` comments while leaving string/char literal contents intact. */
+    private fun String.stripCodeComments(): String {
+        val sb = StringBuilder()
+        var index = 0
+        var inLiteral = false
+        var quote = ' '
+        while (index < length) {
+            val c = this[index]
+            if (inLiteral) {
+                sb.append(c)
+                if (c == '\\' && index + 1 < length) {
+                    sb.append(this[index + 1])
+                    index += 2
+                    continue
+                }
+                if (c == quote) inLiteral = false
+                index++
+                continue
+            }
+            when {
+                c == '"' || c == '\'' -> {
+                    inLiteral = true
+                    quote = c
+                    sb.append(c)
+                }
+                c == '/' && index + 1 < length && this[index + 1] == '/' -> {
+                    while (index < length && this[index] != '\n') index++
+                    continue
+                }
+                c == '/' && index + 1 < length && this[index + 1] == '*' -> {
+                    index += 2
+                    while (index + 1 < length && !(this[index] == '*' && this[index + 1] == '/')) index++
+                    index += 2
+                    continue
+                }
+                else -> sb.append(c)
+            }
+            index++
+        }
+        return sb.toString()
     }
 }

@@ -76,10 +76,11 @@ class AboutSettingsContractTest {
     }
 
     @Test
-    fun undeclaredLibraryRowsUseAttributionMarkerInsteadOfFabricatedLicenseIdentifier() {
+    fun declaredLibraryRowsKeepVerifiedIdentifierAndOthersStayAttributionOnly() {
         val attributions = LicenseAttributions.current
-        // Library attribution rows carry the undeclared marker, not an English notice string;
-        // acknowledgments keep the packaged-declared license identifier (review 6444747813 item 2).
+        // Library attribution rows keep the undeclared marker unless the packaged NOTICE/LICENSE
+        // notice verifies an identifier; acknowledgments keep the packaged-declared license
+        // identifier (review 6444747813 item 2; review 6448271822 item 2).
         attributions.acknowledgments.forEach { item ->
             assertNotEquals(UNDECLARED_LICENSE_TYPE, item.license)
         }
@@ -88,9 +89,14 @@ class AboutSettingsContractTest {
         }
         assertEquals(attributions.libraries.size, libraryDetails.size)
         libraryDetails.forEach { detail ->
-            assertEquals(UNDECLARED_LICENSE_TYPE, detail.license)
+            val expected = LicenseAttributions.declaredLibraryLicenses[detail.name] ?: UNDECLARED_LICENSE_TYPE
+            assertEquals(expected, detail.license)
             assertFalse(detail.license.equals("Open source notice", ignoreCase = true))
         }
+        // MaterialKolor material-color-utilities declares MIT: NOTICE.txt:17 cites
+        // LICENSE-MaterialKolor.txt, whose first line is the MIT License header.
+        val kolor = attributions.details.first { it.name == "MaterialKolor" }
+        assertEquals("MIT", kolor.license)
     }
 
     @Test
@@ -112,6 +118,23 @@ class AboutSettingsContractTest {
         assertTrue(declaredText.contains(declared.license))
         assertTrue(declaredText.contains(MainUiCopy().text("许可", "License")))
 
+        // A library row whose packaged notice declares MIT renders the same localized license
+        // label with its verified identifier; the MIT identifier comes from NOTICE.txt:17 and
+        // LICENSE-MaterialKolor.txt:1, not from the attribution-only marker branch. The Ready
+        // label resolves through the same MainUiCopy zh/en copy as the acknowledgment case.
+        val kolorDetail = attributions.details.first { it.name == "MaterialKolor" }
+        assertEquals("MIT", kolorDetail.license)
+        val kolorReady = LicenseDetailLoad.resolve(
+            kolorDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "MaterialKolor packaged notice body." },
+            packagedSource,
+        )
+        assertTrue(kolorReady is LicenseDetailLoad.Ready)
+        val kolorText = (kolorReady as LicenseDetailLoad.Ready).text
+        assertTrue(kolorText.contains("MIT"))
+        assertTrue(kolorText.contains(MainUiCopy().text("许可", "License")))
+
         // An undeclared-type library row must not insert the marker as a license field; the Ready
         // body shows the localized attribution notice instead.
         val libraryName = attributions.libraries.first()
@@ -129,8 +152,16 @@ class AboutSettingsContractTest {
         assertFalse(libraryText.contains("Open source notice"))
         assertTrue(libraryText.contains(MainUiCopy().text("归属说明", "Acknowledgments")))
 
-        // Missing/blank packaged source still fails for both kinds; retryable blank-body failure
-        // and non-retryable missing-source failure remain covered.
+        // Read failures: a blank/unreadable packaged body reaches a retryable Failed state for a
+        // declared row as well; a recorded row without a shipped packaged source stays non-retryable.
+        val kolorBlank = LicenseDetailLoad.resolve(
+            kolorDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "   " },
+            packagedSource,
+        )
+        assertTrue(kolorBlank is LicenseDetailLoad.Failed)
+        assertTrue((kolorBlank as LicenseDetailLoad.Failed).retryable)
         val blank = LicenseDetailLoad.resolve(
             declaredDetail,
             attributions,
@@ -259,6 +290,14 @@ class AboutSettingsContractTest {
         // top (review 6442881541 item 4); the page-level holder survives the detail dispose.
         assertTrue(secondary.contains("val listScroll = rememberScrollState()"))
         assertTrue(secondary.contains("scroll = listScroll"))
+        // The detail destination lives on its own ShellLevel layer above the retained list source:
+        // the edge-swipe preview and the commit both return to that list, detail back clears one
+        // level only, and the outer ChildPage closes the secondary page on a second back. Reduced
+        // motion and system back are handled by the same ShellLevel/ShellStage back path; no second
+        // edge listener is added (review 6448271822 item 1).
+        assertTrue(secondary.contains("ShellLevel(open = selectedLicense != null, push = true,"))
+        assertTrue(secondary.contains("ChildPage(onBack = close, popsPage = true)"))
+        assertTrue(secondary.contains("ChildPage(onBack = ::onDetailBack, popsPage = true)"))
         // The single filtered about group lives in the route and opens through the real
         // openSettings callback; the host shell must not render a second unfiltered list.
         assertTrue(route.contains("onOpenAboutEntry"))
