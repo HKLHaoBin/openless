@@ -916,17 +916,31 @@ private fun reduceAdmittedIntent(
     )
     is SettingsSecondaryIntent.SetSoundOn -> {
         // The switch and the last non-zero tier are stored separately. Reopening restores the
-        // retained non-zero tier; only when no tier has ever been recorded do we fall back to the
-        // default MEDIUM tier.
+        // retained non-zero tier; only when no non-zero tier has ever been recorded do we fall
+        // back to the default MEDIUM tier. A restored legacy snapshot may already carry a non-zero
+        // volume with a null retained record: that existing non-zero tier wins over the default.
         val keyboard = state.keyboard
+        val retained = if (intent.on) {
+            keyboard.retainedVolume
+        } else if (keyboard.volume != DictusVolumeLevel.MUTED) {
+            keyboard.volume
+        } else {
+            keyboard.retainedVolume
+        }
         val restoredVolume = if (intent.on) {
-            keyboard.retainedVolume ?: DictusVolumeLevel.MEDIUM
+            retained?.takeUnless { it == DictusVolumeLevel.MUTED }
+                ?: keyboard.volume.takeUnless { it == DictusVolumeLevel.MUTED }
+                ?: DictusVolumeLevel.MEDIUM
         } else {
             keyboard.volume
         }
         state.changeAndSave(
             state.copy(
-                keyboard = keyboard.copy(soundOn = intent.on, volume = restoredVolume),
+                keyboard = keyboard.copy(
+                    soundOn = intent.on,
+                    volume = restoredVolume,
+                    retainedVolume = retained,
+                ),
             ),
         )
     }
@@ -949,6 +963,9 @@ private fun reduceAdmittedIntent(
             ),
         )
     }
+    // Full keyboard reset: clears height, microphone position, vibration, sound switch and volume.
+    // The in-place height reset on the height row uses SetKeyboardHeight only and must not touch
+    // the other keyboard fields.
     SettingsSecondaryIntent.ResetKeyboard -> state.changeAndSave(
         state.copy(keyboard = KeyboardSettingsState.DEFAULT),
     )

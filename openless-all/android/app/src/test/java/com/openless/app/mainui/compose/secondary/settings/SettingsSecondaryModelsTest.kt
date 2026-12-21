@@ -884,6 +884,62 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun restoredLegacySnapshotKeepsNonZeroTierAcrossDirectSwitchToggle() {
+        // A restored legacy snapshot can carry a non-zero volume while retainedVolume is null:
+        // the existing non-zero tier must survive a direct off-on toggle instead of collapsing
+        // to the default MEDIUM tier.
+        listOf(DictusVolumeLevel.HIGH, DictusVolumeLevel.LIGHT).forEach { tier ->
+            val restored = SettingsSecondaryUiState(
+                keyboard = KeyboardSettingsState(
+                    soundOn = true,
+                    volume = tier,
+                    retainedVolume = null,
+                ),
+            )
+            val off = reduceSettingsSecondary(restored, SettingsSecondaryIntent.SetSoundOn(false)).state
+            assertFalse(off.keyboard.soundOn)
+            assertEquals(tier, off.keyboard.volume)
+            assertEquals(tier, off.keyboard.retainedVolume)
+
+            val on = reduceSettingsSecondary(off, SettingsSecondaryIntent.SetSoundOn(true)).state
+            assertTrue(on.keyboard.soundOn)
+            assertEquals(tier, on.keyboard.volume)
+        }
+    }
+
+    @Test
+    fun heightResetToDefaultPercentLeavesPositionVibrationAndVolumeUntouched() {
+        val configured = reduceSettingsSecondary(
+            reduceSettingsSecondary(
+                reduceSettingsSecondary(
+                    reduceSettingsSecondary(
+                        SettingsSecondaryUiState(),
+                        SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+                    ).state,
+                    SettingsSecondaryIntent.SetVibration(DictusHapticLevel.STRONG),
+                ).state,
+                SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+            ).state,
+            SettingsSecondaryIntent.SetKeyboardHeight(120),
+        ).state
+
+        // Height-only reset restores the 100% baseline but must not touch microphone position,
+        // vibration, sound switch or volume; the full ResetKeyboard intent clears those instead.
+        val heightOnly = reduceSettingsSecondary(
+            configured,
+            SettingsSecondaryIntent.SetKeyboardHeight(KeyboardHeight.DEFAULT_PERCENT),
+        ).state
+        assertEquals(KeyboardHeight.DEFAULT_PERCENT, heightOnly.keyboard.heightPercent)
+        assertEquals(DictusVoiceButtonPosition.BOTTOM_RIGHT, heightOnly.keyboard.voiceButtonPosition)
+        assertEquals(DictusHapticLevel.STRONG, heightOnly.keyboard.vibration)
+        assertTrue(heightOnly.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, heightOnly.keyboard.volume)
+
+        val fullReset = reduceSettingsSecondary(configured, SettingsSecondaryIntent.ResetKeyboard).state
+        assertEquals(KeyboardSettingsState.DEFAULT, fullReset.keyboard)
+    }
+
+    @Test
     fun persistedSnapshotKeepsKeyboardPreviewStateSeparateFromAppliedImeState() {
         val changed = reduceSettingsSecondary(
             SettingsSecondaryUiState(),

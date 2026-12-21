@@ -186,6 +186,8 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun previewRendersRealKeyboardLayoutAndMarksItselfNonInteractive() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        // The preview body ends before ModeCapsule; the KeyCap implementation is declared after
+        // ModeCapsule, so it must be sliced from the full screen rather than the preview-only span.
         val preview = screen.substringAfter("private fun DictusKeyboardPreview(").substringBefore("private fun ModeCapsule(")
         assertTrue(preview.contains("KeyboardHeight.previewRowHeightDp"))
         assertTrue(preview.contains("voiceButtonPosition == DictusVoiceButtonPosition.TOP_BAR"))
@@ -194,9 +196,12 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(preview.contains("zxcvbnm"))
         assertTrue(preview.contains("non-interactive, not applied to the input method"))
         assertFalse(preview.contains("clickable("))
+        // The microphone renders in the top bar or the bottom-right key area depending on the
+        // persisted position; both branches belong to the non-interactive preview only.
+        assertTrue(preview.contains("if (!micInTopBar) MicrophoneKeyCap("))
         // Letter caps carry the same design-system surface and corner radius as auxiliary caps;
         // row height still comes from the height percentage rather than a fixed dp.
-        val letterCap = preview.substringAfter("private fun RowScope.KeyCap(").substringBefore("private fun RowScope.AuxiliaryCap(")
+        val letterCap = screen.substringAfter("private fun RowScope.KeyCap(").substringBefore("private fun RowScope.AuxiliaryCap(")
         assertTrue(letterCap.contains("tokens.colors.surfaceMuted, tokens.shapes.control"))
         assertTrue(letterCap.contains(".height(rowHeight)"))
         assertFalse(letterCap.contains(".height(24.dp)"))
@@ -298,6 +303,12 @@ class SettingsSecondaryStaticContractTest {
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+        // Each feedback tier row exposes four clickable labelled controls; every tier carries its
+        // own read-screen name, and the preview mode capsule announces its explicit default mode.
+        assertTrue(screen.contains("tierLabels = DictusHapticLevel.entries.map { it.label }"))
+        assertTrue(screen.contains("tierLabels = DictusVolumeLevel.entries.map { it.label }"))
+        assertTrue(screen.contains("contentDescription = \"\$accessibilityPrefix: \$tierLabel\""))
+        assertTrue(screen.contains("contentDescription = \"Keyboard mode: \$modeLabel\""))
     }
 
     @Test

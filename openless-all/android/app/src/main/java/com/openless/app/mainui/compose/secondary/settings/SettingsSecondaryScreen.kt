@@ -254,6 +254,8 @@ private fun KeyboardSettingsSection(
             count = DictusHapticLevel.entries.size,
             selectedStep = state.keyboard.vibration.step,
             selectedLabel = state.keyboard.vibration.label,
+            tierLabels = DictusHapticLevel.entries.map { it.label },
+            accessibilityPrefix = "Vibration",
             enabled = enabled,
         ) { step -> onIntent(SettingsSecondaryIntent.SetVibration(DictusHapticLevel.entries[step])) }
         KeySoundRow(
@@ -265,7 +267,10 @@ private fun KeyboardSettingsSection(
         )
         OpenLessSemanticButton(
             label = "Reset keyboard",
-            state = OpenLessComponentState(enabled = enabled, contentDescription = "Reset keyboard settings"),
+            state = OpenLessComponentState(
+                enabled = enabled,
+                contentDescription = "Reset all keyboard settings: height, microphone position, vibration and sound volume",
+            ),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.KEYBOARD_RESET),
             onClick = { onIntent(SettingsSecondaryIntent.ResetKeyboard) },
         )
@@ -322,18 +327,25 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
     }
 }
 
+/**
+ * Explicit default input-mode label for the non-interactive preview. The preview has no input
+ * connection and is not applied to the installed IME; this label describes the preview only.
+ */
+private const val KEYBOARD_PREVIEW_MODE_LABEL = "Voice style"
+
 @Composable
-private fun ModeCapsule() {
+private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL) {
     val tokens = OpenLessTheme.tokens
     Row(
         Modifier
             .height(30.dp)
             .background(tokens.colors.surfaceMuted, tokens.shapes.pill)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 10.dp)
+            .semantics { contentDescription = "Keyboard mode: $modeLabel" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BasicText("Voice style", style = tokens.typography.footnote)
+        BasicText(modeLabel, style = tokens.typography.footnote)
         BasicText("▾", style = tokens.typography.footnote)
     }
 }
@@ -464,6 +476,8 @@ private fun FeedbackTierRow(
     count: Int,
     selectedStep: Int,
     selectedLabel: String,
+    tierLabels: List<String>,
+    accessibilityPrefix: String,
     enabled: Boolean,
     onStep: (Int) -> Unit,
 ) {
@@ -472,6 +486,25 @@ private fun FeedbackTierRow(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             BasicText(label, style = tokens.typography.body)
             BasicText(selectedLabel, style = tokens.typography.footnote)
+        }
+        // Each tier is a clickable labelled control with its own read-screen name; the slider
+        // remains available for drag adjustment.
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        ) {
+            tierLabels.forEachIndexed { index, tierLabel ->
+                OpenLessSemanticButton(
+                    label = tierLabel,
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        selected = index == selectedStep,
+                        contentDescription = "$accessibilityPrefix: $tierLabel",
+                    ),
+                    modifier = Modifier.weight(1f).testTag("$tag.tier.$index"),
+                    onClick = { onStep(index) },
+                )
+            }
         }
         OpenLessStepSlider(
             value = selectedStep,
@@ -518,6 +551,8 @@ private fun KeySoundRow(
                 count = DictusVolumeLevel.entries.size,
                 selectedStep = volume.step,
                 selectedLabel = volume.label,
+                tierLabels = DictusVolumeLevel.entries.map { it.label },
+                accessibilityPrefix = "Volume",
                 enabled = enabled,
                 onStep = onVolume,
             )
