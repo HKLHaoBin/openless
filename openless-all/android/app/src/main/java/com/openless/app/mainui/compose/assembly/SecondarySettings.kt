@@ -1,6 +1,8 @@
 package com.openless.app.mainui.compose.assembly
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -135,6 +137,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     val version = AboutVersionInfo.fromBuildConfig()
     val attributions = LicenseAttributions.current
+    // The list-level scroll state is owned above the detail/list swap: opening a license detail
+    // disposes the list page, but this holder survives so returning restores the prior list
+    // scroll position instead of rebuilding the list from the top. The detail pane keeps its own
+    // scroll state.
+    val listScroll = rememberScrollState()
     var selectedLicense by rememberSaveable(stateSaver = LicenseDetailSaver) { mutableStateOf<LicenseDetail?>(null) }
     var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
@@ -206,20 +213,23 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
             )
         } else {
             when (aboutEntry) {
-                AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f))
+                AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.weight(1f), scroll = listScroll)
                 AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
                     version = version,
                     modifier = Modifier.weight(1f),
+                    scroll = listScroll,
                 )
                 AboutSettingsEntry.Privacy -> PrivacySettingsScreen(
                     modifier = Modifier.weight(1f),
                     licenseLoad = privacyLoad,
                     onRetry = ::retryPrivacy,
+                    scroll = listScroll,
                 )
                 AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
                     attributions = attributions,
                     onOpenLicense = ::openLicense,
                     modifier = Modifier.weight(1f),
+                    scroll = listScroll,
                 )
             }
         }

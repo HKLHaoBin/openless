@@ -373,6 +373,16 @@ class SettingsRouteContractTest {
         assertTrue(noMatch.about.isEmpty())
         assertFalse(noMatch.hasVisibleSections)
 
+        // Wireframe aliases resolve to their own destination: "版本说明" → release notes,
+        // "隐私与数据" / "Privacy and data" → privacy. The matched row keeps its typed
+        // destination so the hit opens the corresponding page.
+        val releaseAlias = settingsRouteSearchSections(snapshot, "版本说明")
+        assertTrue(releaseAlias.about.any { it.destination == SettingsRowDestination.ReleaseNotes })
+        val privacyAlias = settingsRouteSearchSections(snapshot, "隐私与数据")
+        assertTrue(privacyAlias.about.any { it.destination == SettingsRowDestination.Privacy })
+        val privacyEnAlias = settingsRouteSearchSections(snapshot, "Privacy and data")
+        assertTrue(privacyEnAlias.about.any { it.destination == SettingsRowDestination.Privacy })
+
         val emptyQuery = settingsRouteSearchSections(snapshot, "")
         assertTrue(emptyQuery.about.size == AboutSettingsEntry.entries.size)
         assertTrue(emptyQuery.hasVisibleSections)
@@ -415,9 +425,60 @@ class SettingsRouteContractTest {
         // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
         // dispatched from the about entry row. The check is bound to the actual AboutSettingsLinks
         // call argument list (balanced parentheses), so the legitimate Restore feedback button
-        // outside that call is not counted as row navigation.
+        // outside that call is not counted as row navigation. The `open` argument must be bound to
+        // the real host navigation callback rather than an empty lambda.
         val aboutBlock = balancedCallArguments(source, "AboutSettingsLinks(")
+        assertTrue(aboutBlockBindsRealCallback(aboutBlock))
         assertFalse(aboutBlock.contains("SettingsRouteIntent.Restore"))
+    }
+
+    @Test
+    fun aboutLinksCallBindingDiscriminatesEmptyCallbackRestoreInsideAndRestoreOutside() {
+        // Correct production-style call: real callback bound, no Restore dispatch inside the call.
+        val correct = """
+            AboutSettingsLinks(
+                open = onOpenAboutEntry,
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val correctBlock = balancedCallArguments(correct, "AboutSettingsLinks(")
+        assertTrue(aboutBlockBindsRealCallback(correctBlock))
+        assertFalse(correctBlock.contains("SettingsRouteIntent.Restore"))
+
+        // An empty lambda callback must not satisfy the real-binding check.
+        val emptyCallback = """
+            AboutSettingsLinks(
+                open = {},
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val emptyBlock = balancedCallArguments(emptyCallback, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(emptyBlock))
+
+        // A Restore dispatch placed inside the call must be detected as row navigation.
+        val restoreInside = """
+            AboutSettingsLinks(
+                open = onOpenAboutEntry,
+                visibleEntries = visibleAboutEntries,
+                onClick = { onIntent(SettingsRouteIntent.Restore(query, draft)) },
+            )
+        """.trimIndent()
+        val insideBlock = balancedCallArguments(restoreInside, "AboutSettingsLinks(")
+        assertTrue(insideBlock.contains("SettingsRouteIntent.Restore"))
+
+        // A legitimate Restore feedback button outside the call must not be counted in the block.
+        val restoreOutside = """
+            AboutSettingsLinks(
+                open = onOpenAboutEntry,
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+            OpenLessSemanticButton(label = "Reload", onClick = { onIntent(SettingsRouteIntent.Restore(query, draft)) })
+        """.trimIndent()
+        val outsideBlock = balancedCallArguments(restoreOutside, "AboutSettingsLinks(")
+        assertFalse(outsideBlock.contains("SettingsRouteIntent.Restore"))
     }
 
     @Test
@@ -445,24 +506,61 @@ class SettingsRouteContractTest {
 
     /**
      * Returns the text inside the parentheses of the call whose opening token is [callToken],
-     * matching parentheses and ignoring braces/strings. Unlike `substringAfter`, the extraction
-     * stops at the closing paren of this call, so later unrelated code (the feedback Restore
-     * button) outside the call is not included in the inspected block.
+     * matching parentheses and ignoring parens inside string/char literals and comments. The
+     * outer opening paren counts as depth one, so a nested paren group such as `isBlank()` does
+     * not end the scan early. Unlike `substringAfter`, the extraction stops at the closing paren
+     * of this call, so later unrelated code (the feedback Restore button) outside the call is
+     * not included in the inspected block.
      */
     private fun balancedCallArguments(source: String, callToken: String): String {
         val open = source.indexOf(callToken)
         check(open >= 0) { "Missing call token $callToken in route source" }
         val parenStart = open + callToken.length
-        var depth = 0
-        for (index in parenStart until source.length) {
-            when (source[index]) {
-                '(' -> depth++
-                ')' -> {
+        var depth = 1
+        var index = parenStart
+        while (index < source.length) {
+            val c = source[index]
+            when {
+                c == '"' || c == '\'' -> {
+                    val quote = c
+                    index++
+                    while (index < source.length) {
+                        if (source[index] == '\\') {
+                            index += 2
+                            continue
+                        }
+                        if (source[index] == quote) {
+                            index++
+                            break
+                        }
+                        index++
+                    }
+                    continue
+                }
+                c == '/' && index + 1 < source.length && source[index + 1] == '/' -> {
+                    while (index < source.length && source[index] != '\n') index++
+                    continue
+                }
+                c == '/' && index + 1 < source.length && source[index + 1] == '*' -> {
+                    index += 2
+                    while (index + 1 < source.length &&
+                        !(source[index] == '*' && source[index + 1] == '/')
+                    ) index++
+                    index += 2
+                    continue
+                }
+                c == '(' -> depth++
+                c == ')' -> {
                     depth--
                     if (depth == 0) return source.substring(parenStart, index)
                 }
             }
+            index++
         }
         error("Unbalanced parentheses in $callToken call")
     }
+
+    /** True when the inspected call block binds its `open` argument to the real host callback. */
+    private fun aboutBlockBindsRealCallback(block: String): Boolean =
+        Regex("open\\s*=\\s*onOpenAboutEntry\\b").containsMatchIn(block)
 }

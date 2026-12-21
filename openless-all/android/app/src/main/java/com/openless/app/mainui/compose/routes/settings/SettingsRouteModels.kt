@@ -89,8 +89,8 @@ enum class SettingsRowDestination {
  */
 internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
     AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助中心 文档 键盘"
-    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 发布日志 更新日志 更新 日志"
-    AboutSettingsEntry.Privacy -> "privacy data handling permission security 隐私 权限 协议 安全 数据"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 发布日志 更新日志 更新 日志 版本说明"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security privacy and data 隐私 权限 协议 安全 数据 隐私与数据"
     AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
 }
 

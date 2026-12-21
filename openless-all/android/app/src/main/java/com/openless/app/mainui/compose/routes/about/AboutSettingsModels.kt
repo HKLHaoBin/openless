@@ -37,36 +37,54 @@ enum class AboutSettingsEntry(
 /**
  * Static copy for a help card. Titles and bodies mirror the approved wireframe
  * (`renderHelpScreen`); this file holds presentation data only, no capability.
+ * Both Chinese and English strings are stored per card so the visible title/body
+ * and the accessibility description follow the effective UI language together.
  */
 @Immutable
 data class HelpTopic(
     val id: String,
-    val title: String,
-    val body: String,
+    val titleZh: String,
+    val titleEn: String,
+    val bodyZh: String,
+    val bodyEn: String,
 ) {
     init {
         require(id.isNotBlank()) { "Help topic id must not be blank" }
-        require(title.isNotBlank()) { "Help topic title must not be blank" }
-        require(body.isNotBlank()) { "Help topic body must not be blank" }
+        require(titleZh.isNotBlank() && titleEn.isNotBlank()) { "Help topic title must not be blank" }
+        require(bodyZh.isNotBlank() && bodyEn.isNotBlank()) { "Help topic body must not be blank" }
     }
+
+    /** Visible title and semantics label resolved for the effective UI language. */
+    val title: String
+        get() = MainUiCopy().text(titleZh, titleEn)
+
+    /** Visible body and semantics description resolved for the effective UI language. */
+    val body: String
+        get() = MainUiCopy().text(bodyZh, bodyEn)
 
     companion object {
         /** Three help cards: keyboard enable, style & translation, history & dictionary. */
         val topics: List<HelpTopic> = listOf(
             HelpTopic(
                 id = "keyboard",
-                title = "键盘启用与默认输入法",
-                body = "在系统设置的「语言与输入法」中启用 OpenLess 键盘；返回任意输入框后，在输入法选择列表中将 OpenLess 选为当前默认键盘。Android 输入法不存在 iOS 的「完全访问」开关，普通打字、候选词与本机词典共享不需要额外授权；语音、联网翻译等能力所需的麦克风等权限在系统权限面板中单独授予。",
+                titleZh = "键盘启用与默认输入法",
+                titleEn = "Enabling the keyboard and setting it as default",
+                bodyZh = "在系统设置的「语言与输入法」中启用 OpenLess 键盘；返回任意输入框后，在输入法选择列表中将 OpenLess 选为当前默认键盘。Android 输入法不存在 iOS 的「完全访问」开关，普通打字、候选词与本机词典共享不需要额外授权；语音、联网翻译等能力所需的麦克风等权限在系统权限面板中单独授予。",
+                bodyEn = "Enable the OpenLess keyboard in system settings under “Languages & input”; after returning to any text field, select OpenLess as the current default keyboard from the input-method list. Android input methods have no iOS-style “Full Access” switch, so ordinary typing, candidate words and the on-device dictionary need no extra authorization; permissions such as the microphone required for voice and online translation are granted separately in the system permission panel.",
             ),
             HelpTopic(
                 id = "style-and-translation",
-                title = "风格、翻译与帮写",
-                body = "在风格库查看、导入或安装市场风格，从详情选择使用。翻译和帮写需要先配置支持的文字模型；帮写结果预览后确认插入。",
+                titleZh = "风格、翻译与帮写",
+                titleEn = "Styles, translation and writing assistance",
+                bodyZh = "在风格库查看、导入或安装市场风格，从详情选择使用。翻译和帮写需要先配置支持的文字模型；帮写结果预览后确认插入。",
+                bodyEn = "Browse, import or install marketplace styles in the style library and choose one from its detail screen. Translation and writing assistance require a supported text model to be configured first; confirm insertion after previewing the assisted result.",
             ),
             HelpTopic(
                 id = "history-and-dictionary",
-                title = "历史与词典",
-                body = "历史可查看、复制原文和处理结果；配置文字模型后可重新润色预览。已确认并启用的词条保存在本机词典；共享给其他输入场景时按系统应用间数据共享规则处理，不依赖输入法的额外开关授权。",
+                titleZh = "历史与词典",
+                titleEn = "History and dictionary",
+                bodyZh = "历史可查看、复制原文和处理结果；配置文字模型后可重新润色预览。已确认并启用的词条保存在本机词典；共享给其他输入场景时按系统应用间数据共享规则处理，不依赖输入法的额外开关授权。",
+                bodyEn = "History lets you view and copy the original text and processed results; after a text model is configured, a polished preview can be regenerated. Confirmed and enabled entries are saved in the on-device dictionary; sharing them with other input scenarios follows the system's inter-app data-sharing rules and does not rely on an extra input-method switch.",
             ),
         )
     }
@@ -199,27 +217,34 @@ sealed interface LicenseDetailLoad {
             }
             if (recorded == null) {
                 return Failed(
-                    "License notice for ${target.name} is supplied by the packaged NOTICE/LICENSE seam " +
-                        "and could not be loaded. Retry, or check the packaged third-party notices.",
+                    MainUiCopy().text(
+                        "未在归属说明中登记 ${target.name} 的许可；条款由打包的 NOTICE/LICENSE 文件提供，当前无法加载。请重试或检查打包的第三方声明。",
+                        "The license notice for ${target.name} is not listed in the acknowledgments; its clauses are supplied by the packaged NOTICE/LICENSE files and could not be loaded. Retry, or check the packaged third-party notices.",
+                    ),
                 )
             }
             if (!packagedSource(recorded)) {
                 // This attribution has no shipped packaged source; the entry stays listed with its real
                 // ownership, but a retry button cannot recover an absent seam, so failure is non-retryable.
                 return Failed(
-                    "No packaged license notice for ${recorded.name} ships in this build; its clauses " +
-                        "are supplied by the native NOTICE/LICENSE seam when available.",
+                    MainUiCopy().text(
+                        "本版本未打包 ${recorded.name} 的许可声明；其条款在打包的 NOTICE/LICENSE 文件可用时由打包层提供。",
+                        "No packaged license notice for ${recorded.name} ships in this build; its clauses are supplied by the packaged NOTICE/LICENSE files when available.",
+                    ),
                     retryable = false,
                 )
             }
             val body = reader.read(recorded)?.trim().orEmpty()
             return if (body.isBlank()) {
                 Failed(
-                    "Packaged license notice for ${recorded.name} could not be read. Retry, or check " +
-                        "the packaged third-party notices.",
+                    MainUiCopy().text(
+                        "打包的 ${recorded.name} 许可声明无法读取。请重试或检查打包的第三方声明。",
+                        "The packaged license notice for ${recorded.name} could not be read. Retry, or check the packaged third-party notices.",
+                    ),
                 )
             } else {
-                Ready("${recorded.name}\nLicense: ${recorded.license}\n\n$body")
+                val licenseLabel = MainUiCopy().text("许可", "License")
+                Ready("${recorded.name}\n$licenseLabel: ${recorded.license}\n\n$body")
             }
         }
 
@@ -235,11 +260,15 @@ sealed interface LicenseDetailLoad {
             val body = reader.read(PrivacyPolicyTarget)?.trim().orEmpty()
             return if (body.isBlank()) {
                 Failed(
-                    "隐私政策正文尚未打包到本版本；当前版本不提供政策协议正文。",
+                    MainUiCopy().text(
+                        "隐私政策正文尚未打包到本版本；当前版本不提供政策协议正文。",
+                        "The privacy policy body has not been packaged in this build; this version does not ship the policy text.",
+                    ),
                     retryable = false,
                 )
             } else {
-                Ready("Privacy policy\n\n$body")
+                val policyLabel = MainUiCopy().text("隐私政策", "Privacy policy")
+                Ready("$policyLabel\n\n$body")
             }
         }
     }

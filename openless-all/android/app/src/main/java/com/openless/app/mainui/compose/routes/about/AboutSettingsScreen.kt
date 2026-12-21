@@ -1,7 +1,9 @@
 package com.openless.app.mainui.compose.routes.about
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +60,8 @@ private object AboutCopy {
         get() = MainUiCopy().text("重试加载许可", "Retry loading license")
     val loadingLicense: String
         get() = MainUiCopy().text("正在加载许可…", "Loading license…")
+    val loadingPrivacy: String
+        get() = MainUiCopy().text("正在加载隐私政策…", "Loading privacy policy…")
     val helpAndAbout: String
         get() = MainUiCopy().text("帮助与关于", "Help & about")
 }
@@ -69,11 +73,13 @@ private object AboutCopy {
 @Composable
 internal fun HelpSettingsScreen(
     modifier: Modifier = Modifier,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
         title = AboutSettingsEntry.Help.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Help)),
+        scroll = scroll,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -113,12 +119,14 @@ internal fun ReleaseNotesSettingsScreen(
     version: AboutVersionInfo,
     modifier: Modifier = Modifier,
     featureBullets: List<String> = emptyList(),
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
         title = AboutSettingsEntry.ReleaseNotes.title,
         modifier = modifier.fillMaxSize()
             .testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.ReleaseNotes)),
+        scroll = scroll,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -151,15 +159,17 @@ internal fun PrivacySettingsScreen(
     modifier: Modifier = Modifier,
     licenseLoad: LicenseDetailLoad = LicenseDetailLoad.Loading,
     onRetry: () -> Unit = {},
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
         title = AboutSettingsEntry.Privacy.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Privacy)),
+        scroll = scroll,
     ) {
         when (licenseLoad) {
             LicenseDetailLoad.Loading -> androidx.compose.foundation.text.BasicText(
-                text = "正在加载隐私政策…",
+                text = AboutCopy.loadingPrivacy,
                 style = tokens.typography.body,
             )
             is LicenseDetailLoad.Ready -> OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -203,12 +213,14 @@ internal fun LicensesSettingsScreen(
     attributions: LicenseAttributions,
     onOpenLicense: (LicenseDetail) -> Unit,
     modifier: Modifier = Modifier,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val tokens = OpenLessTheme.tokens
     val details = attributions.details
     OpenLessLargeTitlePage(
         title = AboutSettingsEntry.Licenses.title,
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Licenses)),
+        scroll = scroll,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
