@@ -249,6 +249,9 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         super.onResume()
         resumed = true
         if (hostMode == HostMode.COMPOSE) {
+            // The system IME picker can cancel or close without an Activity result, only
+            // restoring focus; onResume still fires on return, so the host clears busy and
+            // re-queries capability instead of leaving the portal request stuck busy.
             composeHost?.onReturnToForeground()
             recording?.setVisible(recordingVisibilityToken, false)
             return

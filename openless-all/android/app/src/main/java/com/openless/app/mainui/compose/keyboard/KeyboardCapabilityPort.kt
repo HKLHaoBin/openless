@@ -83,13 +83,15 @@ internal class AndroidKeyboardCapabilityPort(
         if (defaultId.isNullOrBlank()) {
             AvailabilityState.Unknown
         } else {
-            // Parse the registered IME component and compare package and class
-            // exactly. A malformed record such as `com.openless.app/` does not
-            // match; an unparsable record reports Unknown instead of Unavailable.
+            // Parse the registered IME component and compare package and class exactly,
+            // case-sensitively. A malformed record such as `com.openless.app/` does not
+            // match; an unparsable record reports Unknown instead of Unavailable. The
+            // manifest registers `.OpenLessImeService`, so a lowercase service fragment
+            // such as `.openlessimeservice` must not be accepted.
             val component = ComponentName.unflattenFromString(defaultId)
                 ?: return AvailabilityState.Unknown
-            val matches = component.packageName.equals(IME_SERVICE_PACKAGE, ignoreCase = true) &&
-                component.className.equals(IME_SERVICE_CLASS, ignoreCase = true)
+            val matches = component.packageName == IME_SERVICE_PACKAGE &&
+                component.className == IME_SERVICE_CLASS
             matches.toAvailability()
         }
     }.getOrDefault(AvailabilityState.Unknown)
@@ -122,10 +124,13 @@ internal class AndroidKeyboardCapabilityPort(
     }.getOrDefault(false)
 
     override fun openDefaultKeyboardPicker(): Boolean = runCatching {
-        val intent = Intent(Settings.ACTION_INPUT_METHOD_PICKER)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.packageManager.resolveActivity(intent, 0) ?: return false
-        context.startActivity(intent)
+        // The system IME picker is opened through the InputMethodManager framework entry
+        // (`showInputMethodPicker()`), not as a `Settings.ACTION_INPUT_METHOD_PICKER`
+        // Activity intent. The manager service lookup itself can return null; a missing
+        // manager or a thrown framework call reports false so the host retains the previous
+        // capability record and surfaces the retryable error.
+        val manager = inputMethodManager ?: return false
+        manager.showInputMethodPicker()
         true
     }.getOrDefault(false)
 

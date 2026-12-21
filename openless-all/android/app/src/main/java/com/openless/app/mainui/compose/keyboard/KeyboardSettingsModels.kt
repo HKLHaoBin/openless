@@ -34,6 +34,8 @@ data class KeyboardCapabilityState(
      * retryable error, not a silent failure. Null means no launch error.
      */
     val launchError: String? = null,
+    /** The original failed action, retained so the retry row replays the same entry. Null when no error. */
+    val failedAction: KeyboardSettingsIntent? = null,
 ) {
     val enabledLabel: String
         get() = stateLabel(enabled)
@@ -46,11 +48,13 @@ data class KeyboardCapabilityState(
         default: AvailabilityState = this.default,
         openingSystemSettings: Boolean = this.openingSystemSettings,
         launchError: String? = this.launchError,
+        failedAction: KeyboardSettingsIntent? = this.failedAction,
     ): KeyboardCapabilityState = copy(
         enabled = enabled,
         default = default,
         openingSystemSettings = openingSystemSettings,
         launchError = launchError,
+        failedAction = failedAction,
     )
 
     private fun stateLabel(state: AvailabilityState): String = when (state) {
@@ -90,7 +94,11 @@ sealed interface KeyboardSettingsIntent {
     data object SystemSettingsReturned : KeyboardSettingsIntent
 
     /** The portal request could not be launched; capability state is unchanged and the result is unknown pending a new query. */
-    data class SystemSettingsUnavailable(val message: String) : KeyboardSettingsIntent
+    data class SystemSettingsUnavailable(
+        val message: String,
+        /** The original failed action, so the retry row replays the same portal, picker or native settings entry. */
+        val failedAction: KeyboardSettingsIntent,
+    ) : KeyboardSettingsIntent
 
     /** Clear the retained launch error after the user retries the portal. */
     data object ClearLaunchError : KeyboardSettingsIntent
@@ -176,28 +184,28 @@ fun reduceKeyboardSettings(
     KeyboardSettingsIntent.Refresh -> KeyboardSettingsReduction(state, KeyboardSettingsEffect.QueryState)
 
     KeyboardSettingsIntent.OpenSystemSettings,
-    KeyboardSettingsIntent.ChooseDefaultKeyboard -> {
+    KeyboardSettingsIntent.ChooseDefaultKeyboard,
+    KeyboardSettingsIntent.OpenKeyboardSettings -> {
         // Launch capability is decoupled from the query result: even when both records
-        // are Unknown, the system portal/picker remains openable; busy is entered only
-        // after the reducer commits a launch effect, and repeated taps stay idle in busy.
+        // are Unknown, the system portal/picker/native settings entry remains openable;
+        // busy is entered only after the reducer commits a launch effect, and repeated
+        // taps stay idle in busy.
         if (state.keyboard.openingSystemSettings) {
             KeyboardSettingsReduction(state, null)
         } else {
             val nextKeyboard = state.keyboard.copyCapability(
                 openingSystemSettings = true,
                 launchError = null,
+                failedAction = null,
             )
-            val effect = if (intent is KeyboardSettingsIntent.ChooseDefaultKeyboard) {
-                KeyboardSettingsEffect.ChooseDefaultKeyboard
-            } else {
-                KeyboardSettingsEffect.OpenSystemSettings
+            val effect = when (intent) {
+                KeyboardSettingsIntent.ChooseDefaultKeyboard -> KeyboardSettingsEffect.ChooseDefaultKeyboard
+                KeyboardSettingsIntent.OpenKeyboardSettings -> KeyboardSettingsEffect.OpenKeyboardSettings
+                KeyboardSettingsIntent.OpenSystemSettings -> KeyboardSettingsEffect.OpenSystemSettings
             }
             KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), effect)
         }
     }
-
-    KeyboardSettingsIntent.OpenKeyboardSettings ->
-        KeyboardSettingsReduction(state, KeyboardSettingsEffect.OpenKeyboardSettings)
 
     KeyboardSettingsIntent.SystemSettingsReturned -> {
         // Return from the system portal: clear the busy flag and re-query. Old
@@ -208,19 +216,30 @@ fun reduceKeyboardSettings(
 
     is KeyboardSettingsIntent.SystemSettingsUnavailable -> {
         // Keep the previous capability record and mirrored preferences; expose the
-        // failure as a retained, accessible error with a retryable portal action.
+        // failure as a retained, accessible error with the original failed action so the
+        // retry row replays the same portal, picker or native settings entry.
         val settled = state.keyboard.copyCapability(
             openingSystemSettings = false,
             launchError = intent.message,
+            failedAction = intent.failedAction,
         )
         KeyboardSettingsReduction(state.copy(keyboard = settled), null)
     }
 
     KeyboardSettingsIntent.ClearLaunchError -> {
-        val cleared = state.keyboard.copyCapability(launchError = null)
+        val cleared = state.keyboard.copyCapability(launchError = null, failedAction = null)
         KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
     }
 }
+
+/**
+ * Replay the action that produced a retained launch error. The reducer clears the busy
+ * flag and the retained error, then re-enters busy for the same original portal, picker
+ * or native settings entry; the capability record and mirrored preferences stay untouched.
+ */
+fun KeyboardSettingsState.retryFailedAction(
+    failedAction: KeyboardSettingsIntent,
+): KeyboardSettingsReduction = reduceKeyboardSettings(this, failedAction)
 
 /** Apply a fresh capability record returned by the native seam. Out-of-generation results are dropped by the owner. */
 fun KeyboardSettingsState.applyCapability(

@@ -74,13 +74,59 @@ class KeyboardSettingsContractTest {
         val previous = keyboardState(AvailabilityState.Available, AvailabilityState.Unknown, opening = true)
         val settled = reduceKeyboardSettings(
             previous,
-            KeyboardSettingsIntent.SystemSettingsUnavailable("系统设置页面暂时无法打开，请重试"),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "系统设置页面暂时无法打开，请重试",
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
         )
         assertFalse(settled.state.keyboard.openingSystemSettings)
         assertEquals(AvailabilityState.Available, settled.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unknown, settled.state.keyboard.default)
         assertEquals("系统设置页面暂时无法打开，请重试", settled.state.keyboard.launchError)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, settled.state.keyboard.failedAction)
         assertNull(settled.effect)
+    }
+
+    @Test
+    fun retryReplaysOriginalFailedActionWithoutRewritingCapabilityRecord() {
+        val failedPicker = keyboardState(
+            AvailabilityState.Available,
+            AvailabilityState.Unknown,
+            opening = false,
+            launchError = "输入法选择器暂时无法打开，请重试",
+        ).let { state ->
+            state.copy(
+                keyboard = state.keyboard.copyCapability(
+                    failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                ),
+            )
+        }
+        val retry = failedPicker.retryFailedAction(KeyboardSettingsIntent.ChooseDefaultKeyboard)
+        assertTrue(retry.state.keyboard.openingSystemSettings)
+        assertNull(retry.state.keyboard.launchError)
+        assertNull(retry.state.keyboard.failedAction)
+        assertEquals(AvailabilityState.Available, retry.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Unknown, retry.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, retry.effect)
+
+        val failedNativeSettings = keyboardState(
+            AvailabilityState.Unavailable,
+            AvailabilityState.Available,
+            opening = false,
+            launchError = "键盘设置页面暂时无法打开，请重试",
+        ).let { state ->
+            state.copy(
+                keyboard = state.keyboard.copyCapability(
+                    failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+                ),
+            )
+        }
+        val nativeRetry = failedNativeSettings.retryFailedAction(KeyboardSettingsIntent.OpenKeyboardSettings)
+        assertNull(nativeRetry.state.keyboard.launchError)
+        assertNull(nativeRetry.state.keyboard.failedAction)
+        assertEquals(AvailabilityState.Unavailable, nativeRetry.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Available, nativeRetry.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.OpenKeyboardSettings, nativeRetry.effect)
     }
 
     @Test
@@ -187,19 +233,49 @@ class KeyboardSettingsContractTest {
         assertTrue(port.contains("openDefaultKeyboardPicker()"))
         assertTrue(port.contains("openKeyboardSettingsActivity()"))
 
-        // Default IME comparison parses the registered component instead of a package prefix.
+        // Default IME comparison parses the registered component instead of a package prefix,
+        // case-sensitively: package and class equality must not use ignoreCase, and the picker
+        // uses the InputMethodManager framework entry rather than a picker Activity intent.
         assertTrue(port.contains("ComponentName.unflattenFromString"))
-        assertTrue(port.contains("component.packageName.equals(IME_SERVICE_PACKAGE"))
-        assertTrue(port.contains("component.className.equals(IME_SERVICE_CLASS"))
+        assertTrue(port.contains("component.packageName == IME_SERVICE_PACKAGE"))
+        assertTrue(port.contains("component.className == IME_SERVICE_CLASS"))
+        assertFalse(port.contains("ignoreCase = true"))
+        assertTrue(port.contains("showInputMethodPicker()"))
+        assertFalse(port.contains("Settings.ACTION_INPUT_METHOD_PICKER"))
 
         // Unknown is explicit; success is never inferred from a request.
         assertTrue(models.contains("AvailabilityState.Unknown"))
         assertFalse(models.contains("default -> AvailabilityState.Available"))
 
-        // The screen exposes the real system picker entry, native settings entry and retryable error.
+        // Real action binding: the three screen action tags map to the declared reducer
+        // effects, and the retained error row replays the stored failed action instead of a
+        // hard-coded portal intent. Assertions bind the stable tag constants to the reducer
+        // outputs directly; source-label string lookup is not used.
+        assertEquals(
+            KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ).effect,
+        )
+        assertEquals(
+            KeyboardSettingsEffect.OpenSystemSettings,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.OpenSystemSettings,
+            ).effect,
+        )
+        assertEquals(
+            KeyboardSettingsEffect.OpenKeyboardSettings,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.OpenKeyboardSettings,
+            ).effect,
+        )
         assertTrue(screen.contains(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD))
         assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS))
         assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
+        assertTrue(screen.contains("failedAction"))
         assertTrue(models.contains("applyTypingPreferences"))
 
         // Shared destination: both entries map to the same keyboard screen.
@@ -209,6 +285,35 @@ class KeyboardSettingsContractTest {
         assertTrue(links.contains("SettingsEntry.Typing, SettingsEntry.Installation -> null"))
         assertTrue(secondary.contains("entry == SettingsEntry.Typing || entry == SettingsEntry.Installation"))
         assertTrue(secondary.contains("KeyboardSettingsScreen("))
+    }
+
+    @Test
+    fun defaultImeComponentMatchingIsCaseSensitiveAndRejectsInvalidRecords() {
+        // The matching predicate mirrors the port's exact ComponentName comparison; this
+        // contract covers the short name, full canonical name, a different case fragment and
+        // an unparsable record as disconnect counterexamples.
+        val packageName = "com.openless.app"
+        val serviceClass = "com.openless.app.OpenLessImeService"
+
+        fun matches(flatId: String): Boolean {
+            val component = android.content.ComponentName.unflattenFromString(flatId) ?: return false
+            return component.packageName == packageName && component.className == serviceClass
+        }
+
+        // Full canonical component: match.
+        assertTrue(matches("$packageName/$serviceClass"))
+        // Lowercase service fragment: must not match the manifest's `OpenLessImeService`.
+        assertFalse(matches("$packageName/com.openless.app.openlessimeservice"))
+        // Case-mismatched class: disconnected.
+        assertFalse(matches("$packageName/com.openless.app.OPENLESSIMESERVICE"))
+        // Short class fragment without the canonical package prefix: disconnected.
+        assertFalse(matches("$packageName/.OpenLessImeService"))
+        // Different package: disconnected.
+        assertFalse(matches("com.other.app/com.openless.app.OpenLessImeService"))
+        // Malformed / unparsable records: disconnected rather than guessed as available.
+        assertFalse(matches("com.openless.app/"))
+        assertFalse(matches(""))
+        assertFalse(matches("com.openless.app:OpenLessImeService"))
     }
 
     private fun locateKeyboardRoot(): Path {

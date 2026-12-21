@@ -246,9 +246,12 @@ class ComposeMainHost(
     }
 
     /**
-     * Re-query IME capability after the app returns to the foreground, including
-     * after the system input-method settings portal closes. The previous
-     * capability record stays visible until the seam supplies a fresh result.
+     * Re-query IME capability after the app returns to the foreground, including after the
+     * system input-method settings portal or picker closes. The system picker can dismiss
+     * without an Activity result (cancel, or a close that only restores focus); in that
+     * case `onResume` still fires, so the return intent clears the busy flag and re-queries
+     * the capability record. The previous record stays visible until the seam supplies a
+     * fresh result.
      */
     fun onReturnToForeground() {
         if (closed) return
@@ -415,16 +418,20 @@ class ComposeMainHost(
                         val enabled = keyboardPort.queryEnabled()
                         val default = keyboardPort.queryDefault()
                         val preferences = keyboardPort.queryTypingPreferences()
-                        stateHolder.value = stateHolder.value.copy(
-                            keyboard = stateHolder.value.keyboard.applyCapability(enabled, default),
-                        )
-                        stateHolder.value = stateHolder.value.applyTypingPreferences(
+                        // Both the capability record and the mirrored preferences are applied to
+                        // the same immutable [KeyboardSettingsState] snapshot: the preference
+                        // extension receives the typed settings state (not the host state holder),
+                        // and the merged result is written back once so enabled/default and the
+                        // four mirrored preferences survive a single query.
+                        val capabilityApplied = stateHolder.value.keyboard.applyCapability(enabled, default)
+                        val merged = capabilityApplied.applyTypingPreferences(
                             hapticEnabled = preferences.hapticEnabled,
                             cloudPinyinEnabled = preferences.cloudPinyinEnabled,
                             publicDictionaryUpdates = preferences.publicDictionaryUpdates,
                             englishSuggestionsEnabled = preferences.englishSuggestionsEnabled,
                             available = preferences.readable,
                         )
+                        stateHolder.value = stateHolder.value.copy(keyboard = merged)
                     }
                     KeyboardSettingsEffect.OpenSystemSettings -> {
                         val opened = keyboardPort.openSystemSettings()
@@ -432,7 +439,10 @@ class ComposeMainHost(
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
-                                    KeyboardSettingsIntent.SystemSettingsUnavailable("系统设置页面暂时无法打开，请重试"),
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = "系统设置页面暂时无法打开，请重试",
+                                        failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+                                    ),
                                 ).state,
                             )
                         }
@@ -443,7 +453,10 @@ class ComposeMainHost(
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
-                                    KeyboardSettingsIntent.SystemSettingsUnavailable("输入法选择器暂时无法打开，请重试"),
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = "输入法选择器暂时无法打开，请重试",
+                                        failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                                    ),
                                 ).state,
                             )
                         }
@@ -454,7 +467,10 @@ class ComposeMainHost(
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
-                                    KeyboardSettingsIntent.SystemSettingsUnavailable("键盘设置页面暂时无法打开，请重试"),
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = "键盘设置页面暂时无法打开，请重试",
+                                        failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+                                    ),
                                 ).state,
                             )
                         }

@@ -14,7 +14,6 @@ import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
-import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 
 /**
@@ -119,6 +118,7 @@ internal fun KeyboardSettingsScreen(
         }
 
         state.keyboard.launchError?.let { message ->
+            val failedAction = state.keyboard.failedAction
             OpenLessListActionRow(
                 title = "系统设置打开失败",
                 subtitle = message,
@@ -126,7 +126,7 @@ internal fun KeyboardSettingsScreen(
                 enabled = !busy,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
-                onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
+                onClick = failedAction?.let { action -> { onIntent(action) } },
             )
         }
 
@@ -150,23 +150,15 @@ private fun TypingPreferenceRow(
     onIntent: (KeyboardSettingsIntent) -> Unit,
 ) {
     val busy = state.keyboard.openingSystemSettings
+    // Mirrored preferences are read-only on this destination: the row exposes the explicit
+    // readable/unknown value and navigates to the native keyboard settings page for writes.
+    // There is no local switch callback; a tap on the row opens the native settings entry.
     OpenLessListActionRow(
         title = title,
         subtitle = if (state.typing.readable) null else "偏好暂不可读，未使用默认值填充",
         value = state.typing.switchLabel(checked),
         enabled = state.typing.readable && !busy,
         modifier = Modifier.testTag(tag),
-        trailing = if (state.typing.readable) {
-            {
-                OpenLessSwitch(
-                    checked = checked,
-                    enabled = !busy,
-                    onCheckedChange = { /* Mirrored read-only row; writes persist on the native settings page. */ },
-                )
-            }
-        } else {
-            null
-        },
         onClick = if (state.typing.readable) {
             { onIntent(KeyboardSettingsIntent.OpenKeyboardSettings) }
         } else {
