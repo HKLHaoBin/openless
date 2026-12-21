@@ -73,9 +73,23 @@ class KeyboardComponentNameMatchTest {
             parseRegisteredImeComponent("com.openless.app/com.openless.app.OpenLessImeService")
                 is ImeComponentParseResult.Component,
         )
-        assertTrue(
-            parseRegisteredImeComponent("com.other.app/com.openless.app.OpenLessImeService")
-                is ImeComponentParseResult.ParseFailure,
-        )
+    }
+
+    @Test
+    fun cleanlyParsedForeignComponentIsConnectedButNotParseFailure() {
+        // A validly flattened component belonging to another keyboard parses to Component;
+        // the match predicate rejects it. The production queryDefault path reports such a
+        // record as Unavailable (an explicit "no"), not Unknown: cancelling the picker while
+        // another keyboard remains the default must not leave the destination guessing. Only
+        // unparsable records land in ParseFailure.
+        val foreignKeyboard = "com.other.ime/com.other.ime.OtherKeyboard"
+        val foreignParsed = parseRegisteredImeComponent(foreignKeyboard)
+        assertTrue(foreignParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(foreignKeyboard))
+
+        val mismatchedPackage = "com.other.app/com.openless.app.OpenLessImeService"
+        val mismatchedParsed = parseRegisteredImeComponent(mismatchedPackage)
+        assertTrue(mismatchedParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(mismatchedPackage))
     }
 }

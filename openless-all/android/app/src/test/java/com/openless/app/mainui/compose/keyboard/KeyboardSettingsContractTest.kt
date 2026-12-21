@@ -6,6 +6,7 @@ import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -335,39 +336,68 @@ class KeyboardSettingsContractTest {
         // Intent action constant is constructed in production code.
         assertFalse(port.contains("ACTION_INPUT_METHOD_PICKER"))
 
+        // Parse and match are separate steps: an unparsable record stays ParseFailure and
+        // maps to Unknown, while a cleanly parsed foreign component reaches the match
+        // predicate and maps to Unavailable (explicit "no") instead of Unknown.
+        assertTrue(port.contains("componentMatchesRegisteredIme"))
+        assertTrue(port.contains("AvailabilityState.Unavailable"))
+
         // Unknown is explicit; success is never inferred from a request.
         assertTrue(models.contains("AvailabilityState.Unknown"))
         assertFalse(models.contains("default -> AvailabilityState.Available"))
 
-        // Real action binding: each production screen tag constant is mapped to the exact
-        // intent its onClick emits, and that intent reduces to its own declared effect. The
-        // bindings below pair tag constant → intent → effect explicitly, so swapping or
-        // deleting a screen callback would break the matching tag/intent pair instead of
-        // leaving the assertion satisfied by a bare label-name search. The retained error
-        // row tag likewise replays the stored failed action rather than a hard-coded portal
-        // intent.
-        val tagBindings = listOf(
-            Triple(
-                KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS,
-                KeyboardSettingsIntent.OpenSystemSettings,
-                KeyboardSettingsEffect.OpenSystemSettings,
-            ),
-            Triple(
-                KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD,
-                KeyboardSettingsIntent.ChooseDefaultKeyboard,
-                KeyboardSettingsEffect.ChooseDefaultKeyboard,
-            ),
-            Triple(
-                KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS,
-                KeyboardSettingsIntent.OpenKeyboardSettings,
-                KeyboardSettingsEffect.OpenKeyboardSettings,
-            ),
-        )
-        for ((tag, intent, effect) in tagBindings) {
-            // The tag constant is referenced by identifier at the screen call site.
-            assertTrue(screen.contains("KeyboardCapabilityState.$tag"))
-            // The intent emitted for that tag reduces to its own effect.
-            assertEquals(effect, reduceKeyboardSettings(KeyboardSettingsState(), intent).effect)
+        // Preference readability requires real stored evidence for every mirrored row: the
+        // port checks each key with contains() and marks the record readable only when all
+        // four keys are present; an empty store or a partially missing store stays unreadable.
+        assertTrue(port.contains("prefs.contains(it)"))
+        assertTrue(port.contains("readable = allKeysPresent"))
+
+        val host = root.parent.resolve("host/ComposeMainHost.kt").readText()
+
+        // Real action binding: each production screen tag constant is paired with the exact
+        // intent its onClick emits, that intent reduces to its own declared effect, and the
+        // host effect branch calls the matching keyboard port method. The screen window and
+        // host branch are inspected from production source, so swapping or deleting a screen
+        // callback (or rewiring a host branch to another port method) breaks the matching
+        // tag/intent/effect/port pair instead of passing a bare reducer-only lookup.
+        for (binding in actionBindings) {
+            val tagRegex = Regex("testTag\\(KeyboardCapabilityState\\.${binding.tagConst}\\)")
+            val tagMatch = tagRegex.find(screen)
+            assertNotNull(tagMatch)
+            val nextTag = Regex("testTag\\(KeyboardCapabilityState\\.").find(screen, tagMatch!!.range.last + 1)
+            val blockEnd = nextTag?.range?.first ?: screen.length
+            val screenBlock = screen.substring(tagMatch.range.first, blockEnd)
+
+            // The onClick tied to this tag emits the expected intent and no other entry's intent.
+            assertTrue(
+                Regex("onIntent\\(KeyboardSettingsIntent\\.${binding.intentName}\\)")
+                    .containsMatchIn(screenBlock),
+            )
+            actionBindings.filter { it != binding }.forEach { other ->
+                assertFalse(
+                    Regex("onIntent\\(KeyboardSettingsIntent\\.${other.intentName}\\)")
+                        .containsMatchIn(screenBlock),
+                )
+            }
+
+            // Reducer mapping: the emitted intent reduces to its own declared effect.
+            assertEquals(
+                effectFor(binding.effectName),
+                reduceKeyboardSettings(KeyboardSettingsState(), intentFor(binding.intentName)).effect,
+            )
+
+            // Host branch: the effect calls the matching port method and no other port method.
+            // The branch body is bounded at the next effect header so the check cannot reach
+            // into another entry's branch when a callback or port method is swapped.
+            val branchBody = hostBranchBody(host, binding.effectName)
+            assertTrue(
+                Regex("keyboardPort\\.${binding.portMethod}\\(").containsMatchIn(branchBody),
+            )
+            actionBindings.filter { it != binding }.forEach { other ->
+                assertFalse(
+                    Regex("keyboardPort\\.${other.portMethod}\\(").containsMatchIn(branchBody),
+                )
+            }
         }
         // Disconnected-binding and swapped-callback counterexamples: a launch intent must not
         // resolve to another entry's effect. The picker intent is never mapped to the
@@ -402,13 +432,18 @@ class KeyboardSettingsContractTest {
                 KeyboardSettingsIntent.ChooseDefaultKeyboard,
             ).effect,
         )
-        // A disconnected counterexample: the error-row tag must bind to the stored failed
-        // action, and no screen tag may reuse another entry's intent.
-        assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
+        // The retained error row tag binds to the stored failed action; the error semantics
+        // text carries the failure event number so consecutive failures announce a distinct
+        // accessible node even when message and action are unchanged.
+        val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.${KeyboardCapabilityState.ERROR_LAUNCH_FAILED}")
+        assertTrue(errorTagRegex.containsMatchIn(screen))
         assertTrue(screen.contains("failedAction"))
-        // The system-settings portal tag is the primary first entry; its emitted intent and
-        // effect are the portal pair, not the picker or native-settings pair.
-        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS))
+        val errorLetMatch = Regex("state\\.keyboard\\.launchError\\?\\.let").find(screen)
+        assertNotNull(errorLetMatch)
+        val errorNextTag = Regex("testTag\\(KeyboardCapabilityState\\.").find(screen, errorTagRegex.find(screen)!!.range.last + 1)
+        val errorBlock = screen.substring(errorLetMatch!!.range.first, errorNextTag?.range?.first ?: screen.length)
+        assertTrue(errorBlock.contains("failureEvent"))
+        assertTrue(Regex("error\\(accessibleError\\)").containsMatchIn(errorBlock))
         // The destination emits a Refresh on entry composition; the host's portal-return
         // flag is untouched, so the foreground/focus return event stays single-shot.
         assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))
@@ -421,6 +456,91 @@ class KeyboardSettingsContractTest {
         assertTrue(links.contains("SettingsEntry.Typing, SettingsEntry.Installation -> null"))
         assertTrue(secondary.contains("entry == SettingsEntry.Typing || entry == SettingsEntry.Installation"))
         assertTrue(secondary.contains("KeyboardSettingsScreen("))
+    }
+
+    @Test
+    fun repeatedFailureAdvancesEventRetryReplaysOriginalAndClearResetsEvent() {
+        // Two consecutive failures of the same entry settle to the same message and action;
+        // the failure event still advances so the accessible error node text differs. The
+        // retry replays the original stored action, and cancelling/clearing the error resets
+        // the event back to zero.
+        val message = "系统设置页面暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        val second = reduceKeyboardSettings(
+            first.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertNotEquals(first.state.keyboard.failureEvent, second.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, second.state.keyboard.failedAction)
+
+        val retry = second.state.retryFailedAction(second.state.keyboard.failedAction!!)
+        assertTrue(retry.state.keyboard.openingSystemSettings)
+        assertNull(retry.state.keyboard.launchError)
+        assertNull(retry.state.keyboard.failedAction)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retry.effect)
+
+        val cleared = reduceKeyboardSettings(second.state, KeyboardSettingsIntent.ClearLaunchError)
+        assertEquals(0L, cleared.state.keyboard.failureEvent)
+        assertNull(cleared.state.keyboard.launchError)
+        assertNull(cleared.state.keyboard.failedAction)
+    }
+
+    private data class ActionBinding(
+        val tagConst: String,
+        val intentName: String,
+        val effectName: String,
+        val portMethod: String,
+    )
+
+    private val actionBindings = listOf(
+        ActionBinding(
+            "ACTION_OPEN_SYSTEM_SETTINGS",
+            "OpenSystemSettings",
+            "OpenSystemSettings",
+            "openSystemSettings",
+        ),
+        ActionBinding(
+            "ACTION_CHOOSE_DEFAULT_KEYBOARD",
+            "ChooseDefaultKeyboard",
+            "ChooseDefaultKeyboard",
+            "openDefaultKeyboardPicker",
+        ),
+        ActionBinding(
+            "ACTION_OPEN_KEYBOARD_SETTINGS",
+            "OpenKeyboardSettings",
+            "OpenKeyboardSettings",
+            "openKeyboardSettingsActivity",
+        ),
+    )
+
+    private fun hostBranchBody(host: String, effectName: String): String {
+        val header = Regex("KeyboardSettingsEffect\\.$effectName -> \\{")
+        val start = header.find(host) ?: error("Missing host branch $effectName")
+        val next = Regex("KeyboardSettingsEffect\\.").find(host, start.range.last + 1)
+        return host.substring(start.range.first, next?.range?.first ?: host.length)
+    }
+
+    private fun intentFor(name: String): KeyboardSettingsIntent = when (name) {
+        "OpenSystemSettings" -> KeyboardSettingsIntent.OpenSystemSettings
+        "ChooseDefaultKeyboard" -> KeyboardSettingsIntent.ChooseDefaultKeyboard
+        "OpenKeyboardSettings" -> KeyboardSettingsIntent.OpenKeyboardSettings
+        else -> error("Unknown keyboard intent $name")
+    }
+
+    private fun effectFor(name: String): KeyboardSettingsEffect = when (name) {
+        "OpenSystemSettings" -> KeyboardSettingsEffect.OpenSystemSettings
+        "ChooseDefaultKeyboard" -> KeyboardSettingsEffect.ChooseDefaultKeyboard
+        "OpenKeyboardSettings" -> KeyboardSettingsEffect.OpenKeyboardSettings
+        else -> error("Unknown keyboard effect $name")
     }
 
     private fun locateKeyboardRoot(): Path {

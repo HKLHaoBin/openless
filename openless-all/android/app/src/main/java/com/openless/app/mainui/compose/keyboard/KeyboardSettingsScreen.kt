@@ -70,6 +70,17 @@ internal fun KeyboardSettingsScreen(
         }
         state.keyboard.launchError?.let { message ->
             val failedAction = state.keyboard.failedAction
+            val failureEvent = state.keyboard.failureEvent
+            // The accessible error text carries the failure event number so two consecutive
+            // failures that settle to the same message and action still produce a distinct
+            // semantics node: a screen reader announces the second failure instead of
+            // skipping an unchanged live-region text. The plain subtitle keeps the original
+            // message for sighted users.
+            val accessibleError = if (failureEvent > 0L) {
+                "$message（第 $failureEvent 次失败）"
+            } else {
+                message
+            }
             OpenLessListActionRow(
                 title = "系统设置打开失败",
                 subtitle = message,
@@ -79,7 +90,7 @@ internal fun KeyboardSettingsScreen(
                 modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
                 semanticsModifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
-                    error(message)
+                    error(accessibleError)
                 },
                 onClick = failedAction?.let { action -> { onIntent(action) } },
             )
