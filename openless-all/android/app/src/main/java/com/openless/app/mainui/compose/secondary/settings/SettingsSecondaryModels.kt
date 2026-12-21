@@ -925,9 +925,19 @@ private fun reduceAdmittedIntent(
     is SettingsSecondaryIntent.SetKeyboardHeight -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(heightPercent = KeyboardHeight.clamp(intent.percent))),
     )
-    is SettingsSecondaryIntent.SetVoiceButtonPosition -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(voiceButtonPosition = intent.position)),
-    )
+    is SettingsSecondaryIntent.SetVoiceButtonPosition -> {
+        // A cancelled/consumed gesture can surface a spurious release through the pinned segmented
+        // control. The screen guard locks the accepted index across the press/release cycle; this
+        // reducer seam treats a release for the already-selected position as a non-actionable
+        // no-op: the preview state stays unchanged and no AutoSave effect is emitted.
+        if (intent.position == state.keyboard.voiceButtonPosition) {
+            SettingsSecondaryReduction(state)
+        } else {
+            state.changeAndSave(
+                state.copy(keyboard = state.keyboard.copy(voiceButtonPosition = intent.position)),
+            )
+        }
+    }
     is SettingsSecondaryIntent.SetVibration -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
     )

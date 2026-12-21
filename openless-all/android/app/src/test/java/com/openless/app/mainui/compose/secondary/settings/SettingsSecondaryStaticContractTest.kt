@@ -222,7 +222,7 @@ class SettingsSecondaryStaticContractTest {
         // Feature screens consume the glyph through the OpenLess design-system public facade;
         // the `designsystem.mochi` adapter import stays confined to the designsystem directory.
         assertTrue(screen.contains("OpenLessFixedGlyph(\"mic\""))
-        assertTrue(screen.contains("OpenLessFixedGlyph(\"chevron-up\""))
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"panel-bottom-close\""))
         assertFalse(screen.contains("designsystem.mochi.PosterGlyph"))
         // Mode capsule falls back to the wireframe default 口语精简 when no active style is bound.
         assertTrue(screen.contains("private const val KEYBOARD_PREVIEW_MODE_LABEL = \"口语精简\""))
@@ -235,6 +235,49 @@ class SettingsSecondaryStaticContractTest {
         assertEquals("右下角", DictusVoiceButtonPosition.BOTTOM_RIGHT.zhLabel)
         assertEquals("top-bar", DictusVoiceButtonPosition.TOP_BAR.stableId)
         assertEquals("bottom-right", DictusVoiceButtonPosition.BOTTOM_RIGHT.stableId)
+    }
+
+    @Test
+    fun previewUsesFullNonCompactSpecAndPositionGuardSuppressesCancelledRelease() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+
+        // Full (compact=false) wireframe top bar: a 56x39 halo around a 47x31 ring; the compact
+        // 38x25 / 31x19 boxes must not remain in the preview.
+        assertTrue(screen.contains(".size(56.dp, 39.dp)"))
+        assertTrue(screen.contains(".size(47.dp, 31.dp)"))
+        assertFalse(screen.contains(".size(38.dp, 25.dp)"))
+        assertFalse(screen.contains(".size(31.dp, 19.dp)"))
+        // Both microphone keys render the full-size 15 dp glyph; the compact 10 dp mic glyph is gone.
+        assertEquals(2, Regex("OpenLessFixedGlyph\\(\"mic\", 15\\.dp").findAll(screen).count())
+        assertFalse(screen.contains("OpenLessFixedGlyph(\"mic\", 10.dp"))
+        // Mode capsule carries the sparkles glyph and a chevron-down glyph instead of a text caret.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"sparkles\", 12.dp"))
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"chevron-down\", 10.dp"))
+        assertFalse(screen.contains("BasicText(\"▾\""))
+        // Language key uses the globe glyph; the ◎ text cap is removed.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"globe\", 15.dp"))
+        assertFalse(screen.contains("AuxiliaryCap(\"◎\""))
+        // Collapse pill uses the wireframe panel-close glyph at the full 14 dp size.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"panel-bottom-close\", 14.dp"))
+
+        // Position guard: commit only a segment differing from both the current selection and the
+        // last accepted index; the accepted index locks across the press/release cycle.
+        val row = screen.substringAfter("private fun VoicePositionRow(").substringBefore("private fun KeyboardHeightRow(")
+        assertTrue(row.contains("if (target == value || index == acceptedIndex.value) return@onSelect"))
+        assertTrue(row.contains("acceptedIndex.value = index"))
+        // No second pointer/gesture layer is introduced in the row; the pinned control library is untouched.
+        assertFalse(row.contains("pointerInput("))
+        assertFalse(row.contains("detectTapGestures("))
+
+        // Reducer seam: a release for the already-selected position leaves state unchanged with no
+        // AutoSave effect; the changeAndSave path runs only for a genuine different position.
+        val positionBranch = models.substringAfter("is SettingsSecondaryIntent.SetVoiceButtonPosition ->", "")
+            .substringBefore("is SettingsSecondaryIntent.SetVibration ->")
+        assertTrue(positionBranch.contains("if (intent.position == state.keyboard.voiceButtonPosition)"))
+        assertTrue(positionBranch.contains("SettingsSecondaryReduction(state)"))
+        assertFalse(positionBranch.trimStart().startsWith("state.changeAndSave("))
     }
 
     @Test

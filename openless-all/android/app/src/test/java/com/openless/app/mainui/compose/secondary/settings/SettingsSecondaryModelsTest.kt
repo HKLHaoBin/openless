@@ -988,6 +988,38 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun cancelledPositionReleaseKeepsPreviewUnchangedAndEmitsNoAutoSave() {
+        val initial = SettingsSecondaryUiState()
+        // Cancel type A: press another segment then a scroll/consumed cancel; cancel type B: drag
+        // across the split then an already-consumed synthetic up. Both arrive as a release for the
+        // current selection, which the reducer seam rejects as a non-actionable no-op: the preview
+        // state stays unchanged and no AutoSave effect is emitted.
+        val spuriousSameSegment = reduceSettingsSecondary(
+            initial,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.TOP_BAR),
+        )
+        assertEquals(initial, spuriousSameSegment.state)
+        assertNull(spuriousSameSegment.effect)
+
+        // A genuine tap commits exactly once and emits the typed AutoSave snapshot.
+        val committed = reduceSettingsSecondary(
+            initial,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(DictusVoiceButtonPosition.BOTTOM_RIGHT, committed.state.keyboard.voiceButtonPosition)
+        assertTrue(committed.effect is SettingsSecondaryEffect.AutoSave)
+
+        // A repeated release for the already committed segment after the real commit must not
+        // change the preview or save a second time; the next normal operation then still commits.
+        val repeated = reduceSettingsSecondary(
+            committed.state,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(committed.state, repeated.state)
+        assertNull(repeated.effect)
+    }
+
+    @Test
     fun persistedSnapshotKeepsKeyboardPreviewStateSeparateFromAppliedImeState() {
         val changed = reduceSettingsSecondary(
             SettingsSecondaryUiState(),

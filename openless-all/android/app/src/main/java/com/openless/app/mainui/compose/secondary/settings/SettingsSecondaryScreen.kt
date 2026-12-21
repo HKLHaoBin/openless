@@ -329,7 +329,7 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
             }
             PreviewKeyRow(rowHeight) {
                 AuxiliaryCap("123", weight = 1.18f, rowHeight = rowHeight)
-                AuxiliaryCap("◎", weight = 1.05f, rowHeight = rowHeight)
+                GlobeKeyCap(weight = 1.05f, rowHeight = rowHeight)
                 AuxiliaryCap("中", weight = 1.1f, rowHeight = rowHeight)
                 // Space and return weights follow the microphone placement per the wireframe:
                 // top-bar mic keeps 4.45 / 2.2; bottom-right mic switches to 3.5 / 1.95.
@@ -392,15 +392,16 @@ private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL, chinese
     val modePrefix = if (chinese) "键盘模式" else "Keyboard mode"
     Row(
         Modifier
-            .height(30.dp)
+            .height(31.dp)
             .background(tokens.colors.surfaceMuted, tokens.shapes.pill)
             .padding(horizontal = 10.dp)
             .semantics { contentDescription = "$modePrefix: $modeLabel" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        OpenLessFixedGlyph("sparkles", 12.dp, tokens.colors.contentPrimary)
         BasicText(modeLabel, style = tokens.typography.footnote)
-        BasicText("▾", style = tokens.typography.footnote)
+        OpenLessFixedGlyph("chevron-down", 10.dp, tokens.colors.contentSecondary)
     }
 }
 
@@ -410,18 +411,18 @@ private fun RoundMicrophoneHalo() {
     val tokens = OpenLessTheme.tokens
     Box(
         Modifier
-            .size(38.dp, 25.dp)
+            .size(56.dp, 39.dp)
             .background(tokens.colors.surfaceElevated, CircleShape)
             .border(1.5.dp, DictusMicrophoneBlue.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .size(31.dp, 19.dp)
+                .size(47.dp, 31.dp)
                 .background(DictusMicrophoneBlue, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            OpenLessFixedGlyph("mic", 10.dp, tokens.colors.onAccent)
+            OpenLessFixedGlyph("mic", 15.dp, tokens.colors.onAccent)
         }
     }
 }
@@ -437,7 +438,7 @@ private fun HideCollapsePill() {
             .border(0.5.dp, tokens.colors.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        OpenLessFixedGlyph("chevron-up", 10.dp, tokens.colors.contentSecondary)
+        OpenLessFixedGlyph("panel-bottom-close", 14.dp, tokens.colors.contentSecondary)
     }
 }
 
@@ -479,6 +480,18 @@ private fun RowScope.AuxiliaryCap(label: String, weight: Float, rowHeight: andro
     }
 }
 
+/** Language/globe keycap for the preview auxiliary row; mirrors the wireframe full-size globe glyph. */
+@Composable
+private fun RowScope.GlobeKeyCap(weight: Float, rowHeight: androidx.compose.ui.unit.Dp) {
+    val tokens = OpenLessTheme.tokens
+    Box(
+        Modifier.weight(weight).height(rowHeight).background(tokens.colors.surfaceMuted, tokens.shapes.control),
+        contentAlignment = Alignment.Center,
+    ) {
+        OpenLessFixedGlyph("globe", 15.dp, tokens.colors.contentPrimary)
+    }
+}
+
 @Composable
 private fun RowScope.MicrophoneKeyCap(weight: Float, rowHeight: androidx.compose.ui.unit.Dp) {
     val tokens = OpenLessTheme.tokens
@@ -486,7 +499,7 @@ private fun RowScope.MicrophoneKeyCap(weight: Float, rowHeight: androidx.compose
         Modifier.weight(weight).height(rowHeight).background(DictusMicrophoneBlue, tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
-        OpenLessFixedGlyph("mic", 10.dp, tokens.colors.onAccent)
+        OpenLessFixedGlyph("mic", 15.dp, tokens.colors.onAccent)
     }
 }
 
@@ -520,13 +533,16 @@ private fun VoicePositionRow(
             enabled = enabled,
             onSelect = onSelect@{ index ->
                 val target = DictusVoiceButtonPosition.entries.getOrNull(index) ?: return@onSelect
-                // A real tap selects a different segment exactly once; an index equal to the
-                // current selection is a spurious release from a cancelled/consumed gesture and
-                // must not change the preview or trigger the save intent.
-                if (target != value) {
-                    acceptedIndex.value = DictusVoiceButtonPosition.entries.indexOf(target)
-                    onSelected(target)
-                }
+                // A cancelled/consumed gesture can surface a spurious release: the pinned control
+                // treats a change without a press as a release and does not distinguish an
+                // already-consumed synthetic up. Commit only a segment that differs from both the
+                // current selection and the last accepted index; the accepted index locks across the
+                // press/release cycle so a repeated or cancel-era callback for the committed segment
+                // cannot re-emit. No second pointer/gesture layer is added and the pinned component
+                // library is untouched.
+                if (target == value || index == acceptedIndex.value) return@onSelect
+                acceptedIndex.value = index
+                onSelected(target)
             },
         )
     }
