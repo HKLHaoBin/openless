@@ -250,6 +250,7 @@ private fun KeyboardSettingsSection(
         FeedbackTierRow(
             label = "Vibration",
             tag = SettingsSecondarySemantics.VIBRATION,
+            description = "Vibration strength slider",
             count = DictusHapticLevel.entries.size,
             selectedStep = state.keyboard.vibration.step,
             selectedLabel = state.keyboard.vibration.label,
@@ -305,17 +306,17 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
             PreviewKeyRow(rowHeight) { "qwertyuiop".forEach { KeyCap(it.toString(), rowHeight) } }
             PreviewKeyRow(rowHeight, indented = true) { "asdfghjkl".forEach { KeyCap(it.toString(), rowHeight) } }
             PreviewKeyRow(rowHeight) {
-                AuxiliaryCap("⇧", weight = 1.1f)
+                AuxiliaryCap("⇧", weight = 1.1f, rowHeight = rowHeight)
                 "zxcvbnm".forEach { KeyCap(it.toString(), rowHeight) }
-                AuxiliaryCap("⌫", weight = 1.1f)
+                AuxiliaryCap("⌫", weight = 1.1f, rowHeight = rowHeight)
             }
             PreviewKeyRow(rowHeight) {
-                AuxiliaryCap("123", weight = 1.18f)
-                AuxiliaryCap("◎", weight = 1.05f)
-                AuxiliaryCap("中", weight = 1.1f)
-                AuxiliaryCap("", weight = 4.45f)
-                if (!micInTopBar) MicrophoneKeyCap(weight = 1.35f)
-                AuxiliaryCap("↩", weight = 1.95f)
+                AuxiliaryCap("123", weight = 1.18f, rowHeight = rowHeight)
+                AuxiliaryCap("◎", weight = 1.05f, rowHeight = rowHeight)
+                AuxiliaryCap("中", weight = 1.1f, rowHeight = rowHeight)
+                AuxiliaryCap("", weight = 4.45f, rowHeight = rowHeight)
+                if (!micInTopBar) MicrophoneKeyCap(weight = 1.35f, rowHeight = rowHeight)
+                AuxiliaryCap("↩", weight = 1.95f, rowHeight = rowHeight)
             }
         }
     }
@@ -345,7 +346,7 @@ private fun RoundMicrophoneButton() {
 }
 
 @Composable
-private fun PreviewKeyRow(rowHeight: androidx.compose.ui.unit.Dp, indented: Boolean = false, content: RowScope.() -> Unit) {
+private fun PreviewKeyRow(rowHeight: androidx.compose.ui.unit.Dp, indented: Boolean = false, content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -369,10 +370,10 @@ private fun RowScope.KeyCap(letter: String, rowHeight: androidx.compose.ui.unit.
 }
 
 @Composable
-private fun RowScope.AuxiliaryCap(label: String, weight: Float) {
+private fun RowScope.AuxiliaryCap(label: String, weight: Float, rowHeight: androidx.compose.ui.unit.Dp) {
     val tokens = OpenLessTheme.tokens
     Box(
-        Modifier.weight(weight).height(34.dp).background(tokens.colors.surfaceMuted, tokens.shapes.control),
+        Modifier.weight(weight).height(rowHeight).background(tokens.colors.surfaceMuted, tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(label, style = tokens.typography.footnote)
@@ -380,9 +381,9 @@ private fun RowScope.AuxiliaryCap(label: String, weight: Float) {
 }
 
 @Composable
-private fun RowScope.MicrophoneKeyCap(weight: Float) {
+private fun RowScope.MicrophoneKeyCap(weight: Float, rowHeight: androidx.compose.ui.unit.Dp) {
     Box(
-        Modifier.weight(weight).height(34.dp).background(DictusMicrophoneBlue, OpenLessTheme.tokens.shapes.control),
+        Modifier.weight(weight).height(rowHeight).background(DictusMicrophoneBlue, OpenLessTheme.tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
         BasicText("mic", style = OpenLessTheme.tokens.typography.caption.copy(color = OpenLessTheme.tokens.colors.onAccent))
@@ -439,7 +440,7 @@ private fun KeyboardHeightRow(
         OpenLessSlider(
             value = percent.toFloat(),
             onValueChange = { raw -> onPercent(KeyboardHeight.fromPercent(raw.roundToInt())) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Keyboard height slider" },
             enabled = enabled,
             valueRange = KeyboardHeight.MIN_PERCENT.toFloat()..KeyboardHeight.MAX_PERCENT.toFloat(),
             steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
@@ -456,6 +457,7 @@ private fun KeyboardHeightRow(
 private fun FeedbackTierRow(
     label: String,
     tag: String,
+    description: String,
     count: Int,
     selectedStep: Int,
     selectedLabel: String,
@@ -472,7 +474,7 @@ private fun FeedbackTierRow(
             value = selectedStep,
             count = count,
             onValueChange = onStep,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
             enabled = enabled,
         )
     }
@@ -497,13 +499,19 @@ private fun KeySoundRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText("Key sound", style = tokens.typography.body)
-            OpenLessSwitch(checked = soundOn, enabled = enabled, onCheckedChange = onSoundOn)
+            OpenLessSwitch(
+                checked = soundOn,
+                enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = "Key sound switch" },
+                onCheckedChange = onSoundOn,
+            )
         }
         // The volume tier folds away with the sound switch; the retained value reappears unchanged.
         if (soundOn) {
             FeedbackTierRow(
                 label = "Volume",
-                tag = SettingsSecondarySemantics.VOLUME,
+                tag = SettingsSecondarySemantics.VOLUME_TIER,
+                description = "Key sound volume slider",
                 count = DictusVolumeLevel.entries.size,
                 selectedStep = volume.step,
                 selectedLabel = volume.label,

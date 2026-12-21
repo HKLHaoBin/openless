@@ -18,6 +18,7 @@ object SettingsSecondarySemantics {
     const val VOICE_BUTTON_POSITION = "$KEYBOARD_SECTION.voice_button_position"
     const val VIBRATION = "$KEYBOARD_SECTION.vibration"
     const val VOLUME = "$KEYBOARD_SECTION.volume"
+    const val VOLUME_TIER = "$VOLUME.tier"
     const val KEYBOARD_RESET = "$KEYBOARD_SECTION.reset"
     const val PIPELINE = "$DEVELOPER_SECTION.pipeline"
     const val PROVIDERS = "$DEVELOPER_SECTION.providers"

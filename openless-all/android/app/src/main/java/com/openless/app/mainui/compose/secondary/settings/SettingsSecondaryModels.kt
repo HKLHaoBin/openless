@@ -911,13 +911,22 @@ private fun reduceAdmittedIntent(
     is SettingsSecondaryIntent.SetVibration -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
     )
-    is SettingsSecondaryIntent.SetSoundOn -> state.changeAndSave(
-        // The volume tier is retained while sound is off; the control simply folds away.
-        state.copy(keyboard = state.keyboard.copy(soundOn = intent.on)),
-    )
-    is SettingsSecondaryIntent.SetVolume -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(volume = intent.level)),
-    )
+    is SettingsSecondaryIntent.SetSoundOn -> {
+        // The volume tier is retained while sound is off; reopening restores a non-zero tier when
+        // the retained tier was muted.
+        val retained = state.keyboard.volume
+        val restored = if (intent.on && retained == DictusVolumeLevel.MUTED) DictusVolumeLevel.MEDIUM else retained
+        state.changeAndSave(
+            state.copy(keyboard = state.keyboard.copy(soundOn = intent.on, volume = restored)),
+        )
+    }
+    is SettingsSecondaryIntent.SetVolume -> {
+        // Muted (step 0) turns the switch off; any non-zero tier turns sound on.
+        val soundOn = intent.level != DictusVolumeLevel.MUTED
+        state.changeAndSave(
+            state.copy(keyboard = state.keyboard.copy(soundOn = soundOn, volume = intent.level)),
+        )
+    }
     SettingsSecondaryIntent.ResetKeyboard -> state.changeAndSave(
         state.copy(keyboard = KeyboardSettingsState.DEFAULT),
     )

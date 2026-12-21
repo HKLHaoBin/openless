@@ -803,6 +803,24 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun mutedVolumeStepTurnsSoundOffAndReopenRestoresNonZeroTier() {
+        val muted = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED),
+        ).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+
+        val reopened = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, reopened.keyboard.volume)
+
+        val light = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.LIGHT)).state
+        assertTrue(light.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, light.keyboard.volume)
+    }
+
+    @Test
     fun persistedSnapshotKeepsKeyboardPreviewStateSeparateFromAppliedImeState() {
         val changed = reduceSettingsSecondary(
             SettingsSecondaryUiState(),
