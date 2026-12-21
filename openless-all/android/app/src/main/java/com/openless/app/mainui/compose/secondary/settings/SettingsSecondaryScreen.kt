@@ -362,7 +362,10 @@ private fun PreviewKeyRow(rowHeight: androidx.compose.ui.unit.Dp, indented: Bool
 private fun RowScope.KeyCap(letter: String, rowHeight: androidx.compose.ui.unit.Dp) {
     val tokens = OpenLessTheme.tokens
     Box(
-        Modifier.weight(1f).height(rowHeight),
+        Modifier
+            .weight(1f)
+            .height(rowHeight)
+            .background(tokens.colors.surfaceMuted, tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(letter, style = tokens.typography.body)

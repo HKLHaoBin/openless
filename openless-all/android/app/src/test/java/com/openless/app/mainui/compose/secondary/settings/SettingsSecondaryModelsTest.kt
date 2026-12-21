@@ -793,12 +793,12 @@ class SettingsSecondaryModelsTest {
             SettingsSecondaryUiState(),
             SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MEDIUM),
         ).state
-        val muted = reduceSettingsSecondary(on, SettingsSecondaryIntent.SetSoundOn(false)).state
-        assertFalse(muted.keyboard.soundOn)
-        assertEquals(DictusVolumeLevel.MEDIUM, muted.keyboard.volume)
-        val restored = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(true)).state
-        assertTrue(restored.keyboard.soundOn)
-        assertEquals(DictusVolumeLevel.MEDIUM, restored.keyboard.volume)
+        val muted = reduceSettingsSecondary(on, SettingsSecondaryIntent.SetSoundOn(false))
+        assertFalse(muted.state.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, muted.state.keyboard.volume)
+        val restored = reduceSettingsSecondary(muted.state, SettingsSecondaryIntent.SetSoundOn(true))
+        assertTrue(restored.state.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, restored.state.keyboard.volume)
         assertTrue(restored.effect is SettingsSecondaryEffect.AutoSave)
     }
 
@@ -810,6 +810,8 @@ class SettingsSecondaryModelsTest {
         ).state
         assertFalse(muted.keyboard.soundOn)
         assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        // No non-zero tier has been recorded yet; reopening falls back to the default MEDIUM tier.
+        assertNull(muted.keyboard.retainedVolume)
 
         val reopened = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(true)).state
         assertTrue(reopened.keyboard.soundOn)
@@ -818,6 +820,67 @@ class SettingsSecondaryModelsTest {
         val light = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.LIGHT)).state
         assertTrue(light.keyboard.soundOn)
         assertEquals(DictusVolumeLevel.LIGHT, light.keyboard.volume)
+    }
+
+    @Test
+    fun lowTierSurvivesMuteThroughZeroFoldAndReopen() {
+        val light = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.LIGHT),
+        ).state
+        assertEquals(DictusVolumeLevel.LIGHT, light.keyboard.retainedVolume)
+
+        val muted = reduceSettingsSecondary(light, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED)).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        // The retained low tier survives crossing to zero and folding the switch off.
+        assertEquals(DictusVolumeLevel.LIGHT, muted.keyboard.retainedVolume)
+
+        val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(folded.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, folded.keyboard.retainedVolume)
+
+        val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, reopened.keyboard.volume)
+    }
+
+    @Test
+    fun highTierSurvivesMuteThroughZeroFoldAndReopen() {
+        val high = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+        ).state
+        assertEquals(DictusVolumeLevel.HIGH, high.keyboard.retainedVolume)
+
+        val muted = reduceSettingsSecondary(high, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED)).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        assertEquals(DictusVolumeLevel.HIGH, muted.keyboard.retainedVolume)
+
+        val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(folded.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, folded.keyboard.retainedVolume)
+
+        val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, reopened.keyboard.volume)
+    }
+
+    @Test
+    fun directSoundSwitchOffOnKeepsExistingNonZeroTier() {
+        val medium = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MEDIUM),
+        ).state
+        val off = reduceSettingsSecondary(medium, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(off.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, off.keyboard.volume)
+        assertEquals(DictusVolumeLevel.MEDIUM, off.keyboard.retainedVolume)
+
+        val on = reduceSettingsSecondary(off, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(on.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, on.keyboard.volume)
     }
 
     @Test

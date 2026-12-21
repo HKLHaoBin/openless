@@ -122,6 +122,9 @@ data class KeyboardSettingsState(
     val vibration: DictusHapticLevel = DictusHapticLevel.MEDIUM,
     val soundOn: Boolean = true,
     val volume: DictusVolumeLevel = DictusVolumeLevel.MEDIUM,
+    // Last non-zero tier, retained while sound is muted so reopening restores the original tier
+    // instead of collapsing to MEDIUM. Null means no non-zero tier has ever been recorded.
+    val retainedVolume: DictusVolumeLevel? = null,
 ) {
     companion object {
         val DEFAULT = KeyboardSettingsState()
@@ -912,19 +915,38 @@ private fun reduceAdmittedIntent(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
     )
     is SettingsSecondaryIntent.SetSoundOn -> {
-        // The volume tier is retained while sound is off; reopening restores a non-zero tier when
-        // the retained tier was muted.
-        val retained = state.keyboard.volume
-        val restored = if (intent.on && retained == DictusVolumeLevel.MUTED) DictusVolumeLevel.MEDIUM else retained
+        // The switch and the last non-zero tier are stored separately. Reopening restores the
+        // retained non-zero tier; only when no tier has ever been recorded do we fall back to the
+        // default MEDIUM tier.
+        val keyboard = state.keyboard
+        val restoredVolume = if (intent.on) {
+            keyboard.retainedVolume ?: DictusVolumeLevel.MEDIUM
+        } else {
+            keyboard.volume
+        }
         state.changeAndSave(
-            state.copy(keyboard = state.keyboard.copy(soundOn = intent.on, volume = restored)),
+            state.copy(
+                keyboard = keyboard.copy(soundOn = intent.on, volume = restoredVolume),
+            ),
         )
     }
     is SettingsSecondaryIntent.SetVolume -> {
-        // Muted (step 0) turns the switch off; any non-zero tier turns sound on.
+        // Muted (step 0) turns the switch off; any non-zero tier turns sound on and records it as
+        // the retained non-zero tier, so muting to zero later cannot overwrite it.
         val soundOn = intent.level != DictusVolumeLevel.MUTED
+        val retained = if (intent.level == DictusVolumeLevel.MUTED) {
+            state.keyboard.retainedVolume
+        } else {
+            intent.level
+        }
         state.changeAndSave(
-            state.copy(keyboard = state.keyboard.copy(soundOn = soundOn, volume = intent.level)),
+            state.copy(
+                keyboard = state.keyboard.copy(
+                    soundOn = soundOn,
+                    volume = intent.level,
+                    retainedVolume = retained,
+                ),
+            ),
         )
     }
     SettingsSecondaryIntent.ResetKeyboard -> state.changeAndSave(

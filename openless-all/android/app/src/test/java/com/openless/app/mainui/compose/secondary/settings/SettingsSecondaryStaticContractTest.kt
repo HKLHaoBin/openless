@@ -194,6 +194,12 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(preview.contains("zxcvbnm"))
         assertTrue(preview.contains("non-interactive, not applied to the input method"))
         assertFalse(preview.contains("clickable("))
+        // Letter caps carry the same design-system surface and corner radius as auxiliary caps;
+        // row height still comes from the height percentage rather than a fixed dp.
+        val letterCap = preview.substringAfter("private fun RowScope.KeyCap(").substringBefore("private fun RowScope.AuxiliaryCap(")
+        assertTrue(letterCap.contains("tokens.colors.surfaceMuted, tokens.shapes.control"))
+        assertTrue(letterCap.contains(".height(rowHeight)"))
+        assertFalse(letterCap.contains(".height(24.dp)"))
     }
 
     @Test
