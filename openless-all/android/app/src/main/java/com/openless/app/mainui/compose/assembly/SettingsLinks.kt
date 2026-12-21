@@ -9,12 +9,12 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 
-internal enum class SettingsEntry(val title: String) {
-    Voice("Voice"),
-    Keyboard("Keyboard"),
-    Developer("Developer"),
-    Typing("Typing"),
-    Installation("Installation");
+internal enum class SettingsEntry(val english: String, val chinese: String) {
+    Voice("Voice", "语音"),
+    Keyboard("Keyboard", "键盘"),
+    Developer("Developer", "开发者"),
+    Typing("Typing", "打字"),
+    Installation("Installation", "安装");
 
     companion object {
         /** Existing settings-root link row. P01 shortcuts own the additional destinations. */
@@ -43,11 +43,12 @@ internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String
 
 @Composable
 internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
+    val chinese = java.util.Locale.getDefault().language.startsWith("zh")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->
-            OpenLessSemanticButton(entry.title, onClick = { open(entry) })
+            OpenLessSemanticButton(if (chinese) entry.chinese else entry.english, onClick = { open(entry) })
         }
-        OpenLessSemanticButton("History", onClick = history)
+        OpenLessSemanticButton(if (chinese) "历史记录" else "History", onClick = history)
     }
 }

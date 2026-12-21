@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -26,6 +27,7 @@ import ui.feice.mochi.picker.MochiSeedSwatch
 private val SwatchDrawSize = 32.dp
 private val SwatchTouchTarget = 48.dp
 private val SwatchRingWidth = 2.dp
+private val SwatchRingGap = 2.dp
 
 /**
  * OpenLess-owned boundary around the pinned fork's accent seed swatch.
@@ -75,8 +77,11 @@ fun OpenLessSeedSwatch(
             Box(
                 Modifier
                     .size(SwatchDrawSize)
-                    .then(if (selected) Modifier.border(SwatchRingWidth, seed, CircleShape) else Modifier)
                     .background(seed, CircleShape)
+                    .then(if (selected) {
+                        Modifier.border(SwatchRingWidth, Color.White.copy(alpha = 0.55f), CircleShape)
+                    } else Modifier)
+                    .padding(SwatchRingGap)
                     .clearAndSetSemantics {},
             )
         }

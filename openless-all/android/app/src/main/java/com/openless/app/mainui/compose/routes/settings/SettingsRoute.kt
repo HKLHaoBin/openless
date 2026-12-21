@@ -137,6 +137,9 @@ private fun SettingsReadyContent(
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
+    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val copy = settingsRouteCopy(chinese)
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
     val query = state.query.trim()
     val matchedSections = settingsRouteSearchSections(snapshot, query, draft)
@@ -146,7 +149,7 @@ private fun SettingsReadyContent(
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
-        if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input)
+        if (matchedSections.input.isNotEmpty()) SettingsSection("input", copy.inputVoice, matchedSections.input)
         SettingsAppearanceSection(
             state,
             draft,
@@ -156,9 +159,9 @@ private fun SettingsReadyContent(
             onPreviewChange = onPreviewChange,
         )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about)
+        if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about)
         if (!matchedSections.hasVisibleSections) {
-            BasicText("No settings match this search.", style = tokens.typography.body)
+            BasicText(copy.noMatches, style = tokens.typography.body)
         }
         if (query.isBlank()) {
             BasicText(
@@ -288,11 +291,14 @@ private fun SettingsAppearanceSection(
     val canvasIndex = preview.canvasIndex
     val languageIndex = preview.languageIndex
     val accents = OpenLessAccentOption.entries
-    val accent = preview.accent ?: accents.first()
+    // An unset accent/canvas/language preview resolves to null and defers to
+    // the shell fallback; the row label and swatch ring follow the effective
+    // preview value instead of pinning the first list entry.
+    val accent = preview.accent
     val language = preview.languageTag?.let { tag ->
         settingsRouteUiLanguages.firstOrNull { it.id == tag }
-    } ?: settingsRouteUiLanguages.first()
-    val activeCanvas = preview.canvas ?: settingsRouteCanvasOptions.first()
+    }
+    val activeCanvas = preview.canvas
     val canvasSelectedIndex = if (canvasIndex >= 0) canvasIndex else -1
 
     Column(
@@ -337,7 +343,7 @@ private fun SettingsAppearanceSection(
                 ) {
                     BasicText(text = copy.accentColor, style = tokens.typography.body)
                     BasicText(
-                        text = accent.label,
+                        text = accent?.label ?: copy.accentDefault,
                         style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
                     )
                 }
@@ -351,7 +357,7 @@ private fun SettingsAppearanceSection(
                     accents.forEachIndexed { index, option ->
                         OpenLessSeedSwatch(
                             seed = option.seed,
-                            selected = index == accentIndex,
+                            selected = accentIndex >= 0 && index == accentIndex,
                             label = option.label,
                             enabled = state.canEdit,
                             onClick = {
@@ -370,7 +376,17 @@ private fun SettingsAppearanceSection(
                 modifier = Modifier.padding(tokens.spacing.card),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
             ) {
-                BasicText(text = copy.lightBackground, style = tokens.typography.body)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    BasicText(text = copy.lightBackground, style = tokens.typography.body)
+                    BasicText(
+                        text = activeCanvas?.let { settingsRouteCanvasLabels[settingsRouteCanvasOptions.indexOf(it)] }
+                            ?: copy.canvasDefault,
+                        style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
+                    )
+                }
                 OpenLessSegmentedControl(
                     selectedIndex = canvasSelectedIndex,
                     labels = settingsRouteCanvasLabels,
@@ -388,7 +404,7 @@ private fun SettingsAppearanceSection(
                 enabled = state.canEdit,
                 trailing = {
                     BasicText(
-                        text = language.label,
+                        text = language?.label ?: copy.languageDefault,
                         style = tokens.typography.body.copy(color = tokens.colors.contentSecondary),
                     )
                 },
@@ -417,8 +433,14 @@ private data class SettingsRouteCopy(
     val appearance: String,
     val theme: String,
     val accentColor: String,
+    val accentDefault: String,
     val lightBackground: String,
+    val canvasDefault: String,
     val interfaceLanguage: String,
+    val languageDefault: String,
+    val inputVoice: String,
+    val helpAbout: String,
+    val noMatches: String,
     val previewNote: String,
 )
 
@@ -429,8 +451,14 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     appearance = "外观",
     theme = "主题",
     accentColor = "强调色",
+    accentDefault = "默认",
     lightBackground = "浅色底布",
+    canvasDefault = "默认",
     interfaceLanguage = "界面语言",
+    languageDefault = "跟随系统",
+    inputVoice = "输入与语音",
+    helpAbout = "帮助与关于",
+    noMatches = "没有匹配的设置。",
     previewNote = "强调色、底布和语言为本地预览；在原生设置接口落地前不会持久化或全局应用。",
 ) else SettingsRouteCopy(
     title = "Settings",
@@ -439,8 +467,14 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     appearance = "Appearance",
     theme = "Theme",
     accentColor = "Accent color",
+    accentDefault = "Default",
     lightBackground = "Light background",
+    canvasDefault = "Default",
     interfaceLanguage = "Interface language",
+    languageDefault = "System",
+    inputVoice = "Input & voice",
+    helpAbout = "Help & about",
+    noMatches = "No settings match this search.",
     previewNote = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
 )
 

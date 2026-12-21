@@ -475,10 +475,14 @@ private fun FloatingChrome(
     // An explicit preview language owns the chrome labels. When the preview has
     // not chosen a language (null), defer to the system locale instead of
     // pinning English; an explicit English choice still renders English.
-    val chinese = when (appearancePreview.languageTag) {
+    val chinese = when (val tag = appearancePreview.languageTag) {
         "zh" -> true
         "en" -> false
         null -> LocalConfiguration.current.locales[0].language.startsWith("zh")
+        else -> {
+            val systemZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
+            tag.startsWith("zh", ignoreCase = true) || systemZh
+        }
     }
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels

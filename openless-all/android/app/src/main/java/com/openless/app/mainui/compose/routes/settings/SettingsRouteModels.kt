@@ -331,7 +331,7 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SearchChanged -> SettingsRouteReduction(
         state.copy(query = intent.value.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH)),
     )
-    is SettingsRouteIntent.SetTheme -> editSettingsRoute(state) { copy(theme = intent.theme) }
+    is SettingsRouteIntent.SetTheme -> setThemeWithAutoSave(state, intent.theme)
     is SettingsRouteIntent.SetRetentionDaysText -> editSettingsRoute(state) {
         copy(retentionDaysText = intent.value.take(SettingsRouteDraft.MAX_RETENTION_INPUT_LENGTH))
     }
@@ -392,31 +392,54 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SaveFailed -> if (state.pendingSaveFor(intent.generation) == null) {
         SettingsRouteReduction(state)
     } else {
-        // The draft stays behind the failure so a later retry can resubmit the
-        // same edit. Presentation rollback to the authoritative snapshot on a
-        // definitive Error/Conflict happens in the assembly; an Uncertain
-        // outcome keeps the draft behind the unresolved fence and waits for an
-        // authoritative read instead of a blind retry.
+        // A definitive Error/Conflict was not written: roll the draft theme back
+        // to the authoritative snapshot so the selected control and the shell
+        // appearance agree on the last read value; the retained other draft
+        // fields still allow a later retry. An Uncertain outcome keeps the draft
+        // behind the unresolved fence and waits for an authoritative read
+        // instead of a blind retry.
+        val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
+        val definitiveFailure = intent.failure is SettingsRouteSaveFailure.Error ||
+            intent.failure is SettingsRouteSaveFailure.Conflict
+        val rolledBackDraft = if (snapshot != null && definitiveFailure) {
+            state.draft?.copy(theme = snapshot.theme)
+        } else {
+            state.draft
+        }
         SettingsRouteReduction(
-            state.copy(feedback = intent.failure.toFeedback(), pendingSave = null),
+            state.copy(draft = rolledBackDraft, feedback = intent.failure.toFeedback(), pendingSave = null),
         )
     }
-    is SettingsRouteIntent.Restore -> SettingsRouteReduction(
-        state.copy(
-            load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
-            query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-            draft = intent.draft,
-            feedback = when {
-                intent.pendingSave != null -> SettingsRouteFeedback.Saving
-                intent.uncertain -> SettingsRouteFeedback.Uncertain(
-                    "The last settings save is unconfirmed. Reload before editing.",
-                )
-                else -> SettingsRouteFeedback.Idle
-            },
-            saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
-            pendingSave = intent.pendingSave,
-        ),
-    )
+    is SettingsRouteIntent.Restore -> {
+        // Dismissing a definitive failure must not resurrect the unwritten draft
+        // theme: refresh the draft from the authoritative snapshot instead of the
+        // retained rolled-back draft. Uncertain handoffs keep their retained draft
+        // behind the unresolved fence.
+        val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
+        val definitiveFailure = state.feedback is SettingsRouteFeedback.Error ||
+            state.feedback is SettingsRouteFeedback.Conflict
+        val restoredDraft = if (snapshot != null && definitiveFailure && !intent.uncertain) {
+            SettingsRouteDraft.from(snapshot)
+        } else {
+            intent.draft
+        }
+        SettingsRouteReduction(
+            state.copy(
+                load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
+                query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
+                draft = restoredDraft,
+                feedback = when {
+                    intent.pendingSave != null -> SettingsRouteFeedback.Saving
+                    intent.uncertain -> SettingsRouteFeedback.Uncertain(
+                        "The last settings save is unconfirmed. Reload before editing.",
+                    )
+                    else -> SettingsRouteFeedback.Idle
+                },
+                saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
+                pendingSave = intent.pendingSave,
+            ),
+        )
+    }
 }
 
 /**
@@ -439,6 +462,20 @@ private fun editSettingsRoute(
     val draft = state.draft ?: return SettingsRouteReduction(state)
     return SettingsRouteReduction(state.copy(draft = draft.update(), feedback = SettingsRouteFeedback.Idle))
 }
+
+/**
+ * Theme selection updates the draft behind the existing edit permission. The
+ * manual Save button still starts the [SettingsRouteEffect.Save] chain; on a
+ * definitive Error/Conflict failure the assembly resolves the displayed theme
+ * from the authoritative snapshot, so the selected control and shell appearance
+ * agree on the last read value while the retained draft allows a later retry.
+ * An Uncertain outcome keeps the draft behind the unresolved fence until an
+ * authoritative read arrives.
+ */
+private fun setThemeWithAutoSave(
+    state: SettingsRouteState,
+    theme: SettingsRouteTheme,
+): SettingsRouteReduction = editSettingsRoute(state) { copy(theme = theme) }
 
 private fun beginSettingsRouteSave(state: SettingsRouteState): SettingsRouteReduction {
     val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot ?: return SettingsRouteReduction(state)

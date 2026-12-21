@@ -484,13 +484,15 @@ class SettingsRouteContractTest {
         val saving = reduceSettingsRoute(themed, SettingsRouteIntent.Save)
         val effect = saving.effect as SettingsRouteEffect.Save
 
-        // The draft stays retained so a later retry can resubmit the same edit;
-        // the assembly presents the snapshot theme on a definitive Error/Conflict.
+        // A definitive Error/Conflict rolls the draft theme back to the
+        // authoritative snapshot so the selected control and shell appearance
+        // agree on the last read value; the other draft fields stay retained
+        // for a later retry.
         val error = reduceSettingsRoute(
             saving.state,
             SettingsRouteIntent.SaveFailed(effect.generation, SettingsRouteSaveFailure.Error("offline")),
         ).state
-        assertEquals(SettingsRouteTheme.DARK, error.draft?.theme)
+        assertEquals(SettingsRouteTheme.SYSTEM, error.draft?.theme)
         assertTrue(error.feedback is SettingsRouteFeedback.Error)
         assertTrue(error.canEdit)
         assertEquals(null, error.pendingSave)
@@ -502,11 +504,13 @@ class SettingsRouteContractTest {
                 SettingsRouteSaveFailure.Conflict(expectedRevision = 4L, actualRevision = 5L),
             ),
         ).state
-        assertEquals(SettingsRouteTheme.DARK, conflict.draft?.theme)
+        assertEquals(SettingsRouteTheme.SYSTEM, conflict.draft?.theme)
         assertEquals(SettingsRouteFeedback.Conflict(4L, 5L), conflict.feedback)
         assertTrue(conflict.canEdit)
         assertEquals(null, conflict.pendingSave)
 
+        // Uncertain keeps the edited draft behind the unresolved fence; it waits
+        // for an authoritative read and must not be retried blindly.
         val uncertain = reduceSettingsRoute(
             saving.state,
             SettingsRouteIntent.SaveFailed(
@@ -514,12 +518,19 @@ class SettingsRouteContractTest {
                 SettingsRouteSaveFailure.Uncertain("unknown outcome"),
             ),
         ).state
-        // Uncertain keeps the edited draft behind the unresolved fence; it waits
-        // for an authoritative read and must not be retried blindly.
         assertEquals(SettingsRouteTheme.DARK, uncertain.draft?.theme)
         assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
         assertFalse(uncertain.canEdit)
         assertEquals(null, uncertain.pendingSave)
+
+        // Dismissing a definitive failure refreshes the draft from the
+        // authoritative snapshot; it must not resurrect the unwritten theme.
+        val dismissed = reduceSettingsRoute(
+            error,
+            SettingsRouteIntent.Restore(error.query, error.draft),
+        ).state
+        assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Idle, dismissed.feedback)
     }
 
     @Test
