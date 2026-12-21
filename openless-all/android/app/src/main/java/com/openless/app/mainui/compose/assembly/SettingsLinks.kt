@@ -42,8 +42,15 @@ internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String
 }
 
 @Composable
-internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
-    val chinese = java.util.Locale.getDefault().language.startsWith("zh")
+internal fun SettingsLinks(
+    open: (SettingsEntry) -> Unit,
+    history: () -> Unit,
+    languageTag: String? = null,
+) {
+    // The selected preview language owns the link labels; an unset preview defers
+    // to the system locale instead of pinning English.
+    val chinese = languageTag?.let { it == "zh" } ?:
+        java.util.Locale.getDefault().language.startsWith("zh")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->

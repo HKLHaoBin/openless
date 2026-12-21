@@ -109,15 +109,23 @@ private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String
 }
 
 @Composable
-internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, close: () -> Unit) {
+internal fun SecondarySettings(
+    entry: SettingsEntry,
+    returnToViews: () -> Unit,
+    close: () -> Unit,
+    languageTag: String? = null,
+) {
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(entry, unavailableMessage, close)
         return
     }
+    val chinese = languageTag?.let { it == "zh" } ?:
+        java.util.Locale.getDefault().language.startsWith("zh")
+    val entryLabel = if (chinese) entry.chinese else entry.english
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
-    var query by remember(entry) { mutableStateOf(entry.english) }
+    var query by remember(entry, languageTag) { mutableStateOf(entryLabel) }
     var surface by rememberSaveable { mutableStateOf(SettingsSurface.Sections) }
     val session = remember { SettingsSession(modelId, credentialId, surface) }
     val microphone = rememberMicrophoneRequest { session.status = it }
@@ -137,7 +145,7 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
     var renderer by rememberSaveable(entry) { mutableStateOf(false) }
     val developer = entry == SettingsEntry.Developer
     val overlay = session.state.isOverlayOpen
-    val clearQuery = query != entry.english && query.isNotEmpty()
+    val clearQuery = query != entryLabel && query.isNotEmpty()
     ShellLevel(open = developer && renderer && !overlay, push = true, source = {
         ChildPage(
             onBack = {
@@ -145,7 +153,7 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
                     session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
                         send(SettingsSecondaryIntent.CancelProviderPicker)
                     session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = entry.english
+                    clearQuery -> query = entryLabel
                     else -> close()
                 }
             },

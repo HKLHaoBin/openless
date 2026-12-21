@@ -117,11 +117,14 @@ fun ComposeMochiShell(
     // HistoryDetailSheet is a real 82%-height sheet. The FAB flyout is not.
     val detail = !state.recoveryClosed && state.history.detail != HistoryDetailPhase.Closed && (state.historySecondary != null ||
         (primary && ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id == PrimaryRouteId.HISTORY))
-    // Session-scope preview holder: plain remember (not rememberSaveable) so the
-    // appearance preview never survives recreation as if it were a persisted
-    // setting. Saved settings state lives independently in the settings reducer;
-    // a preview selection must not be reported as a saved item.
-    val appearancePreview = remember { mutableStateOf(OpenLessAppearancePreview()) }
+    // Session-scope preview holder. The indices survive a configuration-change
+    // recreation through the saved instance bundle, but a restored preview is
+    // still a session-only appearance choice: it never rides the frozen settings
+    // draft, a save intent, or any persisted/global application. Saved settings
+    // state lives independently in the settings reducer.
+    val appearancePreview = rememberSaveable(stateSaver = AppearancePreviewStateSaver) {
+        mutableStateOf(OpenLessAppearancePreview())
+    }
     OpenLessCanvas(
         appearance = shellAppearance(
             settings = state.settings,
@@ -296,7 +299,12 @@ private fun ComposeMochiShellContent(
                         VocabularyPage(state, entry, refresh) { words = null; refresh() }
                     }
                     section != null && (route.id == PrimaryRouteId.SETTINGS || route.id == PrimaryRouteId.HOME) ->
-                        SecondarySettings(section, { onIntent(ComposeHostIntent.ReturnToViews) }) { preferences = null }
+                        SecondarySettings(
+                            section,
+                            { onIntent(ComposeHostIntent.ReturnToViews) },
+                            close = { preferences = null },
+                            languageTag = appearancePreview.value.languageTag,
+                        )
                     route.toFabRouteOrNull() == FabRoute.MARKET -> MarketPage()
                     route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage()
                     else -> Unit
@@ -349,7 +357,11 @@ private fun PrimaryContent(
                     appearancePreview = appearancePreview,
                     onAppearancePreviewChange = onAppearancePreviewChange,
                 )
-                SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
+                SettingsLinks(
+                    openSettings,
+                    { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
+                    languageTag = appearancePreview.value.languageTag,
+                )
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
             }
         } else {
@@ -535,6 +547,27 @@ private fun FloatingChrome(
 
 // A restored LazyListState already owns the position. Never scrollBy bridge pixels again.
 private val InitialWordScroll = Saver<ScrollPositionPx, Int>(save = { 0 }, restore = { ScrollPositionPx(it) })
+
+/**
+ * Bundle-only restore for the appearance preview indices. Restoring across a
+ * configuration change does not make the choice a persisted setting; the preview
+ * still never leaves the session composition or rides a settings save intent.
+ */
+private val AppearancePreviewStateSaver = Saver<MutableState<OpenLessAppearancePreview>, Any>(
+    save = { state ->
+        listOf(state.value.accentIndex, state.value.canvasIndex, state.value.languageIndex)
+    },
+    restore = { saved ->
+        val fields = saved as? List<*>
+        mutableStateOf(
+            OpenLessAppearancePreview(
+                accentIndex = (fields?.getOrNull(0) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                canvasIndex = (fields.getOrNull(1) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                languageIndex = (fields.getOrNull(2) as? Int) ?: OpenLessAppearancePreview.UNSET,
+            ),
+        )
+    },
+)
 
 @Composable
 private fun ComposeHostChrome(

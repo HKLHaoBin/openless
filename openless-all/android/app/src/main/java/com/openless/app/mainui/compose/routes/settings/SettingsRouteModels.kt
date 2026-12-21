@@ -411,23 +411,17 @@ fun reduceSettingsRoute(
         )
     }
     is SettingsRouteIntent.Restore -> {
-        // Dismissing a definitive failure must not resurrect the unwritten draft
-        // theme: refresh the draft from the authoritative snapshot instead of the
-        // retained rolled-back draft. Uncertain handoffs keep their retained draft
-        // behind the unresolved fence.
-        val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
-        val definitiveFailure = state.feedback is SettingsRouteFeedback.Error ||
-            state.feedback is SettingsRouteFeedback.Conflict
-        val restoredDraft = if (snapshot != null && definitiveFailure && !intent.uncertain) {
-            SettingsRouteDraft.from(snapshot)
-        } else {
-            intent.draft
-        }
+        // Dismissing feedback clears the feedback only. The current draft stays
+        // intact: retention-day and debug-audio edits made before a definitive
+        // failure are retained for a later retry, and the theme already rolled
+        // back to the authoritative snapshot by the failed Save handler must not
+        // be resurrected. An Uncertain handoff keeps the retained draft behind the
+        // unresolved fence instead of rebuilding anything from the snapshot.
         SettingsRouteReduction(
             state.copy(
                 load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
                 query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-                draft = restoredDraft,
+                draft = intent.draft,
                 feedback = when {
                     intent.pendingSave != null -> SettingsRouteFeedback.Saving
                     intent.uncertain -> SettingsRouteFeedback.Uncertain(
@@ -464,18 +458,34 @@ private fun editSettingsRoute(
 }
 
 /**
- * Theme selection updates the draft behind the existing edit permission. The
- * manual Save button still starts the [SettingsRouteEffect.Save] chain; on a
- * definitive Error/Conflict failure the assembly resolves the displayed theme
- * from the authoritative snapshot, so the selected control and shell appearance
- * agree on the last read value while the retained draft allows a later retry.
- * An Uncertain outcome keeps the draft behind the unresolved fence until an
- * authoritative read arrives.
+ * Theme selection starts the existing Save effect for the theme field alone. The
+ * request carries only the selected theme: retention-day and debug-audio edits
+ * already sitting in the draft stay unconfirmed and must not be submitted by this
+ * write. An unchanged theme issues no write at all. On a definitive Error/Conflict
+ * failure the SaveFailed handler rolls the draft theme back to the authoritative
+ * snapshot; an Uncertain outcome keeps the draft behind the unresolved fence
+ * until an authoritative read arrives.
  */
 private fun setThemeWithAutoSave(
     state: SettingsRouteState,
     theme: SettingsRouteTheme,
-): SettingsRouteReduction = editSettingsRoute(state) { copy(theme = theme) }
+): SettingsRouteReduction {
+    if (!state.canEdit) return SettingsRouteReduction(state)
+    val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot ?: return SettingsRouteReduction(state)
+    val draft = state.draft ?: return SettingsRouteReduction(state)
+    if (draft.theme == theme) return SettingsRouteReduction(state)
+    val edits = SettingsRouteEdits(theme = theme)
+    val request = SettingsRouteSaveRequest(snapshot.revision, edits)
+    val generation = state.saveGeneration + 1L
+    return SettingsRouteReduction(
+        state.copy(
+            feedback = SettingsRouteFeedback.Saving,
+            saveGeneration = generation,
+            pendingSave = SettingsRoutePendingSave(generation, request),
+        ),
+        SettingsRouteEffect.Save(request, generation),
+    )
+}
 
 private fun beginSettingsRouteSave(state: SettingsRouteState): SettingsRouteReduction {
     val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot ?: return SettingsRouteReduction(state)

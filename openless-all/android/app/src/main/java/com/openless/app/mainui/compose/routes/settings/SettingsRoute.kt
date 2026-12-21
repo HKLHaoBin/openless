@@ -123,6 +123,7 @@ private fun SettingsRouteContent(
             modifier,
             preview,
             onPreviewChange,
+            OpenLessTheme.tokens.appearance.lightCanvas,
         )
     }
 }
@@ -135,6 +136,7 @@ private fun SettingsReadyContent(
     modifier: Modifier,
     preview: OpenLessAppearancePreview,
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
+    lightCanvas: OpenLessLightCanvas,
 ) {
     val tokens = OpenLessTheme.tokens
     val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
@@ -157,6 +159,7 @@ private fun SettingsReadyContent(
             visible = matchedSections.appearance.isNotEmpty(),
             preview = preview,
             onPreviewChange = onPreviewChange,
+            lightCanvas = lightCanvas,
         )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
         if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about)
@@ -277,6 +280,7 @@ private fun SettingsAppearanceSection(
     visible: Boolean,
     preview: OpenLessAppearancePreview,
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
+    lightCanvas: OpenLessLightCanvas,
 ) {
     if (!visible) return
     val tokens = OpenLessTheme.tokens
@@ -288,7 +292,6 @@ private fun SettingsAppearanceSection(
     val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
     val copy = settingsRouteCopy(chinese)
     val accentIndex = preview.accentIndex
-    val canvasIndex = preview.canvasIndex
     val languageIndex = preview.languageIndex
     val accents = OpenLessAccentOption.entries
     // An unset accent/canvas/language preview resolves to null and defers to
@@ -298,8 +301,11 @@ private fun SettingsAppearanceSection(
     val language = preview.languageTag?.let { tag ->
         settingsRouteUiLanguages.firstOrNull { it.id == tag }
     }
-    val activeCanvas = preview.canvas
-    val canvasSelectedIndex = if (canvasIndex >= 0) canvasIndex else -1
+    // The selected canvas index follows the actually applied canvas: an unset
+    // preview defers to the inherited [lightCanvas] instead of letting the pinned
+    // control coerce -1 to the first list entry (SKY) while PLAIN is inherited.
+    val effectiveCanvas = preview.canvas ?: lightCanvas
+    val canvasSelectedIndex = settingsRouteCanvasOptions.indexOf(effectiveCanvas).takeIf { it >= 0 } ?: -1
 
     Column(
         modifier = Modifier
@@ -382,7 +388,9 @@ private fun SettingsAppearanceSection(
                 ) {
                     BasicText(text = copy.lightBackground, style = tokens.typography.body)
                     BasicText(
-                        text = activeCanvas?.let { settingsRouteCanvasLabels[settingsRouteCanvasOptions.indexOf(it)] }
+                        text = settingsRouteCanvasOptions.indexOf(effectiveCanvas)
+                            .takeIf { it >= 0 }
+                            ?.let { settingsRouteCanvasLabels[it] }
                             ?: copy.canvasDefault,
                         style = tokens.typography.footnote.copy(color = tokens.colors.contentSecondary),
                     )
