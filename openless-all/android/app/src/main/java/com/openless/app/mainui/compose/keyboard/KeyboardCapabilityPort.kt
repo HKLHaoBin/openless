@@ -56,6 +56,23 @@ private const val IME_SERVICE_CLASS = "com.openless.app.OpenLessImeService"
 private const val KEYBOARD_PREFS_STORE = "openless_ime_ui"
 
 /**
+ * Production matching predicate for the registered OpenLess IME component. Package and
+ * class are compared exactly, case-sensitively; the manifest short class fragment
+ * `.OpenLessImeService` expands to the FQCN and matches, while a lowercase fragment,
+ * a case-mismatched class, another package, or an unparsable record does not. Kept as a
+ * single shared function so platform-semantic tests exercise this exact path without
+ * duplicating the comparison logic.
+ */
+internal fun matchesRegisteredImeComponent(flatId: String): Boolean {
+    val component = ComponentName.unflattenFromString(flatId) ?: return false
+    val shortClassName = IME_SERVICE_CLASS.substringAfterLast('.')
+    return component.packageName == IME_SERVICE_PACKAGE && (
+        component.className == IME_SERVICE_CLASS ||
+            component.className == ".$shortClassName"
+        )
+}
+
+/**
  * Default constructor used by the host when no seam substitution is needed. The
  * retained [Context] is used only for framework service lookups; it is never
  * passed into Compose state.
@@ -90,14 +107,7 @@ internal class AndroidKeyboardCapabilityPort(
             // carrying `.OpenLessImeService` expands to the full class name and matches;
             // a lowercase service fragment such as `.openlessimeservice` must not be
             // accepted.
-            val component = ComponentName.unflattenFromString(defaultId)
-                ?: return AvailabilityState.Unknown
-            val shortClassName = IME_SERVICE_CLASS.substringAfterLast('.')
-            val matches = component.packageName == IME_SERVICE_PACKAGE && (
-                component.className == IME_SERVICE_CLASS ||
-                    component.className == ".$shortClassName"
-                )
-            matches.toAvailability()
+            matchesRegisteredImeComponent(defaultId).toAvailability()
         }
     }.getOrDefault(AvailabilityState.Unknown)
 

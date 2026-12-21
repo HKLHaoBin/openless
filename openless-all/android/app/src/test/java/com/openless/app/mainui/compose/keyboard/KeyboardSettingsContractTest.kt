@@ -128,6 +128,27 @@ class KeyboardSettingsContractTest {
         assertEquals(AvailabilityState.Unavailable, nativeRetry.state.keyboard.enabled)
         assertEquals(AvailabilityState.Available, nativeRetry.state.keyboard.default)
         assertEquals(KeyboardSettingsEffect.OpenKeyboardSettings, nativeRetry.effect)
+
+        // The system-settings portal failure is replayed by the same stored failed action,
+        // covering the third launch entry alongside the picker and native settings entry.
+        val failedPortal = keyboardState(
+            AvailabilityState.Available,
+            AvailabilityState.Available,
+            opening = false,
+            launchError = "系统设置页面暂时无法打开，请重试",
+        ).let { state ->
+            state.copy(
+                keyboard = state.keyboard.copyCapability(
+                    failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+                ),
+            )
+        }
+        val portalRetry = failedPortal.retryFailedAction(KeyboardSettingsIntent.OpenSystemSettings)
+        assertNull(portalRetry.state.keyboard.launchError)
+        assertNull(portalRetry.state.keyboard.failedAction)
+        assertEquals(AvailabilityState.Available, portalRetry.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Available, portalRetry.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, portalRetry.effect)
     }
 
     @Test
@@ -275,9 +296,11 @@ class KeyboardSettingsContractTest {
                 KeyboardSettingsIntent.OpenKeyboardSettings,
             ).effect,
         )
-        // Disconnected-binding counterexample: a launch intent must not resolve to another
-        // entry's effect. The picker intent is never mapped to the system-settings portal,
-        // and the native-settings intent is never mapped to the system picker.
+        // Disconnected-binding and swapped-callback counterexamples: a launch intent must not
+        // resolve to another entry's effect. The picker intent is never mapped to the
+        // system-settings portal, the portal intent is never mapped to the picker, the
+        // native-settings intent is never mapped to the picker, and the picker intent is
+        // never mapped to the native-settings entry.
         assertNotEquals(
             KeyboardSettingsEffect.OpenSystemSettings,
             reduceKeyboardSettings(
@@ -289,13 +312,33 @@ class KeyboardSettingsContractTest {
             KeyboardSettingsEffect.ChooseDefaultKeyboard,
             reduceKeyboardSettings(
                 KeyboardSettingsState(),
+                KeyboardSettingsIntent.OpenSystemSettings,
+            ).effect,
+        )
+        assertNotEquals(
+            KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
                 KeyboardSettingsIntent.OpenKeyboardSettings,
             ).effect,
         )
-        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD))
-        assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS))
-        assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
+        assertNotEquals(
+            KeyboardSettingsEffect.OpenKeyboardSettings,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ).effect,
+        )
+        // The screen references the stable tag constants by identifier; the reducer bindings
+        // above map each tag's intent to its own effect. Runtime tag values are not searched
+        // in the source text.
+        assertTrue(screen.contains("KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD"))
+        assertTrue(screen.contains("KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS"))
+        assertTrue(screen.contains("KeyboardCapabilityState.ERROR_LAUNCH_FAILED"))
         assertTrue(screen.contains("failedAction"))
+        // The destination emits a Refresh on entry composition; the host's portal-return
+        // flag is untouched, so the foreground/focus return event stays single-shot.
+        assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))
         assertTrue(models.contains("applyTypingPreferences"))
 
         // Shared destination: both entries map to the same keyboard screen.
@@ -305,38 +348,6 @@ class KeyboardSettingsContractTest {
         assertTrue(links.contains("SettingsEntry.Typing, SettingsEntry.Installation -> null"))
         assertTrue(secondary.contains("entry == SettingsEntry.Typing || entry == SettingsEntry.Installation"))
         assertTrue(secondary.contains("KeyboardSettingsScreen("))
-    }
-
-    @Test
-    fun defaultImeComponentMatchingIsCaseSensitiveAndRejectsInvalidRecords() {
-        // The matching predicate mirrors the port's exact ComponentName comparison; this
-        // contract covers the short name, full canonical name, a different case fragment and
-        // an unparsable record as disconnect counterexamples.
-        val packageName = "com.openless.app"
-        val serviceClass = "com.openless.app.OpenLessImeService"
-
-        fun matches(flatId: String): Boolean {
-            val component = android.content.ComponentName.unflattenFromString(flatId) ?: return false
-            val shortClassName = serviceClass.substringAfterLast('.')
-            return component.packageName == packageName && (
-                component.className == serviceClass || component.className == ".$shortClassName"
-                )
-        }
-
-        // Full canonical component: match.
-        assertTrue(matches("$packageName/$serviceClass"))
-        // Manifest-registered short class fragment expands to the full FQCN: match.
-        assertTrue(matches("$packageName/.OpenLessImeService"))
-        // Lowercase service fragment: must not match the manifest's `OpenLessImeService`.
-        assertFalse(matches("$packageName/com.openless.app.openlessimeservice"))
-        // Case-mismatched class: disconnected.
-        assertFalse(matches("$packageName/com.openless.app.OPENLESSIMESERVICE"))
-        // Different package: disconnected.
-        assertFalse(matches("com.other.app/com.openless.app.OpenLessImeService"))
-        // Malformed / unparsable records: disconnected rather than guessed as available.
-        assertFalse(matches("com.openless.app/"))
-        assertFalse(matches(""))
-        assertFalse(matches("com.openless.app:OpenLessImeService"))
     }
 
     private fun locateKeyboardRoot(): Path {

@@ -8,8 +8,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.openless.app.mainui.compose.designsystem.OpenLessActivityStatus
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
@@ -34,10 +39,23 @@ internal fun KeyboardSettingsScreen(
     val busy = state.keyboard.openingSystemSettings
     val enabledAvailable = state.keyboard.enabled == AvailabilityState.Available
     val defaultAvailable = state.keyboard.default == AvailabilityState.Available
+    val scroll = rememberScrollState()
+    // Query the real enabled/default record and mirrored preferences whenever this destination
+    // enters composition: both the shortcut entry and the settings row land here, and a fresh
+    // composition after leaving and returning re-queries as well. The dispatch only emits a
+    // typed Refresh intent; it never arms or consumes the host's pending portal-return flag,
+    // so the foreground/focus return event is still consumed exactly once.
+    LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }
+    // When a launch failure settles, bring the retained error and its retry row back to the
+    // top of the viewport; the row also publishes a polite live region so the failure is
+    // announced even when the user opened the failing entry from the bottom of the list.
+    LaunchedEffect(state.keyboard.launchError) {
+        if (state.keyboard.launchError != null) scroll.scrollTo(0)
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(tokens.spacing.section),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
@@ -56,6 +74,10 @@ internal fun KeyboardSettingsScreen(
                 enabled = !busy,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
+                semanticsModifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    error(message)
+                },
                 onClick = failedAction?.let { action -> { onIntent(action) } },
             )
         }
