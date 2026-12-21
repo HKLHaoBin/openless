@@ -238,7 +238,7 @@ fun VocabularyRoute(
         ) {
             item {
                 BasicText(
-                    text = "Vocabulary",
+                    text = if (chinese) "词典" else "Vocabulary",
                     modifier = Modifier
                         .testTag(VocabularyRouteSemantics.LARGE_TITLE)
                         .semantics { heading() },

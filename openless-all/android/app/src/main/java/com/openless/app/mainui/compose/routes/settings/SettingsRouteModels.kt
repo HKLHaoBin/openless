@@ -456,6 +456,7 @@ fun reduceSettingsRoute(
         SettingsRouteReduction(
             state.copy(
                 load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
+                baseline = intent.snapshot ?: state.baseline,
                 query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
                 draft = intent.draft,
                 feedback = when {

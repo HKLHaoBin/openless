@@ -103,6 +103,14 @@ class VocabularyRouteContractTest {
         assertTrue(source.contains(".testTag(VocabularyRouteSemantics.LARGE_TITLE)"))
     }
 
+    @Test fun vocabularyTitlesFollowEffectivePreviewLanguage() {
+        val source = locateComposeRoot().resolve("routes/vocab/VocabularyRoute.kt").readText()
+        // Both the large title and the scroll-collapsed compact title resolve through
+        // the same effective-language flag instead of a fixed English "Vocabulary".
+        assertTrue(source.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
+        assertTrue(source.contains("languageTag?.let { it == \"zh\" }"))
+    }
+
     private fun locateComposeRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
         return generateSequence(cwd) { it.parent }

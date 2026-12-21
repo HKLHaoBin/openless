@@ -563,7 +563,8 @@ class ComposeMainHost(
             styleEditMode = state.style.editMode,
             activeStyleId = state.style.activeStyleId,
             settingsQuery = state.settings.query,
-            settingsSnapshot = (state.settings.load as? SettingsRouteLoad.Ready)?.snapshot,
+            settingsSnapshot = state.settings.baseline
+                ?: (state.settings.load as? SettingsRouteLoad.Ready)?.snapshot,
             settingsDraft = state.settings.draft,
             settingsPendingSave = state.settings.pendingSave,
         )

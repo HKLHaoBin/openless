@@ -467,6 +467,22 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun savedFeedbackMessagesFollowEffectiveLanguageAndKeepThemeOnlyDistinction() {
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        // The feedback composable receives the resolved language flag; the theme-only
+        // and full-page success messages stay separate branches instead of one fixed
+        // English string, and the themeOnly distinction is preserved.
+        assertTrue(route.contains("SettingsFeedback(state, onIntent, chinese)"))
+        assertTrue(route.contains("copy.themeSaved.format(feedback.revision)"))
+        assertTrue(route.contains("copy.settingsSaved.format(feedback.revision)"))
+        assertTrue(route.contains("feedback.themeOnly"))
+        assertTrue(route.contains("themeSaved = \"主题已保存"))
+        assertTrue(route.contains("settingsSaved = \"设置已保存"))
+        assertTrue(route.contains("themeSaved = \"Theme saved"))
+        assertTrue(route.contains("settingsSaved = \"Settings saved"))
+    }
+
+    @Test
     fun staleLoadCannotJumpTheSettingsRouteAndVersionIsAStableRootContract() {
         val initial = SettingsRouteState.initial()
         val firstLoad = reduceSettingsRoute(initial, SettingsRouteIntent.RetryLoad)
