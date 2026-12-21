@@ -50,13 +50,27 @@ data class SettingsRouteSearchRow(
     val keywords: String = "",
     val destination: SettingsRowDestination = SettingsRowDestination.Appearance,
 ) {
-    fun matches(query: String): Boolean {
+    /**
+     * Baseline substring match used by the non-about snapshot rows: the whole trimmed query hits
+     * title, keywords or the displayed value as a continuous substring, preserving the original
+     * appearance/retention/input behavior.
+     */
+    fun matchesBaseline(query: String): Boolean {
+        val normalizedQuery = query.trim()
+        return normalizedQuery.isBlank() ||
+            "$title $keywords ${value.orEmpty()}".contains(normalizedQuery, ignoreCase = true)
+    }
+
+    /**
+     * About-only tokenized match: every whitespace-separated token must hit title, keywords or the
+     * displayed value, so a multi-word query such as "licenses license" matches across fields. The
+     * baseline substring behavior above stays confined to the non-about rows; this match does not
+     * apply to appearance, voice, keyboard, typing or retention rows.
+     */
+    fun matchesAbout(query: String): Boolean {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return true
         val corpus = "$title $keywords ${value.orEmpty()}".lowercase()
-        // Every whitespace-separated token must hit the title, keywords or displayed value, so a
-        // multi-word query such as "licenses license" matches across fields instead of only the
-        // static row text.
         return tokens.all { token -> corpus.contains(token.lowercase()) }
     }
 }
@@ -69,12 +83,14 @@ enum class SettingsRowDestination {
 /**
  * Shared search keywords for an about destination, reused by the ready snapshot rows and the
  * load-state fallback group. English terms keep English-language search working; the Chinese
- * terms keep localized queries (帮助中心 / 协议 / 安全) matching the same destination.
+ * terms keep localized queries (帮助中心 / 协议 / 安全) matching the same destination. Legacy
+ * English row aliases ("Help center", "Privacy & data", "Release notes") and the continuous
+ * Chinese release-notes wording stay in the corpus so the original direct queries still hit.
  */
 internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
-    AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助 文档 键盘"
-    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 版本 更新 日志"
-    AboutSettingsEntry.Privacy -> "privacy data handling permission security 隐私 协议 安全 数据"
+    AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助中心 文档 键盘"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 发布日志 更新日志 更新 日志"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security 隐私 权限 协议 安全 数据"
     AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
 }
 
@@ -94,7 +110,8 @@ fun settingsRouteSearchSections(
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
 ): SettingsRouteSearchSections {
-    fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
+    fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> =
+        rows.filter { it.matchesBaseline(query) }
 
     return SettingsRouteSearchSections(
         input = matched(
@@ -142,7 +159,8 @@ fun settingsRouteSearchSections(
 /**
  * Static about destination rows, independent of the loaded snapshot. Shared by the Ready snapshot
  * content and the load-state fallback group so the clickable entry list and the filtered rows use
- * the same matching result instead of two separate filters.
+ * the same matching result instead of two separate filters. Only about rows use the tokenized
+ * [SettingsRouteSearchRow.matchesAbout] matcher; non-about rows keep their baseline substring match.
  */
 internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
     AboutSettingsEntry.entries.map { entry ->
@@ -157,7 +175,7 @@ internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
                 AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
             },
         )
-    }.filter { it.matches(query) }
+    }.filter { it.matchesAbout(query) }
 
 @Immutable
 data class SettingsRouteDraft(

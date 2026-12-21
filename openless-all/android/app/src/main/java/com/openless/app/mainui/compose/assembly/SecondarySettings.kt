@@ -169,7 +169,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     LaunchedEffect(selectedLicense) {
         val target = selectedLicense ?: return@LaunchedEffect
         licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
     }
 
     fun openLicense(target: LicenseDetail) {
@@ -178,7 +178,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     fun retryLicense() {
         val target = selectedLicense ?: return
         licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
     }
     fun retryPrivacy() {
         privacyLoad = LicenseDetailLoad.Loading
@@ -241,7 +241,7 @@ private sealed interface LicenseSource {
  * `META-INF/openless-mochi/`; librime ships its staged license as the generated `rime/librime-LICENSE`
  * app asset checked by `app/build.gradle.kts`. sherpa-onnx, onnxruntime, rime-ice, SymSpell,
  * pinyin-simp, marisa-trie, yaml-cpp, leveldb, opencc and rapidjson have no shipped Compose-readable
- * notice yet; they resolve to the retryable unavailable failure instead of a blank or synthesized body.
+ * notice yet; they resolve to a non-retryable unavailable failure instead of a blank or synthesized body.
  */
 private fun licenseSource(target: LicenseDetail): LicenseSource? {
     val normalized = target.textKey
@@ -253,6 +253,9 @@ private fun licenseSource(target: LicenseDetail): LicenseSource? {
         else -> null
     }
 }
+
+/** True when the attribution maps to a shipped packaged resource or app asset carrying its notice. */
+private fun hasPackagedLicenseSource(target: LicenseDetail): Boolean = licenseSource(target) != null
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned

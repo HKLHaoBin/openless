@@ -413,8 +413,10 @@ class SettingsRouteContractTest {
         assertTrue(source.contains("onOpenAboutEntry: (AboutSettingsEntry) -> Unit"))
         assertFalse(source.contains("entry.toSettingsEntry()"))
         // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
-        // dispatched from the about entry row.
-        val aboutBlock = source.substringAfter("AboutSettingsLinks(")
+        // dispatched from the about entry row. The check is bound to the actual AboutSettingsLinks
+        // call argument list (balanced parentheses), so the legitimate Restore feedback button
+        // outside that call is not counted as row navigation.
+        val aboutBlock = balancedCallArguments(source, "AboutSettingsLinks(")
         assertFalse(aboutBlock.contains("SettingsRouteIntent.Restore"))
     }
 
@@ -439,5 +441,28 @@ class SettingsRouteContractTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate route source root from $cwd")
+    }
+
+    /**
+     * Returns the text inside the parentheses of the call whose opening token is [callToken],
+     * matching parentheses and ignoring braces/strings. Unlike `substringAfter`, the extraction
+     * stops at the closing paren of this call, so later unrelated code (the feedback Restore
+     * button) outside the call is not included in the inspected block.
+     */
+    private fun balancedCallArguments(source: String, callToken: String): String {
+        val open = source.indexOf(callToken)
+        check(open >= 0) { "Missing call token $callToken in route source" }
+        val parenStart = open + callToken.length
+        var depth = 0
+        for (index in parenStart until source.length) {
+            when (source[index]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return source.substring(parenStart, index)
+                }
+            }
+        }
+        error("Unbalanced parentheses in $callToken call")
     }
 }

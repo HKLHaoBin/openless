@@ -21,6 +21,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.screens.MainUiCopy
 
 /** Test tags and accessibility pane titles for the Help & about secondary pages (#74). */
 object AboutSettingsSemantics {
@@ -37,6 +38,28 @@ object AboutSettingsSemantics {
     const val LICENSE_DETAIL = "${ROOT}.license.detail"
     const val LICENSE_DETAIL_RETRY = "${ROOT}.license.detail.retry"
     const val LICENSE_DETAIL_MESSAGE = "${ROOT}.license.detail.message"
+}
+
+/** Localized static copy shared by the about screens; project names and license clauses stay original. */
+private object AboutCopy {
+    val acknowledgments: String
+        get() = MainUiCopy().text("归属说明", "Acknowledgments")
+    val thirdPartyComponents: String
+        get() = MainUiCopy().text("第三方组件", "Third-party components")
+    fun viewLicense(name: String): String =
+        MainUiCopy().text("查看许可：$name", "View license: $name")
+    fun openLicense(name: String): String =
+        MainUiCopy().text("打开 $name 的许可", "Open license for $name")
+    val retry: String
+        get() = MainUiCopy().text("重试", "Retry")
+    val retryPrivacy: String
+        get() = MainUiCopy().text("重试加载隐私政策", "Retry loading privacy policy")
+    val retryLicense: String
+        get() = MainUiCopy().text("重试加载许可", "Retry loading license")
+    val loadingLicense: String
+        get() = MainUiCopy().text("正在加载许可…", "Loading license…")
+    val helpAndAbout: String
+        get() = MainUiCopy().text("帮助与关于", "Help & about")
 }
 
 /**
@@ -163,8 +186,8 @@ internal fun PrivacySettingsScreen(
                 // offer the retry button, so the unavailable privacy page never shows an invalid retry.
                 if (licenseLoad.retryable) {
                     OpenLessSemanticButton(
-                        label = "Retry",
-                        state = OpenLessComponentState(contentDescription = "Retry loading privacy policy"),
+                        label = AboutCopy.retry,
+                        state = OpenLessComponentState(contentDescription = AboutCopy.retryPrivacy),
                         modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
                         onClick = onRetry,
                     )
@@ -193,7 +216,7 @@ internal fun LicensesSettingsScreen(
         ) {
             OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    SectionHeader("Acknowledgments")
+                    SectionHeader(AboutCopy.acknowledgments)
                     attributions.acknowledgments.forEachIndexed { index, item ->
                         val detail = details.first { it.name == item.name }
                         OpenLessListRow(
@@ -204,8 +227,8 @@ internal fun LicensesSettingsScreen(
                                 .testTag(AboutSettingsSemantics.LICENSE_ACKNOWLEDGMENT),
                         )
                         OpenLessSemanticButton(
-                            label = "View license: ${item.name}",
-                            state = OpenLessComponentState(contentDescription = "Open license for ${item.name}"),
+                            label = AboutCopy.viewLicense(item.name),
+                            state = OpenLessComponentState(contentDescription = AboutCopy.openLicense(item.name)),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenLicense(detail) },
                         )
@@ -215,7 +238,7 @@ internal fun LicensesSettingsScreen(
             }
             OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    SectionHeader("Third-party components")
+                    SectionHeader(AboutCopy.thirdPartyComponents)
                     attributions.libraries.forEachIndexed { index, name ->
                         val detail = details.first { it.name == name }
                         OpenLessListRow(
@@ -225,8 +248,8 @@ internal fun LicensesSettingsScreen(
                                 .testTag(AboutSettingsSemantics.LICENSE_LIBRARY),
                         )
                         OpenLessSemanticButton(
-                            label = "View license: $name",
-                            state = OpenLessComponentState(contentDescription = "Open license for $name"),
+                            label = AboutCopy.viewLicense(name),
+                            state = OpenLessComponentState(contentDescription = AboutCopy.openLicense(name)),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenLicense(detail) },
                         )
@@ -253,7 +276,7 @@ internal fun LicenseDetailScreen(
     ) {
         when (load) {
             LicenseDetailLoad.Loading -> androidx.compose.foundation.text.BasicText(
-                text = "Loading license…",
+                text = AboutCopy.loadingLicense,
                 style = tokens.typography.body,
             )
             is LicenseDetailLoad.Ready -> androidx.compose.foundation.text.BasicText(
@@ -272,12 +295,16 @@ internal fun LicenseDetailScreen(
                         .testTag(AboutSettingsSemantics.LICENSE_DETAIL_MESSAGE),
                     style = tokens.typography.body,
                 )
-                OpenLessSemanticButton(
-                    label = "Retry",
-                    state = OpenLessComponentState(contentDescription = "Retry loading license"),
-                    modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
-                    onClick = onRetry,
-                )
+                // A recorded attribution without a packaged source seam reports a non-retryable
+                // failure; the retry button appears only for failures that a second read can recover.
+                if (load.retryable) {
+                    OpenLessSemanticButton(
+                        label = AboutCopy.retry,
+                        state = OpenLessComponentState(contentDescription = AboutCopy.retryLicense),
+                        modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
+                        onClick = onRetry,
+                    )
+                }
             }
         }
     }
@@ -302,7 +329,7 @@ internal fun AboutSettingsEntryList(
         // A filtered query with no matching about entry renders neither the group title nor the
         // version label; the empty "no settings match" state in the root page owns that feedback.
         if (visibleEntries.isEmpty()) return@Column
-        SectionHeader("帮助与关于")
+        SectionHeader(AboutCopy.helpAndAbout)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
                 visibleEntries.forEachIndexed { index, entry ->

@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.routes.about
 
 import androidx.compose.runtime.Immutable
+import com.openless.app.mainui.screens.MainUiCopy
 
 /**
  * Destinations under the "Help & about" group of the settings root (Issue #74).
@@ -10,16 +11,22 @@ import androidx.compose.runtime.Immutable
  * native owners; this enum only names the presentation destination.
  */
 enum class AboutSettingsEntry(
-    /** Visible localized destination title shown on the button and in the search row. */
-    val title: String,
+    /** Visible Chinese destination title shown on the button and in the search row. */
+    val titleZh: String,
+    /** Visible English destination title; shown instead of [titleZh] when the UI language is English. */
+    val titleEn: String,
     /** English identity retained so English-language search terms still match the destination. */
     val englishTitle: String,
     val routeKey: String,
 ) {
-    Help("帮助中心", "Help", "help"),
-    ReleaseNotes("版本说明", "Release notes", "release-notes"),
-    Privacy("隐私与数据", "Privacy", "privacy"),
-    Licenses("开源许可", "Open source licenses", "licenses");
+    Help("帮助中心", "Help center", "Help center", "help"),
+    ReleaseNotes("发布日志", "Release notes", "Release notes", "release-notes"),
+    Privacy("权限与数据", "Privacy & data", "Privacy & data", "privacy"),
+    Licenses("开源许可", "Open source licenses", "Open source licenses", "licenses");
+
+    /** Resolves the visible title and semantics label for the effective UI language. */
+    val title: String
+        get() = MainUiCopy().text(titleZh, titleEn)
 
     companion object {
         fun fromRouteKey(value: String): AboutSettingsEntry? =
@@ -48,8 +55,8 @@ data class HelpTopic(
         val topics: List<HelpTopic> = listOf(
             HelpTopic(
                 id = "keyboard",
-                title = "键盘与完全访问",
-                body = "在系统设置 → 通用 → 键盘中添加 OpenLess，然后在输入框长按地球键切换。基础中文和英文打字不需要完全访问；共享偏好和语音控制需要。",
+                title = "键盘启用与默认输入法",
+                body = "在系统设置的「语言与输入法」中启用 OpenLess 键盘；返回任意输入框后，在输入法选择列表中将 OpenLess 选为当前默认键盘。Android 输入法不存在 iOS 的「完全访问」开关，普通打字、候选词与本机词典共享不需要额外授权；语音、联网翻译等能力所需的麦克风等权限在系统权限面板中单独授予。",
             ),
             HelpTopic(
                 id = "style-and-translation",
@@ -59,7 +66,7 @@ data class HelpTopic(
             HelpTopic(
                 id = "history-and-dictionary",
                 title = "历史与词典",
-                body = "历史可查看、复制原文和处理结果；配置文字模型后可重新润色预览。已确认并启用的词条可在允许完全访问后共享给中文输入词典。",
+                body = "历史可查看、复制原文和处理结果；配置文字模型后可重新润色预览。已确认并启用的词条保存在本机词典；共享给其他输入场景时按系统应用间数据共享规则处理，不依赖输入法的额外开关授权。",
             ),
         )
     }
@@ -170,9 +177,11 @@ sealed interface LicenseDetailLoad {
         /**
          * Resolves a selectable license/protocol target against the attribution records already
          * published in this repository. A recorded target reaches [Ready] only after the supplied
-         * [reader] returns a non-blank body; a missing/blank body and an unrecorded target both
-         * reach [Failed] with a retryable message. Retry re-invokes the reader instead of reusing
-         * a constant placeholder.
+         * [reader] returns a non-blank body. A recorded attribution with no packaged source seam
+         * reaches [Failed] marked non-retryable: no retry can recover a source that the native
+         * NOTICE/LICENSE seam has not shipped. A reader that opens a real packaged source but
+         * returns a blank or unopenable body reaches [Failed] marked retryable, so a transient
+         * read failure still offers retry.
          *
          * Full dependency license clauses and packaged NOTICE/LICENSE body text remain owned by the
          * native packaging seam; this resolver does not fetch over the network and does not invent
@@ -182,6 +191,7 @@ sealed interface LicenseDetailLoad {
             target: LicenseDetail,
             attributions: LicenseAttributions,
             reader: LicenseTextReader,
+            packagedSource: (LicenseDetail) -> Boolean,
         ): LicenseDetailLoad {
             val recorded = attributions.details.firstOrNull {
                 it.name.equals(target.name, ignoreCase = true) &&
@@ -193,10 +203,19 @@ sealed interface LicenseDetailLoad {
                         "and could not be loaded. Retry, or check the packaged third-party notices.",
                 )
             }
+            if (!packagedSource(recorded)) {
+                // This attribution has no shipped packaged source; the entry stays listed with its real
+                // ownership, but a retry button cannot recover an absent seam, so failure is non-retryable.
+                return Failed(
+                    "No packaged license notice for ${recorded.name} ships in this build; its clauses " +
+                        "are supplied by the native NOTICE/LICENSE seam when available.",
+                    retryable = false,
+                )
+            }
             val body = reader.read(recorded)?.trim().orEmpty()
             return if (body.isBlank()) {
                 Failed(
-                    "Packaged license notice for ${recorded.name} is missing or blank. Retry, or check " +
+                    "Packaged license notice for ${recorded.name} could not be read. Retry, or check " +
                         "the packaged third-party notices.",
                 )
             } else {

@@ -55,10 +55,12 @@ class AboutSettingsContractTest {
         val attributions = LicenseAttributions.current
         val recorded = attributions.details.first()
         val body = "Recorded license body for ${recorded.name}."
+        val packagedSource: (LicenseDetail) -> Boolean = { true }
         val ready = LicenseDetailLoad.resolve(
             recorded,
             attributions,
             LicenseDetailLoad.LicenseTextReader { body },
+            packagedSource,
         )
         assertTrue(ready is LicenseDetailLoad.Ready)
         assertTrue((ready as LicenseDetailLoad.Ready).text.isNotBlank())
@@ -69,15 +71,27 @@ class AboutSettingsContractTest {
             recorded,
             attributions,
             LicenseDetailLoad.LicenseTextReader { null },
+            packagedSource,
         )
         assertTrue(blank is LicenseDetailLoad.Failed)
         assertTrue((blank as LicenseDetailLoad.Failed).message.isNotBlank())
+
+        // A recorded attribution without a shipped packaged source seam reports a non-retryable
+        // unavailable failure; retry cannot recover an absent notice source.
+        val noSource = LicenseDetailLoad.resolve(
+            recorded,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "ignored" },
+        ) { false }
+        assertTrue(noSource is LicenseDetailLoad.Failed)
+        assertFalse((noSource as LicenseDetailLoad.Failed).retryable)
 
         val unknown = LicenseDetail("not-recorded-component", "Unknown notice")
         val failed = LicenseDetailLoad.resolve(
             unknown,
             attributions,
             LicenseDetailLoad.LicenseTextReader { "ignored" },
+            packagedSource,
         )
         assertTrue(failed is LicenseDetailLoad.Failed)
         assertTrue((failed as LicenseDetailLoad.Failed).message.isNotBlank())
