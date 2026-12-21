@@ -143,15 +143,22 @@ sealed interface LicenseDetailLoad {
         }
     }
 
+    /**
+     * Reads the packaged NOTICE/LICENSE body for a recorded attribution target, or the packaged
+     * privacy policy body for the policy target. The reader seam returns the resolved text or null
+     * when the packaged resource is missing, blank or cannot be opened; Compose never synthesizes
+     * license clauses or policy wording from the attribution record alone.
+     *
+     * Declared as a direct nested member of [LicenseDetailLoad] so production and test code can
+     * resolve the same qualified path `LicenseDetailLoad.LicenseTextReader`.
+     */
+    fun interface LicenseTextReader {
+        fun read(target: LicenseDetail): String?
+    }
+
     companion object {
-        /**
-         * Reads the packaged NOTICE/LICENSE body for a recorded attribution target. The reader seam
-         * returns the resolved text or null when the packaged resource is missing, blank or cannot
-         * be opened; Compose never synthesizes license clauses from the attribution record alone.
-         */
-        fun interface LicenseTextReader {
-            fun read(target: LicenseDetail): String?
-        }
+        /** Stable target representing the packaged privacy policy page (not a license attribution). */
+        val PrivacyPolicyTarget: LicenseDetail = LicenseDetail("Privacy policy", "Data-handling policy")
 
         /**
          * Resolves a selectable license/protocol target against the attribution records already
@@ -187,6 +194,24 @@ sealed interface LicenseDetailLoad {
                 )
             } else {
                 Ready("${recorded.name}\nLicense: ${recorded.license}\n\n$body")
+            }
+        }
+
+        /**
+         * Resolves the privacy policy body through its own packaged policy reader. Unlike license
+         * targets the policy page is not an attribution record, so it must not be gated by the
+         * third-party attribution table: a packaged non-blank body reaches [Ready]; a missing,
+         * blank or unopenable body reaches [Failed] with a retryable message that re-invokes the
+         * reader on retry.
+         */
+        fun resolvePrivacy(reader: LicenseTextReader): LicenseDetailLoad {
+            val body = reader.read(PrivacyPolicyTarget)?.trim().orEmpty()
+            return if (body.isBlank()) {
+                Failed(
+                    "Packaged privacy policy is missing or blank. Retry, or check the packaged policy notice.",
+                )
+            } else {
+                Ready("Privacy policy\n\n$body")
             }
         }
     }

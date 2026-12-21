@@ -26,6 +26,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
+import com.openless.app.mainui.compose.assembly.SettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 
 object SettingsRouteSemantics {
@@ -61,6 +62,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
     linksContent: @Composable () -> Unit = {},
+    onOpenAboutEntry: (SettingsEntry) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -149,7 +151,7 @@ private fun SettingsReadyContent(
         }
         SettingsFeedback(state, onIntent)
         AboutSettingsLinks(
-            open = { entry -> onIntent(SettingsRouteIntent.Restore(state.query, state.draft)) },
+            open = { entry -> onOpenAboutEntry(entry.toSettingsEntry()) },
             visibleEntries = visibleAboutEntries,
         )
     }

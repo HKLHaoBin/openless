@@ -84,6 +84,22 @@ class AboutSettingsContractTest {
     }
 
     @Test
+    fun privacyPolicyResolverReachesReadyOnlyOnPackagedBodyAndFailsOnMissingOrBlankWithoutAttributionGate() {
+        val policyBody = "Packaged privacy policy body."
+        val ready = LicenseDetailLoad.resolvePrivacy(LicenseDetailLoad.LicenseTextReader { policyBody })
+        assertTrue(ready is LicenseDetailLoad.Ready)
+        assertTrue((ready as LicenseDetailLoad.Ready).text.contains(policyBody))
+
+        val missing = LicenseDetailLoad.resolvePrivacy(LicenseDetailLoad.LicenseTextReader { null })
+        assertTrue(missing is LicenseDetailLoad.Failed)
+        assertTrue((missing as LicenseDetailLoad.Failed).message.isNotBlank())
+
+        val blank = LicenseDetailLoad.resolvePrivacy(LicenseDetailLoad.LicenseTextReader { "   " })
+        assertTrue(blank is LicenseDetailLoad.Failed)
+        assertTrue((blank as LicenseDetailLoad.Failed).message.isNotBlank())
+    }
+
+    @Test
     fun unresolvedVersionDistinguishesMissingVersionFromARealReleaseString() {
         val version = AboutVersionInfo.unresolved
         assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, version.versionLabel)
@@ -119,6 +135,7 @@ class AboutSettingsContractTest {
         val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
         val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
         val shell = assemblyRoot.resolve("../host/ComposeMochiShell.kt").normalize().readText()
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
 
         assertTrue(links.contains("val aboutLinks: List<SettingsEntry>"))
         AboutSettingsEntry.entries.forEach { entry ->
@@ -126,12 +143,23 @@ class AboutSettingsContractTest {
             assertTrue(secondary.contains(entry.name))
         }
         assertTrue(secondary.contains("AboutSettingsPage(entry, close)"))
-        assertTrue(shell.contains("AboutSettingsLinks(openSettings)"))
+        // The single filtered about group lives in the route and opens through the real
+        // openSettings callback; the host shell must not render a second unfiltered list.
+        assertTrue(route.contains("onOpenAboutEntry"))
+        assertFalse(shell.contains("AboutSettingsLinks(openSettings)"))
         // Feedback contact target has no route or real address in the wireframe; it must
         // not be fabricated as an entry here. The existing status Feedback(...) inline call
         // in SecondarySettings is retained and is not a contact route.
         assertFalse(links.contains("Feedback"))
         assertFalse(secondary.contains("SettingsEntry.Feedback"))
+    }
+
+    private fun locateRouteRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate route source root from $cwd")
     }
 
     private fun String.withoutComments(): String {

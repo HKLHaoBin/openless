@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.assembly
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.OpenLessAppContext
@@ -103,6 +104,19 @@ private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (en
     else -> entry.title
 }
 
+/** Saveable identity for a selected license detail: name and license are stable strings. */
+private val LicenseDetailSaver = Saver<MutableState<LicenseDetail?>, Any>(
+    save = { state -> state.value?.let { listOf(it.name, it.license) } },
+    restore = { saved ->
+        val fields = saved as? List<*>
+        if (fields == null || fields.size != 2) {
+            mutableStateOf<LicenseDetail?>(null)
+        } else {
+            mutableStateOf(LicenseDetail(fields[0] as String, fields[1] as String))
+        }
+    },
+)
+
 /**
  * Help & about secondary pages for Issue #74. Each page owns its own back action via
  * [ChildPage]; the host's saveable entry selection restores the exact page on return.
@@ -120,40 +134,43 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     val version = AboutVersionInfo.fromBuildConfig()
     val attributions = LicenseAttributions.current
-    var selectedLicense by remember { mutableStateOf<LicenseDetail?>(null) }
+    var selectedLicense by rememberSaveable(stateSaver = LicenseDetailSaver) { mutableStateOf<LicenseDetail?>(null) }
     var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
     val licenseReader = remember(attributions) {
         LicenseDetailLoad.LicenseTextReader { target ->
             val context = OpenLessAppContext.context ?: return@LicenseTextReader null
+            val path = licenseAssetPath(target) ?: return@LicenseTextReader null
             runCatching {
-                context.assets.open(licenseAssetPath(target)).bufferedReader().use { it.readText() }
+                context.assets.open(path).bufferedReader().use { it.readText() }
             }.getOrNull()
         }
     }
     var privacyLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
     val privacyReader = remember {
-        LicenseDetailLoad.LicenseTextReader { _ ->
+        LicenseDetailLoad.LicenseTextReader { target ->
             val context = OpenLessAppContext.context ?: return@LicenseTextReader null
             runCatching {
-                context.assets.open("mochi/privacy-policy.txt").bufferedReader().use { it.readText() }
+                context.assets.open(privacyPolicyAssetPath(target)).bufferedReader().use { it.readText() }
             }.getOrNull()
         }
     }
 
     LaunchedEffect(privacyReader) {
-        privacyLoad = LicenseDetailLoad.resolve(
-            LicenseDetail("Privacy policy", "Data-handling policy"),
-            LicenseAttributions.current,
-            privacyReader,
-        )
+        privacyLoad = LicenseDetailLoad.resolvePrivacy(privacyReader)
+    }
+
+    // Restore a previously selected license across recreation and re-read its body through the
+    // same reader; the saved identity alone does not retain the packaged detail text.
+    LaunchedEffect(selectedLicense) {
+        val target = selectedLicense ?: return@LaunchedEffect
+        licenseLoad = LicenseDetailLoad.Loading
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
     }
 
     fun openLicense(target: LicenseDetail) {
         selectedLicense = target
-        licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
     }
     fun retryLicense() {
         val target = selectedLicense ?: return
@@ -162,11 +179,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     fun retryPrivacy() {
         privacyLoad = LicenseDetailLoad.Loading
-        privacyLoad = LicenseDetailLoad.resolve(
-            LicenseDetail("Privacy policy", "Data-handling policy"),
-            LicenseAttributions.current,
-            privacyReader,
-        )
+        privacyLoad = LicenseDetailLoad.resolvePrivacy(privacyReader)
     }
     fun onSecondaryBack() {
         if (selectedLicense != null) {
@@ -208,18 +221,26 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
 }
 
 /**
- * Maps a recorded attribution target to the packaged asset name carrying its license body. Only
- * the two recorded acknowledgments ship a packaged notice today; third-party component clauses
- * remain pending the native NOTICE seam and must not be fabricated in the Compose layer.
+ * Verifiable packaged mapping from a recorded license attribution to the bundled asset carrying its
+ * notice. Returns null when this attribution has no shipped packaged notice: third-party component
+ * clauses remain pending the native NOTICE seam and must not be fabricated in the Compose layer.
+ * The packaged notices already present at the asset root are `LICENSE.txt`, `LICENSE-MaterialKolor.txt`
+ * and `NOTICE.txt`; they belong to the mochi-compose dependencies and are not attributed to the
+ * recorded acknowledgments above.
  */
-private fun licenseAssetPath(target: LicenseDetail): String {
+private fun licenseAssetPath(target: LicenseDetail): String? {
     val normalized = target.textKey
     return when {
-        normalized.contains("dictus") -> "mochi/licenses/dictus-ios-mit.txt"
-        normalized.contains("dictation") -> "mochi/licenses/ios-keyboard-dictation-mit.txt"
-        else -> "mochi/licenses/$normalized.txt"
+        normalized.contains("materialkolor") -> "LICENSE-MaterialKolor.txt"
+        else -> null
     }
 }
+
+/** Packaged privacy policy asset path. The policy seam is separate from license attribution notices. */
+private const val PRIVACY_POLICY_ASSET_PATH = "mochi/privacy-policy.txt"
+
+private fun privacyPolicyAssetPath(@Suppress("UNUSED_PARAMETER") target: LicenseDetail): String =
+    PRIVACY_POLICY_ASSET_PATH
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned

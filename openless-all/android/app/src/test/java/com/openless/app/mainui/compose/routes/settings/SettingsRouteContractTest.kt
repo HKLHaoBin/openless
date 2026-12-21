@@ -394,6 +394,26 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun aboutEntryOpenerUsesRealNavigationCallbackWithoutResettingDraftOrPendingSave() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val edited = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        ).state
+        // The about row opens through the host navigation callback; the reducer draft and any
+        // unresolved save fence are not cleared by the row click.
+        assertEquals(SettingsRouteTheme.DARK, edited.draft?.theme)
+        assertEquals(null, edited.pendingSave)
+
+        val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        assertTrue(source.contains("onOpenAboutEntry(entry.toSettingsEntry())"))
+        // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
+        // dispatched from the about entry row.
+        val aboutBlock = source.substringAfter("AboutSettingsLinks(")
+        assertFalse(aboutBlock.contains("SettingsRouteIntent.Restore"))
+    }
+
+    @Test
     fun snapshotIndependentLinksRenderOutsideReadyAndFixedVersionLabelIsNotRendered() {
         val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         // The links slot must be invoked after the load-state `when`, so Loading, Error and

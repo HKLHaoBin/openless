@@ -300,6 +300,9 @@ internal fun AboutSettingsEntryList(
             .testTag(AboutSettingsSemantics.ROOT),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
+        // A filtered query with no matching about entry renders neither the group title nor the
+        // version label; the empty "no settings match" state in the root page owns that feedback.
+        if (visibleEntries.isEmpty()) return@Column
         SectionHeader("Help & about")
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {

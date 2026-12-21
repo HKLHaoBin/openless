@@ -61,7 +61,6 @@ import com.openless.app.mainui.compose.navigation.PrimaryRouteId
 import com.openless.app.mainui.compose.navigation.ScrollPositionPx
 import com.openless.app.mainui.compose.navigation.toFabRouteOrNull
 import com.openless.app.mainui.compose.overview.OverviewIntent
-import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
 import com.openless.app.mainui.compose.routes.home.HomeRoute
 import com.openless.app.mainui.compose.routes.settings.SettingsRoute
 import com.openless.app.mainui.compose.routes.styles.StyleRoute
@@ -323,9 +322,9 @@ private fun PrimaryContent(
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     modifier = Modifier.weight(1f),
+                    onOpenAboutEntry = openSettings,
                     linksContent = {
                         SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
-                        AboutSettingsLinks(openSettings)
                     },
                 )
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
