@@ -6,7 +6,6 @@ import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -363,8 +362,11 @@ class KeyboardSettingsContractTest {
         // tag/intent/effect/port pair instead of passing a bare reducer-only lookup.
         for (binding in actionBindings) {
             val tagRegex = Regex("testTag\\(KeyboardCapabilityState\\.${binding.tagConst}\\)")
+            // `find` returns a nullable MatchResult; JUnit assertNotNull does not narrow the
+            // Kotlin type, so resolve an explicit non-null match here. A missing tag fails at
+            // this lookup instead of blocking test compilation on `.range`.
             val tagMatch = tagRegex.find(screen)
-            assertNotNull(tagMatch)
+                ?: error("Missing screen tag ${binding.tagConst}")
 
             // Bracket the callback to the Composable control that owns this tag. The tag
             // modifier appears inside the control's call argument list; the control start is
@@ -441,20 +443,22 @@ class KeyboardSettingsContractTest {
         )
         // The retained error row tag binds to the stored failed action; the error semantics
         // text carries the failure event number so consecutive failures announce a distinct
-        // accessible node even when message and action are unchanged. The tag reference in
-        // the production source is the constant identifier `KeyboardCapabilityState.ERROR_LAUNCH_FAILED`
-        // (its constant value `keyboard.error.launchFailed` is not written in the screen), so
-        // the source match runs on the identifier level. The error-row window spans the
-        // enclosing `launchError?.let { ... }` block and the control that owns the tag; the
-        // stored failed action, the event-keyed accessible text and the retry callback are
-        // all verified inside that bounded window.
-        val errorTagConst = KeyboardCapabilityState.ERROR_LAUNCH_FAILED
-        val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.$errorTagConst\\)")
-        assertNotNull(errorTagRegex.find(screen))
+        // accessible node even when message and action are unchanged. The production source
+        // writes the constant identifier `KeyboardCapabilityState.ERROR_LAUNCH_FAILED` (its
+        // runtime value `keyboard.error.launchFailed` never appears in the screen), so the
+        // source match runs on the identifier name itself rather than interpolating the
+        // runtime string value. The error-row window spans the enclosing
+        // `launchError?.let { ... }` block and the control that owns the tag; the stored
+        // failed action, the event-keyed accessible text and the retry callback are all
+        // verified inside that bounded window.
+        val errorTagConstName = "ERROR_LAUNCH_FAILED"
+        val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.$errorTagConstName\\)")
+        val errorTagMatch = errorTagRegex.find(screen)
+            ?: error("Missing screen tag KeyboardCapabilityState.$errorTagConstName")
         assertTrue(screen.contains("failedAction"))
         val errorLetMatch = Regex("state\\.keyboard\\.launchError\\?\\.let").find(screen)
-        assertNotNull(errorLetMatch)
-        val errorControl = controlWindow(screen, errorTagRegex.find(screen)!!.range.first)
+            ?: error("Missing launchError?.let error block")
+        val errorControl = controlWindow(screen, errorTagMatch.range.first)
         val errorBlockEnd = errorControl.second
         val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
         assertTrue(errorBlock.contains("failureEvent"))
