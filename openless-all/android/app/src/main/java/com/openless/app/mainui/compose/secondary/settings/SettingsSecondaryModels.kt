@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.secondary.settings
 
 import androidx.compose.runtime.Immutable
 import java.text.Normalizer
+import kotlin.math.roundToInt
 
 const val SETTINGS_SECONDARY_MAX_QUERY_CODE_POINTS = 200
 const val SETTINGS_SECONDARY_MAX_PROVIDER_NAME_CODE_POINTS = 80
@@ -98,10 +99,14 @@ internal object KeyboardHeight {
 
     fun fromPercent(percent: Int): Int = clamp(percent)
 
-    /** Preview key-row height in dp, proportional to the percentage around the 100% baseline. */
+    /**
+     * Preview key-row height in dp, proportional to the percentage around the 100% baseline.
+     * The baseline uses half-up rounding (原稿 Math.round) instead of truncating the fractional
+     * part: 90% and 120% yield 31 and 41 dp rather than 30 and 40.
+     */
     internal fun previewRowHeightDp(percent: Int): Int {
         val ratio = clamp(percent).toFloat() / DEFAULT_PERCENT
-        return (34f * ratio).toInt().coerceAtLeast(20)
+        return (34f * ratio).roundToInt().coerceAtLeast(20)
     }
 }
 
@@ -915,21 +920,24 @@ private fun reduceAdmittedIntent(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
     )
     is SettingsSecondaryIntent.SetSoundOn -> {
-        // The switch and the last non-zero tier are stored separately. Reopening restores the
-        // retained non-zero tier; only when no non-zero tier has ever been recorded do we fall
-        // back to the default MEDIUM tier. A restored legacy snapshot may already carry a non-zero
-        // volume with a null retained record: that existing non-zero tier wins over the default.
+        // The switch and the last non-zero tier are stored separately. A retained record and the
+        // existing non-zero current tier are both preserved before any fold; reopening restores a
+        // non-zero tier and only falls back to the default MEDIUM when no non-zero tier has ever
+        // been recorded. A restored legacy snapshot may carry a non-zero volume with a null
+        // retained record: that existing non-zero tier wins over the default, and crossing to the
+        // muted zero tier before folding the switch off must not overwrite it with an empty record.
         val keyboard = state.keyboard
+        val currentNonZero = keyboard.volume.takeUnless { it == DictusVolumeLevel.MUTED }
         val retained = if (intent.on) {
-            keyboard.retainedVolume
-        } else if (keyboard.volume != DictusVolumeLevel.MUTED) {
-            keyboard.volume
+            keyboard.retainedVolume ?: currentNonZero
+        } else if (currentNonZero != null) {
+            currentNonZero
         } else {
             keyboard.retainedVolume
         }
         val restoredVolume = if (intent.on) {
             retained?.takeUnless { it == DictusVolumeLevel.MUTED }
-                ?: keyboard.volume.takeUnless { it == DictusVolumeLevel.MUTED }
+                ?: currentNonZero
                 ?: DictusVolumeLevel.MEDIUM
         } else {
             keyboard.volume
@@ -946,10 +954,16 @@ private fun reduceAdmittedIntent(
     }
     is SettingsSecondaryIntent.SetVolume -> {
         // Muted (step 0) turns the switch off; any non-zero tier turns sound on and records it as
-        // the retained non-zero tier, so muting to zero later cannot overwrite it.
+        // the retained non-zero tier, so muting to zero later cannot overwrite it. Before folding
+        // to the muted tier, an existing non-zero current volume (including a restored legacy
+        // snapshot whose retained record is null) is preserved as the retained tier. The default
+        // MEDIUM tier on a first-run state has never been recorded, so it leaves the record null.
         val soundOn = intent.level != DictusVolumeLevel.MUTED
         val retained = if (intent.level == DictusVolumeLevel.MUTED) {
             state.keyboard.retainedVolume
+                ?: state.keyboard.volume.takeUnless {
+                    it == DictusVolumeLevel.MUTED || it == DictusVolumeLevel.MEDIUM
+                }
         } else {
             intent.level
         }

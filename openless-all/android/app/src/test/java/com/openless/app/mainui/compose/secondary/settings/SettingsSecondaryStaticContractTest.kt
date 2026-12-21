@@ -199,12 +199,45 @@ class SettingsSecondaryStaticContractTest {
         // The microphone renders in the top bar or the bottom-right key area depending on the
         // persisted position; both branches belong to the non-interactive preview only.
         assertTrue(preview.contains("if (!micInTopBar) MicrophoneKeyCap("))
+        // Space and return weights follow the microphone placement per the wireframe: top-bar mic
+        // keeps 4.45 / 2.2; bottom-right mic switches to 3.5 / 1.95, with visible key names.
+        assertTrue(preview.contains("AuxiliaryCap(\"空格\", weight = if (micInTopBar) 4.45f else 3.5f"))
+        assertTrue(preview.contains("AuxiliaryCap(\"换行\", weight = if (micInTopBar) 2.2f else 1.95f"))
         // Letter caps carry the same design-system surface and corner radius as auxiliary caps;
         // row height still comes from the height percentage rather than a fixed dp.
         val letterCap = screen.substringAfter("private fun RowScope.KeyCap(").substringBefore("private fun RowScope.AuxiliaryCap(")
         assertTrue(letterCap.contains("tokens.colors.surfaceMuted, tokens.shapes.control"))
         assertTrue(letterCap.contains(".height(rowHeight)"))
         assertFalse(letterCap.contains(".height(24.dp)"))
+    }
+
+    @Test
+    fun previewTopBarRendersMicDoubleRingOrCollapseKeyAndDefaultModeLabel() {
+        val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        // Top-bar microphone double ring (blue bordered halo around the filled blue mic ring);
+        // the bottom-right placement shows the collapse key instead of an empty spacer.
+        assertTrue(screen.contains("private fun RoundMicrophoneHalo()"))
+        assertTrue(screen.contains("private fun HideCollapsePill()"))
+        assertTrue(screen.contains("if (micInTopBar) RoundMicrophoneHalo() else HideCollapsePill()"))
+        assertTrue(screen.contains("PosterGlyph(\"mic\""))
+        assertTrue(screen.contains("PosterGlyph(\"chevron-up\""))
+        // Mode capsule falls back to the wireframe default 口语精简 when no active style is bound.
+        assertTrue(screen.contains("private const val KEYBOARD_PREVIEW_MODE_LABEL = \"口语精简\""))
+        assertFalse(screen.contains("KEYBOARD_PREVIEW_MODE_LABEL = \"Voice style\""))
+        // Stable position and tier labels plus read-screen names remain English; the Chinese
+        // literals above are preview-only visible key names, not localized enum labels.
+        assertEquals("Top bar", DictusVoiceButtonPosition.TOP_BAR.label)
+        assertEquals("Bottom right", DictusVoiceButtonPosition.BOTTOM_RIGHT.label)
+    }
+
+    @Test
+    fun previewRowHeightUsesHalfUpRoundingNotTruncation() {
+        val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
+        assertTrue(models.contains("(34f * ratio).roundToInt().coerceAtLeast(20)"))
+        assertFalse(models.contains("(34f * ratio).toInt()"))
+        // 90% and 120% must round to 31 and 41 dp rather than truncating to 30 and 40.
+        assertEquals(31, KeyboardHeight.previewRowHeightDp(90))
+        assertEquals(41, KeyboardHeight.previewRowHeightDp(120))
     }
 
     @Test

@@ -748,6 +748,23 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun previewRowHeightRoundsHalfUpAtEveryFivePercentStep() {
+        // Half-up rounding (not toInt truncation): 90% yields 31 dp and 120% yields 41 dp.
+        val expectedRowHeight = mapOf(
+            90 to 31,
+            95 to 32,
+            100 to 34,
+            105 to 36,
+            110 to 37,
+            115 to 39,
+            120 to 41,
+        )
+        expectedRowHeight.forEach { percent, height ->
+            assertEquals(height, KeyboardHeight.previewRowHeightDp(percent))
+        }
+    }
+
+    @Test
     fun voiceChangesAutoSaveAndCapturePortalSelectionClosesPortal() {
         val voice = reduceSettingsSecondary(
             SettingsSecondaryUiState(),
@@ -904,6 +921,37 @@ class SettingsSecondaryModelsTest {
             val on = reduceSettingsSecondary(off, SettingsSecondaryIntent.SetSoundOn(true)).state
             assertTrue(on.keyboard.soundOn)
             assertEquals(tier, on.keyboard.volume)
+        }
+    }
+
+    @Test
+    fun restoredLegacySnapshotKeepsTierAfterCrossingZeroThenFoldAndReopen() {
+        // Legacy low/high snapshots with a null retained record: crossing to the muted zero tier
+        // must preserve the existing non-zero tier as retained, folding the switch off must not
+        // replace it with an empty record, and reopening restores the tier instead of MEDIUM.
+        listOf(DictusVolumeLevel.HIGH, DictusVolumeLevel.LIGHT).forEach { tier ->
+            val restored = SettingsSecondaryUiState(
+                keyboard = KeyboardSettingsState(
+                    soundOn = true,
+                    volume = tier,
+                    retainedVolume = null,
+                ),
+            )
+            val muted = reduceSettingsSecondary(
+                restored,
+                SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED),
+            ).state
+            assertFalse(muted.keyboard.soundOn)
+            assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+            assertEquals(tier, muted.keyboard.retainedVolume)
+
+            val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+            assertFalse(folded.keyboard.soundOn)
+            assertEquals(tier, folded.keyboard.retainedVolume)
+
+            val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+            assertTrue(reopened.keyboard.soundOn)
+            assertEquals(tier, reopened.keyboard.volume)
         }
     }
 

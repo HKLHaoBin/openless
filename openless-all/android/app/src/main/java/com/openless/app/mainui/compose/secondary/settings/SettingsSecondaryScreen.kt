@@ -57,7 +57,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
-import kotlin.math.roundToInt
+import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
 
 @Composable
 fun SettingsSecondaryScreen(
@@ -305,8 +305,8 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ModeCapsule()
-                if (micInTopBar) RoundMicrophoneButton() else Spacer(Modifier.size(30.dp))
+                ModeCapsule(KEYBOARD_PREVIEW_MODE_LABEL)
+                if (micInTopBar) RoundMicrophoneHalo() else HideCollapsePill()
             }
             PreviewKeyRow(rowHeight) { "qwertyuiop".forEach { KeyCap(it.toString(), rowHeight) } }
             PreviewKeyRow(rowHeight, indented = true) { "asdfghjkl".forEach { KeyCap(it.toString(), rowHeight) } }
@@ -319,19 +319,22 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
                 AuxiliaryCap("123", weight = 1.18f, rowHeight = rowHeight)
                 AuxiliaryCap("◎", weight = 1.05f, rowHeight = rowHeight)
                 AuxiliaryCap("中", weight = 1.1f, rowHeight = rowHeight)
-                AuxiliaryCap("", weight = 4.45f, rowHeight = rowHeight)
+                // Space and return weights follow the microphone placement per the wireframe:
+                // top-bar mic keeps 4.45 / 2.2; bottom-right mic switches to 3.5 / 1.95.
+                AuxiliaryCap("空格", weight = if (micInTopBar) 4.45f else 3.5f, rowHeight = rowHeight)
                 if (!micInTopBar) MicrophoneKeyCap(weight = 1.35f, rowHeight = rowHeight)
-                AuxiliaryCap("↩", weight = 1.95f, rowHeight = rowHeight)
+                AuxiliaryCap("换行", weight = if (micInTopBar) 2.2f else 1.95f, rowHeight = rowHeight)
             }
         }
     }
 }
 
 /**
- * Explicit default input-mode label for the non-interactive preview. The preview has no input
- * connection and is not applied to the installed IME; this label describes the preview only.
+ * Default input-mode label for the non-interactive preview. The preview has no active style-pack
+ * connection, so it falls back to the wireframe default 口语精简; this label describes the preview
+ * only and is not applied to the installed IME.
  */
-private const val KEYBOARD_PREVIEW_MODE_LABEL = "Voice style"
+private const val KEYBOARD_PREVIEW_MODE_LABEL = "口语精简"
 
 @Composable
 private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL) {
@@ -350,10 +353,40 @@ private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL) {
     }
 }
 
+/** Top-bar microphone double ring: blue bordered halo around the filled blue mic ring. */
 @Composable
-private fun RoundMicrophoneButton() {
-    Box(Modifier.size(30.dp).background(DictusMicrophoneBlue, CircleShape), contentAlignment = Alignment.Center) {
-        BasicText("mic", style = OpenLessTheme.tokens.typography.caption.copy(color = OpenLessTheme.tokens.colors.onAccent))
+private fun RoundMicrophoneHalo() {
+    val tokens = OpenLessTheme.tokens
+    Box(
+        Modifier
+            .size(38.dp, 25.dp)
+            .background(tokens.colors.surfaceElevated, CircleShape)
+            .border(1.5.dp, DictusMicrophoneBlue.copy(alpha = 0.45f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(31.dp, 19.dp)
+                .background(DictusMicrophoneBlue, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            PosterGlyph("mic", 10.dp, tokens.colors.onAccent)
+        }
+    }
+}
+
+/** Top-bar collapse key shown when the microphone sits in the bottom-right key area. */
+@Composable
+private fun HideCollapsePill() {
+    val tokens = OpenLessTheme.tokens
+    Box(
+        Modifier
+            .size(31.dp)
+            .background(tokens.colors.surfaceElevated, CircleShape)
+            .border(0.5.dp, tokens.colors.outline, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        PosterGlyph("chevron-up", 10.dp, tokens.colors.contentSecondary)
     }
 }
 
@@ -397,11 +430,12 @@ private fun RowScope.AuxiliaryCap(label: String, weight: Float, rowHeight: andro
 
 @Composable
 private fun RowScope.MicrophoneKeyCap(weight: Float, rowHeight: androidx.compose.ui.unit.Dp) {
+    val tokens = OpenLessTheme.tokens
     Box(
-        Modifier.weight(weight).height(rowHeight).background(DictusMicrophoneBlue, OpenLessTheme.tokens.shapes.control),
+        Modifier.weight(weight).height(rowHeight).background(DictusMicrophoneBlue, tokens.shapes.control),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText("mic", style = OpenLessTheme.tokens.typography.caption.copy(color = OpenLessTheme.tokens.colors.onAccent))
+        PosterGlyph("mic", 10.dp, tokens.colors.onAccent)
     }
 }
 
