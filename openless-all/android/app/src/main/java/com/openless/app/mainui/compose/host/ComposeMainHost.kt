@@ -253,24 +253,40 @@ class ComposeMainHost(
     }
 
     /**
-     * Re-query IME capability after the app returns to the foreground, including after the
-     * system input-method settings portal or picker closes. The system picker can dismiss
-     * without an Activity result (cancel, or a close that only restores focus); the return
-     * intent clears the busy flag and re-queries the capability record. The pending flag is
-     * consumed once so a later focus-only callback does not dispatch a duplicate requery.
+     * Re-query IME capability after the app returns to the foreground. Two cases are kept
+     * separate:
+     *
+     * - An initiated portal/picker/native-settings return: [pendingPortalReturn] is true. The
+     *   flag is consumed once and [KeyboardSettingsIntent.SystemSettingsReturned] clears the
+     *   busy flag and re-queries the capability record. The system picker can dismiss without
+     *   an Activity result (cancel, or a close that only restores focus); the focus-only
+     *   counterpart [onWindowFocusReturned] consumes the same flag so the return path runs
+     *   exactly once.
+     * - A plain re-foreground with no initiated portal: the guidance page stayed composed, so
+     *   the first-entry `LaunchedEffect(Unit)` does not run again after the user enabled or
+     *   switched the IME from system settings themselves. A plain
+     *   [KeyboardSettingsIntent.Refresh] refreshes enabled/default and mirrored preferences in
+     *   that case. The focus-only callback does not repeat this requery, so the resume + focus
+     *   pair does not dispatch a duplicate.
+     *
      * The previous record stays visible until the seam supplies a fresh result.
      */
     fun onReturnToForeground() {
-        if (closed || !pendingPortalReturn) return
-        pendingPortalReturn = false
-        dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+        if (closed) return
+        if (pendingPortalReturn) {
+            pendingPortalReturn = false
+            dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+        } else {
+            dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))
+        }
     }
 
     /**
      * Focus-only counterpart to [onReturnToForeground]. A system window that returns focus
      * without pausing the Activity does not fire `onResume`; regaining window focus still
      * means the unresolved portal/picker launch settled, so the same single-shot return and
-     * requery path runs here.
+     * requery path runs here. With no pending portal return this callback stays idle: a
+     * focus-only wake must not repeat the resume-time requery.
      */
     fun onWindowFocusReturned() {
         if (closed || !pendingPortalReturn) return

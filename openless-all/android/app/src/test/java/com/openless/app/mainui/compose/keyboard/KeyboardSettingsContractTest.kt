@@ -220,6 +220,50 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun mixedEntryFailuresKeepStoredActionsSeparateAndRetryReplaysOwnEntry() {
+        // Consecutive failures of the same entry advance the event; after a second entry fails,
+        // each stored action must retry its own entry instead of cross-binding to the latest one.
+        val portalMessage = "系统设置页面暂时无法打开，请重试"
+        val pickerMessage = "输入法选择器暂时无法打开，请重试"
+        val firstPortal = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = portalMessage,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        val portalAgain = reduceKeyboardSettings(
+            firstPortal.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = portalMessage,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(2L, portalAgain.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, portalAgain.state.keyboard.failedAction)
+
+        val pickerFailure = reduceKeyboardSettings(
+            portalAgain.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = pickerMessage,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(3L, pickerFailure.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerFailure.state.keyboard.failedAction)
+
+        // Retrying the current stored action replays the picker entry...
+        val pickerRetry = pickerFailure.state.retryFailedAction(pickerFailure.state.keyboard.failedAction!!)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, pickerRetry.effect)
+        assertTrue(pickerRetry.state.keyboard.openingSystemSettings)
+
+        // ...and retrying the earlier stored portal action still replays the portal entry; the
+        // two entries must not cross-bind after a mixed failure sequence.
+        val portalRetry = firstPortal.state.retryFailedAction(KeyboardSettingsIntent.OpenSystemSettings)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, portalRetry.effect)
+    }
+
+    @Test
     fun doubleUnknownStillAllowsPortalLaunchAndRepeatedTapStaysIdleWhileBusy() {
         val unknown = keyboardState()
         val opening = reduceKeyboardSettings(unknown, KeyboardSettingsIntent.OpenSystemSettings)
@@ -408,6 +452,14 @@ class KeyboardSettingsContractTest {
                 )
             }
         }
+        // Foreground return distinguishes an initiated portal return from a plain
+        // re-foreground: the pending return consumes the flag once and dispatches
+        // SystemSettingsReturned; a plain re-foreground dispatches Refresh so enabled/default
+        // and mirrored preferences refresh; the focus-only callback stays idle without a
+        // pending portal to avoid a resume + focus duplicate dispatch.
+        assertTrue(host.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))"))
+        assertTrue(host.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
+        assertTrue(Regex("fun onWindowFocusReturned\\(\\) \\{\\s*if \\(closed \\|\\| !pendingPortalReturn\\) return").containsMatchIn(host))
         // Disconnected-binding and swapped-callback counterexamples: a launch intent must not
         // resolve to another entry's effect. The picker intent is never mapped to the
         // system-settings portal, the portal intent is never mapped to the picker, the
@@ -455,16 +507,24 @@ class KeyboardSettingsContractTest {
         val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.$errorTagConstName\\)")
         val errorTagMatch = errorTagRegex.find(screen)
             ?: error("Missing screen tag KeyboardCapabilityState.$errorTagConstName")
-        assertTrue(screen.contains("failedAction"))
         val errorLetMatch = Regex("state\\.keyboard\\.launchError\\?\\.let").find(screen)
             ?: error("Missing launchError?.let error block")
         val errorControl = controlWindow(screen, errorTagMatch.range.first)
         val errorBlockEnd = errorControl.second
         val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
-        assertTrue(errorBlock.contains("failureEvent"))
-        assertTrue(errorBlock.contains("failedAction"))
+        // The failure event reaches the accessible error: accessibleError is derived from
+        // failureEvent (interpolated into the announced text) and passed to the semantics
+        // error(...) modifier. A fixed message string alone would not bind the event number.
+        assertTrue(Regex("val accessibleError = if \\(failureEvent > 0L\\)").containsMatchIn(errorBlock))
+        assertTrue(errorBlock.contains("\$failureEvent"))
         assertTrue(Regex("error\\(accessibleError\\)").containsMatchIn(errorBlock))
-        assertTrue(errorBlock.contains("onIntent(action)"))
+        // Retry binds the stored failed action: the onClick replays `action` captured from
+        // failedAction inside the error row; no fixed entry intent may be wired into it.
+        assertTrue(errorBlock.contains("val failedAction = state.keyboard.failedAction"))
+        assertTrue(Regex("onIntent\\(action\\)").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(errorBlock))
         // The destination emits a Refresh on entry composition; the host's portal-return
         // flag is untouched, so the foreground/focus return event stays single-shot.
         assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))

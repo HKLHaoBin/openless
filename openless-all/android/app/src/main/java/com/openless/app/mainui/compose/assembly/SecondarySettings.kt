@@ -89,11 +89,7 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
     }
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (entry) {
-    SettingsEntry.Typing -> "打字设置"
-    SettingsEntry.Installation -> "添加键盘"
-    else -> entry.title
-}
+private fun unavailableDestinationTitle(entry: SettingsEntry): String = settingsEntryTitle(entry)
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned
@@ -136,7 +132,7 @@ internal fun SecondarySettings(
     }
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
-    var query by remember(entry) { mutableStateOf(entry.title) }
+    var query by remember(entry) { mutableStateOf(settingsEntryTitle(entry)) }
     var surface by rememberSaveable { mutableStateOf(SettingsSurface.Sections) }
     val session = remember { SettingsSession(modelId, credentialId, surface) }
     val microphone = rememberMicrophoneRequest { session.status = it }
@@ -156,7 +152,7 @@ internal fun SecondarySettings(
     var renderer by rememberSaveable(entry) { mutableStateOf(false) }
     val developer = entry == SettingsEntry.Developer
     val overlay = session.state.isOverlayOpen
-    val clearQuery = query != entry.title && query.isNotEmpty()
+    val clearQuery = query != settingsEntryTitle(entry) && query.isNotEmpty()
     ShellLevel(open = developer && renderer && !overlay, push = true, source = {
         ChildPage(
             onBack = {
@@ -164,7 +160,7 @@ internal fun SecondarySettings(
                     session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
                         send(SettingsSecondaryIntent.CancelProviderPicker)
                     session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = entry.title
+                    clearQuery -> query = settingsEntryTitle(entry)
                     else -> close()
                 }
             },

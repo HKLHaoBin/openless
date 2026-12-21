@@ -20,10 +20,13 @@ import org.robolectric.annotation.Config
  * readable, with the real stored values.
  *
  * The raw stored boolean and the UI unknown state are kept separate: while the record is
- * unreadable the destination judges the row from the [TypingPreferenceRecord.readable] flag
- * only; the raw value still mirrors what the native store holds, but it must not be exposed as
- * a readable switch state. A failing read seam returns an unreadable record whose raw booleans
- * are non-committal, never a default that pretends to be the user's setting.
+ * unreadable the destination judges the row from the readable flag only; the raw value still
+ * mirrors what the native store holds, but it must not be exposed as a readable switch state.
+ * A failing read seam returns an unreadable record whose raw booleans are non-committal, never
+ * a default that pretends to be the user's setting. The failure is injected through the
+ * production read boundary (a boolean row stored under a non-boolean type) and mapped through
+ * the production preference reduction, so deleting the production exception handling would
+ * fail these assertions instead of passing on a shared fallback constant.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = Application::class, manifest = Config.NONE)
@@ -37,6 +40,15 @@ class KeyboardTypingPreferencesReadabilityTest {
     private fun queryRecord(): TypingPreferenceRecord =
         AndroidKeyboardCapabilityPort(RuntimeEnvironment.application).queryTypingPreferences()
 
+    private fun mappedAvailability(record: TypingPreferenceRecord): PreferenceAvailability =
+        KeyboardSettingsState().applyTypingPreferences(
+            hapticEnabled = record.hapticEnabled,
+            cloudPinyinEnabled = record.cloudPinyinEnabled,
+            publicDictionaryUpdates = record.publicDictionaryUpdates,
+            englishSuggestionsEnabled = record.englishSuggestionsEnabled,
+            available = record.readable,
+        ).typing.availability
+
     @Test
     fun emptyStoreIsUnreadableWithoutFallbackFilling() {
         sharedPrefs().edit().clear().commit()
@@ -48,6 +60,7 @@ class KeyboardTypingPreferencesReadabilityTest {
         assertFalse(record.cloudPinyinEnabled)
         assertFalse(record.publicDictionaryUpdates)
         assertFalse(record.englishSuggestionsEnabled)
+        assertEquals(PreferenceAvailability.Unavailable, mappedAvailability(record))
     }
 
     @Test
@@ -60,10 +73,11 @@ class KeyboardTypingPreferencesReadabilityTest {
         // still unreadable, so the destination must not render this raw boolean as a readable
         // switch state. The UI unknown state and the raw stored value are distinct here.
         assertTrue(record.hapticEnabled)
+        assertEquals(PreferenceAvailability.Unavailable, mappedAvailability(record))
     }
 
     @Test
-    fun allKeysPresentIsReadableWithStoredValues() {
+    fun allKeysPresentIsReadableAndStoredFalseIsDistinctFromUnreadable() {
         sharedPrefs().edit().clear().commit()
         sharedPrefs().edit()
             .putBoolean("key_haptic_enabled", true)
@@ -74,25 +88,29 @@ class KeyboardTypingPreferencesReadabilityTest {
         val record = queryRecord()
         assertTrue(record.readable)
         assertTrue(record.hapticEnabled)
+        // A normal stored false reads back as a readable row; it must not be confused with an
+        // unreadable record whose switch state is withheld.
         assertFalse(record.cloudPinyinEnabled)
         assertTrue(record.publicDictionaryUpdates)
         assertFalse(record.englishSuggestionsEnabled)
+        assertEquals(PreferenceAvailability.Readable, mappedAvailability(record))
     }
 
     @Test
-    fun readFailureReturnsUnreadableRecordWithoutDefaultImpersonation() {
-        // A seam read failure (the production path wraps the query in runCatching and falls
-        // back to the shared fallback record) must stay unreadable; its raw booleans are
-        // non-committal and must not be mistaken for a stored user setting.
-        val fallback = QueryTypingPreferencesFallback.record
-        assertFalse(fallback.readable)
-        assertFalse(fallback.hapticEnabled)
-        assertFalse(fallback.cloudPinyinEnabled)
-        assertFalse(fallback.publicDictionaryUpdates)
-        assertFalse(fallback.englishSuggestionsEnabled)
-        assertEquals(PreferenceAvailability.Unavailable, availabilityOf(fallback))
+    fun typeMismatchThroughProductionReadBoundaryMapsToUnavailableNotClosedOffSwitch() {
+        sharedPrefs().edit().clear().commit()
+        // A non-boolean stored under a boolean row key fails the production getBoolean read
+        // inside the port's runCatching boundary. The returned record must map to
+        // Unavailable through the production preference reduction, not to a readable switch
+        // stuck in the off/closed state.
+        sharedPrefs().edit().putString("key_haptic_enabled", "not-a-boolean").commit()
+        val record = queryRecord()
+        assertFalse(record.readable)
+        assertEquals(PreferenceAvailability.Unavailable, mappedAvailability(record))
+        // Raw fallback booleans are non-committal and must not impersonate a stored setting.
+        assertFalse(record.hapticEnabled)
+        assertFalse(record.cloudPinyinEnabled)
+        assertFalse(record.publicDictionaryUpdates)
+        assertFalse(record.englishSuggestionsEnabled)
     }
-
-    private fun availabilityOf(record: TypingPreferenceRecord): PreferenceAvailability =
-        if (record.readable) PreferenceAvailability.Readable else PreferenceAvailability.Unavailable
 }

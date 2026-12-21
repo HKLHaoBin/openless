@@ -8,19 +8,42 @@ import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import java.util.Locale
 
-internal enum class SettingsEntry(val title: String) {
-    Voice("语音设置"),
-    Keyboard("键盘设置"),
-    Developer("开发者"),
-    Typing("打字设置"),
-    Installation("添加键盘");
+internal enum class SettingsEntry(
+    val zhTitle: String,
+    val enTitle: String,
+) {
+    Voice("语音设置", "Voice settings"),
+    Keyboard("键盘设置", "Keyboard settings"),
+    Developer("开发者", "Developer"),
+    Typing("打字设置", "Typing settings"),
+    Installation("添加键盘", "Add keyboard");
 
     companion object {
         /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
         val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
+
+        /**
+         * Resolve the row label for the given UI locale. The enum identity (and therefore the
+         * shortcut-to-destination binding) is unchanged; only the displayed and screen-reader
+         * label follows the current language.
+         */
+        internal fun titleFor(entry: SettingsEntry, locale: Locale): String =
+            if (isChinese(locale)) entry.zhTitle else entry.enTitle
+
+        private fun isChinese(locale: Locale): Boolean =
+            locale.language.equals("zh", ignoreCase = true)
     }
 }
+
+/** Current-locale label for a settings entry; the enum identity keeps the destination binding. */
+internal fun settingsEntryTitle(entry: SettingsEntry): String =
+    SettingsEntry.titleFor(entry, Locale.getDefault())
+
+/** History row label resolved by the current UI language; the history destination is unchanged. */
+internal fun settingsHistoryTitle(): String =
+    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) "历史记录" else "History"
 
 /** One-to-one typed binding from a P01 shortcut to its own settings destination. */
 internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination): SettingsEntry =
@@ -46,8 +69,8 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->
-            OpenLessSemanticButton(entry.title, onClick = { open(entry) })
+            OpenLessSemanticButton(settingsEntryTitle(entry), onClick = { open(entry) })
         }
-        OpenLessSemanticButton("历史记录", onClick = history)
+        OpenLessSemanticButton(settingsHistoryTitle(), onClick = history)
     }
 }
