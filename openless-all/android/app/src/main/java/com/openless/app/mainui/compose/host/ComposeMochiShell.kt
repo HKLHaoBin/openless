@@ -490,11 +490,12 @@ private fun FloatingChrome(
     // An explicit preview language owns the chrome labels. When the preview has
     // not chosen a language (null), defer to the system locale instead of
     // pinning English; an explicit English choice still renders English. The
-    // platform locale list is an android.os.LocaleList, not a Kotlin List: read
-    // it through its size/get accessors and guard an empty list and a blank first
-    // entry instead of calling a missing firstOrNull() member.
+    // platform locale list is an android.os.LocaleList, not a Kotlin List: its
+    // element count and lookup are methods (getSize()/get(int)), not Kotlin List
+    // properties; guard an empty list and a missing first entry instead of
+    // calling a missing firstOrNull() member.
     val locales = LocalConfiguration.current.locales
-    val systemZh = if (locales.size == 0) {
+    val systemZh = if (locales.getSize() == 0) {
         false
     } else {
         locales[0]?.language?.startsWith("zh") ?: false

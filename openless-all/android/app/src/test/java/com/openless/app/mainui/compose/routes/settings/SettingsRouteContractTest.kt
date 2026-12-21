@@ -242,7 +242,12 @@ class SettingsRouteContractTest {
         ).state
         assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
         assertFalse(uncertain.canEdit)
-        assertEquals(null, uncertain.pendingSave)
+        // The unresolved request stays pending behind the fence; an Uncertain outcome
+        // does not clear it, and no duplicate write can be submitted before the
+        // authoritative read reconciles it.
+        assertEquals(effect.generation, uncertain.pendingSave?.generation)
+        assertEquals(effect.request, uncertain.pendingSave?.request)
+        assertEquals(null, uncertain.saveRequest())
 
         val stale = reduceSettingsRoute(
             saving.state,
@@ -374,6 +379,94 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun uneditedNonThemeFieldsFollowAuthoritativeReadAfterUncertainReload() {
+        // Theme-only save on a snapshot with retention 30 and debug audio off. The
+        // draft never edited those two fields; after an Uncertain outcome, a failed
+        // reload and then the authoritative read, unedited fields must follow the
+        // read-back instead of keeping the stale 30 / off draft values.
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val effect = saving.effect as SettingsRouteEffect.Save
+        val uncertain = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(
+                effect.generation,
+                SettingsRouteSaveFailure.Uncertain("unknown outcome"),
+            ),
+        ).state
+
+        val reloading = reduceSettingsRoute(uncertain, SettingsRouteIntent.RetryLoad)
+        val failed = reduceSettingsRoute(
+            reloading.state,
+            SettingsRouteIntent.LoadFailed(reloading.state.requestGeneration, "offline"),
+        ).state
+        assertTrue(failed.hasUnresolvedSaveFence)
+
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
+        val recovered = reduceSettingsRoute(
+            failed,
+            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
+        assertEquals(5L, recovered.draft?.baseRevision)
+        assertEquals(45, recovered.draft?.retentionDays)
+        assertEquals(true, recovered.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, recovered.draft?.theme)
+        assertEquals(null, recovered.pendingSave)
+        assertFalse(recovered.hasUnresolvedSaveFence)
+        assertTrue(recovered.canEdit)
+    }
+
+    @Test
+    fun conflictReloadRetainsRealUncommittedEditsForTheNextSave() {
+        // Retention days and debug audio are genuinely edited before the theme-only
+        // write returns Conflict. The definitive failure clears the pending request,
+        // but the reload must keep the two real edits against the retained baseline;
+        // the next save at the new revision carries them without resubmitting the theme.
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val mixedDays = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val mixedAudio = reduceSettingsRoute(mixedDays, SettingsRouteIntent.SetDebugAudio(true)).state
+        val saving = reduceSettingsRoute(mixedAudio, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val effect = saving.effect as SettingsRouteEffect.Save
+
+        val conflict = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(
+                effect.generation,
+                SettingsRouteSaveFailure.Conflict(expectedRevision = 4L, actualRevision = 5L),
+            ),
+        ).state
+        assertEquals(SettingsRouteFeedback.Conflict(4L, 5L), conflict.feedback)
+        assertEquals(null, conflict.pendingSave)
+
+        val reloading = reduceSettingsRoute(conflict, SettingsRouteIntent.RetryLoad)
+        val load = reloading.effect as SettingsRouteEffect.Load
+        val refreshed = SettingsRouteSnapshot(SettingsRouteTheme.LIGHT, 31, false, 5L)
+        val ready = reduceSettingsRoute(
+            reloading.state,
+            SettingsRouteIntent.LoadSucceeded(load.generation, refreshed),
+        ).state
+        assertEquals(5L, ready.draft?.baseRevision)
+        assertEquals(60, ready.draft?.retentionDays)
+        assertEquals(true, ready.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.LIGHT, ready.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Idle, ready.feedback)
+
+        val retry = reduceSettingsRoute(ready, SettingsRouteIntent.Save)
+        val retryEffect = retry.effect as SettingsRouteEffect.Save
+        assertEquals(5L, retryEffect.request.expectedRevision)
+        assertEquals(null, retryEffect.request.edits.theme)
+        assertEquals(60, retryEffect.request.edits.retentionDays)
+        assertEquals(true, retryEffect.request.edits.debugAudio)
+    }
+
+    @Test
     fun staleLoadCannotJumpTheSettingsRouteAndVersionIsAStableRootContract() {
         val initial = SettingsRouteState.initial()
         val firstLoad = reduceSettingsRoute(initial, SettingsRouteIntent.RetryLoad)
@@ -492,8 +585,13 @@ class SettingsRouteContractTest {
         assertTrue(floatingChrome.contains("\"en\" -> false"))
         // The unset-preview branch resolves to the systemZh locale flag, not a fixed
         // LocalConfiguration spelling; verify the real language branch instead.
+        // The platform locale list exposes count/lookup as methods, so the empty-list
+        // guard is resolved through an accessor instead of a Kotlin List property;
+        // the contract pins the empty-list guard semantics, not the source spelling.
         assertTrue(floatingChrome.contains("null -> systemZh"))
-        assertTrue(floatingChrome.contains("locales.size == 0"))
+        val localeGuard = floatingChrome.substringAfter("val locales").substringBefore("val chinese")
+        assertTrue(localeGuard.contains("getSize()"))
+        assertFalse(floatingChrome.contains("locales.size"))
         assertFalse(floatingChrome.contains("|| LocalConfiguration"))
 
         val assembly = composeRoot.resolve("assembly/PrimaryAssembly.kt").readText()
@@ -578,7 +676,9 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteTheme.DARK, uncertain.draft?.theme)
         assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
         assertFalse(uncertain.canEdit)
-        assertEquals(null, uncertain.pendingSave)
+        assertEquals(effect.generation, uncertain.pendingSave?.generation)
+        assertEquals(effect.request, uncertain.pendingSave?.request)
+        assertEquals(null, uncertain.saveRequest())
 
         // Dismissing a definitive failure clears the feedback only. The retained
         // retention-day and debug-audio edits survive; the theme already rolled

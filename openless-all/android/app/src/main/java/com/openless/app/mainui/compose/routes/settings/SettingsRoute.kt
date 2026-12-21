@@ -176,7 +176,7 @@ private fun SettingsReadyContent(
                 style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
             )
         }
-        SettingsFeedback(state, onIntent)
+        SettingsFeedback(state, onIntent, chinese)
     }
 }
 
@@ -477,6 +477,8 @@ private data class SettingsRouteCopy(
     val helpAbout: String,
     val noMatches: String,
     val previewNote: String,
+    val themeSaved: String,
+    val settingsSaved: String,
 )
 
 private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese) SettingsRouteCopy(
@@ -495,6 +497,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     helpAbout = "帮助与关于",
     noMatches = "没有匹配的设置。",
     previewNote = "强调色、底布和语言为本地预览；在原生设置接口落地前不会持久化或全局应用。",
+    themeSaved = "主题已保存（修订 %1\$s）。",
+    settingsSaved = "设置已保存（修订 %1\$s）。",
 ) else SettingsRouteCopy(
     title = "Settings",
     searchPlaceholder = "Search settings…",
@@ -511,6 +515,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     helpAbout = "Help & about",
     noMatches = "No settings match this search.",
     previewNote = "Accent color, background and language are local previews. They are not persisted or applied globally until the native settings seam lands.",
+    themeSaved = "Theme saved (revision %1\$s).",
+    settingsSaved = "Settings saved (revision %1\$s).",
 )
 
 @Composable
@@ -556,18 +562,23 @@ private fun SettingsSection(
 }
 
 @Composable
-private fun SettingsFeedback(state: SettingsRouteState, onIntent: (SettingsRouteIntent) -> Unit) {
+private fun SettingsFeedback(
+    state: SettingsRouteState,
+    onIntent: (SettingsRouteIntent) -> Unit,
+    chinese: Boolean,
+) {
     val feedback = state.feedback
     if (feedback is SettingsRouteFeedback.Idle) return
     val offersReload = settingsFeedbackOffersReload(feedback)
     val tokens = OpenLessTheme.tokens
+    val copy = settingsRouteCopy(chinese)
     val message = when (feedback) {
         SettingsRouteFeedback.Idle -> ""
         SettingsRouteFeedback.Saving -> "Saving settings…"
         is SettingsRouteFeedback.Saved -> if (feedback.themeOnly) {
-            "Theme saved (revision ${feedback.revision})."
+            copy.themeSaved.format(feedback.revision)
         } else {
-            "Settings saved (revision ${feedback.revision})."
+            copy.settingsSaved.format(feedback.revision)
         }
         is SettingsRouteFeedback.Error -> "Save failed: ${feedback.message}"
         is SettingsRouteFeedback.Conflict -> "Settings changed elsewhere. Reload before saving this draft."

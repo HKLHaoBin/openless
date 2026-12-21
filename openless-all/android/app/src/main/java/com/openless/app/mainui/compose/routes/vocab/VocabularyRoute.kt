@@ -214,7 +214,7 @@ fun VocabularyRoute(
 
         if (compactTitle) {
             BasicText(
-                text = "Vocabulary",
+                text = if (chinese) "词典" else "Vocabulary",
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(tokens.colors.glassContainer)

@@ -249,6 +249,11 @@ data class SettingsRouteState(
     val requestGeneration: Long = 0L,
     val saveGeneration: Long = 0L,
     val pendingSave: SettingsRoutePendingSave? = null,
+    // The authoritative snapshot the current draft derives from. Retained across a
+    // reload (Loading and LoadFailed) so a reload can still tell a genuine uncommitted
+    // edit apart from a field the user never touched; the latter follows the read-back
+    // instead of being pinned to a stale draft value.
+    val baseline: SettingsRouteSnapshot? = null,
 ) {
     init {
         require(query.length <= SETTINGS_ROUTE_MAX_QUERY_LENGTH) { "Settings query is too long" }
@@ -285,6 +290,7 @@ data class SettingsRouteState(
         fun ready(snapshot: SettingsRouteSnapshot): SettingsRouteState = SettingsRouteState(
             load = SettingsRouteLoad.Ready(snapshot),
             draft = SettingsRouteDraft.from(snapshot),
+            baseline = snapshot,
         )
     }
 }
@@ -357,20 +363,24 @@ fun reduceSettingsRoute(
     } else {
         // An authoritative read that reconciles an unresolved pending save keeps the
         // retained non-submitted draft edits at the new revision instead of replacing
-        // the whole draft with the read-back. A load with no pending fence still
-        // rebuilds the draft from the authoritative snapshot.
+        // the whole draft with the read-back. A definitive-conflict reload carries no
+        // pending request but still keeps the draft's genuine uncommitted edits against
+        // the retained baseline; fields the user never touched follow the read-back.
         val pending = state.pendingSave
-        val mergedDraft = if (pending != null) {
-            retainUncommittedEdits(state, pending.request.edits, intent.snapshot)
-        } else {
-            SettingsRouteDraft.from(intent.snapshot)
-        }
+        val submitted = pending?.request?.edits ?: SettingsRouteEdits()
+        val mergedDraft = retainUncommittedEdits(
+            state.baseline,
+            state.draft,
+            submitted,
+            intent.snapshot,
+        )
         SettingsRouteReduction(
             state.copy(
                 load = SettingsRouteLoad.Ready(intent.snapshot),
                 draft = mergedDraft,
                 feedback = SettingsRouteFeedback.Idle,
                 pendingSave = null,
+                baseline = intent.snapshot,
             ),
         )
     }
@@ -396,9 +406,15 @@ fun reduceSettingsRoute(
             SettingsRouteReduction(
                 state.copy(
                     load = SettingsRouteLoad.Ready(intent.snapshot),
-                    draft = retainUncommittedEdits(state, pending.request.edits, intent.snapshot),
+                    draft = retainUncommittedEdits(
+                        state.baseline,
+                        state.draft,
+                        pending.request.edits,
+                        intent.snapshot,
+                    ),
                     feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision, themeOnly),
                     pendingSave = null,
+                    baseline = intent.snapshot,
                 ),
             )
         }
@@ -514,35 +530,37 @@ private fun setThemeWithAutoSave(
 /**
  * After an accepted commit the authoritative read-back owns every submitted field.
  * A field the request did not submit keeps a pending user edit only when that edit
- * still differs from the previous authoritative document; a field already matching
- * the old snapshot follows the read-back instead of pinning a stale draft value. The
- * draft revision advances to the new snapshot revision. An Uncertain outcome never
+ * still differs from the retained [baseline] authoritative document; a field already
+ * matching the baseline follows the read-back instead of pinning a stale draft value.
+ * The baseline survives a reload (Loading / LoadFailed), so an unedited field does not
+ * get mistaken for an edit once the old snapshot has left [SettingsRouteState.load].
+ * The draft revision advances to the new snapshot revision. An Uncertain outcome never
  * reaches this merge: its draft stays behind the unresolved fence untouched.
  */
 private fun retainUncommittedEdits(
-    state: SettingsRouteState,
+    baseline: SettingsRouteSnapshot?,
+    draft: SettingsRouteDraft?,
     submitted: SettingsRouteEdits,
     snapshot: SettingsRouteSnapshot,
 ): SettingsRouteDraft {
-    val oldSnapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
-    val draft = state.draft ?: return SettingsRouteDraft.from(snapshot)
+    if (draft == null) return SettingsRouteDraft.from(snapshot)
     val authoritative = SettingsRouteDraft.from(snapshot)
     val retainedDaysText = if (submitted.retentionDays == null &&
-        (oldSnapshot == null || draft.retentionDays != oldSnapshot.retentionDays)
+        (baseline == null || draft.retentionDays != baseline.retentionDays)
     ) {
         draft.retentionDaysText
     } else {
         authoritative.retentionDaysText
     }
     val retainedAudio = if (submitted.debugAudio == null &&
-        (oldSnapshot == null || draft.debugAudio != oldSnapshot.debugAudio)
+        (baseline == null || draft.debugAudio != baseline.debugAudio)
     ) {
         draft.debugAudio
     } else {
         authoritative.debugAudio
     }
     val retainedTheme = if (submitted.theme == null &&
-        (oldSnapshot == null || draft.theme != oldSnapshot.theme)
+        (baseline == null || draft.theme != baseline.theme)
     ) {
         draft.theme
     } else {
