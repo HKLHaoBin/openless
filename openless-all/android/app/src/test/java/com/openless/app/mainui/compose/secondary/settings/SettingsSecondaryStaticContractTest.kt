@@ -279,6 +279,28 @@ class SettingsSecondaryStaticContractTest {
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+
+        // The stable entry locators seed the section match: Typing and Installation locators
+        // appear in the keyboard-section keyword list, while Voice and Developer keep their
+        // own sections. The provider match contract above is unchanged.
+        assertTrue(keyboard.contains("\"typing\""))
+        assertTrue(keyboard.contains("\"installation\""))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("typing"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("installation"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("voice"),
+            listOf("voice"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("developer"),
+            listOf("developer"),
+        ))
     }
 
     @Test

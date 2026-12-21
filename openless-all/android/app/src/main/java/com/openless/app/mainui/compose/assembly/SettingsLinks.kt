@@ -13,12 +13,14 @@ import java.util.Locale
 internal enum class SettingsEntry(
     val zhTitle: String,
     val enTitle: String,
+    /** Stable locale-independent locator token used only for initial/restored query matching. */
+    val locator: String,
 ) {
-    Voice("语音设置", "Voice settings"),
-    Keyboard("键盘设置", "Keyboard settings"),
-    Developer("开发者", "Developer"),
-    Typing("打字设置", "Typing settings"),
-    Installation("添加键盘", "Add keyboard");
+    Voice("语音设置", "Voice settings", "voice"),
+    Keyboard("键盘设置", "Keyboard settings", "keyboard"),
+    Developer("开发者", "Developer", "developer"),
+    Typing("打字设置", "Typing settings", "typing"),
+    Installation("添加键盘", "Add keyboard", "installation");
 
     companion object {
         /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
@@ -32,6 +34,14 @@ internal enum class SettingsEntry(
         internal fun titleFor(entry: SettingsEntry, locale: Locale): String =
             if (isChinese(locale)) entry.zhTitle else entry.enTitle
 
+        /**
+         * Stable query locator for the given entry. Unlike the localized title this token never
+         * changes with the UI language, so the initial and restored search query keeps its
+         * grouping match under both zh and en. The shared section-matching contract is unchanged;
+         * only the seed query value is split from the displayed title.
+         */
+        internal fun locatorFor(entry: SettingsEntry): String = entry.locator
+
         private fun isChinese(locale: Locale): Boolean =
             locale.language.equals("zh", ignoreCase = true)
     }
@@ -40,6 +50,10 @@ internal enum class SettingsEntry(
 /** Current-locale label for a settings entry; the enum identity keeps the destination binding. */
 internal fun settingsEntryTitle(entry: SettingsEntry): String =
     SettingsEntry.titleFor(entry, Locale.getDefault())
+
+/** Stable locale-independent locator token used as the initial/restored section-matching query. */
+internal fun settingsEntryLocator(entry: SettingsEntry): String =
+    SettingsEntry.locatorFor(entry)
 
 /** History row label resolved by the current UI language; the history destination is unchanged. */
 internal fun settingsHistoryTitle(): String =

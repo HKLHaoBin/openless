@@ -90,7 +90,20 @@ fun SettingsSecondaryScreen(
     )
     val keyboardMatches = settingsSecondarySectionMatches(
         normalizedQuery,
-        listOf("keyboard", "height", "position", "vibration", "volume", "dictus", "reset") +
+        // Stable entry locators for Typing and Installation join the existing English
+        // keywords: the seed query is locale-independent, so the shared section stays visible
+        // under both zh and en without changing the provider search contract.
+        listOf(
+            "keyboard",
+            "height",
+            "position",
+            "vibration",
+            "volume",
+            "dictus",
+            "reset",
+            "typing",
+            "installation",
+        ) +
             settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
             DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
             DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },

@@ -132,7 +132,12 @@ internal fun SecondarySettings(
     }
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
-    var query by remember(entry) { mutableStateOf(settingsEntryTitle(entry)) }
+    // The seed query uses the stable locale-independent locator instead of the localized title:
+    // entering Voice, Keyboard or Developer keeps the target section visible under both zh and en,
+    // because section keywords in SettingsSecondaryModels.kt match stable English tokens only.
+    // The displayed title stays the localized row label; the shared bounded search contract and
+    // provider matching are unchanged.
+    var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }
     var surface by rememberSaveable { mutableStateOf(SettingsSurface.Sections) }
     val session = remember { SettingsSession(modelId, credentialId, surface) }
     val microphone = rememberMicrophoneRequest { session.status = it }
@@ -152,7 +157,7 @@ internal fun SecondarySettings(
     var renderer by rememberSaveable(entry) { mutableStateOf(false) }
     val developer = entry == SettingsEntry.Developer
     val overlay = session.state.isOverlayOpen
-    val clearQuery = query != settingsEntryTitle(entry) && query.isNotEmpty()
+    val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()
     ShellLevel(open = developer && renderer && !overlay, push = true, source = {
         ChildPage(
             onBack = {
@@ -160,7 +165,7 @@ internal fun SecondarySettings(
                     session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
                         send(SettingsSecondaryIntent.CancelProviderPicker)
                     session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = settingsEntryTitle(entry)
+                    clearQuery -> query = settingsEntryLocator(entry)
                     else -> close()
                 }
             },

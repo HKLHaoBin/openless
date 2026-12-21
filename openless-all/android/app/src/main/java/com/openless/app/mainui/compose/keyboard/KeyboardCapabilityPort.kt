@@ -38,7 +38,27 @@ interface KeyboardCapabilityPort {
 }
 
 /**
- * Immutable mirror of the native keyboard settings store; [readable] separates a real read from an unavailable field.
+ * Per-field readability for one mirrored typing preference. [Readable] means the native store
+ * carried this key and the boolean read succeeded; [MissingKey] means the key is absent;
+ * [ReadFailed] means the stored value could not be read (wrong type or an exception). A missing
+ * key or a failed read never impersonates a saved boolean through a default value.
+ */
+enum class PreferenceFieldReadability {
+    /** Key present and the boolean read succeeded. */
+    Readable,
+
+    /** Key absent from the native store; no saved evidence for this row. */
+    MissingKey,
+
+    /** Read threw or returned a wrong type; the raw value is withheld rather than defaulted. */
+    ReadFailed,
+}
+
+/**
+ * Immutable mirror of the native keyboard settings store. The record-level [readable] stays true
+ * only when every mirrored field read as [PreferenceFieldReadability.Readable]; each field keeps
+ * its own readability so an empty table, a single true/false row, an all-key store and a
+ * wrong-type read are distinguished instead of collapsing to one unreadable boolean fallback.
  */
 data class TypingPreferenceRecord(
     val hapticEnabled: Boolean,
@@ -46,6 +66,10 @@ data class TypingPreferenceRecord(
     val publicDictionaryUpdates: Boolean,
     val englishSuggestionsEnabled: Boolean,
     val readable: Boolean,
+    val hapticReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val cloudPinyinReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val publicDictionaryReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val englishSuggestionsReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
 )
 
 /**
@@ -60,6 +84,10 @@ internal object QueryTypingPreferencesFallback {
         publicDictionaryUpdates = false,
         englishSuggestionsEnabled = false,
         readable = false,
+        hapticReadability = PreferenceFieldReadability.ReadFailed,
+        cloudPinyinReadability = PreferenceFieldReadability.ReadFailed,
+        publicDictionaryReadability = PreferenceFieldReadability.ReadFailed,
+        englishSuggestionsReadability = PreferenceFieldReadability.ReadFailed,
     )
 }
 
@@ -207,17 +235,38 @@ internal class AndroidKeyboardCapabilityPort(
         // Readability requires real stored evidence for every mirrored row: this store has
         // no documented default-value basis for a missing key, so an empty store or a store
         // missing some keys reports Unavailable instead of filling fallback booleans into a
-        // readable record. The boolean fields below mirror the real stored values while the
-        // record is readable; whenever `readable` is false the destination judges the row
-        // from the readable flag only and never treats these raw booleans as a readable
-        // switch state.
-        val allKeysPresent = preferenceKeys.all { prefs.contains(it) }
+        // readable record. Each field is classified separately: a missing key stays
+        // MissingKey, a wrong-type or throwing read stays ReadFailed, and only a present
+        // successfully read boolean is Readable. The boolean fields below mirror the real
+        // stored values while the record is readable; whenever `readable` is false the
+        // destination judges the row from the readable flag only and never treats these raw
+        // booleans as a readable switch state.
+        data class Field(val value: Boolean, val readability: PreferenceFieldReadability)
+
+        fun readField(key: String): Field = when {
+            !prefs.contains(key) -> Field(false, PreferenceFieldReadability.MissingKey)
+            else -> runCatching { prefs.getBoolean(key, false) }
+                .fold(
+                    onSuccess = { stored -> Field(stored, PreferenceFieldReadability.Readable) },
+                    onFailure = { Field(false, PreferenceFieldReadability.ReadFailed) },
+                )
+        }
+
+        val fields = preferenceKeys.map(::readField)
+        val haptic = fields[0]
+        val cloudPinyin = fields[1]
+        val publicDictionary = fields[2]
+        val englishSuggestions = fields[3]
         TypingPreferenceRecord(
-            hapticEnabled = prefs.getBoolean(preferenceKeys[0], false),
-            cloudPinyinEnabled = prefs.getBoolean(preferenceKeys[1], false),
-            publicDictionaryUpdates = prefs.getBoolean(preferenceKeys[2], false),
-            englishSuggestionsEnabled = prefs.getBoolean(preferenceKeys[3], false),
-            readable = allKeysPresent,
+            hapticEnabled = haptic.value,
+            cloudPinyinEnabled = cloudPinyin.value,
+            publicDictionaryUpdates = publicDictionary.value,
+            englishSuggestionsEnabled = englishSuggestions.value,
+            readable = fields.all { it.readability == PreferenceFieldReadability.Readable },
+            hapticReadability = haptic.readability,
+            cloudPinyinReadability = cloudPinyin.readability,
+            publicDictionaryReadability = publicDictionary.readability,
+            englishSuggestionsReadability = englishSuggestions.readability,
         )
     }.getOrDefault(QueryTypingPreferencesFallback.record)
 

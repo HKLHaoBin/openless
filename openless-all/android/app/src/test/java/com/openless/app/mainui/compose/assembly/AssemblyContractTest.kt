@@ -449,6 +449,11 @@ class AssemblyContractTest {
             // The English label must not leak into the Chinese row and vice versa.
             assertNotEquals(entry.enTitle, SettingsEntry.titleFor(entry, zh))
             assertNotEquals(entry.zhTitle, SettingsEntry.titleFor(entry, en))
+            // The locator is stable across locales: the seed query used for section matching
+            // must not be the localized title, which would drop the target group under en.
+            assertEquals(entry.locator, SettingsEntry.locatorFor(entry))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, zh))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, en))
         }
         // Destination binding is locale-independent: the same shortcut resolves to the same entry.
         assertEquals(SettingsEntry.Voice, settingsEntryForShortcut(OverviewShortcutDestination.SpeechMethod))

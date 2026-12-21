@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.keyboard
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,19 +36,29 @@ class KeyboardSettingsContractTest {
 
     @Test
     fun enabledAndDefaultAreIndependentUnknownStates() {
-        val initial = keyboardState()
-        assertEquals(AvailabilityState.Unknown, initial.keyboard.enabled)
-        assertEquals(AvailabilityState.Unknown, initial.keyboard.default)
-        assertEquals("未知", initial.keyboard.enabledLabel)
-        assertEquals("未知", initial.keyboard.defaultLabel)
+        val previousDefault = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("zh", "CN"))
+            val initial = keyboardState()
+            assertEquals(AvailabilityState.Unknown, initial.keyboard.enabled)
+            assertEquals(AvailabilityState.Unknown, initial.keyboard.default)
+            assertEquals("未知", initial.keyboard.enabledLabel)
+            assertEquals("未知", initial.keyboard.defaultLabel)
 
-        val enabledOnly = initial.applyCapability(AvailabilityState.Available, AvailabilityState.Unknown)
-        assertEquals(AvailabilityState.Available, enabledOnly.keyboard.enabled)
-        assertEquals(AvailabilityState.Unknown, enabledOnly.keyboard.default)
+            Locale.setDefault(Locale("en", "US"))
+            assertEquals("Unknown", initial.keyboard.enabledLabel)
+            assertEquals("Unknown", initial.keyboard.defaultLabel)
 
-        val defaultOnly = initial.applyCapability(AvailabilityState.Unavailable, AvailabilityState.Available)
-        assertEquals(AvailabilityState.Unavailable, defaultOnly.keyboard.enabled)
-        assertEquals(AvailabilityState.Available, defaultOnly.keyboard.default)
+            val enabledOnly = initial.applyCapability(AvailabilityState.Available, AvailabilityState.Unknown)
+            assertEquals(AvailabilityState.Available, enabledOnly.keyboard.enabled)
+            assertEquals(AvailabilityState.Unknown, enabledOnly.keyboard.default)
+
+            val defaultOnly = initial.applyCapability(AvailabilityState.Unavailable, AvailabilityState.Available)
+            assertEquals(AvailabilityState.Unavailable, defaultOnly.keyboard.enabled)
+            assertEquals(AvailabilityState.Available, defaultOnly.keyboard.default)
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
     }
 
     @Test
@@ -220,6 +231,91 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun retainedFailureEventAndActionComeFromTheUnavailableIntentNotFixedConstants() {
+        // Counterexample guard for the event source: settling the retained error must copy the
+        // failure event and failed action from the actual SystemSettingsUnavailable intent.
+        // A reducer that fixed failureEvent at 1L or replaced `failedAction?.let`/the stored
+        // action with a fixed OpenSystemSettings binding would fail these assertions:
+        //  - a different stored action still settles under its own identity;
+        //  - a second consecutive failure advances the event beyond the first fixed 1L value;
+        //  - the retry replays the stored action rather than the fixed system-settings intent.
+        val portalFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "portal",
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, portalFirst.state.keyboard.failedAction)
+        assertEquals(1L, portalFirst.state.keyboard.failureEvent)
+
+        val pickerFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "picker",
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerFirst.state.keyboard.failedAction)
+        assertEquals(1L, pickerFirst.state.keyboard.failureEvent)
+
+        val nativeFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "native",
+                failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.OpenKeyboardSettings, nativeFirst.state.keyboard.failedAction)
+        assertEquals(1L, nativeFirst.state.keyboard.failureEvent)
+
+        // Same entry failing twice: the event advances past the fixed first value, and the
+        // retained action still belongs to that entry instead of cross-binding to another one.
+        val pickerSecond = reduceKeyboardSettings(
+            pickerFirst.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "picker",
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(2L, pickerSecond.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerSecond.state.keyboard.failedAction)
+
+        // Retry replays the stored action captured from the unavailable intent; the reducer
+        // must not look up a fixed OpenSystemSettings intent for every retained failure.
+        val pickerRetry = pickerSecond.state.retryFailedAction(pickerSecond.state.keyboard.failedAction!!)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, pickerRetry.effect)
+        val nativeRetry = nativeFirst.state.retryFailedAction(nativeFirst.state.keyboard.failedAction!!)
+        assertEquals(KeyboardSettingsEffect.OpenKeyboardSettings, nativeRetry.effect)
+
+        // Alternating-entry failures: the latest stored action belongs to the latest entry,
+        // and the earlier portal action still replays its own entry when requested directly.
+        val portalAgain = reduceKeyboardSettings(
+            portalFirst.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "portal",
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        val pickerFailure = reduceKeyboardSettings(
+            portalAgain.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "picker",
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerFailure.state.keyboard.failedAction)
+        assertEquals(
+            KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            pickerFailure.state.retryFailedAction(pickerFailure.state.keyboard.failedAction!!).effect,
+        )
+        assertEquals(
+            KeyboardSettingsEffect.OpenSystemSettings,
+            portalFirst.state.retryFailedAction(KeyboardSettingsIntent.OpenSystemSettings).effect,
+        )
+    }
+
+    @Test
     fun mixedEntryFailuresKeepStoredActionsSeparateAndRetryReplaysOwnEntry() {
         // Consecutive failures of the same entry advance the event; after a second entry fails,
         // each stored action must retry its own entry instead of cross-binding to the latest one.
@@ -308,6 +404,7 @@ class KeyboardSettingsContractTest {
 
     @Test
     fun typingPreferencesMirrorNativeStoreAndUnavailableIsNotFilledWithDefaults() {
+        val previousDefault = Locale.getDefault()
         val readable = KeyboardSettingsState().applyTypingPreferences(
             hapticEnabled = true,
             cloudPinyinEnabled = false,
@@ -321,7 +418,14 @@ class KeyboardSettingsContractTest {
         assertFalse(readable.typing.cloudPinyinEnabled)
         assertTrue(readable.typing.publicDictionaryUpdates)
         assertFalse(readable.typing.englishSuggestionsEnabled)
-        assertEquals("已开启", readable.typing.switchLabel(readable.typing.hapticEnabled))
+        try {
+            Locale.setDefault(Locale("zh", "CN"))
+            assertEquals("已开启", readable.typing.switchLabel(readable.typing.hapticEnabled))
+            Locale.setDefault(Locale("en", "US"))
+            assertEquals("Enabled", readable.typing.switchLabel(readable.typing.hapticEnabled))
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
 
         val unavailable = KeyboardSettingsState().applyTypingPreferences(
             hapticEnabled = false,
@@ -332,7 +436,14 @@ class KeyboardSettingsContractTest {
         )
         assertEquals(PreferenceAvailability.Unavailable, unavailable.typing.availability)
         assertFalse(unavailable.typing.readable)
-        assertEquals("未知", unavailable.typing.switchLabel(false))
+        try {
+            Locale.setDefault(Locale("zh", "CN"))
+            assertEquals("未知", unavailable.typing.switchLabel(false))
+            Locale.setDefault(Locale("en", "US"))
+            assertEquals("Unknown", unavailable.typing.switchLabel(false))
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
     }
 
     @Test
@@ -391,10 +502,15 @@ class KeyboardSettingsContractTest {
         assertFalse(models.contains("default -> AvailabilityState.Available"))
 
         // Preference readability requires real stored evidence for every mirrored row: the
-        // port checks each key with contains() and marks the record readable only when all
-        // four keys are present; an empty store or a partially missing store stays unreadable.
-        assertTrue(port.contains("prefs.contains(it)"))
-        assertTrue(port.contains("readable = allKeysPresent"))
+        // port checks each key with contains() and classifies a missing key, a wrong-type or
+        // failing read, and a present successful read separately; the record stays readable
+        // only when every mirrored field is Readable. An empty store or a partially missing
+        // store stays unreadable, and a failed read never fills a default boolean.
+        assertTrue(port.contains("!prefs.contains(key)"))
+        assertTrue(port.contains("PreferenceFieldReadability.Readable"))
+        assertTrue(port.contains("PreferenceFieldReadability.MissingKey"))
+        assertTrue(port.contains("PreferenceFieldReadability.ReadFailed"))
+        assertTrue(port.contains("readable = fields.all { it.readability == PreferenceFieldReadability.Readable }"))
 
         val host = root.parent.resolve("host/ComposeMainHost.kt").readText()
 

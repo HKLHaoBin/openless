@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.keyboard
 
 import androidx.compose.runtime.Immutable
+import java.util.Locale
 
 /**
  * #72 Typing settings and keyboard installation guidance.
@@ -68,10 +69,13 @@ data class KeyboardCapabilityState(
     )
 
     private fun stateLabel(state: AvailabilityState): String = when (state) {
-        AvailabilityState.Available -> "已开启"
-        AvailabilityState.Unavailable -> "未开启"
-        AvailabilityState.Unknown -> "未知"
+        AvailabilityState.Available -> stateText("已开启", "Enabled")
+        AvailabilityState.Unavailable -> stateText("未开启", "Disabled")
+        AvailabilityState.Unknown -> stateText("未知", "Unknown")
     }
+
+    private fun stateText(zh: String, en: String): String =
+        if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en
 
     companion object {
         internal val INITIAL = KeyboardCapabilityState()
@@ -143,9 +147,12 @@ data class TypingPreferencesState(
 
     /** Label for a mirrored boolean row; unknown rows expose the unread state instead of a default switch. */
     fun switchLabel(checked: Boolean): String = when (availability) {
-        PreferenceAvailability.Readable -> if (checked) "已开启" else "未开启"
-        PreferenceAvailability.Unavailable -> "未知"
+        PreferenceAvailability.Readable -> if (checked) switchText("已开启", "Enabled") else switchText("未开启", "Disabled")
+        PreferenceAvailability.Unavailable -> switchText("未知", "Unknown")
     }
+
+    private fun switchText(zh: String, en: String): String =
+        if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en
 
     companion object {
         /** The stable Compose test tags for the mirrored typing preference rows. */

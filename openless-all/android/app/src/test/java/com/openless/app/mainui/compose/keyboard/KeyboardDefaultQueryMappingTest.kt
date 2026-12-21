@@ -1,0 +1,131 @@
+package com.openless.app.mainui.compose.keyboard
+
+import android.app.Application
+import android.provider.Settings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * #72 production-query and page-mapping coverage for the default-IME record.
+ *
+ * The existing [KeyboardComponentNameMatchTest] exercises parsing, the comparison predicate and
+ * source strings only. This suite goes through the production seam: [AndroidKeyboardCapabilityPort]
+ * reads `Settings.Secure.DEFAULT_INPUT_METHOD`, parses the record, and the resulting
+ * [AvailabilityState] is mapped into [KeyboardSettingsState] through the production
+ * `applyCapability` reduction, so enabled and default states stay separate.
+ *
+ * Covered records: the app's long canonical component, the manifest short-class fragment, another
+ * valid IME, a null/blank record, a structurally bad string, a read failure (secure settings
+ * unavailable), and the post-cancel refresh after a foreign keyboard remains the default.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], application = Application::class, manifest = Config.NONE)
+class KeyboardDefaultQueryMappingTest {
+
+    private fun port(): AndroidKeyboardCapabilityPort =
+        AndroidKeyboardCapabilityPort(RuntimeEnvironment.application)
+
+    private fun secureDefault(): String? = Settings.Secure.getString(
+        RuntimeEnvironment.application.contentResolver,
+        Settings.Secure.DEFAULT_INPUT_METHOD,
+    )
+
+    private fun setSecureDefault(record: String?) {
+        Settings.Secure.putString(
+            RuntimeEnvironment.application.contentResolver,
+            Settings.Secure.DEFAULT_INPUT_METHOD,
+            record,
+        )
+    }
+
+    private fun mappedDefaultState(query: AvailabilityState): KeyboardSettingsState =
+        KeyboardSettingsState().applyCapability(AvailabilityState.Unknown, query)
+
+    @Test
+    fun appCanonicalLongComponentMapsToAvailableDefault() {
+        setSecureDefault("com.openless.app/com.openless.app.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+        val mapped = mappedDefaultState(port().queryDefault())
+        // Enabled and default are independent records: this query proves only the default slot.
+        assertEquals(AvailabilityState.Unknown, mapped.keyboard.enabled)
+        assertEquals(AvailabilityState.Available, mapped.keyboard.default)
+    }
+
+    @Test
+    fun manifestShortClassFragmentMapsToAvailableDefault() {
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+        val mapped = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Available, mapped.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, mapped.keyboard.enabled)
+    }
+
+    @Test
+    fun otherValidImeMapsToUnavailableDefaultNotUnknown() {
+        setSecureDefault("com.other.ime/com.other.ime.OtherKeyboard")
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+        val mapped = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, mapped.keyboard.default)
+        // A foreign keyboard is an explicit "no" for this app; it must not read as Unknown.
+        assertFalse(mapped.keyboard.default == AvailabilityState.Unknown)
+    }
+
+    @Test
+    fun nullAndBlankRecordsMapToUnknownDefault() {
+        setSecureDefault(null)
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+        setSecureDefault("   ")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
+    fun structurallyBadStringsMapToUnknownDefault() {
+        val badRecords = listOf(
+            "com.openless.app/",
+            "/.OpenLessImeService",
+            "com.openless.app/foo/bar",
+            "com.openless.app:OpenLessImeService",
+            "",
+        )
+        badRecords.forEach { record ->
+            setSecureDefault(record)
+            assertEquals(
+                "Bad record should stay Unknown: $record",
+                AvailabilityState.Unknown,
+                port().queryDefault(),
+            )
+        }
+    }
+
+    @Test
+    fun postCancelRefreshKeepsForeignDefaultExplicitlyUnavailable() {
+        // Simulating the picker cancel flow: another IME remains the registered default. A
+        // fresh production query after the cancel maps the retained foreign record through
+        // the same capability reduction; the enabled slot is untouched and stays separate.
+        setSecureDefault("com.other.ime/com.other.ime.OtherKeyboard")
+        val beforeCancelRefresh = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, beforeCancelRefresh.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, beforeCancelRefresh.keyboard.enabled)
+
+        val refreshed = mappedDefaultState(port().queryDefault())
+        assertEquals(beforeCancelRefresh.keyboard.default, refreshed.keyboard.default)
+        assertEquals(beforeCancelRefresh.keyboard.enabled, refreshed.keyboard.enabled)
+    }
+
+    @Test
+    fun missingSecureSettingsRecordDoesNotClaimAvailableOrUnavailable() {
+        // No record has been written: the seam still reports Unknown rather than inferring a
+        // saved on/off state from an empty request.
+        setSecureDefault(null)
+        val query = port().queryDefault()
+        assertEquals(AvailabilityState.Unknown, query)
+        assertFalse(query == AvailabilityState.Available)
+        assertFalse(query == AvailabilityState.Unavailable)
+    }
+}

@@ -110,6 +110,26 @@ private fun historyCopyText(ids: Set<String>, records: List<HistoryRecordUi>): S
         records.firstOrNull { it.id == id }?.displayText?.takeIf(String::isNotEmpty)
     }.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
+/**
+ * Retryable launch failure announcement for one keyboard entry. The visible message and its
+ * screen-reader copy follow the current UI language; the failed action identity stays typed in
+ * [KeyboardSettingsIntent.SystemSettingsUnavailable] and the reducer, so retry still replays the
+ * original entry regardless of the message text.
+ */
+private fun keyboardLaunchFailureMessage(action: KeyboardSettingsIntent): String {
+    val zh = java.util.Locale.getDefault().language.equals("zh", ignoreCase = true)
+    val (zhText, enText) = when (action) {
+        KeyboardSettingsIntent.OpenSystemSettings ->
+            "系统设置页面暂时无法打开，请重试" to "System settings could not be opened; please retry"
+        KeyboardSettingsIntent.ChooseDefaultKeyboard ->
+            "输入法选择器暂时无法打开，请重试" to "Input method picker could not be opened; please retry"
+        KeyboardSettingsIntent.OpenKeyboardSettings ->
+            "键盘设置页面暂时无法打开，请重试" to "Keyboard settings page could not be opened; please retry"
+        else -> "页面暂时无法打开，请重试" to "Page could not be opened; please retry"
+    }
+    return if (zh) zhText else enText
+}
+
 data class ComposeHostState(
     val bridge: Issue14UiState = Issue14UiState(),
     val primaryNavigation: com.openless.app.mainui.compose.navigation.PrimaryNavigationState =
@@ -478,7 +498,9 @@ class ComposeMainHost(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
                                     KeyboardSettingsIntent.SystemSettingsUnavailable(
-                                        message = "系统设置页面暂时无法打开，请重试",
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.OpenSystemSettings,
+                                        ),
                                         failedAction = KeyboardSettingsIntent.OpenSystemSettings,
                                     ),
                                 ).state,
@@ -494,7 +516,9 @@ class ComposeMainHost(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
                                     KeyboardSettingsIntent.SystemSettingsUnavailable(
-                                        message = "输入法选择器暂时无法打开，请重试",
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                                        ),
                                         failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
                                     ),
                                 ).state,
@@ -510,7 +534,9 @@ class ComposeMainHost(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
                                     KeyboardSettingsIntent.SystemSettingsUnavailable(
-                                        message = "键盘设置页面暂时无法打开，请重试",
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.OpenKeyboardSettings,
+                                        ),
                                         failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
                                     ),
                                 ).state,

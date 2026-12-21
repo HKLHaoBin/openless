@@ -107,10 +107,34 @@ class KeyboardTypingPreferencesReadabilityTest {
         val record = queryRecord()
         assertFalse(record.readable)
         assertEquals(PreferenceAvailability.Unavailable, mappedAvailability(record))
-        // Raw fallback booleans are non-committal and must not impersonate a stored setting.
+        // The mismatched field is classified ReadFailed; the absent remaining fields stay
+        // MissingKey. Raw fallback booleans are non-committal and must not impersonate a
+        // stored setting.
+        assertEquals(PreferenceFieldReadability.ReadFailed, record.hapticReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.cloudPinyinReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.publicDictionaryReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.englishSuggestionsReadability)
         assertFalse(record.hapticEnabled)
         assertFalse(record.cloudPinyinEnabled)
         assertFalse(record.publicDictionaryUpdates)
         assertFalse(record.englishSuggestionsEnabled)
+    }
+
+    @Test
+    fun singleStoredTrueAndFalseKeepTheirRawValueWhileRecordStaysUnreadable() {
+        sharedPrefs().edit().clear().commit()
+        sharedPrefs().edit().putBoolean("cloud_pinyin_enabled", false).commit()
+        val record = queryRecord()
+        assertFalse(record.readable)
+        assertFalse(record.cloudPinyinEnabled)
+        assertEquals(PreferenceFieldReadability.Readable, record.cloudPinyinReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.hapticReadability)
+
+        sharedPrefs().edit().clear().commit()
+        sharedPrefs().edit().putBoolean("public_dictionary_updates", true).commit()
+        val trueRecord = queryRecord()
+        assertFalse(trueRecord.readable)
+        assertTrue(trueRecord.publicDictionaryUpdates)
+        assertEquals(PreferenceFieldReadability.Readable, trueRecord.publicDictionaryReadability)
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import java.util.Locale
 import com.openless.app.mainui.compose.designsystem.OpenLessActivityStatus
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
@@ -55,6 +56,8 @@ internal fun KeyboardSettingsScreen(
     LaunchedEffect(state.keyboard.failureEvent) {
         if (state.keyboard.launchError != null) scroll.scrollTo(0)
     }
+    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+    fun text(zhText: String, enText: String): String = if (zh) zhText else enText
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -66,7 +69,7 @@ internal fun KeyboardSettingsScreen(
         // long list stays reachable on small screens; the busy status is a polite live region
         // announcement instead of a second disabled action.
         if (busy) {
-            OpenLessActivityStatus("正在打开系统设置…")
+            OpenLessActivityStatus(text("正在打开系统设置…", "Opening system settings…"))
         }
         state.keyboard.launchError?.let { message ->
             val failedAction = state.keyboard.failedAction
@@ -76,15 +79,16 @@ internal fun KeyboardSettingsScreen(
             // semantics node: a screen reader announces the second failure instead of
             // skipping an unchanged live-region text. The plain subtitle keeps the original
             // message for sighted users.
+            val failureAnnouncement = text("第 $failureEvent 次失败", "Failure $failureEvent")
             val accessibleError = if (failureEvent > 0L) {
-                "$message（第 $failureEvent 次失败）"
+                text("$message（$failureAnnouncement）", "$message ($failureAnnouncement)")
             } else {
                 message
             }
             OpenLessListActionRow(
-                title = "系统设置打开失败",
+                title = text("系统设置打开失败", "Failed to open system settings"),
                 subtitle = message,
-                value = "可重试",
+                value = text("可重试", "Retryable"),
                 enabled = !busy,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
@@ -96,7 +100,7 @@ internal fun KeyboardSettingsScreen(
             )
         }
         OpenLessSemanticButton(
-            label = if (busy) "正在打开系统设置…" else "打开系统设置",
+            label = if (busy) text("正在打开系统设置…", "Opening system settings…") else text("打开系统设置", "Open system settings"),
             state = OpenLessComponentState(enabled = !busy, busy = busy),
             modifier = Modifier
                 .fillMaxWidth()
@@ -104,78 +108,78 @@ internal fun KeyboardSettingsScreen(
             onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
         )
 
-        OpenLessListSection(header = "添加 OpenLess 键盘", modifier = Modifier.fillMaxWidth()) {
+        OpenLessListSection(header = text("添加 OpenLess 键盘", "Add OpenLess keyboard"), modifier = Modifier.fillMaxWidth()) {
             OpenLessListActionRow(
-                title = "启用键盘",
-                subtitle = "在系统输入法列表中允许 OpenLess",
+                title = text("启用键盘", "Enable keyboard"),
+                subtitle = text("在系统输入法列表中允许 OpenLess", "Allow OpenLess in the system input method list"),
                 value = state.keyboard.enabledLabel,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ROW_ENABLED),
                 enabled = !busy,
             )
             OpenLessListActionRow(
-                title = "设为默认键盘",
-                subtitle = "当前输入方法的独立状态，与是否启用分开",
+                title = text("设为默认键盘", "Set as default keyboard"),
+                subtitle = text("当前输入方法的独立状态，与是否启用分开", "Independent state of the current input method, separate from enabled"),
                 value = state.keyboard.defaultLabel,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ROW_DEFAULT),
                 enabled = !busy,
             )
         }
 
-        OpenLessListSection(header = "启用步骤", modifier = Modifier.fillMaxWidth()) {
+        OpenLessListSection(header = text("启用步骤", "Setup steps"), modifier = Modifier.fillMaxWidth()) {
             OpenLessListActionRow(
-                title = "第一步：启用键盘",
-                subtitle = "在系统输入法列表中允许 OpenLess",
+                title = text("第一步：启用键盘", "Step 1: Enable the keyboard"),
+                subtitle = text("在系统输入法列表中允许 OpenLess", "Allow OpenLess in the system input method list"),
                 enabled = !busy && !enabledAvailable,
                 chevron = true,
                 onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
             )
             OpenLessListActionRow(
-                title = "第二步：选择默认键盘",
-                subtitle = "在系统输入法选择器中将 OpenLess 选为当前输入方法",
+                title = text("第二步：选择默认键盘", "Step 2: Select the default keyboard"),
+                subtitle = text("在系统输入法选择器中将 OpenLess 选为当前输入方法", "Select OpenLess as the current input method in the system picker"),
                 enabled = !busy && enabledAvailable && !defaultAvailable,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD),
                 onClick = { onIntent(KeyboardSettingsIntent.ChooseDefaultKeyboard) },
             )
             OpenLessListActionRow(
-                title = "第三步：返回应用",
-                subtitle = "回到应用后自动重新查询启用与默认状态",
+                title = text("第三步：返回应用", "Step 3: Return to the app"),
+                subtitle = text("回到应用后自动重新查询启用与默认状态", "Enabled and default states are re-queried automatically after returning"),
                 enabled = !busy,
             )
         }
 
-        OpenLessListSection(header = "打字设置", modifier = Modifier.fillMaxWidth()) {
+        OpenLessListSection(header = text("打字设置", "Typing settings"), modifier = Modifier.fillMaxWidth()) {
             TypingPreferenceRow(
-                title = "按键震动",
+                title = text("按键震动", "Key vibration"),
                 checked = state.typing.hapticEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_HAPTIC,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
-                title = "Google 云候选",
+                title = text("Google 云候选", "Google cloud candidates"),
                 checked = state.typing.cloudPinyinEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_CLOUD_PINYIN,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
-                title = "公共词库更新",
+                title = text("公共词库更新", "Public dictionary updates"),
                 checked = state.typing.publicDictionaryUpdates,
                 state = state,
                 tag = TypingPreferencesState.ROW_PUBLIC_DICTIONARY,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
-                title = "英文单词提示",
+                title = text("英文单词提示", "English word suggestions"),
                 checked = state.typing.englishSuggestionsEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_ENGLISH_SUGGESTIONS,
                 onIntent = onIntent,
             )
             OpenLessListActionRow(
-                title = "键盘详细设置",
-                subtitle = "打开现有原生键盘设置页面，高度、震动、候选与词库偏好",
+                title = text("键盘详细设置", "Advanced keyboard settings"),
+                subtitle = text("打开现有原生键盘设置页面，高度、震动、候选与词库偏好", "Open the native keyboard settings page for height, vibration, candidates and dictionary preferences"),
                 enabled = !busy,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS),
@@ -194,12 +198,13 @@ private fun TypingPreferenceRow(
     onIntent: (KeyboardSettingsIntent) -> Unit,
 ) {
     val busy = state.keyboard.openingSystemSettings
+    val zhHint = Locale.getDefault().language.equals("zh", ignoreCase = true)
     // Mirrored preferences are read-only on this destination: the row exposes the explicit
     // readable/unknown value and navigates to the native keyboard settings page for writes.
     // There is no local switch callback; a tap on the row opens the native settings entry.
     OpenLessListActionRow(
         title = title,
-        subtitle = if (state.typing.readable) null else "偏好暂不可读，未使用默认值填充",
+        subtitle = if (state.typing.readable) null else if (zhHint) "偏好暂不可读，未使用默认值填充" else "Preferences unreadable; no defaults filled in",
         value = state.typing.switchLabel(checked),
         enabled = state.typing.readable && !busy,
         modifier = Modifier.testTag(tag),
