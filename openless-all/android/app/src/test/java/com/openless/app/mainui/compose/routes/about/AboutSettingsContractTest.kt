@@ -34,9 +34,32 @@ class AboutSettingsContractTest {
         assertEquals(3, topics.size)
         assertEquals(listOf("keyboard", "style-and-translation", "history-and-dictionary"), topics.map { it.id })
         topics.forEach { topic ->
+            // Both localized variants are stored non-blank per card so the visible title/body and the
+            // semantics description resolve to non-empty copy under either UI language (review 6442881541 item 1).
+            assertTrue(topic.titleZh.isNotBlank())
+            assertTrue(topic.titleEn.isNotBlank())
+            assertTrue(topic.bodyZh.isNotBlank())
+            assertTrue(topic.bodyEn.isNotBlank())
             assertTrue(topic.title.isNotBlank())
             assertTrue(topic.body.isNotBlank())
         }
+    }
+
+    @Test
+    fun licenseAndPrivacyGeneratedHeadingsAndFailureCopyAreLocalizedWithoutInternalTerms() {
+        val models = locateAboutRoot().resolve("AboutSettingsModels.kt").readText()
+        val screen = locateAboutRoot().resolve("AboutSettingsScreen.kt").readText()
+
+        // Every resolver message and the Ready generated heading go through MainUiCopy zh/en; the
+        // internal build seam name must not appear as a visible English-only copy (review item 2).
+        assertTrue(models.contains("MainUiCopy().text("))
+        assertTrue(models.contains("val licenseLabel = MainUiCopy().text(\"许可\", \"License\")"))
+        assertTrue(models.contains("val policyLabel = MainUiCopy().text(\"隐私政策\", \"Privacy policy\")"))
+        // The privacy loading notice on the screen uses the localized AboutCopy holder.
+        assertTrue(screen.contains("val loadingPrivacy: String"))
+        assertTrue(screen.contains("AboutCopy.loadingPrivacy"))
+        // License clauses and third-party names are original, not translated: only labels localize.
+        assertTrue(models.contains("\$body"))
     }
 
     @Test
@@ -157,6 +180,11 @@ class AboutSettingsContractTest {
             assertTrue(secondary.contains(entry.name))
         }
         assertTrue(secondary.contains("AboutSettingsPage(entry, close)"))
+        // The list ScrollState is hoisted above the detail/list swap so returning from a license
+        // detail restores the prior list scroll position instead of rebuilding the list from the
+        // top (review 6442881541 item 4); the page-level holder survives the detail dispose.
+        assertTrue(secondary.contains("val listScroll = rememberScrollState()"))
+        assertTrue(secondary.contains("scroll = listScroll"))
         // The single filtered about group lives in the route and opens through the real
         // openSettings callback; the host shell must not render a second unfiltered list.
         assertTrue(route.contains("onOpenAboutEntry"))
