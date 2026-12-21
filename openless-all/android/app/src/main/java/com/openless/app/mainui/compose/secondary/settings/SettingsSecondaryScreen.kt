@@ -23,7 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,6 +102,9 @@ fun SettingsSecondaryScreen(
         listOf(
             "keyboard", "height", "position", "vibration", "haptic", "volume", "sound",
             "key sound", "dictus", "reset", "top bar", "bottom right",
+            // Visible Chinese control names for this section, matching the localized row titles;
+            // the English control names above cover the English search side.
+            "键盘", "键盘高度", "震动", "按键音", "音量", "重置", "语音按键位置",
         ) +
             settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
             settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL_ZH) +
@@ -299,9 +302,10 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
     val tokens = OpenLessTheme.tokens
     val rowHeight = KeyboardHeight.previewRowHeightDp(state.heightPercent).dp
     val micInTopBar = state.voiceButtonPosition == DictusVoiceButtonPosition.TOP_BAR
+    val previewCopy = SettingsSecondaryCopy(settingsSecondaryChinese())
     OpenLessGlassSurface(
         modifier = modifier.fillMaxWidth().semantics {
-            contentDescription = "DictusEngine keyboard preview; non-interactive, not applied to the input method"
+            contentDescription = previewCopy.previewDescription
         },
     ) {
         Column(
@@ -313,7 +317,7 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ModeCapsule(KEYBOARD_PREVIEW_MODE_LABEL)
+                ModeCapsule(KEYBOARD_PREVIEW_MODE_LABEL, previewCopy.chinese)
                 if (micInTopBar) RoundMicrophoneHalo() else HideCollapsePill()
             }
             PreviewKeyRow(rowHeight) { "qwertyuiop".forEach { KeyCap(it.toString(), rowHeight) } }
@@ -344,7 +348,12 @@ private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifi
  */
 private const val KEYBOARD_PREVIEW_MODE_LABEL = "口语精简"
 
-/** Interface-language detection for the settings seam; stable semantic IDs (testTags) never translate. */
+/**
+ * Interface-language detection for the settings seam; stable semantic IDs (testTags) never
+ * translate. The locale is read inside a @Composable scope and passed in as a plain Boolean so
+ * this helper never touches `LocalConfiguration` from an ordinary function.
+ */
+@Composable
 private fun settingsSecondaryChinese(): Boolean =
     LocalConfiguration.current.locales[0]?.language == "zh"
 
@@ -369,19 +378,24 @@ private data class SettingsSecondaryCopy(val chinese: Boolean) {
         "重置全部键盘设置：高度、麦克风位置、震动和音量",
         "Reset all keyboard settings: height, microphone position, vibration and sound volume",
     )
+    val previewDescription: String = text(
+        "DictusEngine 键盘预览；非交互，未应用到输入法",
+        "DictusEngine keyboard preview; non-interactive, not applied to the input method",
+    )
 
     private fun text(zh: String, en: String): String = if (chinese) zh else en
 }
 
 @Composable
-private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL) {
+private fun ModeCapsule(modeLabel: String = KEYBOARD_PREVIEW_MODE_LABEL, chinese: Boolean = false) {
     val tokens = OpenLessTheme.tokens
+    val modePrefix = if (chinese) "键盘模式" else "Keyboard mode"
     Row(
         Modifier
             .height(30.dp)
             .background(tokens.colors.surfaceMuted, tokens.shapes.pill)
             .padding(horizontal = 10.dp)
-            .semantics { contentDescription = "Keyboard mode: $modeLabel" },
+            .semantics { contentDescription = "$modePrefix: $modeLabel" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -484,6 +498,13 @@ private fun VoicePositionRow(
     onSelected: (DictusVoiceButtonPosition) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
+    // Page-level boundary guard for the pinned segmented control. The pinned fork treats a change
+    // without a press as a release and does not distinguish an already-consumed synthetic up; a
+    // cancel after pressing another segment or dragging past the split can therefore surface a
+    // spurious release. This page-level gate accepts only an index that differs from the current
+    // selection, so a cancelled/duplicate release leaves the preview untouched and emits no
+    // save. It adds no second gesture layer and does not modify the pinned component library.
+    val acceptedIndex = remember(value) { mutableIntStateOf(DictusVoiceButtonPosition.entries.indexOf(value)) }
     Column(
         Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_BUTTON_POSITION),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -493,11 +514,20 @@ private fun VoicePositionRow(
             style = tokens.typography.body,
         )
         OpenLessSegmentedControl(
-            selectedIndex = DictusVoiceButtonPosition.entries.indexOf(value),
+            selectedIndex = acceptedIndex.value,
             labels = DictusVoiceButtonPosition.entries.map { it.displayLabel(copy.chinese) },
             modifier = Modifier.fillMaxWidth(),
             enabled = enabled,
-            onSelect = { onSelected(DictusVoiceButtonPosition.entries[it]) },
+            onSelect = onSelect@{ index ->
+                val target = DictusVoiceButtonPosition.entries.getOrNull(index) ?: return@onSelect
+                // A real tap selects a different segment exactly once; an index equal to the
+                // current selection is a spurious release from a cancelled/consumed gesture and
+                // must not change the preview or trigger the save intent.
+                if (target != value) {
+                    acceptedIndex.value = DictusVoiceButtonPosition.entries.indexOf(target)
+                    onSelected(target)
+                }
+            },
         )
     }
 }

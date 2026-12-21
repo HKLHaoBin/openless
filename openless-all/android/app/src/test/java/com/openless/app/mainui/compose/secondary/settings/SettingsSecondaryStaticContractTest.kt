@@ -373,7 +373,23 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("tierLabels = DictusHapticLevel.entries.map { it.displayLabel(copy.chinese) }"))
         assertTrue(screen.contains("tierLabels = DictusVolumeLevel.entries.map { it.displayLabel(copy.chinese) }"))
         assertTrue(screen.contains("contentDescription = \"\$accessibilityPrefix: \$tierLabel\""))
-        assertTrue(screen.contains("contentDescription = \"Keyboard mode: \$modeLabel\""))
+        assertTrue(screen.contains("contentDescription = \"\$modePrefix: \$modeLabel\""))
+        // The preview non-interactive notice and the mode capsule read out follow the active
+        // interface language; neither the English nor the Chinese copy is pinned to the other.
+        assertTrue(screen.contains("val previewCopy = SettingsSecondaryCopy(settingsSecondaryChinese())"))
+        assertTrue(screen.contains("contentDescription = previewCopy.previewDescription"))
+        assertTrue(screen.contains("ModeCapsule(KEYBOARD_PREVIEW_MODE_LABEL, previewCopy.chinese)"))
+        // Visible Chinese control titles are searchable from this section; English control names
+        // remain covered by the English keywords above.
+        val keyboardKeywords = listOf(
+            "键盘", "键盘高度", "震动", "按键音", "音量", "重置", "语音按键位置",
+        )
+        listOf("\"键盘\"", "\"键盘高度\"", "\"震动\"", "\"按键音\"", "\"音量\"", "\"重置\"", "\"语音按键位置\"")
+            .forEach { keyword -> assertTrue("Keyboard search must include $keyword", keyboard.contains(keyword)) }
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("键盘高度"), keyboardKeywords))
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("按键音"), keyboardKeywords))
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("重置"), keyboardKeywords))
+        assertFalse(settingsSecondaryProviderMatches("Cloud", settingsSecondaryNormalizedQuery("震动")))
     }
 
     @Test
