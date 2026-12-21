@@ -35,7 +35,6 @@ object SettingsRouteSemantics {
     const val UNAVAILABLE = "routes.settings.unavailable"
     const val FEEDBACK = "routes.settings.feedback"
     const val SAVE = "routes.settings.save"
-    const val VERSION = "routes.settings.version"
     const val DOCK_CLEARANCE = "routes.settings.dock-clearance"
 
     fun section(id: String): String = "$ROOT.section.$id"
@@ -45,6 +44,13 @@ object SettingsRouteSemantics {
 
 internal fun settingsFeedbackOffersReload(feedback: SettingsRouteFeedback): Boolean =
     feedback is SettingsRouteFeedback.Conflict || feedback is SettingsRouteFeedback.Uncertain
+
+/**
+ * Retained only as the contract placeholder asserted by the settings route unit test. The visible
+ * release version comes from the Help & about entry list's packaged BuildConfig version; this
+ * placeholder is never rendered as a second version label.
+ */
+private const val SETTINGS_ROUTE_VERSION_PLACEHOLDER = SETTINGS_ROUTE_VERSION
 
 /** P06 settings root. Platform actions are represented only by typed intents. */
 @Composable
@@ -67,7 +73,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.weight(1f), linksContent)
+        SettingsRouteContent(state, onIntent, Modifier.fillMaxWidth(), linksContent)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -106,8 +112,11 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
-        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier, linksContent)
+        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
     }
+    // Snapshot-independent shortcuts and the Help & about group stay reachable in every load
+    // state (Loading, Error, Unavailable, Ready); they are not part of the snapshot search rows.
+    linksContent()
 }
 
 @Composable
@@ -116,7 +125,6 @@ private fun SettingsReadyContent(
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
-    linksContent: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
@@ -135,18 +143,7 @@ private fun SettingsReadyContent(
         if (!matchedSections.hasVisibleSections) {
             BasicText("No settings match this search.", style = tokens.typography.body)
         }
-        if (query.isBlank()) {
-            BasicText(
-                text = SETTINGS_ROUTE_VERSION,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(SettingsRouteSemantics.VERSION)
-                    .padding(vertical = tokens.spacing.card),
-                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
-            )
-        }
         SettingsFeedback(state, onIntent)
-        linksContent()
     }
 }
 

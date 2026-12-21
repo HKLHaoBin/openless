@@ -12,6 +12,7 @@ import com.openless.app.mainui.compose.routes.about.HelpSettingsScreen
 import com.openless.app.mainui.compose.routes.about.LicenseAttributions
 import com.openless.app.mainui.compose.routes.about.LicenseDetail
 import com.openless.app.mainui.compose.routes.about.LicenseDetailLoad
+import com.openless.app.mainui.compose.routes.about.LicenseDetailScreen
 import com.openless.app.mainui.compose.routes.about.LicensesSettingsScreen
 import com.openless.app.mainui.compose.routes.about.PrivacySettingsScreen
 import com.openless.app.mainui.compose.routes.about.ReleaseNotesSettingsScreen
@@ -119,16 +120,32 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     val version = AboutVersionInfo.fromBuildConfig()
     val attributions = LicenseAttributions.current
     var selectedLicense by remember { mutableStateOf<LicenseDetail?>(null) }
-    val licenseLoad: LicenseDetailLoad = selectedLicense?.let {
-        LicenseDetailLoad.Failed("License text is supplied by the packaged NOTICE/LICENSE seam and is not available in this preview.")
-    } ?: LicenseDetailLoad.Loading
-    ChildPage(onBack = close, popsPage = true) {
+    var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
+    fun openLicense(target: LicenseDetail) {
+        selectedLicense = target
+        licenseLoad = LicenseDetailLoad.Loading
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions)
+    }
+    fun retryLicense() {
+        val target = selectedLicense ?: return
+        licenseLoad = LicenseDetailLoad.Loading
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions)
+    }
+    fun onSecondaryBack() {
+        if (selectedLicense != null) {
+            selectedLicense = null
+            licenseLoad = LicenseDetailLoad.Loading
+        } else {
+            close()
+        }
+    }
+    ChildPage(onBack = ::onSecondaryBack, popsPage = selectedLicense == null) {
         val detail = selectedLicense
         if (detail != null) {
             LicenseDetailScreen(
                 target = detail,
                 load = licenseLoad,
-                onRetry = { /* License-text fetch retry stays with the packaged NOTICE/LICENSE native seam. */ },
+                onRetry = ::retryLicense,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -141,7 +158,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                 AboutSettingsEntry.Privacy -> PrivacySettingsScreen(Modifier.weight(1f))
                 AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
                     attributions = attributions,
-                    onOpenLicense = { selectedLicense = it },
+                    onOpenLicense = ::openLicense,
                     modifier = Modifier.weight(1f),
                 )
             }

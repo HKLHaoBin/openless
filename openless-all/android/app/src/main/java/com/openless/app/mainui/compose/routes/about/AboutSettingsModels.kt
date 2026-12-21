@@ -142,6 +142,36 @@ sealed interface LicenseDetailLoad {
             require(message.isNotBlank()) { "License failure message must not be blank" }
         }
     }
+
+    companion object {
+        /**
+         * Resolves a selectable license/protocol target against the attribution records already
+         * published in this repository. A target that matches a recorded acknowledgment or library
+         * detail reaches [Ready] with the locally verifiable name and license identifier; a target
+         * without a recorded attribution reaches [Failed] with a retryable message.
+         *
+         * Full dependency license clauses and packaged NOTICE/LICENSE body text remain owned by the
+         * native packaging seam; this resolver does not fetch over the network and does not invent
+         * missing license terms.
+         */
+        fun resolve(target: LicenseDetail, attributions: LicenseAttributions): LicenseDetailLoad {
+            val recorded = attributions.details.firstOrNull {
+                it.name.equals(target.name, ignoreCase = true) &&
+                    it.license.equals(target.license, ignoreCase = true)
+            }
+            return when (recorded) {
+                null -> Failed(
+                    "License notice for ${target.name} is supplied by the packaged NOTICE/LICENSE seam " +
+                        "and could not be loaded. Retry, or check the packaged third-party notices.",
+                )
+                else -> Ready(
+                    "${recorded.name}\nLicense: ${recorded.license}\n\n" +
+                        "Attribution recorded in the packaged third-party notices. Full license clauses " +
+                        "are supplied by the packaged NOTICE/LICENSE seam.",
+                )
+            }
+        }
+    }
 }
 
 /**

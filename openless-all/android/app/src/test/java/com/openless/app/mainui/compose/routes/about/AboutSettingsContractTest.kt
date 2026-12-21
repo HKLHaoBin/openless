@@ -51,6 +51,20 @@ class AboutSettingsContractTest {
     }
 
     @Test
+    fun licenseDetailResolverReachesReadyForRecordedAttributionAndRetryableFailureOtherwise() {
+        val attributions = LicenseAttributions.current
+        val recorded = attributions.details.first()
+        val ready = LicenseDetailLoad.resolve(recorded, attributions)
+        assertTrue(ready is LicenseDetailLoad.Ready)
+        assertTrue((ready as LicenseDetailLoad.Ready).text.isNotBlank())
+
+        val unknown = LicenseDetail("not-recorded-component", "Unknown notice")
+        val failed = LicenseDetailLoad.resolve(unknown, attributions)
+        assertTrue(failed is LicenseDetailLoad.Failed)
+        assertTrue((failed as LicenseDetailLoad.Failed).message.isNotBlank())
+    }
+
+    @Test
     fun unresolvedVersionDistinguishesMissingVersionFromARealReleaseString() {
         val version = AboutVersionInfo.unresolved
         assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, version.versionLabel)

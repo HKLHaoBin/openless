@@ -375,6 +375,21 @@ class SettingsRouteContractTest {
         assertTrue(!source.contains("JNI"))
     }
 
+    @Test
+    fun snapshotIndependentLinksRenderOutsideReadyAndFixedVersionLabelIsNotRendered() {
+        val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        // The links slot must be invoked after the load-state `when`, so Loading, Error and
+        // Unavailable states also keep the shortcut row and Help & about group reachable.
+        val readyCall = source.indexOf("is SettingsRouteLoad.Ready -> SettingsReadyContent")
+        val linksCall = source.indexOf("linksContent()", readyCall)
+        assertTrue(readyCall >= 0)
+        assertTrue(linksCall > readyCall)
+        // The fixed placeholder version must not be rendered as a second version label; the only
+        // visible release version comes from the packaged BuildConfig in the About entry list.
+        assertFalse(source.contains("SettingsRouteSemantics.VERSION"))
+        assertFalse(source.contains(".testTag(SettingsRouteSemantics.VERSION)"))
+    }
+
     private fun locateRouteRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
         return generateSequence(cwd) { it.parent }

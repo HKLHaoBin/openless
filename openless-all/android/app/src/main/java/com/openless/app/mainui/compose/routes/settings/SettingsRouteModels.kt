@@ -116,14 +116,10 @@ fun settingsRouteSearchSections(
                 ),
             ),
         ),
-        about = matched(
-            listOf(
-                SettingsRouteSearchRow("help", "Help center", keywords = "help documentation", destination = SettingsRowDestination.Help),
-                SettingsRouteSearchRow("release-notes", "Release notes", keywords = "release updates", destination = SettingsRowDestination.ReleaseNotes),
-                SettingsRouteSearchRow("privacy", "Privacy & data", keywords = "privacy security", destination = SettingsRowDestination.Privacy),
-                SettingsRouteSearchRow("license", "Open source licenses", keywords = "license", destination = SettingsRowDestination.Licenses),
-            ),
-        ),
+        // Help & about destinations are rendered by the clickable AboutSettingsLinks group in the
+        // settings root slot. They are not duplicated as non-clickable snapshot search rows here;
+        // shared search still covers input, appearance and retention sections.
+        about = emptyList(),
     )
 }
 
