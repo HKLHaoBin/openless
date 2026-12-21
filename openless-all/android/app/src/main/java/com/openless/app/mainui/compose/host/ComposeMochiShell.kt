@@ -23,6 +23,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -114,8 +115,15 @@ fun ComposeMochiShell(
     // HistoryDetailSheet is a real 82%-height sheet. The FAB flyout is not.
     val detail = !state.recoveryClosed && state.history.detail != HistoryDetailPhase.Closed && (state.historySecondary != null ||
         (primary && ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id == PrimaryRouteId.HISTORY))
+    val appearancePreview = remember { mutableStateOf(OpenLessAppearancePreview()) }
     OpenLessCanvas(
-        appearance = shellAppearance(state.settings, lightCanvas),
+        appearance = shellAppearance(
+            settings = state.settings,
+            lightCanvas = lightCanvas,
+            preview = appearancePreview.value,
+            accentSeed = appearancePreview.value.accent.seed,
+            languageTag = appearancePreview.value.languageTag,
+        ),
         hardwareAccelerated = LocalView.current.isHardwareAccelerated,
         modifier = modifier,
         receded = detail,
@@ -322,6 +330,8 @@ private fun PrimaryContent(
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     modifier = Modifier.weight(1f),
+                    appearancePreview = appearancePreview.value,
+                    onAppearancePreviewChange = { appearancePreview.value = it },
                 )
                 SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
                 if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
@@ -442,7 +452,8 @@ private fun PrimaryContent(
 
 @Composable
 private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent) -> Unit) {
-    val chinese = LocalConfiguration.current.locales[0]?.language == "zh"
+    val previewZh = appearancePreview.value.languageTag == "zh"
+    val chinese = previewZh || LocalConfiguration.current.locales[0]?.language == "zh"
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
     val fabFocusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }

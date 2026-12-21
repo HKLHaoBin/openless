@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalView
@@ -39,6 +40,9 @@ import com.openless.app.mainui.compose.routes.styles.StyleRouteIntent
 internal fun shellAppearance(
     settings: SettingsRouteState,
     lightCanvas: OpenLessLightCanvas,
+    preview: OpenLessAppearancePreview = OpenLessAppearancePreview(),
+    accentSeed: Color = Color.Unspecified,
+    languageTag: String = preview.languageTag,
 ): OpenLessAppearance {
     val inherited = OpenLessTheme.tokens
     val dark = when (settings.draft?.theme ?: (settings.load as? SettingsRouteLoad.Ready)?.snapshot?.theme) {
@@ -46,9 +50,15 @@ internal fun shellAppearance(
         SettingsRouteTheme.DARK -> true
         else -> isSystemInDarkTheme()
     }
+    // Preview canvas/seed/language are read back at this authorized shell
+    // consumption point for the current composition only. They remain
+    // section-local previews until the native appearance persistence and
+    // read-back seam lands; they do not ride a save intent or the frozen draft.
     return OpenLessAppearance(
         dark = dark,
-        lightCanvas = lightCanvas,
+        lightCanvas = preview.canvas.takeIf { settings.canEdit } ?: lightCanvas,
+        accentSeed = accentSeed.takeIf { settings.canEdit && it != Color.Unspecified },
+        languageTag = languageTag.takeIf { settings.canEdit },
         accessibility = inherited.appearance.accessibility.copy(
             reduceMotion = inherited.motion.reduced || !ValueAnimator.areAnimatorsEnabled(),
             reduceTransparency = inherited.motion.reducedTransparency,

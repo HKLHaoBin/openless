@@ -350,7 +350,7 @@ class SettingsRouteContractTest {
     @Test
     fun appearanceSectionUsesProductFacadeComponentsWithoutThirdPartyImport() {
         val routeRoot = locateRouteRoot()
-        val route = routeRoot.resolve("SettingsRoute.kt").readText()
+        val route = routeRoot.resolve("settings/SettingsRoute.kt").readText()
         route.requireParts(
             "OpenLessSeedSwatch(",
             "OpenLessSegmentedControl(",
@@ -365,7 +365,7 @@ class SettingsRouteContractTest {
 
     @Test
     fun frozenReducerAddsNoAccentCanvasLocaleIntentOrDraftField() {
-        val models = locateRouteRoot().resolve("SettingsRouteModels.kt").readText()
+        val models = locateRouteRoot().resolve("settings/SettingsRouteModels.kt").readText()
         listOf("SetAccent", "SetCanvas", "SetLocale", "SetLanguage", "SetAccentColor").forEach {
             assertFalse("Reducer must not gain a $it intent", models.contains(it))
         }
@@ -380,9 +380,9 @@ class SettingsRouteContractTest {
 
     @Test
     fun appearancePreviewIsSectionLocalAndNeverReportedPersisted() {
-        val route = locateRouteRoot().resolve("SettingsRoute.kt").readText()
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         route.requireParts(
-            "rememberSaveable { mutableIntStateOf(0) }",
+            "OpenLessAppearancePreview",
             "not persisted or applied globally",
             "if (state.canEdit)",
         )

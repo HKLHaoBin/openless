@@ -83,6 +83,8 @@ data class OpenLessAppearance(
     val dark: Boolean = false,
     val accessibility: OpenLessAccessibilityPreferences = OpenLessAccessibilityPreferences(),
     val lightCanvas: OpenLessLightCanvas = OpenLessLightCanvas.SKY,
+    val accentSeed: Color = Color.Unspecified,
+    val languageTag: String? = null,
 )
 
 @Immutable
@@ -243,7 +245,12 @@ data class OpenLessColors(
                 appearance.lightCanvas == OpenLessLightCanvas.PLAIN -> Plain
                 else -> Sky
             }
-            return if (preferences.reduceTransparency) palette.solid() else palette
+            // A preview accent seed overrides only the seed key; onAccent and
+            // accentContainer remain resolved by the fixed palette. Unspecified
+            // leaves the palette default untouched.
+            val seeded = if (appearance.accentSeed == Color.Unspecified) palette
+                else palette.copy(accent = appearance.accentSeed)
+            return if (preferences.reduceTransparency) seeded.solid() else seeded
         }
     }
 }
@@ -827,6 +834,30 @@ fun OpenLessSeedSwatch(
         semanticsModifier = semanticsModifier,
         enabled = enabled,
     )
+}
+
+/**
+ * Accent/canvas/language preview state owned by the settings appearance section
+ * and read back by the shell at its authorized consumption point. Until the
+ * native appearance persistence and read-back seam lands there is no persisted
+ * model: these indices are section-local previews for the current composition
+ * only and never ride a save intent or the frozen settings draft.
+ */
+@Immutable
+data class OpenLessAppearancePreview(
+    val accentIndex: Int = 0,
+    val canvasIndex: Int = 0,
+    val languageIndex: Int = 0,
+) {
+    val accent: OpenLessAccentOption
+        get() = OpenLessAccentOption.entries.getOrElse(accentIndex) { OpenLessAccentOption.entries.first() }
+
+    val canvas: OpenLessLightCanvas
+        get() = listOf(OpenLessLightCanvas.SKY, OpenLessLightCanvas.PLAIN)
+            .getOrElse(canvasIndex) { OpenLessLightCanvas.SKY }
+
+    val languageTag: String
+        get() = listOf("en", "zh").getOrElse(languageIndex) { "en" }
 }
 
 /** Public OpenLess facade over the pinned fork's switch. */

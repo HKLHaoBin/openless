@@ -13,10 +13,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +57,8 @@ fun SettingsRoute(
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    appearancePreview: OpenLessAppearancePreview = OpenLessAppearancePreview(),
+    onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -74,7 +72,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.weight(1f))
+        SettingsRouteContent(state, onIntent, Modifier.weight(1f), appearancePreview, onAppearancePreviewChange)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -88,6 +86,8 @@ private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
+    preview: OpenLessAppearancePreview,
+    onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val load = state.load) {
@@ -112,7 +112,14 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
-        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
+        is SettingsRouteLoad.Ready -> SettingsReadyContent(
+            state,
+            load.snapshot,
+            onIntent,
+            modifier,
+            preview,
+            onPreviewChange,
+        )
     }
 }
 
@@ -122,6 +129,8 @@ private fun SettingsReadyContent(
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
+    preview: OpenLessAppearancePreview,
+    onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
@@ -134,7 +143,14 @@ private fun SettingsReadyContent(
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
         if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input)
-        SettingsAppearanceSection(state, draft, onIntent, visible = matchedSections.appearance.isNotEmpty())
+        SettingsAppearanceSection(
+            state,
+            draft,
+            onIntent,
+            visible = matchedSections.appearance.isNotEmpty(),
+            preview = preview,
+            onPreviewChange = onPreviewChange,
+        )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
         if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about)
         if (!matchedSections.hasVisibleSections) {
@@ -252,15 +268,18 @@ private fun SettingsAppearanceSection(
     draft: SettingsRouteDraft,
     onIntent: (SettingsRouteIntent) -> Unit,
     visible: Boolean,
+    preview: OpenLessAppearancePreview,
+    onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     if (!visible) return
     val tokens = OpenLessTheme.tokens
     // Accent, canvas and locale have no native persistence command or read-back
-    // seam yet (r2-native-seams §4, #68). These indices are section-local UI
-    // previews only; nothing here is reported as saved or applied globally.
-    var accentIndex by rememberSaveable { mutableIntStateOf(0) }
-    var canvasIndex by rememberSaveable { mutableIntStateOf(0) }
-    var languageIndex by rememberSaveable { mutableIntStateOf(0) }
+    // seam yet (r2-native-seams §4, #68). The indices live in the host-provided
+    // preview holder; they are section-local UI previews only, and nothing here
+    // is reported as saved or applied to the dock, title or menu globally.
+    val accentIndex = preview.accentIndex
+    val canvasIndex = preview.canvasIndex
+    val languageIndex = preview.languageIndex
     val accents = OpenLessAccentOption.entries
     val accent = accents.getOrElse(accentIndex) { accents.first() }
     val language = settingsRouteUiLanguages.getOrElse(languageIndex) { settingsRouteUiLanguages.first() }
@@ -319,7 +338,9 @@ private fun SettingsAppearanceSection(
                             selected = index == accentIndex,
                             label = option.label,
                             enabled = state.canEdit,
-                            onClick = { if (state.canEdit) accentIndex = index },
+                            onClick = {
+                                if (state.canEdit) onPreviewChange(preview.copy(accentIndex = index))
+                            },
                             modifier = Modifier.testTag(SettingsRouteSemantics.row("accent-${option.id}")),
                         )
                     }
@@ -336,7 +357,7 @@ private fun SettingsAppearanceSection(
                     selectedIndex = settingsRouteCanvasOptions.indexOf(activeCanvas),
                     labels = settingsRouteCanvasLabels,
                     enabled = state.canEdit,
-                    onSelect = { if (state.canEdit) canvasIndex = it },
+                    onSelect = { if (state.canEdit) onPreviewChange(preview.copy(canvasIndex = it)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(SettingsRouteSemantics.row("canvas")),
@@ -354,7 +375,10 @@ private fun SettingsAppearanceSection(
                     )
                 },
                 onClick = {
-                    if (state.canEdit) languageIndex = (languageIndex + 1) % settingsRouteUiLanguages.size
+                    if (state.canEdit) {
+                        val next = (languageIndex + 1) % settingsRouteUiLanguages.size
+                        onPreviewChange(preview.copy(languageIndex = next))
+                    }
                 },
                 chevron = true,
                 modifier = Modifier.testTag(SettingsRouteSemantics.row("language")),
