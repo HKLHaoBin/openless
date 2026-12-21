@@ -167,7 +167,13 @@ internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
         SettingsRouteSearchRow(
             id = entry.routeKey,
             title = entry.title,
-            keywords = "${entry.englishTitle} ${aboutEntrySearchKeywords(entry)}",
+            // Both localized full titles enter the search corpus alongside the English identity
+            // retained for English-language queries, so a continuous full-title phrase such as
+            // "开源许可" matches even when the UI resolves the row title to English, and the
+            // English full title matches under a Chinese UI. The split keyword tokens stay as
+            // additional aliases (review 6444747813 item 1).
+            keywords = "${entry.titleZh} ${entry.titleEn} ${entry.englishTitle} " +
+                aboutEntrySearchKeywords(entry),
             destination = when (entry) {
                 AboutSettingsEntry.Help -> SettingsRowDestination.Help
                 AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes

@@ -383,6 +383,14 @@ class SettingsRouteContractTest {
         val privacyEnAlias = settingsRouteSearchSections(snapshot, "Privacy and data")
         assertTrue(privacyEnAlias.about.any { it.destination == SettingsRowDestination.Privacy })
 
+        // Full-title phrases match continuously under either UI language: the Chinese full title
+        // "开源许可" hits the licenses row, and the English full title "Open source licenses"
+        // hits it as well; the matched row keeps the Licenses destination (review 6444747813 item 1).
+        val licensesZhTitle = settingsRouteSearchSections(snapshot, "开源许可")
+        assertTrue(licensesZhTitle.about.any { it.destination == SettingsRowDestination.Licenses })
+        val licensesEnTitle = settingsRouteSearchSections(snapshot, "Open source licenses")
+        assertTrue(licensesEnTitle.about.any { it.destination == SettingsRowDestination.Licenses })
+
         val emptyQuery = settingsRouteSearchSections(snapshot, "")
         assertTrue(emptyQuery.about.size == AboutSettingsEntry.entries.size)
         assertTrue(emptyQuery.hasVisibleSections)
@@ -479,6 +487,31 @@ class SettingsRouteContractTest {
         """.trimIndent()
         val outsideBlock = balancedCallArguments(restoreOutside, "AboutSettingsLinks(")
         assertFalse(outsideBlock.contains("SettingsRouteIntent.Restore"))
+
+        // Negative: a lambda that shares the `onOpenAboutEntry` prefix but discards the entry
+        // (swallows the click) must not satisfy the real-binding check. The prefix-only regex from
+        // the previous round would have matched this case; the complete-argument check rejects it.
+        val swallowed = """
+            AboutSettingsLinks(
+                open = onOpenAboutEntry.let { { _: AboutSettingsEntry -> Unit } },
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val swallowedBlock = balancedCallArguments(swallowed, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(swallowedBlock))
+
+        // Positive: a parenthesized bare reference still binds the real callback; the complete
+        // argument must equal the host callback, not merely start with its name.
+        val parenthesized = """
+            AboutSettingsLinks(
+                open = (onOpenAboutEntry),
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val parenthesizedBlock = balancedCallArguments(parenthesized, "AboutSettingsLinks(")
+        assertTrue(aboutBlockBindsRealCallback(parenthesizedBlock))
     }
 
     @Test
@@ -560,7 +593,19 @@ class SettingsRouteContractTest {
         error("Unbalanced parentheses in $callToken call")
     }
 
-    /** True when the inspected call block binds its `open` argument to the real host callback. */
-    private fun aboutBlockBindsRealCallback(block: String): Boolean =
-        Regex("open\\s*=\\s*onOpenAboutEntry\\b").containsMatchIn(block)
+    /**
+     * True when the inspected call block binds its `open` argument to the real host callback.
+     *
+     * The check verifies the complete `open` argument, not just the parameter prefix: the
+     * assignment must bind `onOpenAboutEntry` as the whole right-hand side (a bare reference,
+     * optionally parenthesized), so a same-prefix lambda that swallows the event — e.g.
+     * `open = onOpenAboutEntry.let { { _: AboutSettingsEntry -> Unit } }` — no longer matches
+     * even though it shares the `onOpenAboutEntry` prefix (review 6444747813 item 3).
+     */
+    private fun aboutBlockBindsRealCallback(block: String): Boolean {
+        val match = Regex("open\\s*=\\s*(\\([^()]*\\)|onOpenAboutEntry)\\s*(,|$)")
+            .find(block) ?: return false
+        val rhs = match.groupValues[1]
+        return rhs == "onOpenAboutEntry" || Regex("^\\(\\s*onOpenAboutEntry\\s*\\)$").matches(rhs)
+    }
 }

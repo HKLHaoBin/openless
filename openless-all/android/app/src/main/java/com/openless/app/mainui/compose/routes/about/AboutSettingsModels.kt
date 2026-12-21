@@ -94,6 +94,7 @@ data class HelpTopic(
 @Immutable
 data class LicenseAcknowledgment(
     val name: String,
+    /** Verifiable license identifier declared by the packaged third-party notice (e.g. "MIT"). */
     val license: String,
 ) {
     init {
@@ -101,6 +102,14 @@ data class LicenseAcknowledgment(
         require(license.isNotBlank()) { "License acknowledgment license must not be blank" }
     }
 }
+
+/**
+ * Sentinel license type reserved for third-party components whose packaged notice does not declare
+ * an identifier the Compose seam can verify. It is an attribution-only marker, NOT a license
+ * identifier: it must never be rendered as a "License: …" detail field. The detail pane shows the
+ * localized attribution notice for such entries instead.
+ */
+internal const val UNDECLARED_LICENSE_TYPE = "undeclared"
 
 /**
  * Static license attribution list. Contents follow the approved wireframe
@@ -123,10 +132,17 @@ data class LicenseAttributions(
     val allNonEmpty: Boolean
         get() = acknowledgments.isNotEmpty() && libraries.isNotEmpty()
 
-    /** Clickable detail targets for the license/protocol entries; text fetch stays native-owned. */
+    /**
+     * Clickable detail targets for the license/protocol entries; text fetch stays native-owned.
+     * Acknowledgments carry the verified packaged license identifier. Plain library attribution
+     * rows have no declared license type yet, so they use [UNDECLARED_LICENSE_TYPE] instead of a
+     * fabricated English notice string; the detail resolver renders a localized attribution notice
+     * for those rows rather than treating the marker as a license identifier (review 6444747813
+     * item 2).
+     */
     val details: List<LicenseDetail>
         get() = acknowledgments.map { LicenseDetail(it.name, it.license) } +
-            libraries.map { LicenseDetail(it, "Open source notice") }
+            libraries.map { LicenseDetail(it, UNDECLARED_LICENSE_TYPE) }
 
     companion object {
         val current: LicenseAttributions = LicenseAttributions(
@@ -243,8 +259,16 @@ sealed interface LicenseDetailLoad {
                     ),
                 )
             } else {
-                val licenseLabel = MainUiCopy().text("许可", "License")
-                Ready("${recorded.name}\n$licenseLabel: ${recorded.license}\n\n$body")
+                // Only acknowledgments with a packaged-declared identifier render a "License:"
+                // field. Undeclared-type rows are attribution-only: show the localized attribution
+                // notice instead of inserting the marker as a license label (review item 2).
+                if (recorded.license == UNDECLARED_LICENSE_TYPE) {
+                    val attributionLabel = MainUiCopy().text("归属说明", "Acknowledgments")
+                    Ready("${recorded.name}\n$attributionLabel\n\n$body")
+                } else {
+                    val licenseLabel = MainUiCopy().text("许可", "License")
+                    Ready("${recorded.name}\n$licenseLabel: ${recorded.license}\n\n$body")
+                }
             }
         }
 

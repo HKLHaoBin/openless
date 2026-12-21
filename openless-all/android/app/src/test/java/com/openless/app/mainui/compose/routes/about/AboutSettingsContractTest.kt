@@ -5,9 +5,11 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.openless.app.mainui.screens.MainUiCopy
 
 /**
  * Static contract for the Issue #74 Help & about destinations: typed entry keys,
@@ -71,6 +73,78 @@ class AboutSettingsContractTest {
             assertTrue(item.license.isNotBlank())
         }
         attributions.libraries.forEach { name -> assertTrue(name.isNotBlank()) }
+    }
+
+    @Test
+    fun undeclaredLibraryRowsUseAttributionMarkerInsteadOfFabricatedLicenseIdentifier() {
+        val attributions = LicenseAttributions.current
+        // Library attribution rows carry the undeclared marker, not an English notice string;
+        // acknowledgments keep the packaged-declared license identifier (review 6444747813 item 2).
+        attributions.acknowledgments.forEach { item ->
+            assertNotEquals(UNDECLARED_LICENSE_TYPE, item.license)
+        }
+        val libraryDetails = attributions.details.filter { detail ->
+            attributions.libraries.any { it == detail.name }
+        }
+        assertEquals(attributions.libraries.size, libraryDetails.size)
+        libraryDetails.forEach { detail ->
+            assertEquals(UNDECLARED_LICENSE_TYPE, detail.license)
+            assertFalse(detail.license.equals("Open source notice", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun readyDetailRendersLicenseFieldOnlyForDeclaredIdentifierAndLocalizedNoticeOtherwise() {
+        val attributions = LicenseAttributions.current
+        val packagedSource: (LicenseDetail) -> Boolean = { true }
+
+        // A recorded acknowledgment with a declared identifier renders the "License:" label.
+        val declared = attributions.acknowledgments.first()
+        val declaredDetail = attributions.details.first { it.name == declared.name }
+        val declaredReady = LicenseDetailLoad.resolve(
+            declaredDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "Declared body for ${declared.name}." },
+            packagedSource,
+        )
+        assertTrue(declaredReady is LicenseDetailLoad.Ready)
+        val declaredText = (declaredReady as LicenseDetailLoad.Ready).text
+        assertTrue(declaredText.contains(declared.license))
+        assertTrue(declaredText.contains(MainUiCopy().text("许可", "License")))
+
+        // An undeclared-type library row must not insert the marker as a license field; the Ready
+        // body shows the localized attribution notice instead.
+        val libraryName = attributions.libraries.first()
+        val libraryDetail = attributions.details.first { it.name == libraryName }
+        assertEquals(UNDECLARED_LICENSE_TYPE, libraryDetail.license)
+        val libraryReady = LicenseDetailLoad.resolve(
+            libraryDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "Library notice body for $libraryName." },
+            packagedSource,
+        )
+        assertTrue(libraryReady is LicenseDetailLoad.Ready)
+        val libraryText = (libraryReady as LicenseDetailLoad.Ready).text
+        assertFalse(libraryText.contains(UNDECLARED_LICENSE_TYPE))
+        assertFalse(libraryText.contains("Open source notice"))
+        assertTrue(libraryText.contains(MainUiCopy().text("归属说明", "Acknowledgments")))
+
+        // Missing/blank packaged source still fails for both kinds; retryable blank-body failure
+        // and non-retryable missing-source failure remain covered.
+        val blank = LicenseDetailLoad.resolve(
+            declaredDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { null },
+            packagedSource,
+        )
+        assertTrue(blank is LicenseDetailLoad.Failed)
+        val noSource = LicenseDetailLoad.resolve(
+            libraryDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "ignored" },
+        ) { false }
+        assertTrue(noSource is LicenseDetailLoad.Failed)
+        assertFalse((noSource as LicenseDetailLoad.Failed).retryable)
     }
 
     @Test
