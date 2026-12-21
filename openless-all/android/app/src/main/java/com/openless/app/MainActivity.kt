@@ -259,6 +259,16 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         screen?.bindRecordingPermission(microphoneGranted(), microphoneRequestPending)
         updateRecordingVisibility()
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hostMode == HostMode.COMPOSE && hasFocus) {
+            // A system window that returns focus without pausing this Activity does not
+            // fire onResume; the host consumes the pending portal return here so the busy
+            // action clears and the default/ enabled capability is re-queried once.
+            composeHost?.onWindowFocusReturned()
+        }
+    }
     override fun onPause() {
         resumed = false
         recording?.setVisible(recordingVisibilityToken, false)

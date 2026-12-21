@@ -86,12 +86,17 @@ internal class AndroidKeyboardCapabilityPort(
             // Parse the registered IME component and compare package and class exactly,
             // case-sensitively. A malformed record such as `com.openless.app/` does not
             // match; an unparsable record reports Unknown instead of Unavailable. The
-            // manifest registers `.OpenLessImeService`, so a lowercase service fragment
-            // such as `.openlessimeservice` must not be accepted.
+            // manifest registers the service by its short class name, so a flattened id
+            // carrying `.OpenLessImeService` expands to the full class name and matches;
+            // a lowercase service fragment such as `.openlessimeservice` must not be
+            // accepted.
             val component = ComponentName.unflattenFromString(defaultId)
                 ?: return AvailabilityState.Unknown
-            val matches = component.packageName == IME_SERVICE_PACKAGE &&
-                component.className == IME_SERVICE_CLASS
+            val shortClassName = IME_SERVICE_CLASS.substringAfterLast('.')
+            val matches = component.packageName == IME_SERVICE_PACKAGE && (
+                component.className == IME_SERVICE_CLASS ||
+                    component.className == ".$shortClassName"
+                )
             matches.toAvailability()
         }
     }.getOrDefault(AvailabilityState.Unknown)
@@ -125,8 +130,9 @@ internal class AndroidKeyboardCapabilityPort(
 
     override fun openDefaultKeyboardPicker(): Boolean = runCatching {
         // The system IME picker is opened through the InputMethodManager framework entry
-        // (`showInputMethodPicker()`), not as a `Settings.ACTION_INPUT_METHOD_PICKER`
-        // Activity intent. The manager service lookup itself can return null; a missing
+        // (`showInputMethodPicker()`), never through a picker Activity intent. Showing the
+        // picker reports only that the dialog opened; it does not mark OpenLess as the
+        // default keyboard. The manager service lookup can itself return null; a missing
         // manager or a thrown framework call reports false so the host retains the previous
         // capability record and surfaces the retryable error.
         val manager = inputMethodManager ?: return false

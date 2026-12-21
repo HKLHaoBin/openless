@@ -5,6 +5,7 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -241,7 +242,9 @@ class KeyboardSettingsContractTest {
         assertTrue(port.contains("component.className == IME_SERVICE_CLASS"))
         assertFalse(port.contains("ignoreCase = true"))
         assertTrue(port.contains("showInputMethodPicker()"))
-        assertFalse(port.contains("Settings.ACTION_INPUT_METHOD_PICKER"))
+        // The picker opens through the manager framework entry only; no picker Activity
+        // Intent action constant is constructed in production code.
+        assertFalse(port.contains("ACTION_INPUT_METHOD_PICKER"))
 
         // Unknown is explicit; success is never inferred from a request.
         assertTrue(models.contains("AvailabilityState.Unknown"))
@@ -272,6 +275,23 @@ class KeyboardSettingsContractTest {
                 KeyboardSettingsIntent.OpenKeyboardSettings,
             ).effect,
         )
+        // Disconnected-binding counterexample: a launch intent must not resolve to another
+        // entry's effect. The picker intent is never mapped to the system-settings portal,
+        // and the native-settings intent is never mapped to the system picker.
+        assertNotEquals(
+            KeyboardSettingsEffect.OpenSystemSettings,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ).effect,
+        )
+        assertNotEquals(
+            KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            reduceKeyboardSettings(
+                KeyboardSettingsState(),
+                KeyboardSettingsIntent.OpenKeyboardSettings,
+            ).effect,
+        )
         assertTrue(screen.contains(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD))
         assertTrue(screen.contains(KeyboardCapabilityState.ACTION_OPEN_KEYBOARD_SETTINGS))
         assertTrue(screen.contains(KeyboardCapabilityState.ERROR_LAUNCH_FAILED))
@@ -297,17 +317,20 @@ class KeyboardSettingsContractTest {
 
         fun matches(flatId: String): Boolean {
             val component = android.content.ComponentName.unflattenFromString(flatId) ?: return false
-            return component.packageName == packageName && component.className == serviceClass
+            val shortClassName = serviceClass.substringAfterLast('.')
+            return component.packageName == packageName && (
+                component.className == serviceClass || component.className == ".$shortClassName"
+                )
         }
 
         // Full canonical component: match.
         assertTrue(matches("$packageName/$serviceClass"))
+        // Manifest-registered short class fragment expands to the full FQCN: match.
+        assertTrue(matches("$packageName/.OpenLessImeService"))
         // Lowercase service fragment: must not match the manifest's `OpenLessImeService`.
         assertFalse(matches("$packageName/com.openless.app.openlessimeservice"))
         // Case-mismatched class: disconnected.
         assertFalse(matches("$packageName/com.openless.app.OPENLESSIMESERVICE"))
-        // Short class fragment without the canonical package prefix: disconnected.
-        assertFalse(matches("$packageName/.OpenLessImeService"))
         // Different package: disconnected.
         assertFalse(matches("com.other.app/com.openless.app.OpenLessImeService"))
         // Malformed / unparsable records: disconnected rather than guessed as available.

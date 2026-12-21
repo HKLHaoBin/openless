@@ -173,6 +173,17 @@ data class KeyboardSettingsReduction(
 )
 
 /**
+ * Exhaustive intent-to-effect mapping for the three launch entries. A lookup table keeps
+ * the reducer's outer [when] the only place that narrows the sealed intent type; no nested
+ * [when] over a [KeyboardSettingsIntent] leaves a sealed member unlisted.
+ */
+private val LAUNCH_EFFECTS: Map<KeyboardSettingsIntent, KeyboardSettingsEffect> = mapOf(
+    KeyboardSettingsIntent.OpenSystemSettings to KeyboardSettingsEffect.OpenSystemSettings,
+    KeyboardSettingsIntent.ChooseDefaultKeyboard to KeyboardSettingsEffect.ChooseDefaultKeyboard,
+    KeyboardSettingsIntent.OpenKeyboardSettings to KeyboardSettingsEffect.OpenKeyboardSettings,
+)
+
+/**
  * Reduce a typed intent against the immutable state. A cancelled or interrupted
  * portal path keeps the previous capability record; no success state is written
  * from a request alone.
@@ -198,12 +209,7 @@ fun reduceKeyboardSettings(
                 launchError = null,
                 failedAction = null,
             )
-            val effect = when (intent) {
-                KeyboardSettingsIntent.ChooseDefaultKeyboard -> KeyboardSettingsEffect.ChooseDefaultKeyboard
-                KeyboardSettingsIntent.OpenKeyboardSettings -> KeyboardSettingsEffect.OpenKeyboardSettings
-                KeyboardSettingsIntent.OpenSystemSettings -> KeyboardSettingsEffect.OpenSystemSettings
-            }
-            KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), effect)
+            KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), LAUNCH_EFFECTS[intent])
         }
     }
 

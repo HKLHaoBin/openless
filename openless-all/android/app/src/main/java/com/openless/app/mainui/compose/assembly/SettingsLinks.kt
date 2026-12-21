@@ -10,11 +10,11 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 
 internal enum class SettingsEntry(val title: String) {
-    Voice("Voice"),
-    Keyboard("Keyboard"),
-    Developer("Developer"),
-    Typing("Typing"),
-    Installation("Installation");
+    Voice("语音设置"),
+    Keyboard("键盘设置"),
+    Developer("开发者"),
+    Typing("打字设置"),
+    Installation("添加键盘");
 
     companion object {
         /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
@@ -48,6 +48,6 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
         SettingsEntry.links.forEach { entry ->
             OpenLessSemanticButton(entry.title, onClick = { open(entry) })
         }
-        OpenLessSemanticButton("History", onClick = history)
+        OpenLessSemanticButton("历史记录", onClick = history)
     }
 }

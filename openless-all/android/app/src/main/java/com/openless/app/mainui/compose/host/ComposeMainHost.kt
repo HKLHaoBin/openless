@@ -215,6 +215,13 @@ class ComposeMainHost(
     )
     private var started = false
     private var closed = false
+    /**
+     * True while a portal/picker/native-settings launch has an unresolved return. The system
+     * picker can dismiss without an Activity result: either `onResume` fires again, or only
+     * the window regains focus. Both callbacks consume this flag once, so the busy flag is
+     * cleared and capability is re-queried exactly once per launch instead of repeating.
+     */
+    private var pendingPortalReturn = false
     private var historyRouteInstance = initialHistoryRestoration.routeInstance
 
     val state: ComposeHostState get() = stateHolder.value
@@ -248,13 +255,26 @@ class ComposeMainHost(
     /**
      * Re-query IME capability after the app returns to the foreground, including after the
      * system input-method settings portal or picker closes. The system picker can dismiss
-     * without an Activity result (cancel, or a close that only restores focus); in that
-     * case `onResume` still fires, so the return intent clears the busy flag and re-queries
-     * the capability record. The previous record stays visible until the seam supplies a
-     * fresh result.
+     * without an Activity result (cancel, or a close that only restores focus); the return
+     * intent clears the busy flag and re-queries the capability record. The pending flag is
+     * consumed once so a later focus-only callback does not dispatch a duplicate requery.
+     * The previous record stays visible until the seam supplies a fresh result.
      */
     fun onReturnToForeground() {
-        if (closed) return
+        if (closed || !pendingPortalReturn) return
+        pendingPortalReturn = false
+        dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+    }
+
+    /**
+     * Focus-only counterpart to [onReturnToForeground]. A system window that returns focus
+     * without pausing the Activity does not fire `onResume`; regaining window focus still
+     * means the unresolved portal/picker launch settled, so the same single-shot return and
+     * requery path runs here.
+     */
+    fun onWindowFocusReturned() {
+        if (closed || !pendingPortalReturn) return
+        pendingPortalReturn = false
         dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
     }
 
@@ -435,7 +455,9 @@ class ComposeMainHost(
                     }
                     KeyboardSettingsEffect.OpenSystemSettings -> {
                         val opened = keyboardPort.openSystemSettings()
-                        if (!opened) {
+                        if (opened) {
+                            pendingPortalReturn = true
+                        } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
@@ -449,7 +471,9 @@ class ComposeMainHost(
                     }
                     KeyboardSettingsEffect.ChooseDefaultKeyboard -> {
                         val opened = keyboardPort.openDefaultKeyboardPicker()
-                        if (!opened) {
+                        if (opened) {
+                            pendingPortalReturn = true
+                        } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,
@@ -463,7 +487,9 @@ class ComposeMainHost(
                     }
                     KeyboardSettingsEffect.OpenKeyboardSettings -> {
                         val opened = keyboardPort.openKeyboardSettingsActivity()
-                        if (!opened) {
+                        if (opened) {
+                            pendingPortalReturn = true
+                        } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
                                     stateHolder.value.keyboard,

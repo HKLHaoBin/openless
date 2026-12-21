@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.openless.app.mainui.compose.designsystem.OpenLessActivityStatus
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
@@ -31,6 +32,8 @@ internal fun KeyboardSettingsScreen(
 ) {
     val tokens = OpenLessTheme.tokens
     val busy = state.keyboard.openingSystemSettings
+    val enabledAvailable = state.keyboard.enabled == AvailabilityState.Available
+    val defaultAvailable = state.keyboard.default == AvailabilityState.Available
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -38,6 +41,33 @@ internal fun KeyboardSettingsScreen(
             .padding(tokens.spacing.section),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
+        // Feedback and the primary retryable action sit at the top so a launch failure on a
+        // long list stays reachable on small screens; the busy status is a polite live region
+        // announcement instead of a second disabled action.
+        if (busy) {
+            OpenLessActivityStatus("正在打开系统设置…")
+        }
+        state.keyboard.launchError?.let { message ->
+            val failedAction = state.keyboard.failedAction
+            OpenLessListActionRow(
+                title = "系统设置打开失败",
+                subtitle = message,
+                value = "可重试",
+                enabled = !busy,
+                chevron = true,
+                modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
+                onClick = failedAction?.let { action -> { onIntent(action) } },
+            )
+        }
+        OpenLessSemanticButton(
+            label = if (busy) "正在打开系统设置…" else "打开系统设置",
+            state = OpenLessComponentState(enabled = !busy, busy = busy),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS),
+            onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
+        )
+
         OpenLessListSection(header = "添加 OpenLess 键盘", modifier = Modifier.fillMaxWidth()) {
             OpenLessListActionRow(
                 title = "启用键盘",
@@ -59,14 +89,14 @@ internal fun KeyboardSettingsScreen(
             OpenLessListActionRow(
                 title = "第一步：启用键盘",
                 subtitle = "在系统输入法列表中允许 OpenLess",
-                enabled = !busy,
+                enabled = !busy && !enabledAvailable,
                 chevron = true,
                 onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
             )
             OpenLessListActionRow(
                 title = "第二步：选择默认键盘",
                 subtitle = "在系统输入法选择器中将 OpenLess 选为当前输入方法",
-                enabled = !busy,
+                enabled = !busy && enabledAvailable && !defaultAvailable,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ACTION_CHOOSE_DEFAULT_KEYBOARD),
                 onClick = { onIntent(KeyboardSettingsIntent.ChooseDefaultKeyboard) },
@@ -116,28 +146,6 @@ internal fun KeyboardSettingsScreen(
                 onClick = { onIntent(KeyboardSettingsIntent.OpenKeyboardSettings) },
             )
         }
-
-        state.keyboard.launchError?.let { message ->
-            val failedAction = state.keyboard.failedAction
-            OpenLessListActionRow(
-                title = "系统设置打开失败",
-                subtitle = message,
-                value = "可重试",
-                enabled = !busy,
-                chevron = true,
-                modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),
-                onClick = failedAction?.let { action -> { onIntent(action) } },
-            )
-        }
-
-        OpenLessSemanticButton(
-            label = if (busy) "正在打开系统设置…" else "打开系统设置",
-            state = OpenLessComponentState(enabled = !busy, busy = busy),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS),
-            onClick = { onIntent(KeyboardSettingsIntent.OpenSystemSettings) },
-        )
     }
 }
 
