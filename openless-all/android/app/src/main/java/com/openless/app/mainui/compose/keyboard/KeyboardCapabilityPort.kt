@@ -37,7 +37,9 @@ interface KeyboardCapabilityPort {
     fun openKeyboardSettingsActivity(): Boolean
 }
 
-/** Immutable mirror of the native keyboard settings store; [readable] separates a real read from an unavailable field. */
+/**
+ * Immutable mirror of the native keyboard settings store; [readable] separates a real read from an unavailable field.
+ */
 data class TypingPreferenceRecord(
     val hapticEnabled: Boolean,
     val cloudPinyinEnabled: Boolean,
@@ -45,6 +47,21 @@ data class TypingPreferenceRecord(
     val englishSuggestionsEnabled: Boolean,
     val readable: Boolean,
 )
+
+/**
+ * Shared fallback record when the preference store read throws. It stays unreadable with
+ * non-committal raw booleans so a read failure never impersonates a stored user setting;
+ * the destination renders the unknown label rather than a default on/off switch.
+ */
+internal object QueryTypingPreferencesFallback {
+    val record: TypingPreferenceRecord = TypingPreferenceRecord(
+        hapticEnabled = false,
+        cloudPinyinEnabled = false,
+        publicDictionaryUpdates = false,
+        englishSuggestionsEnabled = false,
+        readable = false,
+    )
+}
 
 /**
  * IME identity derived from the registered `OpenLessImeService` component. The
@@ -56,34 +73,50 @@ private const val IME_SERVICE_CLASS = "com.openless.app.OpenLessImeService"
 private const val KEYBOARD_PREFS_STORE = "openless_ime_ui"
 
 /**
- * Result of parsing a flattened IME component record from the secure settings store.
- * [Component] means the framework parsed a `package/class` pair; the package/class equality
- * check runs as a separate step afterwards, so a cleanly parsed component belonging to
- * another keyboard stays a [Component] and is rejected by the match predicate instead of
- * being mixed into the parse-failure bucket. [ParseFailure] means the record could not be
- * parsed at all, so the comparison must not run and the capability stays
+ * Result of validating a flattened IME component record from the secure settings store.
+ * [Component] means the record passed structural validation: it carries a non-empty package
+ * and a single-class-name class part with no embedded extra separator; the package/class
+ * equality check runs as a separate step afterwards, so a structurally valid component
+ * belonging to another keyboard stays a [Component] and is rejected by the match predicate
+ * instead of being mixed into the invalid bucket. [Invalid] means the record could not be
+ * structurally accepted (blank, no package, no class, or a class part carrying an extra
+ * slash); the identity comparison must not run and the capability stays
  * [AvailabilityState.Unknown] instead of being reported as unavailable.
  */
 internal sealed interface ImeComponentParseResult {
-    data object ParseFailure : ImeComponentParseResult
+    data object Invalid : ImeComponentParseResult
     data class Component(val packageName: String, val className: String) : ImeComponentParseResult
 }
 
 /**
- * Production parsing path for a flattened IME component record. This function owns only the
- * framework parse; it never decides whether the component belongs to OpenLess. Package and
- * class are compared exactly, case-sensitively, in [componentMatchesRegisteredIme] after a
- * successful parse; the manifest short class fragment `.OpenLessImeService` expands to the
- * FQCN and matches, while a lowercase fragment, a case-mismatched class, another package, or
- * an unparsable record does not. Kept as a single shared function so platform-semantic tests
- * exercise this exact path without duplicating the comparison logic.
+ * Production structural-validation path for a flattened IME component record. This function
+ * owns only structural validity; it never decides whether the component belongs to OpenLess.
+ * Framework parsing via [ComponentName.unflattenFromString] is the first gate; a structural
+ * audit then rejects records the framework still splits but that do not name a single
+ * package/class pair: an empty package (e.g. `/.OpenLessImeService`) or a class part that
+ * carries an extra separator (e.g. `com.openless.app/foo/bar`). Package and class are
+ * compared exactly, case-sensitively, in [componentMatchesRegisteredIme] after validation;
+ * the manifest short class fragment `.OpenLessImeService` expands to the FQCN and matches,
+ * while a lowercase fragment, a case-mismatched class, another package, or an invalid record
+ * does not. Kept as a single shared function so platform-semantic tests exercise this exact
+ * path without duplicating the comparison logic.
  */
 internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResult {
     val component = ComponentName.unflattenFromString(flatId)
-        ?: return ImeComponentParseResult.ParseFailure
+        ?: return ImeComponentParseResult.Invalid
+    val packageName = component.packageName
+    val className = component.className
+    // Structural audit on top of the framework split: a flattened component must name one
+    // non-empty package and one class part with no embedded extra slash. Records such as
+    // `/.OpenLessImeService` (empty package) and `com.openless.app/foo/bar` (class part
+    // carries an additional separator) parse through the framework but are not a valid
+    // package/class pair, so they land in [Invalid] rather than reaching identity comparison.
+    if (packageName.isEmpty() || className.isEmpty() || className.contains('/')) {
+        return ImeComponentParseResult.Invalid
+    }
     return ImeComponentParseResult.Component(
-        packageName = component.packageName,
-        className = component.className,
+        packageName = packageName,
+        className = className,
     )
 }
 
@@ -104,7 +137,7 @@ internal fun componentMatchesRegisteredIme(component: ImeComponentParseResult.Co
  */
 internal fun matchesRegisteredImeComponent(flatId: String): Boolean =
     when (val result = parseRegisteredImeComponent(flatId)) {
-        is ImeComponentParseResult.ParseFailure -> false
+        is ImeComponentParseResult.Invalid -> false
         is ImeComponentParseResult.Component -> componentMatchesRegisteredIme(result)
     }
 
@@ -140,17 +173,18 @@ internal class AndroidKeyboardCapabilityPort(
             else -> {
                 // Parse the record through the framework first; package and class are
                 // compared as a separate step afterwards. A malformed record such as
-                // `com.openless.app/` or any other unparsable string reports Unknown, not
-                // Unavailable, so it is not mixed up with a different keyboard that resolved
-                // cleanly. A cleanly parsed component belonging to another keyboard reports
-                // Unavailable (an explicit "no") rather than Unknown: cancelling the picker
-                // while another keyboard remains the default must not leave this destination
-                // guessing. The manifest registers the service by its short class name, so a
-                // flattened id carrying `.OpenLessImeService` expands to the full class name
-                // and matches; a lowercase service fragment such as `.openlessimeservice`
-                // must not be accepted.
+                // `com.openless.app/`, `/.OpenLessImeService` (empty package) or
+                // `com.openless.app/foo/bar` (extra class-part separator) reports Unknown,
+                // not Unavailable, so it is not mixed up with a different keyboard that
+                // resolved cleanly. A cleanly parsed component belonging to another keyboard
+                // reports Unavailable (an explicit "no") rather than Unknown: cancelling the
+                // picker while another keyboard remains the default must not leave this
+                // destination guessing. The manifest registers the service by its short class
+                // name, so a flattened id carrying `.OpenLessImeService` expands to the full
+                // class name and matches; a lowercase service fragment such as
+                // `.openlessimeservice` must not be accepted.
                 when (val result = parseRegisteredImeComponent(defaultId)) {
-                    is ImeComponentParseResult.ParseFailure -> AvailabilityState.Unknown
+                    is ImeComponentParseResult.Invalid -> AvailabilityState.Unknown
                     is ImeComponentParseResult.Component ->
                         if (componentMatchesRegisteredIme(result)) {
                             AvailabilityState.Available
@@ -173,8 +207,10 @@ internal class AndroidKeyboardCapabilityPort(
         // Readability requires real stored evidence for every mirrored row: this store has
         // no documented default-value basis for a missing key, so an empty store or a store
         // missing some keys reports Unavailable instead of filling fallback booleans into a
-        // readable record. The boolean fields below are ignored by the destination whenever
-        // `readable` is false.
+        // readable record. The boolean fields below mirror the real stored values while the
+        // record is readable; whenever `readable` is false the destination judges the row
+        // from the readable flag only and never treats these raw booleans as a readable
+        // switch state.
         val allKeysPresent = preferenceKeys.all { prefs.contains(it) }
         TypingPreferenceRecord(
             hapticEnabled = prefs.getBoolean(preferenceKeys[0], false),
@@ -183,15 +219,7 @@ internal class AndroidKeyboardCapabilityPort(
             englishSuggestionsEnabled = prefs.getBoolean(preferenceKeys[3], false),
             readable = allKeysPresent,
         )
-    }.getOrDefault(
-        TypingPreferenceRecord(
-            hapticEnabled = false,
-            cloudPinyinEnabled = false,
-            publicDictionaryUpdates = false,
-            englishSuggestionsEnabled = false,
-            readable = false,
-        ),
-    )
+    }.getOrDefault(QueryTypingPreferencesFallback.record)
 
     override fun openSystemSettings(): Boolean = runCatching {
         val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)

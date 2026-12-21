@@ -336,9 +336,10 @@ class KeyboardSettingsContractTest {
         // Intent action constant is constructed in production code.
         assertFalse(port.contains("ACTION_INPUT_METHOD_PICKER"))
 
-        // Parse and match are separate steps: an unparsable record stays ParseFailure and
-        // maps to Unknown, while a cleanly parsed foreign component reaches the match
-        // predicate and maps to Unavailable (explicit "no") instead of Unknown.
+        // Parse/structural validation and match are separate steps: a structurally invalid
+        // record stays Invalid and maps to Unknown, while a cleanly parsed foreign component
+        // reaches the match predicate and maps to Unavailable (explicit "no") instead of
+        // Unknown.
         assertTrue(port.contains("componentMatchesRegisteredIme"))
         assertTrue(port.contains("AvailabilityState.Unavailable"))
 
@@ -364,19 +365,25 @@ class KeyboardSettingsContractTest {
             val tagRegex = Regex("testTag\\(KeyboardCapabilityState\\.${binding.tagConst}\\)")
             val tagMatch = tagRegex.find(screen)
             assertNotNull(tagMatch)
-            val nextTag = Regex("testTag\\(KeyboardCapabilityState\\.").find(screen, tagMatch!!.range.last + 1)
-            val blockEnd = nextTag?.range?.first ?: screen.length
-            val screenBlock = screen.substring(tagMatch.range.first, blockEnd)
+
+            // Bracket the callback to the Composable control that owns this tag. The tag
+            // modifier appears inside the control's call argument list; the control start is
+            // the nearest preceding Composable call opening, and the control end is its
+            // matching closing brace/paren. A later row's `onIntent` (for example the typing
+            // preference rows reusing the same OpenKeyboardSettings intent) must not fall
+            // inside this window, and the window cannot bleed into the next action row just
+            // because no further tag constant appears before file end.
+            val (controlBlock, _) = controlWindow(screen, tagMatch.range.first)
 
             // The onClick tied to this tag emits the expected intent and no other entry's intent.
             assertTrue(
                 Regex("onIntent\\(KeyboardSettingsIntent\\.${binding.intentName}\\)")
-                    .containsMatchIn(screenBlock),
+                    .containsMatchIn(controlBlock),
             )
             actionBindings.filter { it != binding }.forEach { other ->
                 assertFalse(
                     Regex("onIntent\\(KeyboardSettingsIntent\\.${other.intentName}\\)")
-                        .containsMatchIn(screenBlock),
+                        .containsMatchIn(controlBlock),
                 )
             }
 
@@ -434,16 +441,26 @@ class KeyboardSettingsContractTest {
         )
         // The retained error row tag binds to the stored failed action; the error semantics
         // text carries the failure event number so consecutive failures announce a distinct
-        // accessible node even when message and action are unchanged.
-        val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.${KeyboardCapabilityState.ERROR_LAUNCH_FAILED}")
-        assertTrue(errorTagRegex.containsMatchIn(screen))
+        // accessible node even when message and action are unchanged. The tag reference in
+        // the production source is the constant identifier `KeyboardCapabilityState.ERROR_LAUNCH_FAILED`
+        // (its constant value `keyboard.error.launchFailed` is not written in the screen), so
+        // the source match runs on the identifier level. The error-row window spans the
+        // enclosing `launchError?.let { ... }` block and the control that owns the tag; the
+        // stored failed action, the event-keyed accessible text and the retry callback are
+        // all verified inside that bounded window.
+        val errorTagConst = KeyboardCapabilityState.ERROR_LAUNCH_FAILED
+        val errorTagRegex = Regex("testTag\\(KeyboardCapabilityState\\.$errorTagConst\\)")
+        assertNotNull(errorTagRegex.find(screen))
         assertTrue(screen.contains("failedAction"))
         val errorLetMatch = Regex("state\\.keyboard\\.launchError\\?\\.let").find(screen)
         assertNotNull(errorLetMatch)
-        val errorNextTag = Regex("testTag\\(KeyboardCapabilityState\\.").find(screen, errorTagRegex.find(screen)!!.range.last + 1)
-        val errorBlock = screen.substring(errorLetMatch!!.range.first, errorNextTag?.range?.first ?: screen.length)
+        val errorControl = controlWindow(screen, errorTagRegex.find(screen)!!.range.first)
+        val errorBlockEnd = errorControl.second
+        val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
         assertTrue(errorBlock.contains("failureEvent"))
+        assertTrue(errorBlock.contains("failedAction"))
         assertTrue(Regex("error\\(accessibleError\\)").containsMatchIn(errorBlock))
+        assertTrue(errorBlock.contains("onIntent(action)"))
         // The destination emits a Refresh on entry composition; the host's portal-return
         // flag is untouched, so the foreground/focus return event stays single-shot.
         assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))
@@ -527,6 +544,49 @@ class KeyboardSettingsContractTest {
         val start = header.find(host) ?: error("Missing host branch $effectName")
         val next = Regex("KeyboardSettingsEffect\\.").find(host, start.range.last + 1)
         return host.substring(start.range.first, next?.range?.first ?: host.length)
+    }
+
+    /**
+     * Return the source window of the Composable control that owns the tag match at
+     * [tagOffset]. The control begins at the nearest preceding source line that opens an
+     * `OpenLess…`/`Mochi…` composable call and ends at its matching closing parenthesis.
+     * Brace/paren balance is tracked over the whole window so an adjacent row's callback
+     * (e.g. a typing preference row that reuses the OpenKeyboardSettings intent) cannot leak
+     * into another action's binding check, and a trailing control without a following tag
+     * constant no longer reaches file end. The returned pair is the window text and the
+     * exclusive end offset inside [source].
+     */
+    private fun controlWindow(source: String, tagOffset: Int): Pair<String, Int> {
+        val lines = source.split("\n")
+        var tagLine = 0
+        var position = 0
+        lines.forEachIndexed { index, line ->
+            if (position <= tagOffset && tagOffset < position + line.length) tagLine = index
+            position += line.length + 1
+        }
+        var startLine = tagLine
+        for (index in tagLine downTo 0) {
+            val trimmed = lines[index].trim()
+            if ((trimmed.startsWith("OpenLess") || trimmed.startsWith("Mochi")) && trimmed.contains("(")) {
+                startLine = index
+                break
+            }
+        }
+        val startChar = lines.take(startLine).sumOf { it.length + 1 }
+        val openParen = source.indexOf("(", startChar)
+        var depth = 0
+        var i = openParen
+        while (i < source.length) {
+            when (source[i]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return source.substring(openParen, i + 1) to i + 1
+                }
+            }
+            i++
+        }
+        return source.substring(openParen) to source.length
     }
 
     private fun intentFor(name: String): KeyboardSettingsIntent = when (name) {
