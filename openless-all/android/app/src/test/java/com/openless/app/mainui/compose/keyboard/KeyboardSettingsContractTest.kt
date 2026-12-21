@@ -69,6 +69,8 @@ class KeyboardSettingsContractTest {
         assertEquals(AvailabilityState.Unavailable, opening.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unknown, opening.state.keyboard.default)
         assertEquals(KeyboardSettingsEffect.OpenSystemSettings, opening.effect)
+        // The busy entry retains its typed action so the announcement names the real portal.
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, opening.state.keyboard.pendingAction)
     }
 
     @Test
@@ -78,6 +80,26 @@ class KeyboardSettingsContractTest {
         assertFalse(returned.state.keyboard.openingSystemSettings)
         assertEquals(AvailabilityState.Available, returned.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unavailable, returned.state.keyboard.default)
+        assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
+        assertNull(returned.state.keyboard.pendingAction)
+    }
+
+    @Test
+    fun pickerLaunchCancelReturnClearsBusyAndRequeriesPickerRecord() {
+        // Selector entry: launch arms the pending picker action; cancelling the picker and
+        // returning to the app clears busy and pending action, then emits a requery without
+        // rewriting the retained enabled/default record.
+        val previous = keyboardState(AvailabilityState.Available, AvailabilityState.Unknown)
+        val openingPicker = reduceKeyboardSettings(previous, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+        assertTrue(openingPicker.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, openingPicker.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, openingPicker.effect)
+
+        val returned = reduceKeyboardSettings(openingPicker.state, KeyboardSettingsIntent.SystemSettingsReturned)
+        assertFalse(returned.state.keyboard.openingSystemSettings)
+        assertNull(returned.state.keyboard.pendingAction)
+        assertEquals(AvailabilityState.Available, returned.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Unknown, returned.state.keyboard.default)
         assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
     }
 
@@ -641,6 +663,22 @@ class KeyboardSettingsContractTest {
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(errorBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(errorBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(errorBlock))
+        // The event source is the stored state failure event, not a fixed literal: swapping
+        // the source to `1L` or the receiver to a `.let` chain must leave this binding absent.
+        assertTrue(errorBlock.contains("val failureEvent = state.keyboard.failureEvent"))
+        // The busy announcement names the pending action; the error title names the failed
+        // action through the shared action-label helper instead of a fixed system-settings copy.
+        assertTrue(screen.contains("state.keyboard.pendingAction"))
+        assertTrue(screen.contains("actionLabel(state.keyboard.pendingAction)"))
+        assertTrue(screen.contains("actionLabel(failedAction)"))
+        // Each row carries its own field readability; the group readable flag no longer gates
+        // every row's enabled state and label.
+        assertTrue(screen.contains("readability = state.typing.hapticReadability"))
+        assertTrue(screen.contains("rowReadable = state.typing.hapticRowReadable"))
+        assertTrue(models.contains("hapticRowReadable"))
+        assertTrue(models.contains("cloudPinyinRowReadable"))
+        assertTrue(models.contains("publicDictionaryRowReadable"))
+        assertTrue(models.contains("englishSuggestionsRowReadable"))
         // The destination emits a Refresh on entry composition; the host's portal-return
         // flag is untouched, so the foreground/focus return event stays single-shot.
         assertTrue(screen.contains("LaunchedEffect(Unit) { onIntent(KeyboardSettingsIntent.Refresh) }"))

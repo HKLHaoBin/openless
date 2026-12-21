@@ -40,14 +40,21 @@ class KeyboardTypingPreferencesReadabilityTest {
     private fun queryRecord(): TypingPreferenceRecord =
         AndroidKeyboardCapabilityPort(RuntimeEnvironment.application).queryTypingPreferences()
 
-    private fun mappedAvailability(record: TypingPreferenceRecord): PreferenceAvailability =
+    private fun mappedState(record: TypingPreferenceRecord): KeyboardSettingsState =
         KeyboardSettingsState().applyTypingPreferences(
             hapticEnabled = record.hapticEnabled,
             cloudPinyinEnabled = record.cloudPinyinEnabled,
             publicDictionaryUpdates = record.publicDictionaryUpdates,
             englishSuggestionsEnabled = record.englishSuggestionsEnabled,
             available = record.readable,
-        ).typing.availability
+            hapticReadability = record.hapticReadability,
+            cloudPinyinReadability = record.cloudPinyinReadability,
+            publicDictionaryReadability = record.publicDictionaryReadability,
+            englishSuggestionsReadability = record.englishSuggestionsReadability,
+        )
+
+    private fun mappedAvailability(record: TypingPreferenceRecord): PreferenceAvailability =
+        mappedState(record).typing.availability
 
     @Test
     fun emptyStoreIsUnreadableWithoutFallbackFilling() {
@@ -74,6 +81,13 @@ class KeyboardTypingPreferencesReadabilityTest {
         // switch state. The UI unknown state and the raw stored value are distinct here.
         assertTrue(record.hapticEnabled)
         assertEquals(PreferenceAvailability.Unavailable, mappedAvailability(record))
+        // The readable row keeps its own per-field readability in the mapped state; the
+        // missing sibling rows stay MissingKey and non-operable rather than sharing the row's state.
+        val state = mappedState(record).typing
+        assertEquals(PreferenceFieldReadability.Readable, state.hapticReadability)
+        assertTrue(state.hapticRowReadable)
+        assertEquals(PreferenceFieldReadability.MissingKey, state.cloudPinyinReadability)
+        assertFalse(state.cloudPinyinRowReadable)
     }
 
     @Test
@@ -118,6 +132,12 @@ class KeyboardTypingPreferencesReadabilityTest {
         assertFalse(record.cloudPinyinEnabled)
         assertFalse(record.publicDictionaryUpdates)
         assertFalse(record.englishSuggestionsEnabled)
+        // The per-field classification survives the production reduction into the row state;
+        // the mismatched row is ReadFailed and non-operable, the absent rows stay MissingKey.
+        val state = mappedState(record).typing
+        assertEquals(PreferenceFieldReadability.ReadFailed, state.hapticReadability)
+        assertFalse(state.hapticRowReadable)
+        assertEquals(PreferenceFieldReadability.MissingKey, state.cloudPinyinReadability)
     }
 
     @Test

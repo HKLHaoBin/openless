@@ -38,6 +38,12 @@ data class KeyboardCapabilityState(
     /** The original failed action, retained so the retry row replays the same entry. Null when no error. */
     val failedAction: KeyboardSettingsIntent? = null,
     /**
+     * The action currently being launched while busy; retained so the busy announcement and
+     * later failure copy name the real entry (system portal, picker, or native settings page)
+     * instead of a generic system-settings label. Null when no launch request is in flight.
+     */
+    val pendingAction: KeyboardSettingsIntent? = null,
+    /**
      * Monotonic sequence number of the most recent launch failure. Every failed dispatch
      * increments it, so two consecutive failures that settle to the same message and the
      * same action still produce a distinct value; the destination's scroll/announce effect
@@ -59,6 +65,7 @@ data class KeyboardCapabilityState(
         launchError: String? = this.launchError,
         failedAction: KeyboardSettingsIntent? = this.failedAction,
         failureEvent: Long = this.failureEvent,
+        pendingAction: KeyboardSettingsIntent? = this.pendingAction,
     ): KeyboardCapabilityState = copy(
         enabled = enabled,
         default = default,
@@ -66,6 +73,7 @@ data class KeyboardCapabilityState(
         launchError = launchError,
         failedAction = failedAction,
         failureEvent = failureEvent,
+        pendingAction = pendingAction,
     )
 
     private fun stateLabel(state: AvailabilityState): String = when (state) {
@@ -139,16 +147,35 @@ data class TypingPreferencesState(
     val cloudPinyinEnabled: Boolean = false,
     val publicDictionaryUpdates: Boolean = false,
     val englishSuggestionsEnabled: Boolean = false,
-    /** Whether the four mirrored preferences could be read from the native store. */
+    /** Per-field readability: a readable row keeps its own evidence even when another row is missing or failed. */
+    val hapticReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val cloudPinyinReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val publicDictionaryReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    val englishSuggestionsReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    /** Group readability retained for the whole mirrored record; a row judges itself from its own field readability. */
     val availability: PreferenceAvailability = PreferenceAvailability.Unavailable,
 ) {
     val readable: Boolean
         get() = availability == PreferenceAvailability.Readable
 
+    private fun fieldReadable(readability: PreferenceFieldReadability): Boolean =
+        readability == PreferenceFieldReadability.Readable
+
+    val hapticRowReadable: Boolean get() = fieldReadable(hapticReadability)
+    val cloudPinyinRowReadable: Boolean get() = fieldReadable(cloudPinyinReadability)
+    val publicDictionaryRowReadable: Boolean get() = fieldReadable(publicDictionaryReadability)
+    val englishSuggestionsRowReadable: Boolean get() = fieldReadable(englishSuggestionsReadability)
+
     /** Label for a mirrored boolean row; unknown rows expose the unread state instead of a default switch. */
-    fun switchLabel(checked: Boolean): String = when (availability) {
-        PreferenceAvailability.Readable -> if (checked) switchText("已开启", "Enabled") else switchText("未开启", "Disabled")
-        PreferenceAvailability.Unavailable -> switchText("未知", "Unknown")
+    fun switchLabel(checked: Boolean): String = switchLabel(
+        checked,
+        if (readable) PreferenceFieldReadability.Readable else PreferenceFieldReadability.MissingKey,
+    )
+
+    /** Per-row label: only a [PreferenceFieldReadability.Readable] row shows its stored on/off state. */
+    fun switchLabel(checked: Boolean, readability: PreferenceFieldReadability): String = when {
+        fieldReadable(readability) -> if (checked) switchText("已开启", "Enabled") else switchText("未开启", "Disabled")
+        else -> switchText("未知", "Unknown")
     }
 
     private fun switchText(zh: String, en: String): String =
@@ -225,6 +252,7 @@ fun reduceKeyboardSettings(
                 openingSystemSettings = true,
                 launchError = null,
                 failedAction = null,
+                pendingAction = intent,
             )
             KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), LAUNCH_EFFECTS[intent])
         }
@@ -233,7 +261,7 @@ fun reduceKeyboardSettings(
     KeyboardSettingsIntent.SystemSettingsReturned -> {
         // Return from the system portal: clear the busy flag and re-query. Old
         // capability state remains on screen until the seam supplies a fresh record.
-        val settled = state.keyboard.copyCapability(openingSystemSettings = false)
+        val settled = state.keyboard.copyCapability(openingSystemSettings = false, pendingAction = null)
         KeyboardSettingsReduction(state.copy(keyboard = settled), KeyboardSettingsEffect.QueryState)
     }
 
@@ -248,6 +276,7 @@ fun reduceKeyboardSettings(
             openingSystemSettings = false,
             launchError = intent.message,
             failedAction = intent.failedAction,
+            pendingAction = null,
             failureEvent = state.keyboard.failureEvent + 1L,
         )
         KeyboardSettingsReduction(state.copy(keyboard = settled), null)
@@ -257,6 +286,7 @@ fun reduceKeyboardSettings(
         val cleared = state.keyboard.copyCapability(
             launchError = null,
             failedAction = null,
+            pendingAction = null,
             failureEvent = 0L,
         )
         KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
@@ -293,12 +323,20 @@ fun KeyboardSettingsState.applyTypingPreferences(
     publicDictionaryUpdates: Boolean,
     englishSuggestionsEnabled: Boolean,
     available: Boolean,
+    hapticReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    cloudPinyinReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    publicDictionaryReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
+    englishSuggestionsReadability: PreferenceFieldReadability = PreferenceFieldReadability.MissingKey,
 ): KeyboardSettingsState = copy(
     typing = TypingPreferencesState(
         hapticEnabled = hapticEnabled,
         cloudPinyinEnabled = cloudPinyinEnabled,
         publicDictionaryUpdates = publicDictionaryUpdates,
         englishSuggestionsEnabled = englishSuggestionsEnabled,
+        hapticReadability = hapticReadability,
+        cloudPinyinReadability = cloudPinyinReadability,
+        publicDictionaryReadability = publicDictionaryReadability,
+        englishSuggestionsReadability = englishSuggestionsReadability,
         availability = if (available) PreferenceAvailability.Readable else PreferenceAvailability.Unavailable,
     ),
 )

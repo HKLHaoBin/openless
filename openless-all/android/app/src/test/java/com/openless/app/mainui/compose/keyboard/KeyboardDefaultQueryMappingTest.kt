@@ -128,4 +128,30 @@ class KeyboardDefaultQueryMappingTest {
         assertFalse(query == AvailabilityState.Available)
         assertFalse(query == AvailabilityState.Unavailable)
     }
+
+    @Test
+    fun pickerCancelReturnClearsBusyAndKeepsEnabledSeparateFromDefault() {
+        // Initiating the picker arms busy with the picker action; cancelling and returning
+        // clears busy and pending action and emits a requery. The enabled and default slots
+        // remain independent: a fresh unknown record leaves both Unknown until the seam replies.
+        val busy = KeyboardSettingsState(
+            keyboard = KeyboardCapabilityState(
+                openingSystemSettings = true,
+                pendingAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        val returned = reduceKeyboardSettings(busy, KeyboardSettingsIntent.SystemSettingsReturned)
+        assertFalse(returned.state.keyboard.openingSystemSettings)
+        assertNull(returned.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
+        assertEquals(AvailabilityState.Unknown, returned.state.keyboard.enabled)
+        assertEquals(AvailabilityState.Unknown, returned.state.keyboard.default)
+
+        // A read failure on the default seam still maps to Unknown; it must not set the enabled
+        // slot and the two capability records stay independent after mapping through production.
+        setSecureDefault(null)
+        val unknownDefault = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unknown, unknownDefault.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, unknownDefault.keyboard.enabled)
+    }
 }

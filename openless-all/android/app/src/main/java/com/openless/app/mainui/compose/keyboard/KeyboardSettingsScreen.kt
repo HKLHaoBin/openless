@@ -67,13 +67,17 @@ internal fun KeyboardSettingsScreen(
     ) {
         // Feedback and the primary retryable action sit at the top so a launch failure on a
         // long list stays reachable on small screens; the busy status is a polite live region
-        // announcement instead of a second disabled action.
+        // announcement instead of a second disabled action. The busy and failure copy name
+        // the real entry (system portal, picker, or native settings page) from the stored
+        // pending/failed action instead of a generic system-settings label.
         if (busy) {
-            OpenLessActivityStatus(text("正在打开系统设置…", "Opening system settings…"))
+            val (busyZh, busyEn) = actionLabel(state.keyboard.pendingAction)
+            OpenLessActivityStatus(text("正在打开$busyZh…", "Opening $busyEn…"))
         }
         state.keyboard.launchError?.let { message ->
             val failedAction = state.keyboard.failedAction
             val failureEvent = state.keyboard.failureEvent
+            val (errorZh, errorEn) = actionLabel(failedAction)
             // The accessible error text carries the failure event number so two consecutive
             // failures that settle to the same message and action still produce a distinct
             // semantics node: a screen reader announces the second failure instead of
@@ -86,7 +90,7 @@ internal fun KeyboardSettingsScreen(
                 message
             }
             OpenLessListActionRow(
-                title = text("系统设置打开失败", "Failed to open system settings"),
+                title = text("${errorZh}打开失败", "Failed to open $errorEn"),
                 subtitle = message,
                 value = text("可重试", "Retryable"),
                 enabled = !busy,
@@ -154,6 +158,8 @@ internal fun KeyboardSettingsScreen(
                 checked = state.typing.hapticEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_HAPTIC,
+                readability = state.typing.hapticReadability,
+                rowReadable = state.typing.hapticRowReadable,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
@@ -161,6 +167,8 @@ internal fun KeyboardSettingsScreen(
                 checked = state.typing.cloudPinyinEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_CLOUD_PINYIN,
+                readability = state.typing.cloudPinyinReadability,
+                rowReadable = state.typing.cloudPinyinRowReadable,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
@@ -168,6 +176,8 @@ internal fun KeyboardSettingsScreen(
                 checked = state.typing.publicDictionaryUpdates,
                 state = state,
                 tag = TypingPreferencesState.ROW_PUBLIC_DICTIONARY,
+                readability = state.typing.publicDictionaryReadability,
+                rowReadable = state.typing.publicDictionaryRowReadable,
                 onIntent = onIntent,
             )
             TypingPreferenceRow(
@@ -175,6 +185,8 @@ internal fun KeyboardSettingsScreen(
                 checked = state.typing.englishSuggestionsEnabled,
                 state = state,
                 tag = TypingPreferencesState.ROW_ENGLISH_SUGGESTIONS,
+                readability = state.typing.englishSuggestionsReadability,
+                rowReadable = state.typing.englishSuggestionsRowReadable,
                 onIntent = onIntent,
             )
             OpenLessListActionRow(
@@ -195,23 +207,35 @@ private fun TypingPreferenceRow(
     checked: Boolean,
     state: KeyboardSettingsState,
     tag: String,
+    readability: PreferenceFieldReadability,
+    rowReadable: Boolean,
     onIntent: (KeyboardSettingsIntent) -> Unit,
 ) {
     val busy = state.keyboard.openingSystemSettings
     val zhHint = Locale.getDefault().language.equals("zh", ignoreCase = true)
     // Mirrored preferences are read-only on this destination: the row exposes the explicit
     // readable/unknown value and navigates to the native keyboard settings page for writes.
+    // Each row judges its own readability: a partially readable store leaves a readable row
+    // operable while missing/failed rows stay unknown instead of being disabled together.
     // There is no local switch callback; a tap on the row opens the native settings entry.
     OpenLessListActionRow(
         title = title,
-        subtitle = if (state.typing.readable) null else if (zhHint) "偏好暂不可读，未使用默认值填充" else "Preferences unreadable; no defaults filled in",
-        value = state.typing.switchLabel(checked),
-        enabled = state.typing.readable && !busy,
+        subtitle = if (rowReadable) null else if (zhHint) "偏好暂不可读，未使用默认值填充" else "Preferences unreadable; no defaults filled in",
+        value = state.typing.switchLabel(checked, readability),
+        enabled = rowReadable && !busy,
         modifier = Modifier.testTag(tag),
-        onClick = if (state.typing.readable) {
+        onClick = if (rowReadable) {
             { onIntent(KeyboardSettingsIntent.OpenKeyboardSettings) }
         } else {
             null
         },
     )
+}
+
+/** Localized entry name for the busy/failure announcement; the stored action keeps the retry identity typed. */
+private fun actionLabel(action: KeyboardSettingsIntent?): Pair<String, String> = when (action) {
+    KeyboardSettingsIntent.OpenSystemSettings -> "系统设置" to "system settings"
+    KeyboardSettingsIntent.ChooseDefaultKeyboard -> "输入法选择器" to "input method picker"
+    KeyboardSettingsIntent.OpenKeyboardSettings -> "键盘设置页面" to "keyboard settings page"
+    else -> "页面" to "page"
 }

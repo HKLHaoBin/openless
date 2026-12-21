@@ -486,6 +486,10 @@ class ComposeMainHost(
                             publicDictionaryUpdates = preferences.publicDictionaryUpdates,
                             englishSuggestionsEnabled = preferences.englishSuggestionsEnabled,
                             available = preferences.readable,
+                            hapticReadability = preferences.hapticReadability,
+                            cloudPinyinReadability = preferences.cloudPinyinReadability,
+                            publicDictionaryReadability = preferences.publicDictionaryReadability,
+                            englishSuggestionsReadability = preferences.englishSuggestionsReadability,
                         )
                         stateHolder.value = stateHolder.value.copy(keyboard = merged)
                     }
