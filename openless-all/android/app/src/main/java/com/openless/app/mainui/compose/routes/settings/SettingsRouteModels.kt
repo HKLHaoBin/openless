@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.routes.settings
 
 import androidx.compose.runtime.Immutable
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.screens.NativeSettingsSnapshot
 
 const val SETTINGS_ROUTE_MAX_QUERY_LENGTH = 120
@@ -116,10 +117,28 @@ fun settingsRouteSearchSections(
                 ),
             ),
         ),
-        // Help & about destinations are rendered by the clickable AboutSettingsLinks group in the
-        // settings root slot. They are not duplicated as non-clickable snapshot search rows here;
-        // shared search still covers input, appearance and retention sections.
-        about = emptyList(),
+        // Help & about destinations appear in the same shared search as the snapshot rows, so the
+        // about list visibility and the empty "no match" state stay consistent (Issue #74, review 3).
+        about = matched(
+            AboutSettingsEntry.entries.map { entry ->
+                SettingsRouteSearchRow(
+                    id = entry.routeKey,
+                    title = entry.title,
+                    keywords = when (entry) {
+                        AboutSettingsEntry.Help -> "help guidance keyboard"
+                        AboutSettingsEntry.ReleaseNotes -> "release notes version changelog"
+                        AboutSettingsEntry.Privacy -> "privacy data handling permission"
+                        AboutSettingsEntry.Licenses -> "license notice attribution third-party components"
+                    },
+                    destination = when (entry) {
+                        AboutSettingsEntry.Help -> SettingsRowDestination.Help
+                        AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes
+                        AboutSettingsEntry.Privacy -> SettingsRowDestination.Privacy
+                        AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
+                    },
+                )
+            },
+        ),
     )
 }
 

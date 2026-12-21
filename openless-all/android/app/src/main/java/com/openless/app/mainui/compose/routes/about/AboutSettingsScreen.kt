@@ -84,11 +84,12 @@ internal fun HelpSettingsScreen(
     }
 }
 
-/** Release notes page. Feature bullets mirror `renderReleaseNotesScreen`. */
+/** Release notes page. Feature bullets come from the packaged release notes body, not fixed examples. */
 @Composable
 internal fun ReleaseNotesSettingsScreen(
     version: AboutVersionInfo,
     modifier: Modifier = Modifier,
+    featureBullets: List<String> = emptyList(),
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -101,13 +102,14 @@ internal fun ReleaseNotesSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             SectionHeader("OpenLess · ${version.versionLabel}")
-            OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(tokens.spacing.card)) {
-                    ReleaseNoteRow("On-device dictation and full-pinyin keyboard")
-                    SectionDivider()
-                    ReleaseNoteRow("Style polish and real-time translation")
-                    SectionDivider()
-                    ReleaseNoteRow("Personal dictionary and encrypted sync")
+            if (featureBullets.isNotEmpty()) {
+                OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(tokens.spacing.card)) {
+                        featureBullets.forEachIndexed { index, bullet ->
+                            ReleaseNoteRow(bullet)
+                            if (index != featureBullets.lastIndex) SectionDivider()
+                        }
+                    }
                 }
             }
             androidx.compose.foundation.text.BasicText(
@@ -122,23 +124,53 @@ internal fun ReleaseNotesSettingsScreen(
     }
 }
 
-/** Privacy page: static data-handling statements mirroring `renderPrivacyScreen`. */
+/**
+ * Privacy page: data-handling statements while the packaged policy body loads. The privacy body
+ * arrives through the packaged NOTICE/LICENSE seam; a missing or blank body renders the failure
+ * and retry state instead of presenting static summary rows as a verified protocol document.
+ */
 @Composable
 internal fun PrivacySettingsScreen(
     modifier: Modifier = Modifier,
+    licenseLoad: LicenseDetailLoad = LicenseDetailLoad.Loading,
+    onRetry: () -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
         title = "Privacy",
         modifier = modifier.fillMaxSize().testTag(AboutSettingsSemantics.pane(AboutSettingsEntry.Privacy)),
     ) {
-        OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(tokens.spacing.card)) {
-                PrivacyRow("Audio is collected only while recording is active")
-                SectionDivider()
-                PrivacyRow("The clipboard is not read proactively")
-                SectionDivider()
-                PrivacyRow("Everyday typing content is not uploaded")
+        when (licenseLoad) {
+            LicenseDetailLoad.Loading -> androidx.compose.foundation.text.BasicText(
+                text = "Loading privacy policy…",
+                style = tokens.typography.body,
+            )
+            is LicenseDetailLoad.Ready -> OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(tokens.spacing.card)) {
+                    androidx.compose.foundation.text.BasicText(
+                        text = licenseLoad.text,
+                        style = tokens.typography.body,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            is LicenseDetailLoad.Failed -> Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                androidx.compose.foundation.text.BasicText(
+                    text = licenseLoad.message,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(AboutSettingsSemantics.LICENSE_DETAIL_MESSAGE),
+                    style = tokens.typography.body,
+                )
+                OpenLessSemanticButton(
+                    label = "Retry",
+                    state = OpenLessComponentState(contentDescription = "Retry loading privacy policy"),
+                    modifier = Modifier.testTag(AboutSettingsSemantics.LICENSE_DETAIL_RETRY),
+                    onClick = onRetry,
+                )
             }
         }
     }
@@ -259,6 +291,7 @@ internal fun AboutSettingsEntryList(
     open: (AboutSettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
     version: AboutVersionInfo,
+    visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -270,7 +303,7 @@ internal fun AboutSettingsEntryList(
         SectionHeader("Help & about")
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
-                AboutSettingsEntry.entries.forEachIndexed { index, entry ->
+                visibleEntries.forEachIndexed { index, entry ->
                     OpenLessSemanticButton(
                         label = entry.title,
                         state = OpenLessComponentState(
@@ -281,7 +314,7 @@ internal fun AboutSettingsEntryList(
                             .testTag(AboutSettingsSemantics.row(entry)),
                         onClick = { open(entry) },
                     )
-                    if (index != AboutSettingsEntry.entries.lastIndex) SectionDivider()
+                    if (index != visibleEntries.lastIndex) SectionDivider()
                 }
             }
         }
@@ -321,16 +354,6 @@ private fun SectionDivider() {
 
 @Composable
 private fun ReleaseNoteRow(text: String) {
-    val tokens = OpenLessTheme.tokens
-    androidx.compose.foundation.text.BasicText(
-        text = text,
-        style = tokens.typography.body,
-        modifier = Modifier.fillMaxWidth().padding(vertical = tokens.spacing.card),
-    )
-}
-
-@Composable
-private fun PrivacyRow(text: String) {
     val tokens = OpenLessTheme.tokens
     androidx.compose.foundation.text.BasicText(
         text = text,

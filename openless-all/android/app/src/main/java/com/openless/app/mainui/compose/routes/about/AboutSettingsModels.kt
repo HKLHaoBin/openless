@@ -145,30 +145,48 @@ sealed interface LicenseDetailLoad {
 
     companion object {
         /**
+         * Reads the packaged NOTICE/LICENSE body for a recorded attribution target. The reader seam
+         * returns the resolved text or null when the packaged resource is missing, blank or cannot
+         * be opened; Compose never synthesizes license clauses from the attribution record alone.
+         */
+        fun interface LicenseTextReader {
+            fun read(target: LicenseDetail): String?
+        }
+
+        /**
          * Resolves a selectable license/protocol target against the attribution records already
-         * published in this repository. A target that matches a recorded acknowledgment or library
-         * detail reaches [Ready] with the locally verifiable name and license identifier; a target
-         * without a recorded attribution reaches [Failed] with a retryable message.
+         * published in this repository. A recorded target reaches [Ready] only after the supplied
+         * [reader] returns a non-blank body; a missing/blank body and an unrecorded target both
+         * reach [Failed] with a retryable message. Retry re-invokes the reader instead of reusing
+         * a constant placeholder.
          *
          * Full dependency license clauses and packaged NOTICE/LICENSE body text remain owned by the
          * native packaging seam; this resolver does not fetch over the network and does not invent
          * missing license terms.
          */
-        fun resolve(target: LicenseDetail, attributions: LicenseAttributions): LicenseDetailLoad {
+        fun resolve(
+            target: LicenseDetail,
+            attributions: LicenseAttributions,
+            reader: LicenseTextReader,
+        ): LicenseDetailLoad {
             val recorded = attributions.details.firstOrNull {
                 it.name.equals(target.name, ignoreCase = true) &&
                     it.license.equals(target.license, ignoreCase = true)
             }
-            return when (recorded) {
-                null -> Failed(
+            if (recorded == null) {
+                return Failed(
                     "License notice for ${target.name} is supplied by the packaged NOTICE/LICENSE seam " +
                         "and could not be loaded. Retry, or check the packaged third-party notices.",
                 )
-                else -> Ready(
-                    "${recorded.name}\nLicense: ${recorded.license}\n\n" +
-                        "Attribution recorded in the packaged third-party notices. Full license clauses " +
-                        "are supplied by the packaged NOTICE/LICENSE seam.",
+            }
+            val body = reader.read(recorded)?.trim().orEmpty()
+            return if (body.isBlank()) {
+                Failed(
+                    "Packaged license notice for ${recorded.name} is missing or blank. Retry, or check " +
+                        "the packaged third-party notices.",
                 )
+            } else {
+                Ready("${recorded.name}\nLicense: ${recorded.license}\n\n$body")
             }
         }
     }

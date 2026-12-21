@@ -51,15 +51,34 @@ class AboutSettingsContractTest {
     }
 
     @Test
-    fun licenseDetailResolverReachesReadyForRecordedAttributionAndRetryableFailureOtherwise() {
+    fun licenseDetailResolverReachesReadyOnlyWhenPackagedBodyIsReadAndRetryableFailureOtherwise() {
         val attributions = LicenseAttributions.current
         val recorded = attributions.details.first()
-        val ready = LicenseDetailLoad.resolve(recorded, attributions)
+        val body = "Recorded license body for ${recorded.name}."
+        val ready = LicenseDetailLoad.resolve(
+            recorded,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { body },
+        )
         assertTrue(ready is LicenseDetailLoad.Ready)
         assertTrue((ready as LicenseDetailLoad.Ready).text.isNotBlank())
+        assertTrue(ready.text.contains(body))
+
+        // A missing or blank packaged resource must not reach Ready; the resolver reports Failed.
+        val blank = LicenseDetailLoad.resolve(
+            recorded,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { null },
+        )
+        assertTrue(blank is LicenseDetailLoad.Failed)
+        assertTrue((blank as LicenseDetailLoad.Failed).message.isNotBlank())
 
         val unknown = LicenseDetail("not-recorded-component", "Unknown notice")
-        val failed = LicenseDetailLoad.resolve(unknown, attributions)
+        val failed = LicenseDetailLoad.resolve(
+            unknown,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "ignored" },
+        )
         assertTrue(failed is LicenseDetailLoad.Failed)
         assertTrue((failed as LicenseDetailLoad.Failed).message.isNotBlank())
     }

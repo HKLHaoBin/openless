@@ -3,7 +3,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +25,8 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -59,7 +60,7 @@ fun SettingsRoute(
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
-    linksContent: @Composable ColumnScope.() -> Unit = {},
+    linksContent: @Composable () -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -87,7 +88,7 @@ private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
     modifier: Modifier,
-    linksContent: @Composable ColumnScope.() -> Unit,
+    linksContent: @Composable () -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val load = state.load) {
@@ -130,6 +131,9 @@ private fun SettingsReadyContent(
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
     val query = state.query.trim()
     val matchedSections = settingsRouteSearchSections(snapshot, query, draft)
+    val visibleAboutEntries = matchedSections.about.mapNotNull { row ->
+        AboutSettingsEntry.fromRouteKey(row.id)
+    }
 
     Column(
         modifier = modifier
@@ -144,6 +148,10 @@ private fun SettingsReadyContent(
             BasicText("No settings match this search.", style = tokens.typography.body)
         }
         SettingsFeedback(state, onIntent)
+        AboutSettingsLinks(
+            open = { entry -> onIntent(SettingsRouteIntent.Restore(state.query, state.draft)) },
+            visibleEntries = visibleAboutEntries,
+        )
     }
 }
 

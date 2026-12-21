@@ -3,6 +3,7 @@ package com.openless.app.mainui.compose.routes.settings
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -358,6 +359,23 @@ class SettingsRouteContractTest {
         val retention = settingsRouteSearchSections(snapshot, "retention")
         assertTrue(retention.retention.isNotEmpty())
         assertTrue(retention.hasVisibleSections)
+
+        // The Help & about group participates in the shared query: license matches the license row,
+        // a non-matching query leaves every section empty so the no-match empty state applies.
+        val licenses = settingsRouteSearchSections(snapshot, "license")
+        assertTrue(licenses.about.isNotEmpty())
+        assertTrue(licenses.hasVisibleSections)
+
+        val noMatch = settingsRouteSearchSections(snapshot, "zzz-no-such-setting")
+        assertTrue(noMatch.input.isEmpty())
+        assertTrue(noMatch.appearance.isEmpty())
+        assertTrue(noMatch.retention.isEmpty())
+        assertTrue(noMatch.about.isEmpty())
+        assertFalse(noMatch.hasVisibleSections)
+
+        val emptyQuery = settingsRouteSearchSections(snapshot, "")
+        assertTrue(emptyQuery.about.size == AboutSettingsEntry.entries.size)
+        assertTrue(emptyQuery.hasVisibleSections)
     }
 
     @Test

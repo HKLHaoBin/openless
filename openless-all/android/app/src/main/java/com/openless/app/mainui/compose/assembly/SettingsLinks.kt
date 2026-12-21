@@ -70,10 +70,14 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
  * the four typed secondary destinations without changing Voice/Keyboard/Developer.
  */
 @Composable
-internal fun AboutSettingsLinks(open: (SettingsEntry) -> Unit) {
+internal fun AboutSettingsLinks(
+    open: (SettingsEntry) -> Unit,
+    visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
+) {
     AboutSettingsEntryList(
         open = { entry -> open(entry.toSettingsEntry()) },
         version = AboutVersionInfo.fromBuildConfig(),
+        visibleEntries = visibleEntries,
     )
 }
 

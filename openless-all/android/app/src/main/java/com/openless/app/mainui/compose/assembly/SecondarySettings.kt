@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import com.openless.app.OpenLessAppContext
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
@@ -121,15 +122,51 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     val attributions = LicenseAttributions.current
     var selectedLicense by remember { mutableStateOf<LicenseDetail?>(null) }
     var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
+
+    val licenseReader = remember(attributions) {
+        LicenseDetailLoad.LicenseTextReader { target ->
+            val context = OpenLessAppContext.context ?: return@LicenseTextReader null
+            runCatching {
+                context.assets.open(licenseAssetPath(target)).bufferedReader().use { it.readText() }
+            }.getOrNull()
+        }
+    }
+    var privacyLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
+
+    val privacyReader = remember {
+        LicenseDetailLoad.LicenseTextReader { _ ->
+            val context = OpenLessAppContext.context ?: return@LicenseTextReader null
+            runCatching {
+                context.assets.open("mochi/privacy-policy.txt").bufferedReader().use { it.readText() }
+            }.getOrNull()
+        }
+    }
+
+    LaunchedEffect(privacyReader) {
+        privacyLoad = LicenseDetailLoad.resolve(
+            LicenseDetail("Privacy policy", "Data-handling policy"),
+            LicenseAttributions.current,
+            privacyReader,
+        )
+    }
+
     fun openLicense(target: LicenseDetail) {
         selectedLicense = target
         licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions)
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
     }
     fun retryLicense() {
         val target = selectedLicense ?: return
         licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions)
+        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader)
+    }
+    fun retryPrivacy() {
+        privacyLoad = LicenseDetailLoad.Loading
+        privacyLoad = LicenseDetailLoad.resolve(
+            LicenseDetail("Privacy policy", "Data-handling policy"),
+            LicenseAttributions.current,
+            privacyReader,
+        )
     }
     fun onSecondaryBack() {
         if (selectedLicense != null) {
@@ -155,7 +192,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                     version = version,
                     modifier = Modifier.weight(1f),
                 )
-                AboutSettingsEntry.Privacy -> PrivacySettingsScreen(Modifier.weight(1f))
+                AboutSettingsEntry.Privacy -> PrivacySettingsScreen(
+                    modifier = Modifier.weight(1f),
+                    licenseLoad = privacyLoad,
+                    onRetry = ::retryPrivacy,
+                )
                 AboutSettingsEntry.Licenses -> LicensesSettingsScreen(
                     attributions = attributions,
                     onOpenLicense = ::openLicense,
@@ -163,6 +204,20 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/**
+ * Maps a recorded attribution target to the packaged asset name carrying its license body. Only
+ * the two recorded acknowledgments ship a packaged notice today; third-party component clauses
+ * remain pending the native NOTICE seam and must not be fabricated in the Compose layer.
+ */
+private fun licenseAssetPath(target: LicenseDetail): String {
+    val normalized = target.textKey
+    return when {
+        normalized.contains("dictus") -> "mochi/licenses/dictus-ios-mit.txt"
+        normalized.contains("dictation") -> "mochi/licenses/ios-keyboard-dictation-mit.txt"
+        else -> "mochi/licenses/$normalized.txt"
     }
 }
 
