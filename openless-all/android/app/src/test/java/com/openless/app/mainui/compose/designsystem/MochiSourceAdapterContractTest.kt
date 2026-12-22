@@ -288,6 +288,17 @@ class MochiSourceAdapterContractTest {
         // once; blur and a cancelled press already clear the arm in the rowTarget guard above.
         assertTrue(rowTarget.indexOf("armed = null") <
             rowTarget.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
+        // Review item 7: the clear belongs to the matching key-up branch only. The match test
+        // (`armed == event.key`) appears before the `armed = null` clear, and the non-matching
+        // key-up case, a cancelled press, blur and the disabled/non-operable guard each keep the
+        // arm behavior distinct; the retained onClick fires once on the matching, non-cancelled
+        // key-up, so a repeated release or a mismatched key cannot re-trigger the row.
+        val keyUpGuard = rowTarget.indexOf("event.type == KeyEventType.KeyUp && armed == event.key")
+        val clearIndex = rowTarget.indexOf("armed = null", rowTarget.indexOf("KeyUp"))
+        val onClickIndex = rowTarget.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()")
+        assertTrue(keyUpGuard in 0 until clearIndex && clearIndex < onClickIndex)
+        assertTrue(rowTarget.contains("if (!operable || !focused) return@onKeyEvent false"))
+        assertTrue(rowTarget.contains("if (!focused) armed = null"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 }

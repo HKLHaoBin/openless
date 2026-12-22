@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.routes.settings
 
 import androidx.compose.runtime.Immutable
 import com.openless.app.mainui.screens.NativeSettingsSnapshot
+import java.util.Locale
 
 const val SETTINGS_ROUTE_MAX_QUERY_LENGTH = 120
 const val SETTINGS_ROUTE_MAX_ERROR_LENGTH = 240
@@ -48,7 +49,12 @@ data class SettingsRouteSearchRow(
     val value: String? = null,
     val keywords: String = "",
     val destination: SettingsRowDestination = SettingsRowDestination.Appearance,
+    /** Locale-specific title shown on sighted rows; the internal [id] and [destination] stay unchanged. */
+    val localizedTitle: String? = null,
 ) {
+    /** Visible row label for the current UI locale; falls back to the stored title before localization existed. */
+    fun displayTitle(zh: Boolean): String = localizedTitle?.takeIf { it.isNotEmpty() } ?: title
+
     fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
         return normalizedQuery.isBlank() ||
@@ -57,9 +63,31 @@ data class SettingsRouteSearchRow(
 }
 
 enum class SettingsRowDestination {
-    Keyboard, Voice, Typing, Appearance, Retention, DebugAudio,
+    Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,
     Help, ReleaseNotes, Privacy, Licenses,
 }
+
+/**
+ * Accessible-name suffix bound to the typed row destination. The raw enum `name`
+ * leaks an internal identifier into the screen-reader announcement; this helper
+ * exposes only the stable destination locator token already shared with the
+ * secondary settings search, so the visible title and accessible name follow the
+ * UI locale while the internal row identity stays unchanged.
+ */
+internal fun settingsRouteRowDestinationSuffix(destination: SettingsRowDestination): String =
+    when (destination) {
+        SettingsRowDestination.Keyboard -> "keyboard"
+        SettingsRowDestination.Installation -> "installation"
+        SettingsRowDestination.Voice -> "voice"
+        SettingsRowDestination.Typing -> "typing"
+        SettingsRowDestination.Appearance -> "appearance"
+        SettingsRowDestination.Retention -> "retention"
+        SettingsRowDestination.DebugAudio -> "debug-audio"
+        SettingsRowDestination.Help -> "help"
+        SettingsRowDestination.ReleaseNotes -> "release-notes"
+        SettingsRowDestination.Privacy -> "privacy"
+        SettingsRowDestination.Licenses -> "licenses"
+    }
 
 @Immutable
 data class SettingsRouteSearchSections(
@@ -78,13 +106,31 @@ fun settingsRouteSearchSections(
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
 ): SettingsRouteSearchSections {
     fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
-
+    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
     return SettingsRouteSearchSections(
         input = matched(
             listOf(
-                SettingsRouteSearchRow("keyboard", "Add OpenLess Keyboard", keywords = "install enable keyboard", destination = SettingsRowDestination.Keyboard),
-                SettingsRouteSearchRow("voice", "Voice settings", keywords = "voice microphone speech", destination = SettingsRowDestination.Voice),
-                SettingsRouteSearchRow("typing", "Typing settings", keywords = "typing dictionary layout", destination = SettingsRowDestination.Typing),
+                SettingsRouteSearchRow(
+                    id = "keyboard",
+                    title = "Add OpenLess Keyboard",
+                    localizedTitle = if (zh) "添加 OpenLess 键盘" else "Add OpenLess Keyboard",
+                    keywords = "install enable keyboard",
+                    destination = SettingsRowDestination.Installation,
+                ),
+                SettingsRouteSearchRow(
+                    id = "voice",
+                    title = "Voice settings",
+                    localizedTitle = if (zh) "语音设置" else "Voice settings",
+                    keywords = "voice microphone speech",
+                    destination = SettingsRowDestination.Voice,
+                ),
+                SettingsRouteSearchRow(
+                    id = "typing",
+                    title = "Typing settings",
+                    localizedTitle = if (zh) "打字设置" else "Typing settings",
+                    keywords = "typing dictionary layout",
+                    destination = SettingsRowDestination.Typing,
+                ),
             ),
         ),
         appearance = matched(

@@ -375,6 +375,42 @@ class SettingsRouteContractTest {
         assertTrue(!source.contains("JNI"))
     }
 
+    @Test
+    fun settingsRowLabelsAreLocalizedAndAccessibleNameDoesNotLeakEnumIdentity() {
+        // Review item 3: the visible row title follows the UI locale while the internal row id
+        // and destination stay unchanged. The accessible name must name the stable destination
+        // locator token instead of the raw enum `name`, which leaks an internal identifier into
+        // the screen-reader announcement.
+        val models = locateRouteRoot().resolve("settings/SettingsRouteModels.kt").readText()
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+
+        assertTrue(models.contains("localizedTitle"))
+        assertTrue(models.contains("fun displayTitle(zh: Boolean): String"))
+        assertTrue(models.contains("settingsRouteRowDestinationSuffix"))
+        // The installation row binds the Installation destination; the keyboard preview shortcut
+        // keeps its own Keyboard destination and is not remapped.
+        assertTrue(models.contains("destination = SettingsRowDestination.Installation"))
+        assertTrue(models.contains("SettingsRowDestination.Keyboard, Installation, Voice"))
+
+        // The route renders the localized title and the locator suffix; it must not compose the
+        // raw enum `name` into the content description anymore.
+        assertTrue(route.contains("val rowTitle = row.displayTitle(zh)"))
+        assertTrue(route.contains("val rowSuffix = settingsRouteRowDestinationSuffix(row.destination)"))
+        assertTrue(route.contains("contentDescription = \"$rowTitle; $rowSuffix\""))
+        assertFalse(route.contains("row.destination.name"))
+        assertTrue(route.contains("BasicText(rowTitle"))
+    }
+
+    @Test
+    fun installationRowMapsToInstallationSecondaryEntryThroughAssemblyLink() {
+        // Review item 2: the "add keyboard" row reaches the Installation secondary destination,
+        // which opens the real setup flow; the keyboard preview shortcut keeps its own entry.
+        val assemblyRoot = locateRouteRoot().parent.resolve("assembly")
+        val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
+        assertTrue(links.contains("SettingsRowDestination.Installation -> SettingsEntry.Installation"))
+        assertTrue(links.contains("SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard"))
+    }
+
     private fun locateRouteRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
         return generateSequence(cwd) { it.parent }

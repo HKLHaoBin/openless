@@ -30,6 +30,8 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.routes.settings.settingsRouteRowDestinationSuffix
+import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -281,14 +283,17 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
+                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
                 rows.forEachIndexed { index, row ->
                     val rowEntry = settingsEntryForRowDestination(row.destination)
+                    val rowTitle = row.displayTitle(zh)
+                    val rowSuffix = settingsRouteRowDestinationSuffix(row.destination)
                     val rowModifier = if (rowEntry != null) {
                         Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
                             .semantics {
-                                contentDescription = "${row.title}; ${row.destination.name}"
+                                contentDescription = "$rowTitle; $rowSuffix"
                                 role = Role.Button
                             }
                             .clickable(role = Role.Button) { openEntry(rowEntry) }
@@ -297,14 +302,14 @@ private fun SettingsSection(
                         Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics { contentDescription = "${row.title}; ${row.destination.name}" }
+                            .semantics { contentDescription = "$rowTitle; $rowSuffix" }
                             .padding(tokens.spacing.card)
                     }
                     Row(
                         modifier = rowModifier,
                         horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                     ) {
-                        BasicText(row.title, modifier = Modifier.weight(1f), style = tokens.typography.body)
+                        BasicText(rowTitle, modifier = Modifier.weight(1f), style = tokens.typography.body)
                         row.value?.let { BasicText(it, style = tokens.typography.footnote) }
                     }
                     if (index != rows.lastIndex) {

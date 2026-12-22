@@ -216,6 +216,19 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun unicodeForeignClassNameStaysExplicitlyUnavailableThroughProductionQuery() {
+        // Review item 4: a non-Latin foreign service class parses cleanly through the production
+        // queryDefault path and reports Unavailable (an explicit "no") rather than Unknown, so
+        // cancelling the picker while another Unicode-class keyboard remains the default does
+        // not leave the destination guessing.
+        setSecureDefault("com.other.ime/.拼音服务")
+        val query = port().queryDefault()
+        assertEquals(AvailabilityState.Unavailable, query)
+        val mapped = mappedDefaultState(query)
+        assertEquals(AvailabilityState.Unavailable, mapped.keyboard.default)
+    }
+
+    @Test
     fun nestedForeignComponentStaysExplicitlyUnavailableThroughProductionQuery() {
         // Review item 2: a nested-class foreign IME parses cleanly and reports Unavailable
         // (an explicit "no") rather than Unknown, matching the other clean foreign records.

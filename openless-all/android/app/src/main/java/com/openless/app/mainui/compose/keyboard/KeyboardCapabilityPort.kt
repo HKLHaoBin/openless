@@ -169,6 +169,9 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
  */
 private fun validPackageName(part: String): Boolean {
     if (part.isEmpty()) return false
+    // Package segments stay ASCII identifiers: Android package segments are lower-case
+    // ASCII identifiers separated by dots. Non-ASCII characters belong in the class part
+    // only; this keeps the package audit distinct from the class-name audit below.
     val segment = Regex("[A-Za-z_][A-Za-z0-9_]*")
     return part.split('.').all { segment.matches(it) }
 }
@@ -177,12 +180,18 @@ private fun validPackageName(part: String): Boolean {
  * Class-name segment audit, kept separate from the package audit: a class may name a
  * nested service such as `com.other.ime/.Outer$KeyboardService`, where `$` separates the
  * outer and inner class names. The manifest short-class fragment may keep its leading dot;
- * every dot segment still splits into identifier-only outer/inner pieces.
+ * every dot segment still splits into identifier-only outer/inner pieces. Class names may
+ * also carry Unicode identifier characters (for example a localized service class such as
+ * `com.other.ime/.拼音服务`), so the audit accepts Unicode identifier parts while still
+ * rejecting punctuation, whitespace and empty segments.
  */
 private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     val body = if (allowLeadingDot && part.startsWith('.')) part.substring(1) else part
     if (body.isEmpty()) return false
-    val segment = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    // Unicode letter/number class-name segments: an external service may use a non-Latin
+    // class name such as `拼音服务`; `$` still separates nested classes, and empty segments,
+    // whitespace and punctuation remain rejected by the split and match checks below.
+    val segment = Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_]*")
     return body.split('.').all { dotSegment ->
         dotSegment.split('$').all { nested -> nested.isNotEmpty() && segment.matches(nested) }
     }

@@ -195,4 +195,31 @@ class KeyboardComponentNameMatchTest {
         )
         assertFalse(matchesRegisteredImeComponent(dollarInPackage))
     }
+
+    @Test
+    fun unicodeClassNameSegmentParsesAsForeignComponentWithoutMatching() {
+        // Review item 4: a non-Latin service class such as `com.other.ime/.拼音服务` names a
+        // valid class through Unicode identifier characters. It parses to Component rather than
+        // being rejected by an ASCII-only class audit, and the match predicate still rejects it
+        // because the package and class differ from the registered OpenLess IME.
+        val unicodeForeign = "com.other.ime/.拼音服务"
+        val unicodeParsed = parseRegisteredImeComponent(unicodeForeign)
+        assertTrue(unicodeParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(unicodeForeign))
+
+        // A nested Unicode class keeps the `$` inner-class separator alongside the non-Latin
+        // outer/inner names and still parses cleanly as a foreign component.
+        val nestedUnicode = "com.other.ime/.拼音\$服务"
+        val nestedParsed = parseRegisteredImeComponent(nestedUnicode)
+        assertTrue(nestedParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(nestedUnicode))
+
+        // Illegal punctuation in a Unicode class segment still lands in Invalid before the
+        // identity comparison; the audit accepts identifier characters only, not symbols.
+        val punctuationClass = "com.other.ime/.拼音@服务"
+        assertTrue(
+            parseRegisteredImeComponent(punctuationClass) is ImeComponentParseResult.Invalid,
+        )
+        assertFalse(matchesRegisteredImeComponent(punctuationClass))
+    }
 }

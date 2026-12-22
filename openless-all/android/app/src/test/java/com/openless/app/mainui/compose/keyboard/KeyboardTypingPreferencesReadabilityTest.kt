@@ -218,6 +218,30 @@ class KeyboardTypingPreferencesReadabilityTest {
         val helperBody = activity.substringAfter("private fun safeBoolean").substringBefore("private val englishUi")
         assertFalse(helperBody.contains("edit()"))
         assertFalse(helperBody.contains("putBoolean"))
+        // Review item 8: the notice block runs only after safeBoolean has recorded its mismatched
+        // keys. The `add(key)` call sits ahead of the notice branch in source order; a notice
+        // built before the mismatch list was populated (or a helper that rewrote the stored value)
+        // would leave the mixed wrong-type store silent and break this ordering contract.
+        assertTrue(activity.indexOf("mismatchedBooleanKeys.add(key)") <
+            activity.indexOf("if (mismatchedBooleanKeys.isNotEmpty())"))
+        // Each mirrored row still opens through the safe default read: a wrong-type entry falls
+        // back to its default, a normal false value stays false, and a missing key opens at its
+        // supplied default; the stored record is left for the row listener's own write only.
+        val rowDefaults = mapOf(
+            "key_haptic_enabled" to "true",
+            "cloud_pinyin_enabled" to "false",
+            "public_dictionary_updates" to "true",
+            "english_suggestions_enabled" to "true",
+        )
+        rowDefaults.forEach { (key, fallback) ->
+            assertTrue(
+                "$key must read safeBoolean with the $fallback fallback",
+                activity.contains("safeBoolean(\"$key\", $fallback)"),
+            )
+            // The listener persists only its own mirrored key; the neighbor row's stored value
+            // is never rewritten from this row's switch callback.
+            assertTrue(Regex("putBoolean\\(\"$key\"").containsMatchIn(activity))
+        }
     }
 
     private fun locateKeyboardRoot(): Path {

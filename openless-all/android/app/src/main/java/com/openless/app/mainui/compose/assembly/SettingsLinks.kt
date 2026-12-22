@@ -11,7 +11,7 @@ import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
 import java.util.Locale
 
-internal enum class SettingsEntry(
+enum class SettingsEntry(
     val zhTitle: String,
     val enTitle: String,
     /** Stable locale-independent locator token used only for initial/restored query matching. */
@@ -71,13 +71,20 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
 
 /**
  * Bind a settings-root list row destination to its secondary settings entry.
- * Only the keyboard and typing rows reach an existing #72 secondary destination;
- * every other row stays a non-operable plain text row rather than opening an
- * unavailable or later-issue page.
+ * The typing row reaches the shared #72 keyboard destination; the installation
+ * ("Add OpenLess Keyboard") row reaches the Installation destination, which is the
+ * only secondary destination that opens the real setup flow for a newly added
+ * keyboard. Every other row stays a non-operable plain text row rather than
+ * opening an unavailable or later-issue page. The keyboard preview shortcut keeps
+ * its own Keyboard destination and is not remapped here.
  */
 internal fun settingsEntryForRowDestination(destination: SettingsRowDestination): SettingsEntry? =
     when (destination) {
+        // The keyboard preview shortcut keeps its own Keyboard destination; the installation
+        // row reaches the Installation entry instead, so the "add keyboard" row opens the
+        // Installation setup destination rather than the keyboard preview page.
         SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard
+        SettingsRowDestination.Installation -> SettingsEntry.Installation
         SettingsRowDestination.Typing -> SettingsEntry.Typing
         SettingsRowDestination.Voice,
         SettingsRowDestination.Appearance,

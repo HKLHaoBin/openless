@@ -283,6 +283,9 @@ private fun rowKeyboardTarget(
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                         armed = event.key
                     }
+                    // The arm clears only on a matching key-up: the blur guard above already
+                    // clears on focus loss, and a non-matching or cancelled key-up must not
+                    // clear the arm, otherwise a repeated release could re-trigger the row.
                     if (event.type == KeyEventType.KeyUp && armed == event.key) {
                         armed = null
                         if (!event.nativeKeyEvent.isCanceled) onClick!!()

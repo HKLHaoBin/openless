@@ -649,6 +649,27 @@ class KeyboardSettingsContractTest {
         // otherwise; it must not repeat the plain re-foreground Refresh dispatch.
         assertFalse(focusBody.contains("KeyboardSettingsIntent.Refresh"))
 
+        // Review item 5: the host production path covers opening, cancel/return, focus-only and
+        // foreground return, single-shot dedup and requery. Every opened portal/picker/native
+        // settings branch sets the pending-return flag before the return callback consumes it;
+        // the reducer return intent clears busy and the pending action and emits the requery
+        // effect, so a focus-only return after a successful picker open still clears busy instead
+        // of leaving the row permanently busy.
+        actionBindings.forEach { binding ->
+            val branchBody = hostBranchBody(host, binding.effectName)
+            assertTrue(
+                "opened ${binding.effectName} branch must set pendingPortalReturn",
+                branchBody.contains("pendingPortalReturn = true"),
+            )
+            assertTrue(
+                "unavailable ${binding.effectName} branch must retain its own failed action",
+                branchBody.contains("failedAction = KeyboardSettingsIntent.${binding.intentName}"),
+            )
+        }
+        assertTrue(models.contains("KeyboardSettingsIntent.SystemSettingsReturned -> {"))
+        assertTrue(models.contains("copyCapability(openingSystemSettings = false, pendingAction = null)"))
+        assertTrue(models.contains("KeyboardSettingsEffect.QueryState"))
+
         // Review item 4: a query that throws inside the seam still maps to Unknown rather than a
         // null record; both capability queries wrap the framework read in runCatching and fall
         // back to AvailabilityState.Unknown on failure instead of returning null.
@@ -865,6 +886,23 @@ class KeyboardSettingsContractTest {
         // Event zero returns the plain message without an announcement suffix.
         assertEquals(message, keyboardAccessibleError(message, 0L, zh = true))
         assertEquals(message, keyboardAccessibleError(message, 0L, zh = false))
+    }
+
+    @Test
+    fun alternatingFailureErrorRowBindsEachStoredActionThroughScreenRetryCallback() {
+        // Review item 6: after the picker and native settings page alternate failures, each
+        // retained error row's retry callback replays the stored failed action captured from
+        // its own `failedAction`; the screen source must not bind a fixed entry intent to the
+        // retry onClick. The reducer-level alternating coverage above keeps the stored action
+        // distinct, and this source-contract window pins the actual screen callback binding.
+        val errorTagMatch = Regex("testTag\\(KeyboardCapabilityState.ERROR_LAUNCH_FAILED\\)").find(screen)
+            ?: error("Missing screen tag KeyboardCapabilityState.ERROR_LAUNCH_FAILED")
+        val (errorBlock, _) = controlWindow(screen, errorTagMatch.range.first)
+        assertTrue(errorBlock.contains("val failedAction = state.keyboard.failedAction"))
+        assertTrue(Regex("onClick = failedAction\\?\\.let \\{ action -> \\{ onIntent\\(action\\) \\} \\}").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(errorBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(errorBlock))
     }
 
     @Test
