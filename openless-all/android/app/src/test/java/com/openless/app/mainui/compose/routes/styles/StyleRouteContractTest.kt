@@ -162,6 +162,33 @@ class StyleRouteContractTest {
         assertTrue(rejected.state.content !is StyleRouteContent.Error)
     }
 
+    @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
+        assertEquals(
+            "当前原生切片无法切换活动风格；未做任何更改。",
+            styleRouteNoticeCopy(STYLE_ROUTE_SELECTION_UNAVAILABLE, true),
+        )
+        assertEquals(
+            STYLE_ROUTE_SELECTION_UNAVAILABLE,
+            styleRouteNoticeCopy(STYLE_ROUTE_SELECTION_UNAVAILABLE, false),
+        )
+        assertEquals(
+            "当前原生切片无法移除风格；未做任何更改。",
+            styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, true),
+        )
+        assertEquals(
+            STYLE_ROUTE_REMOVAL_UNAVAILABLE,
+            styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, false),
+        )
+        assertNull(styleRouteNoticeCopy(null, true))
+        // Unknown notices and reasons keep their verbatim diagnostic text.
+        assertEquals("unknown slice detail", styleRouteNoticeCopy("unknown slice detail", true))
+
+        assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response", true))
+        assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response", false))
+        assertEquals("native detail", styleRouteReasonCopy("native detail", true))
+        assertEquals("", styleRouteReasonCopy("", true))
+    }
+
     private fun item(id: String, removable: Boolean = true) = StyleRouteItem(
         id = id,
         name = id,

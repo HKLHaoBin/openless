@@ -764,7 +764,7 @@ class SettingsRouteContractTest {
         // system locale must not be OR-ed into an explicit English choice.
         val floatingChrome = shell.substringAfter("private fun FloatingChrome(")
         assertTrue(floatingChrome.contains("\"zh\" -> true"))
-        assertTrue(floatingChrome.contains("\"en\" -> false"))
+        assertTrue(floatingChrome.contains("\"en\", \"ja\" -> false"))
         // The unset-preview branch resolves to the systemZh locale flag, not a fixed
         // LocalConfiguration spelling; verify the real language branch instead.
         // The platform locale list (android.os.LocaleList) exposes the public
@@ -1103,6 +1103,29 @@ class SettingsRouteContractTest {
 
         // An out-of-range index also resolves to null rather than the first entry.
         assertEquals(null, unset.copy(accentIndex = 9).accent)
+    }
+
+    @Test
+    fun previewExposesJapaneseTagAlongsideEnglishAndChinese() {
+        assertEquals("en", OpenLessAppearancePreview(languageIndex = 0).languageTag)
+        assertEquals("zh", OpenLessAppearancePreview(languageIndex = 1).languageTag)
+        assertEquals("ja", OpenLessAppearancePreview(languageIndex = 2).languageTag)
+
+        val route = locateSettingsRouteSource()
+        assertTrue(route.contains("SettingsRouteUiLanguage(\"ja\", \"日本語\")"))
+        // The revision-invalid and pre-commit rejection reasons have dedicated
+        // localized bodies instead of falling through to raw English text.
+        assertTrue(route.contains("normalized.contains(\"invalid settings revision\")"))
+        assertTrue(route.contains("normalized.contains(\"operation not performed\")"))
+    }
+
+    private fun locateSettingsRouteSource(): String {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        val root = generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate Compose source root from $cwd")
+        return root.resolve("routes/settings/SettingsRoute.kt").readText()
     }
 
     @Test

@@ -22,6 +22,43 @@ const val STYLE_ROUTE_SELECTION_UNAVAILABLE =
 const val STYLE_ROUTE_REMOVAL_UNAVAILABLE =
     "Removing styles is unavailable in this native slice; nothing was changed."
 
+/**
+ * Presentation-layer translation for the two fail-closed slice notices. The reducer
+ * keeps the typed English constants so reducer equality and contract tests stay
+ * unchanged; only the rendered notice follows the effective interface language.
+ * Unknown notices pass through verbatim so an unreleased diagnostic is not swallowed.
+ */
+internal fun styleRouteNoticeCopy(notice: String?, chinese: Boolean): String? = when (notice) {
+    null -> null
+    STYLE_ROUTE_SELECTION_UNAVAILABLE -> if (chinese) {
+        "当前原生切片无法切换活动风格；未做任何更改。"
+    } else {
+        notice
+    }
+    STYLE_ROUTE_REMOVAL_UNAVAILABLE -> if (chinese) {
+        "当前原生切片无法移除风格；未做任何更改。"
+    } else {
+        notice
+    }
+    else -> notice
+}
+
+/**
+ * Maps known native load-failure and unavailable reason codes to localized display
+ * body text. The reducer keeps its English outcome message; only the rendered body is
+ * translated. Unrecognized native detail messages pass through unchanged.
+ */
+internal fun styleRouteReasonCopy(message: String, chinese: Boolean): String {
+    val normalized = message.trim().lowercase()
+    val mapped = when {
+        message.isBlank() -> if (chinese) "风格响应无效。" else "Invalid style response."
+        normalized.contains("invalid style response") ->
+            if (chinese) "风格响应无效。" else "Invalid style response."
+        else -> null
+    }
+    return mapped ?: message
+}
+
 private val BUILT_IN_STYLE_IDS = setOf(
     "builtin.raw",
     "builtin.light",

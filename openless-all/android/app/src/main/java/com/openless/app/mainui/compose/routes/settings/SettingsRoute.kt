@@ -274,6 +274,7 @@ private data class SettingsRouteUiLanguage(val id: String, val label: String)
 private val settingsRouteUiLanguages: List<SettingsRouteUiLanguage> = listOf(
     SettingsRouteUiLanguage("en", "English"),
     SettingsRouteUiLanguage("zh", "中文"),
+    SettingsRouteUiLanguage("ja", "日本語"),
 )
 
 /**
@@ -549,6 +550,8 @@ private data class SettingsRouteCopy(
     val timeoutMessage: String,
     val unconfirmedOutcomeMessage: String,
     val nativeOperationFailedMessage: String,
+    val invalidRevisionMessage: String,
+    val operationNotPerformedMessage: String,
     val conflictMessage: String,
     val noChangesMessage: String,
     val reloadLabel: String,
@@ -600,6 +603,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     timeoutMessage = "请求超时。",
     unconfirmedOutcomeMessage = "保存结果尚未确认。",
     nativeOperationFailedMessage = "本地操作失败。",
+    invalidRevisionMessage = "设置修订版本无效。",
+    operationNotPerformedMessage = "本次写入在提交前被拒绝；操作未执行。",
     conflictMessage = "设置已在别处变更。保存此草稿前请先重新加载。",
     noChangesMessage = "没有需要保存的设置更改。",
     reloadLabel = "重新加载设置",
@@ -649,6 +654,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     timeoutMessage = "The request timed out.",
     unconfirmedOutcomeMessage = "The save outcome is not confirmed.",
     nativeOperationFailedMessage = "A local operation failed.",
+    invalidRevisionMessage = "Invalid settings revision.",
+    operationNotPerformedMessage = "The write was refused before commit; the operation was not performed.",
     conflictMessage = "Settings changed elsewhere. Reload before saving this draft.",
     noChangesMessage = "No settings changes to save.",
     reloadLabel = "Reload settings",
@@ -683,6 +690,8 @@ private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): Str
         normalized.contains("timed out") || normalized.contains("timeout") -> copy.timeoutMessage
         normalized.contains("verification") || normalized.contains("durability") ->
             copy.unconfirmedOutcomeMessage
+        normalized.contains("invalid settings revision") -> copy.invalidRevisionMessage
+        normalized.contains("operation not performed") -> copy.operationNotPerformedMessage
         normalized.contains("operation failed") || normalized.contains("native operation") ->
             copy.nativeOperationFailedMessage
         else -> null

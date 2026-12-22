@@ -503,7 +503,7 @@ private fun FloatingChrome(
     }
     val chinese = when (val tag = appearancePreview.languageTag) {
         "zh" -> true
-        "en" -> false
+        "en", "ja" -> false
         null -> systemZh
         else -> tag.startsWith("zh", ignoreCase = true) || systemZh
     }

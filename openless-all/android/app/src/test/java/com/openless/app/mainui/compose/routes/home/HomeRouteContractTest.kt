@@ -126,6 +126,31 @@ class HomeRouteContractTest {
         assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Installation, false) != null)
     }
 
+    @Test fun productionShortcutLocalizedLabelsCoverBothLanguagesAndStableDestinations() {
+        val entries = OverviewShortcutDestination.entries
+        assertEquals(
+            listOf("语音设置", "键盘设置", "打字设置", "添加键盘"),
+            entries.map { homeShortcutLabelLocalized(it, true) },
+        )
+        assertEquals(
+            listOf("Voice settings", "Keyboard settings", "Typing settings", "Add keyboard"),
+            entries.map { homeShortcutLabelLocalized(it, false) },
+        )
+        assertEquals(
+            listOf("speechMethod", "keyboardPrefs", "typingPrefs", "installation"),
+            entries.map { it.stableId },
+        )
+        assertEquals(
+            listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Typing, SettingsEntry.Installation),
+            entries.map { settingsEntryForShortcut(it) },
+        )
+        // The production card renders the localized mapper, not the legacy
+        // Chinese-only label function retained by the older contract test.
+        val route = locateComposeRoot().resolve("routes/home/HomeRoute.kt").readText()
+        assertTrue(route.contains("homeShortcutLabelLocalized(destination, chinese)"))
+        assertFalse(route.contains("homeShortcutLabel(destination)"))
+    }
+
     @Test fun mountedHomeRouteRendersStatisticsCardAndFourIndependentShortcutCards() {
         val root = locateComposeRoot()
         val route = root.resolve("routes/home/HomeRoute.kt").readText()

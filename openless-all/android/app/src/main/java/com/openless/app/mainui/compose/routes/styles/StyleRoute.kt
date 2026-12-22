@@ -112,7 +112,7 @@ fun StyleRoute(
             // Fail-closed feedback for a control this native slice cannot perform.
             // The loaded content stays mounted underneath this bounded notice.
             BasicText(
-                text = notice,
+                text = styleRouteNoticeCopy(notice, chinese) ?: notice,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(StyleRouteSemantics.NOTICE),
@@ -151,7 +151,8 @@ private fun StyleRouteContent(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             BasicText(
-                text = (if (chinese) "无法加载风格：" else "Could not load styles: ") + content.message,
+                text = (if (chinese) "无法加载风格：" else "Could not load styles: ") +
+                    styleRouteReasonCopy(content.message, chinese),
                 style = tokens.typography.footnote,
             )
             OpenLessSemanticButton(
@@ -163,7 +164,8 @@ private fun StyleRouteContent(
             )
         }
         is StyleRouteContent.Unavailable -> BasicText(
-            text = (if (chinese) "暂不可用：" else "Unavailable: ") + content.reason,
+            text = (if (chinese) "暂不可用：" else "Unavailable: ") +
+                styleRouteReasonCopy(content.reason, chinese),
             modifier = modifier.testTag(StyleRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )

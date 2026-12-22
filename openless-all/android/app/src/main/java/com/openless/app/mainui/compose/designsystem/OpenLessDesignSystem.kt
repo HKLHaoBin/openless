@@ -861,7 +861,7 @@ data class OpenLessAppearancePreview(
         get() = listOf(OpenLessLightCanvas.SKY, OpenLessLightCanvas.PLAIN).getOrNull(canvasIndex)
 
     val languageTag: String?
-        get() = listOf("en", "zh").getOrNull(languageIndex)
+        get() = listOf("en", "zh", "ja").getOrNull(languageIndex)
 
     companion object {
         const val UNSET: Int = -1
