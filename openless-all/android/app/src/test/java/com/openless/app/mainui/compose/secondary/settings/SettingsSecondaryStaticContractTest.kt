@@ -463,7 +463,7 @@ class SettingsSecondaryStaticContractTest {
         // closed first; otherwise a non-empty edited query resets to the stable entry locator,
         // so the section list returns to the entry's own group after typing then returning.
         val root = locateSettingsRoot()
-        val secondary = root.resolve("../assembly/SecondarySettings.kt").readText()
+        val secondary = root.resolve("../../assembly/SecondarySettings.kt").readText()
         assertTrue(secondary.contains("var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }"))
         assertTrue(secondary.contains("val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()"))
         assertTrue(secondary.contains("clearQuery -> query = settingsEntryLocator(entry)"))
