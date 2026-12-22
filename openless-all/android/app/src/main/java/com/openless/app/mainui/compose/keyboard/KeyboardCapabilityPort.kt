@@ -121,8 +121,9 @@ internal sealed interface ImeComponentParseResult {
  * owns only structural validity; it never decides whether the component belongs to OpenLess.
  * Framework parsing via [ComponentName.unflattenFromString] is the first gate; a structural
  * audit then rejects records the framework still splits but that do not name a single
- * package/class pair: an empty package (e.g. `/.OpenLessImeService`) or a class part that
- * carries an extra separator (e.g. `com.openless.app/foo/bar`). Package and class are
+ * package/class pair: an empty package (e.g. `/.OpenLessImeService`), a class part that
+ * carries an extra separator (e.g. `com.openless.app/foo/bar`), or a package/class part that
+ * contains illegal whitespace (e.g. `com.openless.app/ `). Package and class are
  * compared exactly, case-sensitively, in [componentMatchesRegisteredIme] after validation;
  * the manifest short class fragment `.OpenLessImeService` expands to the FQCN and matches,
  * while a lowercase fragment, a case-mismatched class, another package, or an invalid record
@@ -139,7 +140,9 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
     // `/.OpenLessImeService` (empty package) and `com.openless.app/foo/bar` (class part
     // carries an additional separator) parse through the framework but are not a valid
     // package/class pair, so they land in [Invalid] rather than reaching identity comparison.
-    if (packageName.isEmpty() || className.isEmpty() || className.contains('/')) {
+    if (packageName.isEmpty() || className.isEmpty() || className.contains('/') ||
+        packageName.contains(Regex("\\s")) || className.contains(Regex("\\s"))
+    ) {
         return ImeComponentParseResult.Invalid
     }
     return ImeComponentParseResult.Component(

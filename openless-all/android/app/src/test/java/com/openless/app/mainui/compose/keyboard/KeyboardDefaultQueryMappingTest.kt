@@ -4,6 +4,8 @@ import android.app.Application
 import android.provider.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,24 +133,37 @@ class KeyboardDefaultQueryMappingTest {
 
     @Test
     fun pickerCancelReturnClearsBusyAndKeepsEnabledSeparateFromDefault() {
-        // Initiating the picker arms busy with the picker action; cancelling and returning
-        // clears busy and pending action and emits a requery. The enabled and default slots
-        // remain independent: a fresh unknown record leaves both Unknown until the seam replies.
-        val busy = KeyboardSettingsState(
-            keyboard = KeyboardCapabilityState(
-                openingSystemSettings = true,
-                pendingAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
-            ),
-        )
-        val returned = reduceKeyboardSettings(busy, KeyboardSettingsIntent.SystemSettingsReturned)
+        // Production-boundary flow: initiate the picker, cancel, and return to the app. The
+        // launch reduction arms busy with the picker action; the return reduction clears busy
+        // and the pending action and emits the requery effect. A fresh production query then
+        // projects onto the returned state through the production `applyCapability` reduction,
+        // rather than mapping a hand-built null record onto a new state. The retained foreign
+        // keyboard stays the explicit default, the enabled slot keeps its own independent
+        // record, and the two never substitute for each other.
+        setSecureDefault("com.other.ime/com.other.ime.OtherKeyboard")
+        val initial = KeyboardSettingsState()
+
+        val launched = reduceKeyboardSettings(initial, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+        assertTrue(launched.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, launched.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, launched.effect)
+
+        val returned = reduceKeyboardSettings(launched.state, KeyboardSettingsIntent.SystemSettingsReturned)
         assertFalse(returned.state.keyboard.openingSystemSettings)
         assertNull(returned.state.keyboard.pendingAction)
         assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
-        assertEquals(AvailabilityState.Unknown, returned.state.keyboard.enabled)
-        assertEquals(AvailabilityState.Unknown, returned.state.keyboard.default)
 
-        // A read failure on the default seam still maps to Unknown; it must not set the enabled
-        // slot and the two capability records stay independent after mapping through production.
+        // Requery through the production seam and project onto the returned state: the foreign
+        // default survives the cancel/return refresh, while the enabled slot remains Unknown
+        // until its own seam replies.
+        val freshDefault = port().queryDefault()
+        val projected = returned.state.applyCapability(returned.state.keyboard.enabled, freshDefault)
+        assertEquals(AvailabilityState.Unavailable, projected.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, projected.keyboard.enabled)
+        assertNotEquals(AvailabilityState.Available, projected.keyboard.enabled)
+
+        // A missing/unreadable default record maps back to Unknown through the same production
+        // reduction; it must not fill the enabled slot or stand in for the default record.
         setSecureDefault(null)
         val unknownDefault = mappedDefaultState(port().queryDefault())
         assertEquals(AvailabilityState.Unknown, unknownDefault.keyboard.default)

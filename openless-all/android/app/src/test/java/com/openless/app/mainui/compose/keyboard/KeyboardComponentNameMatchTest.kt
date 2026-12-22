@@ -95,6 +95,27 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun packageOrClassWhitespaceIsRejectedBeforeIdentityComparison() {
+        // A class part that is only a space (`com.openless.app/ `) or carries embedded
+        // whitespace, and a package part carrying whitespace, must land in Invalid instead of
+        // reaching the match predicate; the production queryDefault path maps these to Unknown,
+        // not to a non-default Unavailable record.
+        val whitespaceRecords = listOf(
+            "com.openless.app/ ",
+            "com.openless.app/ OpenLessImeService",
+            "com.openless.app /com.openless.app.OpenLessImeService",
+            "com.openless.app/com.openless.app.OpenLess ImeService",
+        )
+        whitespaceRecords.forEach { record ->
+            assertTrue(
+                "$record should be Invalid",
+                parseRegisteredImeComponent(record) is ImeComponentParseResult.Invalid,
+            )
+            assertFalse(matchesRegisteredImeComponent(record))
+        }
+    }
+
+    @Test
     fun cleanlyParsedForeignComponentIsConnectedButNotInvalid() {
         // A validly flattened component belonging to another keyboard parses to Component;
         // the match predicate rejects it. The production queryDefault path reports such a

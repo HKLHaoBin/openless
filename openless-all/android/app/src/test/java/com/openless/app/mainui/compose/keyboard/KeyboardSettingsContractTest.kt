@@ -536,6 +536,18 @@ class KeyboardSettingsContractTest {
 
         val host = root.parent.resolve("host/ComposeMainHost.kt").readText()
 
+        // The return/refresh requery runs on the production host boundary: the QueryState
+        // branch queries the default seam and projects the fresh record through applyCapability
+        // onto the retained state. Removing this requery projection would drop the calls below.
+        assertTrue(Regex("KeyboardSettingsEffect.QueryState ->").containsMatchIn(host))
+        assertTrue(host.contains("keyboardPort.queryDefault()"))
+        assertTrue(host.contains("applyCapability("))
+
+        // The main system-settings button's busy indicator is scoped to its own pending action;
+        // the global anti-repeat lock (`enabled = !busy`) still gates every row and the button.
+        assertTrue(screen.contains("val mainButtonBusy = busy && state.keyboard.pendingAction == KeyboardSettingsIntent.OpenSystemSettings"))
+        assertTrue(screen.contains("state = OpenLessComponentState(enabled = !busy, busy = mainButtonBusy)"))
+
         // Real action binding: each production screen tag constant is paired with the exact
         // intent its onClick emits, that intent reduces to its own declared effect, and the
         // host effect branch calls the matching keyboard port method. The screen window and
@@ -727,6 +739,44 @@ class KeyboardSettingsContractTest {
         assertEquals(0L, cleared.state.keyboard.failureEvent)
         assertNull(cleared.state.keyboard.launchError)
         assertNull(cleared.state.keyboard.failedAction)
+    }
+
+    @Test
+    fun alternatingFailuresKeepOwnStoredActionAndRetryReplaysThatOriginal() {
+        // The retry callback must replay the action stored for the failing row, not a fixed
+        // entry. After two consecutive failures the reducer retains the same action; after an
+        // alternating failure (system portal, then picker) each settled row keeps its own
+        // stored action, and retrying replays that original entry's effect. Binding the retry
+        // callback to a fixed intent (or swapping the source off `failedAction`) would fail the
+        // per-action effect comparison below.
+        val message = "页面暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, first.state.keyboard.failedAction)
+
+        val second = reduceKeyboardSettings(
+            first.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, second.state.keyboard.failedAction)
+        assertNotEquals(first.state.keyboard.failedAction, second.state.keyboard.failedAction)
+
+        val retryPicker = second.state.retryFailedAction(second.state.keyboard.failedAction!!)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, retryPicker.effect)
+        // Retrying the picker row must not replay the system portal effect.
+        assertNotEquals(KeyboardSettingsEffect.OpenSystemSettings, retryPicker.effect)
+
+        val retryPortal = first.state.retryFailedAction(first.state.keyboard.failedAction!!)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retryPortal.effect)
+        assertNotEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, retryPortal.effect)
     }
 
     private data class ActionBinding(

@@ -103,9 +103,17 @@ internal fun KeyboardSettingsScreen(
                 onClick = failedAction?.let { action -> { onIntent(action) } },
             )
         }
+        // The global anti-repeat lock (`enabled = !busy`) stays on every row and this button
+        // while any launch is in flight; the button's own busy indicator and busy copy are
+        // scoped to its own action. When the pending action is the picker or the native
+        // settings page, this system-settings button neither spins nor shows a generic
+        // "opening system settings" busy label. The busy label names the real action through
+        // the shared action-label helper, matching the busy announcement above.
+        val mainButtonBusy = busy && state.keyboard.pendingAction == KeyboardSettingsIntent.OpenSystemSettings
+        val (mainBusyZh, mainBusyEn) = actionLabel(KeyboardSettingsIntent.OpenSystemSettings)
         OpenLessSemanticButton(
-            label = if (busy) text("正在打开系统设置…", "Opening system settings…") else text("打开系统设置", "Open system settings"),
-            state = OpenLessComponentState(enabled = !busy, busy = busy),
+            label = if (mainButtonBusy) text("正在打开$mainBusyZh…", "Opening $mainBusyEn…") else text("打开系统设置", "Open system settings"),
+            state = OpenLessComponentState(enabled = !busy, busy = mainButtonBusy),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(KeyboardCapabilityState.ACTION_OPEN_SYSTEM_SETTINGS),
