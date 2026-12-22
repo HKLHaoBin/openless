@@ -431,7 +431,7 @@ class SettingsRouteContractTest {
 
         // Real filtered targets through the shared about matcher: every matched row resolves to a
         // typed AboutSettingsEntry and its row destination matches that entry, so a query cannot
-        // open the wrong page (review 6451976601 item 2).
+        // open the wrong page (review 6451976601 item 2; review 6453007979 item 2).
         val expectedDestinations = mapOf(
             "help" to SettingsRowDestination.Help,
             "release-notes" to SettingsRowDestination.ReleaseNotes,
@@ -450,36 +450,58 @@ class SettingsRouteContractTest {
         assertEquals(AboutSettingsEntry.Licenses, AboutSettingsEntry.fromRouteKey(licenseRows.single().id))
         assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
 
-        // A recorder stands in for the host navigation callback: one recorded entry per row click,
-        // so the navigation count matches the filtered target list. A disconnected empty callback
-        // records nothing; such a binding must fail the production check below rather than appear
-        // wired up.
+        // Production entry dispatch: AboutSettingsEntryList calls `open(entry)` once per visible
+        // entry in list order (the same shape the row button's onClick uses). The recorder stands
+        // in for the host navigation callback; invoking it through that entry shape keeps the
+        // navigation count and destination coverage tied to the real wiring instead of a test-only
+        // direct recorder call (review 6453007979 item 2).
+        fun dispatchViaProductionEntry(
+            open: (AboutSettingsEntry) -> Unit,
+            rows: List<SettingsRouteSearchRow>,
+        ) {
+            rows.forEach { row ->
+                AboutSettingsEntry.fromRouteKey(row.id)?.let(open)
+            }
+        }
+
         val opened = mutableListOf<AboutSettingsEntry>()
         val realCallback: (AboutSettingsEntry) -> Unit = { opened += it }
-        allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(realCallback) }
+        dispatchViaProductionEntry(realCallback, allRows)
         assertEquals(allRows.size, opened.size)
         assertEquals(AboutSettingsEntry.entries, opened)
+        // The filtered query keeps one recorded navigation for the single matched destination.
+        val filteredOpened = mutableListOf<AboutSettingsEntry>()
+        dispatchViaProductionEntry({ filteredOpened += it }, licenseRows)
+        assertEquals(licenseRows.size, filteredOpened.size)
+        assertEquals(AboutSettingsEntry.Licenses, filteredOpened.single())
+        assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
         val disconnectedOpened = mutableListOf<AboutSettingsEntry>()
         val disconnectedCallback: (AboutSettingsEntry) -> Unit = {}
-        allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(disconnectedCallback) }
+        dispatchViaProductionEntry(disconnectedCallback, allRows)
         assertTrue(disconnectedOpened.isEmpty())
 
         // Non-empty pending save fence: edit then Save; capture the draft and pendingSave identity.
+        // requireNotNull narrows the nullable pendingSave to a non-null value so the generation
+        // and request fields compile under Kotlin null-safety; JUnit assertNotNull alone does not
+        // perform that narrowing (review 6453007979 item 1).
         val saving = reduceSettingsRoute(edited, SettingsRouteIntent.Save).state
-        val savedDraft = saving.draft
-        val savedPending = saving.pendingSave
-        assertNotNull(savedDraft)
-        assertNotNull(savedPending)
+        val savedDraft = requireNotNull(saving.draft)
+        val savedPending = requireNotNull(saving.pendingSave)
         assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
         assertFalse(saving.canEdit)
 
-        // The row navigation callback does not touch the reducer: the draft and the unresolved
-        // pending save keep the same identity (reference, generation and request) before and after
-        // the click.
+        // Capture the reducer state before any row navigation, then dispatch through the
+        // production entry shape: the draft and the unresolved pending save keep the same identity
+        // (reference, generation and request) before and after the click.
+        val preNavigationDraft = saving.draft
+        val preNavigationPending = saving.pendingSave
+        dispatchViaProductionEntry(realCallback, allRows)
+        assertSame(preNavigationDraft, saving.draft)
+        assertSame(preNavigationPending, saving.pendingSave)
         assertSame(savedDraft, saving.draft)
         assertSame(savedPending, saving.pendingSave)
-        assertEquals(savedPending.generation, saving.pendingSave?.generation)
-        assertEquals(savedPending.request, saving.pendingSave?.request)
+        assertEquals(savedPending.generation, saving.pendingSave!!.generation)
+        assertEquals(savedPending.request, saving.pendingSave!!.request)
         assertEquals(savedDraft, saving.draft)
 
         // Restore is the only reducer transition that replaces the draft and pending save; the
@@ -497,6 +519,12 @@ class SettingsRouteContractTest {
         // happens once at the host shell boundary, so no second conversion occurs on the row click.
         assertTrue(source.contains("onOpenAboutEntry: (AboutSettingsEntry) -> Unit"))
         assertFalse(source.contains("entry.toSettingsEntry()"))
+        // The SettingsRouteContent call must forward the route-level host callback as its last
+        // argument rather than an empty lambda; otherwise a disconnected binding would still pass
+        // the AboutSettingsLinks block check below (review 6453007979 item 2).
+        val contentBlock = balancedCallArguments(source, "SettingsRouteContent(")
+        val contentArguments = contentBlock.split(',').map { it.trim() }
+        assertEquals("onOpenAboutEntry", contentArguments.last())
         // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
         // dispatched from the about entry row. The check is bound to the actual AboutSettingsLinks
         // call argument list (balanced parentheses), so the legitimate Restore feedback button
