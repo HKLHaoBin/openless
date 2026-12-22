@@ -249,6 +249,7 @@ fun VocabularyRoute(
                 VocabularyFilters(
                     activeFilter = activeFilter,
                     onFilterSelected = selectFilter,
+                    chinese = chinese,
                 )
             }
             vocabularyContentItems(
@@ -259,6 +260,7 @@ fun VocabularyRoute(
                 onIntent = onIntent,
                 onBridgeIntent = onBridgeIntent,
                 onFilterSelected = selectFilter,
+                chinese = chinese,
             )
         }
     }
@@ -272,13 +274,14 @@ private fun LazyListScope.vocabularyContentItems(
     onIntent: (VocabularyRouteIntent) -> Unit,
     onBridgeIntent: (Issue14UiIntent) -> Unit,
     onFilterSelected: (VocabularyFilter) -> Unit,
+    chinese: Boolean,
 ) {
     val recoveryIntent = vocabularyRecoveryIntent(state)
     when {
         state.connection == ConnectionState.CONNECTING || state.vocabularyLoading -> {
             item {
                 BasicText(
-                    text = "Loading vocabulary…",
+                    text = if (chinese) "正在加载词典…" else "Loading vocabulary…",
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(VocabularyRouteSemantics.LOADING),
@@ -299,16 +302,16 @@ private fun LazyListScope.vocabularyContentItems(
                         style = tokens.typography.body.copy(color = tokens.colors.error),
                     )
                     OpenLessSemanticButton(
-                        label = "Retry",
+                        label = if (chinese) "重试" else "Retry",
                         state = OpenLessComponentState(
-                            contentDescription = "Retry",
+                            contentDescription = if (chinese) "重试" else "Retry",
                         ),
                         modifier = Modifier.testTag(VocabularyRouteSemantics.RETRY),
                         onClick = { onBridgeIntent(recoveryIntent) },
                     )
                 }
             }
-            if (rows.isNotEmpty()) vocabularyRows(rows, state, onIntent)
+            if (rows.isNotEmpty()) vocabularyRows(rows, state, onIntent, chinese)
         }
         rows.isEmpty() -> {
             item {
@@ -319,12 +322,16 @@ private fun LazyListScope.vocabularyContentItems(
                     verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                 ) {
                     BasicText(
-                        text = if (state.vocabulary.isEmpty()) "No vocabulary yet" else "No ${filter.label.lowercase()} words",
+                        text = if (state.vocabulary.isEmpty()) {
+                            if (chinese) "暂无词条" else "No vocabulary yet"
+                        } else {
+                            if (chinese) "没有匹配「${filter.label}」的词条" else "No ${filter.label.lowercase()} words"
+                        },
                         style = tokens.typography.body,
                     )
                     if (state.vocabulary.isNotEmpty()) {
                         OpenLessSemanticButton(
-                            label = "Show all",
+                            label = if (chinese) "显示全部" else "Show all",
                             state = OpenLessComponentState(),
                             onClick = { onFilterSelected(VocabularyFilter.ALL) },
                         )
@@ -333,7 +340,7 @@ private fun LazyListScope.vocabularyContentItems(
             }
         }
         else -> {
-            vocabularyRows(rows, state, onIntent)
+            vocabularyRows(rows, state, onIntent, chinese)
         }
     }
 }
@@ -342,12 +349,14 @@ private fun LazyListScope.vocabularyRows(
     rows: List<NativeVocabulary>,
     state: Issue14UiState,
     onIntent: (VocabularyRouteIntent) -> Unit,
+    chinese: Boolean,
 ) {
     items(rows, key = { it.id }) { row ->
         VocabularyCard(
             row = row,
             busy = state.mutation == MutationState.IN_FLIGHT,
             onToggle = { onIntent(VocabularyRouteIntent.ToggleEnabled(row)) },
+            chinese = chinese,
         )
     }
 }
@@ -356,6 +365,7 @@ private fun LazyListScope.vocabularyRows(
 private fun VocabularyFilters(
     activeFilter: VocabularyFilter,
     onFilterSelected: (VocabularyFilter) -> Unit,
+    chinese: Boolean,
 ) {
     OpenLessSegmentedControl(
         selectedIndex = VocabularyFilter.entries.indexOf(activeFilter),
@@ -363,7 +373,9 @@ private fun VocabularyFilters(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.FILTERS),
-        semanticsModifier = Modifier.semantics { contentDescription = "Vocabulary filters" },
+        semanticsModifier = Modifier.semantics {
+            contentDescription = if (chinese) "词典筛选" else "Vocabulary filters"
+        },
         onSelect = { index -> VocabularyFilter.entries.getOrNull(index)?.let(onFilterSelected) },
     )
 }
@@ -373,18 +385,19 @@ private fun VocabularyCard(
     row: NativeVocabulary,
     busy: Boolean,
     onToggle: () -> Unit,
+    chinese: Boolean,
 ) {
     OpenLessListRow(
         title = row.phrase,
         subtitle = listOfNotNull(
-            row.note.takeIf(String::isNotBlank)?.let { "Manual" },
-            if (row.enabled) null else "Disabled",
+            row.note.takeIf(String::isNotBlank)?.let { if (chinese) "手动" else "Manual" },
+            if (row.enabled) null else if (chinese) "已禁用" else "Disabled",
         ).joinToString(" · ").takeIf(String::isNotEmpty),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.row(row.id)),
         semanticsModifier = Modifier.semantics {
-            contentDescription = "Vocabulary word ${row.phrase}"
+            contentDescription = if (chinese) "词条 ${row.phrase}" else "Vocabulary word ${row.phrase}"
         },
         enabled = !busy,
         trailing = {
@@ -395,11 +408,15 @@ private fun VocabularyCard(
                     .testTag(VocabularyRouteSemantics.toggle(row.id))
                     .semantics {
                         contentDescription = if (row.enabled) {
-                            "Disable ${row.phrase}"
+                            if (chinese) "禁用 ${row.phrase}" else "Disable ${row.phrase}"
                         } else {
-                            "Enable ${row.phrase}"
+                            if (chinese) "启用 ${row.phrase}" else "Enable ${row.phrase}"
                         }
-                        stateDescription = if (row.enabled) "Enabled" else "Disabled"
+                        stateDescription = if (row.enabled) {
+                            if (chinese) "已启用" else "Enabled"
+                        } else {
+                            if (chinese) "已禁用" else "Disabled"
+                        }
                     },
                 onCheckedChange = { next -> if (next != row.enabled) onToggle() },
             )

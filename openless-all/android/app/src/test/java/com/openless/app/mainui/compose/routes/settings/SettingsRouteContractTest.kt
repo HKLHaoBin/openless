@@ -326,6 +326,21 @@ class SettingsRouteContractTest {
         assertTrue(failed.hasUnresolvedSaveFence)
         assertFalse(failed.canEdit)
 
+        // A late success for the generation that just failed (the pre-retry generation)
+        // must not unlock the fence, overwrite the retained draft, or clear the feedback.
+        val staleGeneration = uncertain.requestGeneration
+        val staleSnapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val staleIgnored = reduceSettingsRoute(
+            failed,
+            SettingsRouteIntent.LoadSucceeded(staleGeneration, staleSnapshot),
+        ).state
+        assertEquals(failed.load, staleIgnored.load)
+        assertTrue(staleIgnored.hasUnresolvedSaveFence)
+        assertFalse(staleIgnored.canEdit)
+        assertEquals(uncertain.feedback, staleIgnored.feedback)
+        assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
+        assertEquals(SettingsRouteDraft.from(snapshot), staleIgnored.draft)
+
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
         val recovered = reduceSettingsRoute(
             failed,
@@ -937,6 +952,23 @@ class SettingsRouteContractTest {
         assertTrue(!source.contains("android.content.Context"))
         assertTrue(!source.contains("Activity"))
         assertTrue(!source.contains("JNI"))
+    }
+
+    @Test
+    fun settingsBodyKeepsSingleScrollOwnerAndDismissesStaleSavedOnPreviewOnlyChange() {
+        val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        // The large-title scaffold remains the only vertical scroll owner; the settings
+        // body measures by content instead of a weight(1f) share of the viewport.
+        assertTrue(source.contains("SettingsRouteContent(state, onIntent, Modifier, appearancePreview, onAppearancePreviewChange)"))
+        assertFalse(source.contains("SettingsRouteContent(state, onIntent, Modifier.weight(1f)"))
+        // A stale confirmed-saved message is dismissed through the frozen Restore intent;
+        // the pending-save / unresolved fence path is preserved, not rewritten here.
+        assertTrue(source.contains("val dismissStaleSaved: () -> Unit"))
+        assertTrue(source.contains("state.feedback is SettingsRouteFeedback.Saved"))
+        assertTrue(source.contains("SettingsRouteIntent.Restore(state.query, state.draft)"))
+        // Row destination semantics resolve to a localized label instead of the internal enum name.
+        assertTrue(source.contains("settingsDestinationLabel(row.destination, chinese)"))
+        assertFalse(source.contains("row.destination.name"))
     }
 
     private fun String.requireParts(vararg parts: String) {

@@ -76,7 +76,12 @@ fun SettingsRoute(
             contentDescription = copy.searchDescription,
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.weight(1f), appearancePreview, onAppearancePreviewChange)
+        // The outer large-title scaffold owns the single vertical scroll owner. The
+        // body measures by its own content height instead of a weight(1f) share of the
+        // remaining viewport; otherwise short screens or large text could collapse the
+        // last cards (language, save, reload) to zero height that the outer scroll
+        // cannot reach. No second scroll modifier is introduced here.
+        SettingsRouteContent(state, onIntent, Modifier, appearancePreview, onAppearancePreviewChange)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -157,7 +162,7 @@ private fun SettingsReadyContent(
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
-        if (matchedSections.input.isNotEmpty()) SettingsSection("input", copy.inputVoice, matchedSections.input)
+        if (matchedSections.input.isNotEmpty()) SettingsSection("input", copy.inputVoice, matchedSections.input, chinese)
         SettingsAppearanceSection(
             state,
             draft,
@@ -168,7 +173,7 @@ private fun SettingsReadyContent(
             lightCanvas = lightCanvas,
         )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty(), chinese = chinese)
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about)
+        if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about, chinese)
         if (!matchedSections.hasVisibleSections) {
             BasicText(copy.noMatches, style = tokens.typography.body)
         }
@@ -292,6 +297,19 @@ private fun SettingsRouteTheme.themeLabel(chinese: Boolean): String = when (this
     SettingsRouteTheme.DARK -> if (chinese) "深色" else "Dark"
 }
 
+private fun settingsDestinationLabel(destination: SettingsRowDestination, chinese: Boolean): String = when (destination) {
+    SettingsRowDestination.Keyboard -> if (chinese) "键盘" else "Keyboard"
+    SettingsRowDestination.Voice -> if (chinese) "语音" else "Voice"
+    SettingsRowDestination.Typing -> if (chinese) "打字" else "Typing"
+    SettingsRowDestination.Appearance -> if (chinese) "外观" else "Appearance"
+    SettingsRowDestination.Retention -> if (chinese) "历史保留" else "Retention"
+    SettingsRowDestination.DebugAudio -> if (chinese) "调试音频" else "Debug audio"
+    SettingsRowDestination.Help -> if (chinese) "帮助" else "Help"
+    SettingsRowDestination.ReleaseNotes -> if (chinese) "版本说明" else "Release notes"
+    SettingsRowDestination.Privacy -> if (chinese) "隐私" else "Privacy"
+    SettingsRowDestination.Licenses -> if (chinese) "开源许可" else "Licenses"
+}
+
 private fun accentDisplayLabel(option: OpenLessAccentOption, chinese: Boolean): String =
     if (!chinese) option.label else when (option.id) {
         "blue" -> "OpenLess 蓝"
@@ -343,6 +361,16 @@ private fun SettingsAppearanceSection(
     val paletteAccent = OpenLessTheme.tokens.colors.accent
     val effectiveAccentIndex = if (accentIndex >= 0) accentIndex
         else accents.indexOfFirst { it.seed == paletteAccent }.takeIf { it >= 0 } ?: -1
+    // Session-only accent/canvas/language choices must not keep a stale "settings saved"
+    // message on screen. Dismissing an already-confirmed success reuses the frozen Restore
+    // intent: it clears feedback only and preserves the pending save / unresolved fence,
+    // so an unconfirmed write protection is never dropped. Error, Conflict and Uncertain
+    // feedback are left untouched.
+    val dismissStaleSaved: () -> Unit = {
+        if (state.feedback is SettingsRouteFeedback.Saved) {
+            onIntent(SettingsRouteIntent.Restore(state.query, state.draft))
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -404,7 +432,10 @@ private fun SettingsAppearanceSection(
                             label = accentDisplayLabel(option, chinese),
                             enabled = state.canEdit,
                             onClick = {
-                                if (state.canEdit) onPreviewChange(preview.copy(accentIndex = index))
+                                if (state.canEdit) {
+                                    onPreviewChange(preview.copy(accentIndex = index))
+                                    dismissStaleSaved()
+                                }
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -436,7 +467,12 @@ private fun SettingsAppearanceSection(
                     selectedIndex = canvasSelectedIndex,
                     labels = canvasLabels,
                     enabled = state.canEdit,
-                    onSelect = { if (state.canEdit) onPreviewChange(preview.copy(canvasIndex = it)) },
+                    onSelect = {
+                        if (state.canEdit) {
+                            onPreviewChange(preview.copy(canvasIndex = it))
+                            dismissStaleSaved()
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(SettingsRouteSemantics.row("canvas")),
@@ -458,6 +494,7 @@ private fun SettingsAppearanceSection(
                         val current = if (languageIndex >= 0) languageIndex else -1
                         val next = (current + 1).mod(settingsRouteUiLanguages.size)
                         onPreviewChange(preview.copy(languageIndex = next))
+                        dismissStaleSaved()
                     }
                 },
                 chevron = true,
@@ -600,6 +637,7 @@ private fun SettingsSection(
     id: String,
     title: String,
     rows: List<SettingsRouteSearchRow>,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -616,7 +654,9 @@ private fun SettingsSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics { contentDescription = "${row.title}; ${row.destination.name}" }
+                            .semantics {
+                                contentDescription = "${row.title}; ${settingsDestinationLabel(row.destination, chinese)}"
+                            }
                             .padding(tokens.spacing.card),
                         horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                     ) {

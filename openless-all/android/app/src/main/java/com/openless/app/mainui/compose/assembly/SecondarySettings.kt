@@ -86,6 +86,15 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
     }
 }
 
+internal fun previewStatusMessage(status: PreviewStatus, chinese: Boolean): String = when (status) {
+    PreviewStatus.Preview -> if (chinese) "语音、键盘与流水线仅为预览，改动不会生效。" else "Voice, keyboard and pipeline previews only. Changes are not applied."
+    PreviewStatus.ModelUnavailable -> if (chinese) "模型校验暂不可用，预览未生效。" else "Model verification unavailable. Preview not applied."
+    PreviewStatus.ProviderUnavailable -> if (chinese) "提供方改动暂不可用，未保存任何内容。" else "Provider changes unavailable. Nothing was saved."
+    PreviewStatus.PermissionGranted -> if (chinese) "麦克风权限已授予，预览未生效。" else "Microphone permission granted. Preview not applied."
+    PreviewStatus.PermissionDenied -> if (chinese) "麦克风权限被拒绝，重试或检查系统设置。" else "Microphone permission denied. Retry or check system settings."
+    PreviewStatus.PermissionUnavailable -> if (chinese) "无法申请麦克风权限，请检查系统设置。" else "Cannot request microphone permission. Check system settings."
+}
+
 private fun unavailableDestinationTitle(entry: SettingsEntry, chinese: Boolean): String = when (entry) {
     SettingsEntry.Typing -> if (chinese) "打字设置" else "Typing"
     SettingsEntry.Installation -> if (chinese) "添加键盘" else "Installation"
@@ -177,7 +186,7 @@ internal fun SecondarySettings(
                 }
             },
         ) {
-            Feedback(session.status.message)
+            Feedback(previewStatusMessage(session.status, chinese))
             SettingsSecondaryScreen(
                 state = session.state,
                 query = query,

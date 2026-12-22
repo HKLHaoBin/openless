@@ -119,7 +119,7 @@ fun StyleRoute(
                 style = tokens.typography.footnote.copy(color = tokens.colors.error),
             )
         }
-        StyleRouteContent(state, onIntent, Modifier.weight(1f))
+        StyleRouteContent(state, onIntent, Modifier.weight(1f), chinese)
         // The dock is an overlay owner. Keep this reserved tail in every content state
         // so route entry and loading/error transitions cannot jump under the dock.
         if (reserveDockClearance) Spacer(
@@ -135,11 +135,12 @@ private fun StyleRouteContent(
     state: StyleRouteState,
     onIntent: (StyleRouteIntent) -> Unit,
     modifier: Modifier,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val content = state.content) {
         StyleRouteContent.Loading -> BasicText(
-            text = "Loading styles…",
+            text = if (chinese) "正在加载风格…" else "Loading styles…",
             modifier = modifier
                 .testTag(StyleRouteSemantics.LOADING)
                 .padding(vertical = tokens.spacing.card),
@@ -150,22 +151,28 @@ private fun StyleRouteContent(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             BasicText(
-                text = "Could not load styles: ${content.message}",
+                text = (if (chinese) "无法加载风格：" else "Could not load styles: ") + content.message,
                 style = tokens.typography.footnote,
             )
             OpenLessSemanticButton(
-                label = "Retry",
-                state = OpenLessComponentState(contentDescription = "Retry loading styles"),
+                label = if (chinese) "重试" else "Retry",
+                state = OpenLessComponentState(
+                    contentDescription = if (chinese) "重试加载风格" else "Retry loading styles",
+                ),
                 onClick = { onIntent(StyleRouteIntent.Retry) },
             )
         }
         is StyleRouteContent.Unavailable -> BasicText(
-            text = "Unavailable: ${content.reason}",
+            text = (if (chinese) "暂不可用：" else "Unavailable: ") + content.reason,
             modifier = modifier.testTag(StyleRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
         is StyleRouteContent.Empty -> BasicText(
-            text = if (content.total == 0) "No styles yet." else "No styles match this search.",
+            text = if (content.total == 0) {
+                if (chinese) "暂无风格。" else "No styles yet."
+            } else {
+                if (chinese) "没有匹配的风格。" else "No styles match this search."
+            },
             modifier = modifier.testTag(StyleRouteSemantics.EMPTY),
             style = tokens.typography.body,
         )
@@ -173,7 +180,7 @@ private fun StyleRouteContent(
             val items = state.visibleItems
             if (items.isEmpty()) {
                 BasicText(
-                    text = "No styles match this search.",
+                    text = if (chinese) "没有匹配的风格。" else "No styles match this search.",
                     modifier = modifier.testTag(StyleRouteSemantics.EMPTY),
                     style = tokens.typography.body,
                 )
@@ -185,12 +192,16 @@ private fun StyleRouteContent(
                     verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                 ) {
                     items(items, key = { it.id }) { item ->
-                        StyleCard(item, state, onIntent)
+                        StyleCard(item, state, onIntent, chinese)
                     }
                     if (content.page.hasMore) {
                         item(key = "style-bound") {
                             BasicText(
-                                text = "Showing the first ${STYLE_ROUTE_MAX_ITEMS} styles.",
+                                text = if (chinese) {
+                                    "仅显示前 $STYLE_ROUTE_MAX_ITEMS 个风格。"
+                                } else {
+                                    "Showing the first $STYLE_ROUTE_MAX_ITEMS styles."
+                                },
                                 style = tokens.typography.footnote,
                             )
                         }
@@ -206,6 +217,7 @@ private fun StyleCard(
     item: StyleRouteItem,
     state: StyleRouteState,
     onIntent: (StyleRouteIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessGlassSurface(
@@ -219,7 +231,11 @@ private fun StyleCard(
             .semantics {
                 role = Role.Button
                 selected = state.activeStyleId == item.id
-                contentDescription = "${item.name}, ${if (item.enabled) "enabled" else "disabled"}"
+                contentDescription = "${item.name}, ${if (item.enabled) {
+                    if (chinese) "已启用" else "enabled"
+                } else {
+                    if (chinese) "已禁用" else "disabled"
+                } }"
             }
             .padding(tokens.spacing.card),
     ) {
@@ -234,30 +250,43 @@ private fun StyleCard(
                     BasicText(text = item.description, style = tokens.typography.footnote)
                 }
                 BasicText(
-                    text = if (item.enabled) "Enabled" else "Disabled",
+                    text = if (item.enabled) {
+                        if (chinese) "已启用" else "Enabled"
+                    } else {
+                        if (chinese) "已禁用" else "Disabled"
+                    },
                     style = tokens.typography.caption,
                 )
             }
             if (state.editMode) {
                 if (item.removable) {
                     OpenLessSemanticButton(
-                        label = "Remove",
-                        state = OpenLessComponentState(contentDescription = "Remove ${item.name}"),
+                        label = if (chinese) "移除" else "Remove",
+                        state = OpenLessComponentState(
+                            contentDescription = if (chinese) "移除 ${item.name}" else "Remove ${item.name}",
+                        ),
                         modifier = Modifier.testTag(StyleRouteSemantics.remove(item.id)),
                         onClick = { onIntent(StyleRouteIntent.RequestRemoveStyle(item.id)) },
                     )
                 } else {
-                    BasicText(text = "Built-in", style = tokens.typography.caption)
+                    BasicText(
+                        text = if (chinese) "内置" else "Built-in",
+                        style = tokens.typography.caption,
+                    )
                 }
             } else {
                 OpenLessSemanticButton(
-                    label = if (state.activeStyleId == item.id) "In use" else "Use",
+                    label = if (state.activeStyleId == item.id) {
+                        if (chinese) "使用中" else "In use"
+                    } else {
+                        if (chinese) "使用" else "Use"
+                    },
                     state = OpenLessComponentState(
                         selected = state.activeStyleId == item.id,
                         contentDescription = if (state.activeStyleId == item.id) {
-                            "${item.name} in use"
+                            if (chinese) "${item.name} 使用中" else "${item.name} in use"
                         } else {
-                            "Use ${item.name}"
+                            if (chinese) "使用 ${item.name}" else "Use ${item.name}"
                         },
                     ),
                     modifier = Modifier.testTag(StyleRouteSemantics.use(item.id)),
