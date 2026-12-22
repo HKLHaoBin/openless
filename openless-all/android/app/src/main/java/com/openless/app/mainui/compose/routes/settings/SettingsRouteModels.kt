@@ -141,7 +141,11 @@ fun settingsRouteSearchSections(
                     id = "typing",
                     title = "Typing settings",
                     localizedTitle = if (zh) "打字设置" else "Typing settings",
-                    keywords = "typing dictionary layout",
+                    // Review 6470236728 item 2: the original typing manuscript keywords (default
+                    // layout, full pinyin, English, translation output, auto-learning, dictionary
+                    // sync) live only on this row; the shared section-matching algorithm and the
+                    // installation row data are unchanged.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
                     destination = SettingsRowDestination.Typing,
                 ),
             ),

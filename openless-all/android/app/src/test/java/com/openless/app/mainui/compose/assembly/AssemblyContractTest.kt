@@ -382,6 +382,19 @@ class AssemblyContractTest {
             "openEntry = { entry -> openSettings(entry) }",
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
+
+        // Review 6470236728 item 5: SecondarySettings receives the actual selected destination
+        // (`section`) as its first positional argument. A fixed SettingsEntry literal in that
+        // slot would route both the home shortcut and the settings row into the wrong preview;
+        // both entries feed the same openSettings(entry) -> section argument.
+        val secondaryCall = shell.substringAfter("SecondarySettings(").substringBefore(") { preferences = null }")
+        val firstArg = secondaryCall.lineSequence().firstOrNull { it.trim().isNotBlank() }?.trim()?.removeSuffix(",")
+        assertEquals("section", firstArg)
+        assertFalse(secondaryCall.contains("SettingsEntry.Keyboard"))
+        assertFalse(secondaryCall.contains("SettingsEntry.Typing"))
+        assertTrue(shell.contains("openEntry = { entry -> openSettings(entry) }"))
+        assertTrue(shell.contains("onShortcut = { destination -> openSettings(settingsEntryForShortcut(destination)) }"))
+
         assertTrue(source("assembly/SettingsLinks").contains("settingsEntryForRowDestination"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))

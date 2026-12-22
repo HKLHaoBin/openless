@@ -224,6 +224,29 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun doubledDollarInnerClassSuffixParsesAsForeignComponentWithoutMatching() {
+        // Review item 1 (review 6470236728): consecutive `$` characters belong to the class
+        // name, e.g. the foreign service `com.other.ime/.Ime$$Service`. Splitting on every `$`
+        // must not treat a non-empty anonymous suffix piece as an empty invalid segment; the
+        // record parses to Component and the match predicate still rejects this foreign IME.
+        val doubledDollarForeign = "com.other.ime/.Ime\$\$Service"
+        val doubledDollarParsed = parseRegisteredImeComponent(doubledDollarForeign)
+        assertTrue(doubledDollarParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(doubledDollarForeign))
+
+        // A normal nested class and the app's own service still parse cleanly through the same audit.
+        val nestedForeign = "com.other.ime/.Outer\$KeyboardService"
+        assertTrue(parseRegisteredImeComponent(nestedForeign) is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(nestedForeign))
+        assertTrue(matchesRegisteredImeComponent("com.openless.app/.OpenLessImeService"))
+
+        // A structurally empty dollar segment still lands in Invalid before identity comparison.
+        val trailingDollar = "com.other.ime/.Outer\$"
+        assertTrue(parseRegisteredImeComponent(trailingDollar) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(trailingDollar))
+    }
+
+    @Test
     fun combiningMarkInClassNameParsesAsForeignComponentWhileCurrentAndBadValueKeepStatesSeparate() {
         // Review item 8: a combining mark such as U+0301 after `e` in `CaféService` is a valid
         // Java identifier continuation character although it is neither \p{L} nor \p{N}. The

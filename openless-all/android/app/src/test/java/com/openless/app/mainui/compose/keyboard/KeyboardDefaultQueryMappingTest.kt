@@ -240,6 +240,33 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun doubledDollarNestedClassStaysExplicitlyUnavailableThroughProductionQuery() {
+        // Review item 1 (review 6470236728): the doubled-`$` foreign service parses through
+        // the production queryDefault seam and reports Unavailable (an explicit "no") rather
+        // than Unknown, so cancelling the picker while that keyboard remains the default does
+        // not leave the destination guessing. A clean current-app record matches, and a bad
+        // record stays Unknown.
+        setSecureDefault("com.other.ime/.Ime\$\$Service")
+        val foreignQuery = port().queryDefault()
+        assertEquals(AvailabilityState.Unavailable, foreignQuery)
+        val foreignMapped = mappedDefaultState(foreignQuery)
+        assertEquals(AvailabilityState.Unavailable, foreignMapped.keyboard.default)
+        assertFalse(foreignMapped.keyboard.default == AvailabilityState.Unknown)
+
+        // Normal nested-class foreign IME through the same production seam.
+        setSecureDefault("com.other.ime/.Outer\$KeyboardService")
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        // The app's own registered service maps to Available through queryDefault.
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+
+        // A structurally bad record stays Unknown instead of an explicit foreign default.
+        setSecureDefault("com.openless.app/")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
     fun secureSettingsSecurityExceptionKeepsDefaultUnknownAndEnabledIndependent() {
         // Review item 4: the injected SecurityException goes through the production queryDefault
         // seam instead of a hand-built null record. The default slot maps to Unknown; the

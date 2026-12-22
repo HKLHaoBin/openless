@@ -237,6 +237,17 @@ class KeyboardTypingPreferencesReadabilityTest {
         val helperBody = activity.substringAfter("private fun safeBoolean").substringBefore("private val englishUi")
         assertFalse(helperBody.contains("edit()"))
         assertFalse(helperBody.contains("putBoolean"))
+        // Review 6470236728 item 4: the mismatch list starts empty at its field declaration,
+        // ahead of the safeBoolean reads and the onCreate page creation, and it is never cleared
+        // between those reads and the notice judgment. Clearing it before the notice branch
+        // would silence the mixed wrong-type notice even though the source-order checks above
+        // still pass; the stored preferences are rewritten only by each row's own listener.
+        val listDeclared = activity.indexOf("private val mismatchedBooleanKeys = mutableListOf<String>()")
+        val safeBooleanStart = activity.indexOf("private fun safeBoolean")
+        val onCreateStart = activity.indexOf("override fun onCreate")
+        assertTrue(listDeclared in 0 until safeBooleanStart)
+        assertTrue(listDeclared in 0 until onCreateStart)
+        assertFalse(Regex("mismatchedBooleanKeys\\.clear\\(\\)").containsMatchIn(activity))
         // Review item 8: the notice block runs only after safeBoolean has recorded its mismatched
         // keys. The `add(key)` call sits ahead of the notice branch in source order; a notice
         // built before the mismatch list was populated (or a helper that rewrote the stored value)

@@ -386,6 +386,17 @@ class SettingsRouteContractTest {
                 assertEquals(SettingsRowDestination.Installation, installRows.first().destination)
                 assertNotEquals(SettingsRowDestination.Typing, installRows.first().destination)
             }
+
+            // Review 6470236728 item 2: each original-manuscript typing keyword reaches only the
+            // Typing row; none of these install-oriented queries or unrelated rows steals it.
+            listOf(
+                "默认布局", "全拼", "英文", "翻译输出", "自动学习", "词库同步",
+            ).forEach { typingQuery ->
+                val typingRows = settingsRouteSearchSections(snapshot, typingQuery).input
+                assertEquals("typing query '$typingQuery' must match exactly one row", 1, typingRows.size)
+                assertEquals(SettingsRowDestination.Typing, typingRows.first().destination)
+                assertNotEquals(SettingsRowDestination.Installation, typingRows.first().destination)
+            }
         }
 
         withLocale(Locale.ENGLISH) {
@@ -396,6 +407,15 @@ class SettingsRouteContractTest {
             val enTyping = settingsRouteSearchSections(snapshot, "Typing settings")
             assertEquals(1, enTyping.input.size)
             assertEquals(SettingsRowDestination.Typing, enTyping.input.first().destination)
+
+            // Review 6470236728 item 2: English manuscript keywords reach the same Typing row.
+            listOf("layout", "full pinyin", "english", "translation output", "auto-learning", "dictionary sync")
+                .forEach { typingQuery ->
+                    val typingRows = settingsRouteSearchSections(snapshot, typingQuery).input
+                    assertEquals("typing query '$typingQuery' must match exactly one row", 1, typingRows.size)
+                    assertEquals(SettingsRowDestination.Typing, typingRows.first().destination)
+                    assertNotEquals(SettingsRowDestination.Installation, typingRows.first().destination)
+                }
         }
 
         // A query unrelated to any input row leaves the input section empty.

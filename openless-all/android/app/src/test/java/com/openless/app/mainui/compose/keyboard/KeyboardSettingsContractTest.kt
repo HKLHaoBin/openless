@@ -256,6 +256,58 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun pickerAndNativeSettingsLaunchFollowSameBusyReturnFailureAndRefreshBoundary() {
+        // Review 6470236728 item 3: the default-IME picker (ChooseDefaultKeyboard) and the
+        // native settings entry (OpenKeyboardSettings) share the same busy/pending/return
+        // boundary as the system portal. A successful launch arms busy and records the pending
+        // action; the return consumes it once, clears busy and emits the requery effect; a
+        // failed launch settles busy, retains the failed action and emits no query; a plain
+        // Refresh leaves busy and pending untouched. The host source contract keeps the
+        // pending-return flag inside the successful-open arm only; this reducer seam covers the
+        // success, failure, cancel/return, repeat-return and plain-refresh ordering for each arm.
+        listOf(
+            KeyboardSettingsIntent.ChooseDefaultKeyboard to KeyboardSettingsEffect.ChooseDefaultKeyboard,
+            KeyboardSettingsIntent.OpenKeyboardSettings to KeyboardSettingsEffect.OpenKeyboardSettings,
+        ).forEach { (intent, effect) ->
+            val idle = KeyboardSettingsState()
+
+            val opened = reduceKeyboardSettings(idle, intent)
+            assertTrue(opened.state.keyboard.openingSystemSettings)
+            assertEquals(intent, opened.state.keyboard.pendingAction)
+            assertEquals(effect, opened.effect)
+
+            val returned = reduceKeyboardSettings(opened.state, KeyboardSettingsIntent.SystemSettingsReturned)
+            assertFalse(returned.state.keyboard.openingSystemSettings)
+            assertNull(returned.state.keyboard.pendingAction)
+            assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
+
+            // A second return callback after settle finds nothing pending; busy stays clear.
+            val secondReturn = reduceKeyboardSettings(returned.state, KeyboardSettingsIntent.SystemSettingsReturned)
+            assertFalse(secondReturn.state.keyboard.openingSystemSettings)
+            assertNull(secondReturn.state.keyboard.pendingAction)
+
+            // Failure arm: busy settles, the pending action is consumed, the failed action is
+            // retained for retry, and no query effect is emitted.
+            val reopened = reduceKeyboardSettings(idle, intent)
+            val failed = reduceKeyboardSettings(
+                reopened.state,
+                KeyboardSettingsIntent.SystemSettingsUnavailable("launch failed", intent),
+            )
+            assertFalse(failed.state.keyboard.openingSystemSettings)
+            assertNull(failed.state.keyboard.pendingAction)
+            assertEquals(intent, failed.state.keyboard.failedAction)
+            assertNull(failed.effect)
+
+            // Plain foreground refresh, distinct from a portal return: query effect only; busy
+            // and pending action survive untouched.
+            val refresh = reduceKeyboardSettings(reopened.state, KeyboardSettingsIntent.Refresh)
+            assertTrue(refresh.state.keyboard.openingSystemSettings)
+            assertEquals(intent, refresh.state.keyboard.pendingAction)
+            assertEquals(KeyboardSettingsEffect.QueryState, refresh.effect)
+        }
+    }
+
+    @Test
     fun retryReplaysOriginalFailedActionWithoutRewritingCapabilityRecord() {
         val failedPicker = keyboardState(
             AvailabilityState.Available,
