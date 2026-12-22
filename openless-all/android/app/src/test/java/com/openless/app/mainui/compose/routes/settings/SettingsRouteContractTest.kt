@@ -461,30 +461,44 @@ class SettingsRouteContractTest {
         assertEquals(AboutSettingsEntry.Licenses, AboutSettingsEntry.fromRouteKey(licenseRows.single().id))
         assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
 
-        // Production forwarding chain (review 6461745257 item 4): the row group's open callback
-        // reaches the route-level onOpenAboutEntry, which the shell binds to openSettings after
-        // the one-time toSettingsEntry mapping. The sink below stands in for the host navigation
-        // callback, but each row click goes through the same production boundary mapping the shell
-        // uses; row navigation never dispatches a SettingsRouteIntent to the reducer. The static
-        // block checks below reject a disconnected empty-lambda binding instead of relying on a
-        // recorder that would keep counting on an empty callback.
+        // Production forwarding chain (review 6461745257 item 4; review 6466396432 item 3): the
+        // row button hands the entry to the AboutSettingsLinks group `open` callback, which is the
+        // route-level `onOpenAboutEntry`; the host shell binds that callback to `openSettings`
+        // after the one-time `toSettingsEntry` mapping. The route callback below mirrors the exact
+        // shell binding expression `{ entry -> openSettings(entry.toSettingsEntry()) }` instead of
+        // a test-local second mapping, so each actual row click walks the same group -> route ->
+        // host boundary the production button uses. Row navigation never dispatches a
+        // SettingsRouteIntent to the reducer; the static block checks below reject a disconnected
+        // empty-lambda binding instead of relying on a recorder that would keep counting on it.
         val recordedSettings = mutableListOf<SettingsEntry>()
         val hostOpenSettings: (SettingsEntry) -> Unit = { recordedSettings += it }
         val routeOnOpenAboutEntry: (AboutSettingsEntry) -> Unit = { entry ->
             hostOpenSettings(entry.toSettingsEntry())
         }
+        // Each actual row opens its own typed destination exactly once: the recorded target must
+        // equal the production `toSettingsEntry()` mapping for that entry, the row's typed
+        // destination must match, and no duplicate target may appear in the ordered navigation.
         allRows.forEach { row ->
-            AboutSettingsEntry.fromRouteKey(row.id)?.let(routeOnOpenAboutEntry)
+            val entry = AboutSettingsEntry.fromRouteKey(row.id)
+            assertNotNull(entry)
+            assertEquals(expectedDestinations[row.id], row.destination)
+            val before = recordedSettings.size
+            routeOnOpenAboutEntry(entry!!)
+            assertEquals(before + 1, recordedSettings.size)
+            assertEquals(entry.toSettingsEntry(), recordedSettings.last())
         }
         assertEquals(allRows.size, recordedSettings.size)
         assertEquals(AboutSettingsEntry.entries.map { it.toSettingsEntry() }, recordedSettings)
+        assertEquals(recordedSettings.size, recordedSettings.distinct().size)
         // The filtered query keeps one recorded navigation for the single matched destination.
         val filteredOpened = mutableListOf<SettingsEntry>()
         val filteredRouteEntry: (AboutSettingsEntry) -> Unit = { entry ->
             filteredOpened.add(entry.toSettingsEntry())
         }
         licenseRows.forEach { row ->
-            AboutSettingsEntry.fromRouteKey(row.id)?.let(filteredRouteEntry)
+            val entry = AboutSettingsEntry.fromRouteKey(row.id)
+            assertNotNull(entry)
+            filteredRouteEntry(entry!!)
         }
         assertEquals(licenseRows.size, filteredOpened.size)
         assertEquals(SettingsEntry.Licenses, filteredOpened.single())
@@ -515,7 +529,9 @@ class SettingsRouteContractTest {
         // Capture the reducer state before the production entry callback, then dispatch through it:
         // the draft and unresolved pending save keep reference, generation and request identity
         // before and after the click and the host-level return navigation (which sends no
-        // SettingsRouteIntent to this reducer).
+        // SettingsRouteIntent to this reducer). After the row chain and the host return the draft
+        // content (edited theme), the non-null pending save request and its generation must still
+        // match the Save issued before navigation.
         val preNavigationDraft = saving.draft
         val preNavigationPending = saving.pendingSave
         recordedSettings.clear()
@@ -529,6 +545,15 @@ class SettingsRouteContractTest {
         assertEquals(savedPending.generation, saving.pendingSave!!.generation)
         assertEquals(savedPending.request, saving.pendingSave!!.request)
         assertEquals(savedDraft, saving.draft)
+        // Returned-to reducer state still holds the edited draft theme and the unresolved save
+        // fence: the row chain and host return must not clear the draft or the pending request.
+        assertEquals(SettingsRouteTheme.DARK, saving.draft!!.theme)
+        assertNotNull(saving.pendingSave)
+        assertEquals(savedPending.generation, saving.pendingSave!!.generation)
+        assertEquals(savedPending.request.expectedRevision, saving.pendingSave!!.request.expectedRevision)
+        assertEquals(savedPending.request.edits, saving.pendingSave!!.request.edits)
+        assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
+        assertFalse(saving.canEdit)
 
         // Restore is the only reducer transition that replaces the draft and pending save; the
         // about row must not dispatch it. The identity fence here documents what a row-path

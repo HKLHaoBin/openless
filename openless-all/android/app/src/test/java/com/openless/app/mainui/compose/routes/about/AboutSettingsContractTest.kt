@@ -452,9 +452,15 @@ class AboutSettingsContractTest {
         // Verify the production mapping directly instead of matching a comment substring: each
         // branch must carry its LicenseSource type and the complete packaged path, and the reader
         // seam must open a classLoader resource for Resource sources and an app asset for Asset
-        // sources (review 6453007979 item 4).
-        val mappingStart = secondary.indexOf("private fun licenseSource(target: LicenseDetail)")
-        val mappingEnd = secondary.indexOf("private fun hasPackagedLicenseSource", mappingStart)
+        // sources (review 6453007979 item 4). The resolver declarations are `internal` in
+        // production (review 6466396432 item 1), so the locator matches the declaration signature
+        // without depending on the visibility modifier; a `private` string would resolve to -1.
+        val licenseDecl = Regex("(?:private|internal|public|protected)?\\s*fun licenseSource\\(target: LicenseDetail\\)")
+            .find(secondary) ?: error("licenseSource declaration not found in SecondarySettings.kt")
+        val mappingStart = licenseDecl.range.first
+        val predicateDecl = Regex("(?:private|internal|public|protected)?\\s*fun hasPackagedLicenseSource\\(")
+            .find(secondary.substring(mappingStart)) ?: error("hasPackagedLicenseSource declaration not found")
+        val mappingEnd = mappingStart + predicateDecl.range.first
         assertTrue(mappingStart >= 0 && mappingEnd > mappingStart)
         val mappingBlock = secondary.substring(mappingStart, mappingEnd)
         assertTrue(mappingBlock.contains("normalized.contains(\"materialkolor\")"))
