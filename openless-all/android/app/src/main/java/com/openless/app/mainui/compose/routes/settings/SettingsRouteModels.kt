@@ -341,6 +341,10 @@ sealed interface SettingsRouteIntent {
         val snapshot: SettingsRouteSnapshot? = null,
         val pendingSave: SettingsRoutePendingSave? = null,
         val uncertain: Boolean = false,
+        // True when this Restore only clears a stale Saved/Idle feedback message and
+        // must leave the current draft, baseline snapshot and pending save fence
+        // untouched. Recreation restores pass false so persisted state is rebuilt.
+        val feedbackOnly: Boolean = false,
     ) : SettingsRouteIntent
 }
 
@@ -476,29 +480,44 @@ fun reduceSettingsRoute(
         )
     }
     is SettingsRouteIntent.Restore -> {
-        // Dismissing feedback clears the feedback only. The current draft stays
-        // intact: retention-day and debug-audio edits made before a definitive
-        // failure are retained for a later retry, and the theme already rolled
-        // back to the authoritative snapshot by the failed Save handler must not
-        // be resurrected. An Uncertain handoff keeps the retained draft behind the
-        // unresolved fence instead of rebuilding anything from the snapshot.
-        SettingsRouteReduction(
-            state.copy(
-                load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
-                baseline = intent.snapshot ?: state.baseline,
-                query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-                draft = intent.draft,
-                feedback = when {
-                    intent.pendingSave != null -> SettingsRouteFeedback.Saving
-                    intent.uncertain -> SettingsRouteFeedback.Uncertain(
-                        "The last settings save is unconfirmed. Reload before editing.",
-                    )
-                    else -> SettingsRouteFeedback.Idle
-                },
-                saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
-                pendingSave = intent.pendingSave,
-            ),
-        )
+        // A feedback-only dismissal (clearing a stale Saved message after a preview
+        // change) rewrites nothing else: the draft, verified baseline snapshot and
+        // pending save fence stay as they are. This prevents a late pre-recomposition
+        // Restore callback from overwriting a newly edited draft or dropping the
+        // pending save, which would otherwise discard the new write and allow a
+        // duplicate submission. Recreation restores keep the full rebuild path.
+        if (intent.feedbackOnly) {
+            SettingsRouteReduction(
+                state.copy(
+                    query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
+                    feedback = SettingsRouteFeedback.Idle,
+                ),
+            )
+        } else {
+            // Dismissing feedback clears the feedback only. The current draft stays
+            // intact: retention-day and debug-audio edits made before a definitive
+            // failure are retained for a later retry, and the theme already rolled
+            // back to the authoritative snapshot by the failed Save handler must not
+            // be resurrected. An Uncertain handoff keeps the retained draft behind the
+            // unresolved fence instead of rebuilding anything from the snapshot.
+            SettingsRouteReduction(
+                state.copy(
+                    load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
+                    baseline = intent.snapshot ?: state.baseline,
+                    query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
+                    draft = intent.draft,
+                    feedback = when {
+                        intent.pendingSave != null -> SettingsRouteFeedback.Saving
+                        intent.uncertain -> SettingsRouteFeedback.Uncertain(
+                            "The last settings save is unconfirmed. Reload before editing.",
+                        )
+                        else -> SettingsRouteFeedback.Idle
+                    },
+                    saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
+                    pendingSave = intent.pendingSave,
+                ),
+            )
+        }
     }
 }
 

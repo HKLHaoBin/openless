@@ -370,7 +370,13 @@ private fun SettingsAppearanceSection(
     // feedback are left untouched.
     val dismissStaleSaved: () -> Unit = {
         if (state.feedback is SettingsRouteFeedback.Saved) {
-            onIntent(SettingsRouteIntent.Restore(state.query, state.draft))
+            onIntent(
+                SettingsRouteIntent.Restore(
+                    query = state.query,
+                    draft = state.draft,
+                    feedbackOnly = true,
+                ),
+            )
         }
     }
 
@@ -551,6 +557,8 @@ private data class SettingsRouteCopy(
     val unconfirmedOutcomeMessage: String,
     val nativeOperationFailedMessage: String,
     val invalidRevisionMessage: String,
+    val invalidRevisionIntegerMessage: String,
+    val invalidRetentionMessage: String,
     val operationNotPerformedMessage: String,
     val conflictMessage: String,
     val noChangesMessage: String,
@@ -604,6 +612,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     unconfirmedOutcomeMessage = "保存结果尚未确认。",
     nativeOperationFailedMessage = "本地操作失败。",
     invalidRevisionMessage = "设置修订版本无效。",
+    invalidRevisionIntegerMessage = "设置修订版本必须是整数。",
+    invalidRetentionMessage = "历史保留天数无效。",
     operationNotPerformedMessage = "本次写入在提交前被拒绝；操作未执行。",
     conflictMessage = "设置已在别处变更。保存此草稿前请先重新加载。",
     noChangesMessage = "没有需要保存的设置更改。",
@@ -655,6 +665,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     unconfirmedOutcomeMessage = "The save outcome is not confirmed.",
     nativeOperationFailedMessage = "A local operation failed.",
     invalidRevisionMessage = "Invalid settings revision.",
+    invalidRevisionIntegerMessage = "The settings revision must be an integer.",
+    invalidRetentionMessage = "History retention days are invalid.",
     operationNotPerformedMessage = "The write was refused before commit; the operation was not performed.",
     conflictMessage = "Settings changed elsewhere. Reload before saving this draft.",
     noChangesMessage = "No settings changes to save.",
@@ -691,6 +703,9 @@ private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): Str
         normalized.contains("verification") || normalized.contains("durability") ->
             copy.unconfirmedOutcomeMessage
         normalized.contains("invalid settings revision") -> copy.invalidRevisionMessage
+        normalized.contains("revision must be an integer") -> copy.invalidRevisionIntegerMessage
+        normalized.contains("invalid history retention") -> copy.invalidRetentionMessage
+        normalized.contains("poisoned") -> copy.operationNotPerformedMessage
         normalized.contains("operation not performed") -> copy.operationNotPerformedMessage
         normalized.contains("operation failed") || normalized.contains("native operation") ->
             copy.nativeOperationFailedMessage
@@ -794,7 +809,13 @@ private fun SettingsFeedback(
                     if (offersReload) {
                         onIntent(SettingsRouteIntent.RetryLoad)
                     } else {
-                        onIntent(SettingsRouteIntent.Restore(state.query, state.draft))
+                        onIntent(
+                            SettingsRouteIntent.Restore(
+                                query = state.query,
+                                draft = state.draft,
+                                feedbackOnly = true,
+                            ),
+                        )
                     }
                 },
             )

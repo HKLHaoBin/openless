@@ -914,6 +914,35 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun feedbackOnlyDismissKeepsDraftBaselineAndPendingSaveFence() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val edited = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val saving = reduceSettingsRoute(edited, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val pending = saving.state.pendingSave
+        require(pending != null)
+
+        // A late stale Saved callback fires after the new draft and pending save exist.
+        val dismissed = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.Restore(
+                query = saving.state.query,
+                draft = saving.state.draft,
+                feedbackOnly = true,
+            ),
+        ).state
+
+        assertEquals(SettingsRouteFeedback.Idle, dismissed.feedback)
+        assertEquals("60", dismissed.draft?.retentionDaysText)
+        assertEquals(SettingsRouteTheme.DARK, dismissed.draft?.theme)
+        assertEquals(snapshot, dismissed.baseline)
+        assertEquals(pending, dismissed.pendingSave)
+        assertEquals(saving.state.saveGeneration, dismissed.saveGeneration)
+    }
+
+    @Test
     fun successfulThemeCommitRetainsPendingNonThemeEditsAtNewRevision() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
         val mixedDays = reduceSettingsRoute(
@@ -1178,7 +1207,8 @@ class SettingsRouteContractTest {
         // the pending-save / unresolved fence path is preserved, not rewritten here.
         assertTrue(source.contains("val dismissStaleSaved: () -> Unit"))
         assertTrue(source.contains("state.feedback is SettingsRouteFeedback.Saved"))
-        assertTrue(source.contains("SettingsRouteIntent.Restore(state.query, state.draft)"))
+        assertTrue(source.contains("SettingsRouteIntent.Restore("))
+        assertTrue(source.contains("feedbackOnly = true"))
         // Row destination semantics resolve to a localized label instead of the internal enum name.
         assertTrue(source.contains("settingsDestinationLabel(row.destination, chinese)"))
         assertFalse(source.contains("row.destination.name"))

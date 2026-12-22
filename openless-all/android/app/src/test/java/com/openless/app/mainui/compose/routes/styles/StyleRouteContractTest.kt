@@ -185,8 +185,12 @@ class StyleRouteContractTest {
 
         assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response", true))
         assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response", false))
+        assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response.", false))
+        assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response.", true))
         assertEquals("native detail", styleRouteReasonCopy("native detail", true))
-        assertEquals("", styleRouteReasonCopy("", true))
+        assertEquals("native detail", styleRouteReasonCopy("native detail", false))
+        assertEquals("风格响应无效。", styleRouteReasonCopy("", true))
+        assertEquals("Invalid style response", styleRouteReasonCopy("", false))
     }
 
     private fun item(id: String, removable: Boolean = true) = StyleRouteItem(
