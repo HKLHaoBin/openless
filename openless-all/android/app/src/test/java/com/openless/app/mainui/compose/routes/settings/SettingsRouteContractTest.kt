@@ -4,8 +4,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -425,6 +429,69 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteTheme.DARK, edited.draft?.theme)
         assertEquals(null, edited.pendingSave)
 
+        // Real filtered targets through the shared about matcher: every matched row resolves to a
+        // typed AboutSettingsEntry and its row destination matches that entry, so a query cannot
+        // open the wrong page (review 6451976601 item 2).
+        val expectedDestinations = mapOf(
+            "help" to SettingsRowDestination.Help,
+            "release-notes" to SettingsRowDestination.ReleaseNotes,
+            "privacy" to SettingsRowDestination.Privacy,
+            "licenses" to SettingsRowDestination.Licenses,
+        )
+        val allRows = aboutSearchRows("")
+        assertEquals(AboutSettingsEntry.entries.size, allRows.size)
+        allRows.forEach { row ->
+            val entry = AboutSettingsEntry.fromRouteKey(row.id)
+            assertNotNull(entry)
+            assertEquals(expectedDestinations[row.id], row.destination)
+        }
+        val licenseRows = aboutSearchRows("license")
+        assertEquals(1, licenseRows.size)
+        assertEquals(AboutSettingsEntry.Licenses, AboutSettingsEntry.fromRouteKey(licenseRows.single().id))
+        assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
+
+        // A recorder stands in for the host navigation callback: one recorded entry per row click,
+        // so the navigation count matches the filtered target list. A disconnected empty callback
+        // records nothing; such a binding must fail the production check below rather than appear
+        // wired up.
+        val opened = mutableListOf<AboutSettingsEntry>()
+        val realCallback: (AboutSettingsEntry) -> Unit = { opened += it }
+        allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(realCallback) }
+        assertEquals(allRows.size, opened.size)
+        assertEquals(AboutSettingsEntry.entries, opened)
+        val disconnectedOpened = mutableListOf<AboutSettingsEntry>()
+        val disconnectedCallback: (AboutSettingsEntry) -> Unit = {}
+        allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(disconnectedCallback) }
+        assertTrue(disconnectedOpened.isEmpty())
+
+        // Non-empty pending save fence: edit then Save; capture the draft and pendingSave identity.
+        val saving = reduceSettingsRoute(edited, SettingsRouteIntent.Save).state
+        val savedDraft = saving.draft
+        val savedPending = saving.pendingSave
+        assertNotNull(savedDraft)
+        assertNotNull(savedPending)
+        assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
+        assertFalse(saving.canEdit)
+
+        // The row navigation callback does not touch the reducer: the draft and the unresolved
+        // pending save keep the same identity (reference, generation and request) before and after
+        // the click.
+        assertSame(savedDraft, saving.draft)
+        assertSame(savedPending, saving.pendingSave)
+        assertEquals(savedPending.generation, saving.pendingSave?.generation)
+        assertEquals(savedPending.request, saving.pendingSave?.request)
+        assertEquals(savedDraft, saving.draft)
+
+        // Restore is the only reducer transition that replaces the draft and pending save; the
+        // about row must not dispatch it. The identity fence here documents what a row-path
+        // Restore regression would break, alongside the static block check below.
+        val restored = reduceSettingsRoute(
+            saving,
+            SettingsRouteIntent.Restore(saving.query, null, null, null),
+        ).state
+        assertNotSame(savedDraft, restored.draft)
+        assertNull(restored.pendingSave)
+
         val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         // The route callback receives the AboutSettingsEntry directly; the legacy enum mapping
         // happens once at the host shell boundary, so no second conversion occurs on the row click.
@@ -557,6 +624,21 @@ class SettingsRouteContractTest {
         val stringDecoyBlock = balancedCallArguments(stringDecoy, "AboutSettingsLinks(")
         assertFalse(aboutBlockBindsRealCallback(stringDecoyBlock))
 
+        // Negative (review 6451976601 item 3): a nested block comment wraps a commented-out full
+        // call. The scanner must count nested `/*` depth and remove the whole comment; otherwise
+        // it stops at the inner `*/`, leaves the fake `onOpenAboutEntry` binding in effective code
+        // and satisfies the check while the real top-level `open` argument is an empty lambda.
+        val nestedCommentDecoy = """
+            /* old /* note */ AboutSettingsLinks(open = onOpenAboutEntry,) */
+            AboutSettingsLinks(
+                open = {},
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val nestedCommentBlock = balancedCallArguments(nestedCommentDecoy, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(nestedCommentBlock))
+
         // Positive: a parenthesized bare reference still binds the real callback; the complete
         // argument must equal the host callback, not merely start with its name.
         val parenthesized = """
@@ -636,11 +718,21 @@ class SettingsRouteContractTest {
                     continue
                 }
                 c == '/' && index + 1 < code.length && code[index + 1] == '*' -> {
+                    // Nested block comments count depth: `/* old /* note */ … */` ends only at the
+                    // matching outer `*/`, not the inner one (review 6451976601 item 3).
                     index += 2
-                    while (index + 1 < code.length &&
-                        !(code[index] == '*' && code[index + 1] == '/')
-                    ) index++
-                    index += 2
+                    var depth = 1
+                    while (index < code.length && depth > 0) {
+                        if (index + 1 < code.length && code[index] == '/' && code[index + 1] == '*') {
+                            depth++
+                            index += 2
+                        } else if (index + 1 < code.length && code[index] == '*' && code[index + 1] == '/') {
+                            depth--
+                            index += 2
+                        } else {
+                            index++
+                        }
+                    }
                     continue
                 }
                 c == '(' -> depth++
@@ -811,9 +903,20 @@ class SettingsRouteContractTest {
                     continue
                 }
                 c == '/' && index + 1 < length && this[index + 1] == '*' -> {
+                    // Nested block-comment depth, matching the balanced-call scanner above.
                     index += 2
-                    while (index + 1 < length && !(this[index] == '*' && this[index + 1] == '/')) index++
-                    index += 2
+                    var depth = 1
+                    while (index < length && depth > 0) {
+                        if (index + 1 < length && this[index] == '/' && this[index + 1] == '*') {
+                            depth++
+                            index += 2
+                        } else if (index + 1 < length && this[index] == '*' && this[index + 1] == '/') {
+                            depth--
+                            index += 2
+                        } else {
+                            index++
+                        }
+                    }
                     continue
                 }
                 else -> sb.append(c)

@@ -58,11 +58,25 @@ internal fun ChildPage(
     // detail layer must not render a second back button, and its back handler is registered only
     // while it is front (review 6449927345 item 2).
     val front = LocalFront.current
+    val tokens = OpenLessTheme.tokens
     Column(Modifier.fillMaxSize()) {
-        if (front) {
-            Row(Modifier.fillMaxWidth()) {
+        // The toolbar row stays composed and measured on the covered source layer so the list
+        // viewport keeps its original height. Omitting the row while covered would grow the list
+        // viewport, clamp the retained scroll offset to a smaller maximum and lose that offset on
+        // return (review 6451976601 item 1). While behind the detail layer the row draws no
+        // button, takes no pointer/keyboard focus and exposes no semantics entry: the foreground
+        // detail layer remains the single back owner; the spacer reserves the same touch-target
+        // height the foreground button would occupy.
+        Row(
+            Modifier.fillMaxWidth().then(
+                if (front) Modifier else Modifier.clearAndSetSemantics { },
+            ),
+        ) {
+            if (front) {
                 OpenLessBackButton { if (dispatcher != null) dispatcher.onBackPressed() else onBack?.invoke() }
                 actions()
+            } else {
+                Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))
             }
         }
         content()
