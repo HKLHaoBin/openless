@@ -2,6 +2,8 @@ package com.openless.app.mainui.compose.keyboard
 
 import android.app.Application
 import android.content.Context
+import java.nio.file.Files
+import java.nio.file.Path
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -138,6 +140,42 @@ class KeyboardTypingPreferencesReadabilityTest {
         assertEquals(PreferenceFieldReadability.ReadFailed, state.hapticReadability)
         assertFalse(state.hapticRowReadable)
         assertEquals(PreferenceFieldReadability.MissingKey, state.cloudPinyinReadability)
+    }
+
+    @Test
+    fun nativeSettingsActivityReadsMirrorRowsThroughSafeBooleanAndNeverRewritesStoredType() {
+        // Review item 6 source-contract guard: the native settings Activity reads every mirrored
+        // boolean row through `safeBoolean`, which catches a mismatched/failing read outside the
+        // Compose launch-site runCatching and falls back to the supplied default. The stored
+        // value is never rewritten from the Activity, so a wrong-type mixed with a normal false
+        // and a missing key keeps its raw stored evidence instead of being coerced to a boolean.
+        val root = locateKeyboardRoot()
+        val activity = root.parent.parent.parent.resolve("kotlin/OpenLessKeyboardSettingsActivity.kt")
+            .readText()
+        val rowKeys = listOf(
+            "key_haptic_enabled",
+            "cloud_pinyin_enabled",
+            "public_dictionary_updates",
+            "english_suggestions_enabled",
+        )
+        rowKeys.forEach { key ->
+            assertTrue("$key must read through safeBoolean", activity.contains("safeBoolean(\"$key\""))
+        }
+        // A direct unguarded getBoolean for a mirrored row would throw at page creation for a
+        // wrong-type store; the guard keeps every mirrored row on the safe helper.
+        assertFalse(Regex("prefs\\.getBoolean\\(\"(?:${rowKeys.joinToString("|")})\"").containsMatchIn(activity))
+        // The mismatched record is only listed for the recoverable notice; the stored preference
+        // is not rewritten, and a missing key keeps its normal default openable entry.
+        assertTrue(activity.contains("mismatchedBooleanKeys.add(key)"))
+        assertTrue(activity.contains("fun safeBoolean(key: String, defaultValue: Boolean): Boolean = try {"))
+    }
+
+    private fun locateKeyboardRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/keyboard") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate keyboard compose source root from $cwd")
     }
 
     @Test

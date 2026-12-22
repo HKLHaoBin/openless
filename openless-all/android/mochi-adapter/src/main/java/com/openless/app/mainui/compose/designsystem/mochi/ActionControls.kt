@@ -1,13 +1,23 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -243,6 +253,48 @@ fun OpenLessListSection(
     )
 }
 
+/**
+ * Keyboard focus and activation wiring for an operable list row. The pinned fork's row only
+ * forwards pointer and accessibility taps; this OpenLess-owned adapter boundary adds a focus
+ * target and key-event activation without touching `vendor/mochi-src`. The clickable condition
+ * matches the fork: a row is operable only when an [onClick] owner is supplied and the row is
+ * [enabled]. A focused operable row activates once on Enter, NumPadEnter, Spacebar or
+ * DirectionCenter: the key-down arms the key, and a non-cancelled matching key-up fires the
+ * retained touch handler; focus loss or a cancelled press clears the arm so the action cannot
+ * trigger twice. Disabled rows stay non-focusable and never activate through the keyboard.
+ */
+@Composable
+private fun rowKeyboardTarget(
+    enabled: Boolean,
+    onClick: (() -> Unit)?,
+): Modifier {
+    val operable = enabled && onClick != null
+    var focused by remember { mutableStateOf(false) }
+    var armed by remember(operable) { mutableStateOf<Key?>(null) }
+    return Modifier
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) armed = null
+        }
+        .onKeyEvent { event ->
+            if (!operable || !focused) return@onKeyEvent false
+            when (event.key) {
+                Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        armed = event.key
+                    }
+                    if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                        armed = null
+                        if (!event.nativeKeyEvent.isCanceled) onClick!!()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable(enabled = operable)
+}
+
 /** OpenLess-owned boundary for the pinned fork's real list row with an explicit click owner. */
 @Composable
 fun OpenLessListActionRow(
@@ -258,7 +310,9 @@ fun OpenLessListActionRow(
 ) {
     MochiListRow(
         title = title,
-        modifier = modifier.then(semanticsModifier),
+        modifier = modifier
+            .then(semanticsModifier)
+            .then(rowKeyboardTarget(enabled = enabled, onClick = onClick)),
         onClick = onClick,
         subtitle = subtitle,
         value = value,

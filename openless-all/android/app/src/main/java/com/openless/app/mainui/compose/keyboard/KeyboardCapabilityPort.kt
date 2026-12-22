@@ -136,12 +136,17 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
     val packageName = component.packageName
     val className = component.className
     // Structural audit on top of the framework split: a flattened component must name one
-    // non-empty package and one class part with no embedded extra slash. Records such as
-    // `/.OpenLessImeService` (empty package) and `com.openless.app/foo/bar` (class part
-    // carries an additional separator) parse through the framework but are not a valid
-    // package/class pair, so they land in [Invalid] rather than reaching identity comparison.
+    // non-empty package and one non-empty class segment with no embedded extra slash. The
+    // framework's short-class expansion (`.<Class>`) prepends the package, so a class part
+    // that still ends in a bare dot (`com.openless.app/.`) or carries an empty segment after
+    // the expansion (`com.openless.app/..OpenLessImeService`) does not name a real class and
+    // must be rejected before identity comparison. Records such as `/.OpenLessImeService`
+    // (empty package) and `com.openless.app/foo/bar` (class part carries an additional
+    // separator) parse through the framework but are not a valid package/class pair, so they
+    // land in [Invalid] rather than reaching identity comparison.
     if (packageName.isEmpty() || className.isEmpty() || className.contains('/') ||
-        packageName.contains(Regex("\\s")) || className.contains(Regex("\\s"))
+        packageName.contains(Regex("\\s")) || className.contains(Regex("\\s")) ||
+        className.endsWith('.') || className.contains("..")
     ) {
         return ImeComponentParseResult.Invalid
     }

@@ -93,6 +93,8 @@ class KeyboardDefaultQueryMappingTest {
             "/.OpenLessImeService",
             "com.openless.app/foo/bar",
             "com.openless.app:OpenLessImeService",
+            "com.openless.app/.",
+            "com.openless.app/..OpenLessImeService",
             "",
         )
         badRecords.forEach { record ->
@@ -103,6 +105,31 @@ class KeyboardDefaultQueryMappingTest {
                 port().queryDefault(),
             )
         }
+    }
+
+    @Test
+    fun queryDefaultReportsUnknownYesAndNoThroughPageReduction() {
+        // Unknown: no stored record, so neither Available nor Unavailable may be claimed.
+        setSecureDefault(null)
+        val unknownQuery = port().queryDefault()
+        assertEquals(AvailabilityState.Unknown, unknownQuery)
+        val unknownMapped = mappedDefaultState(unknownQuery)
+        assertEquals(AvailabilityState.Unknown, unknownMapped.keyboard.default)
+
+        // Yes: the app's own canonical component parses cleanly and matches the registered IME.
+        setSecureDefault("com.openless.app/com.openless.app.OpenLessImeService")
+        val yesQuery = port().queryDefault()
+        assertEquals(AvailabilityState.Available, yesQuery)
+        val yesMapped = mappedDefaultState(yesQuery)
+        assertEquals(AvailabilityState.Available, yesMapped.keyboard.default)
+
+        // No: a cleanly parsed foreign keyboard reports an explicit Unavailable, not Unknown.
+        setSecureDefault("com.other.ime/com.other.ime.OtherKeyboard")
+        val noQuery = port().queryDefault()
+        assertEquals(AvailabilityState.Unavailable, noQuery)
+        val noMapped = mappedDefaultState(noQuery)
+        assertEquals(AvailabilityState.Unavailable, noMapped.keyboard.default)
+        assertFalse(noMapped.keyboard.default == AvailabilityState.Unknown)
     }
 
     @Test

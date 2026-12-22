@@ -95,6 +95,26 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun emptyClassSegmentAfterShortNameExpansionIsRejectedBeforeIdentityComparison() {
+        // After the framework's short-class expansion, a class part that still ends in a bare
+        // dot (`com.openless.app/.`) or that carries an empty segment (`com.openless.app/..OpenLessImeService`)
+        // does not name a real class. Such records must land in Invalid and reach the identity
+        // predicate never; the production queryDefault path maps them to Unknown, not to a
+        // non-default Unavailable record.
+        val emptySegmentRecords = listOf(
+            "com.openless.app/.",
+            "com.openless.app/..OpenLessImeService",
+        )
+        emptySegmentRecords.forEach { record ->
+            assertTrue(
+                "$record should be Invalid",
+                parseRegisteredImeComponent(record) is ImeComponentParseResult.Invalid,
+            )
+            assertFalse(matchesRegisteredImeComponent(record))
+        }
+    }
+
+    @Test
     fun packageOrClassWhitespaceIsRejectedBeforeIdentityComparison() {
         // A class part that is only a space (`com.openless.app/ `) or carries embedded
         // whitespace, and a package part carrying whitespace, must land in Invalid instead of

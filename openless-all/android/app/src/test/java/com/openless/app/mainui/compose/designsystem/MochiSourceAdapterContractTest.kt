@@ -255,6 +255,22 @@ class MochiSourceAdapterContractTest {
             "MochiSegmentedControl(", "MochiListRow(", "MochiSwitch(",
             "fun OpenLessSegmentedControl(", "fun OpenLessListRow(", "fun OpenLessSwitch(",
         )
+        // Review item 2: the adapter-boundary action row adds its own keyboard focus target and
+        // key-event activation on top of the pinned fork's pointer/accessibility tap; the
+        // operable condition matches the fork (onClick owner supplied and enabled), disabled
+        // rows stay non-focusable, and the arm clears on focus loss or a cancelled press.
+        val rowTarget = actionsSource.substringAfter("private fun rowKeyboardTarget(").substringBefore("@Composable\nfun OpenLessListActionRow(")
+        rowTarget.requireParts(
+            "val operable = enabled && onClick != null",
+            "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
+            "event.nativeKeyEvent.repeatCount == 0",
+            "armed = null",
+            "if (!event.nativeKeyEvent.isCanceled) onClick!!()",
+            ".focusable(enabled = operable)",
+            "if (!focused) armed = null",
+        )
+        assertFalse(rowTarget.contains(".clickable(") || rowTarget.contains(".pointerInput(") ||
+            rowTarget.contains("detectTapGestures"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 }
