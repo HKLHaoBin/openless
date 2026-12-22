@@ -343,6 +343,15 @@ class AssemblyContractTest {
         assertTrue(guard in 0 until chrome.indexOf("Column("))
         assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
         assertTrue(shell.contains("if (!covered) ComposeHostChrome(state, onIntent, secondary = true)"))
+        // Review 6461745257 item 3: a retained source layer keeps composition and list state, but
+        // its recovery notice chrome stays gated on the foreground `primary` flag; the covered
+        // source must not render an interactive notice. The source LocalFront flag excludes the
+        // covered page from focus and traversal. Scroll-offset preservation/restoration on cover
+        // and return depends on an app-layer seam that does not exist yet; it is recorded as a
+        // blocker in the PR comment rather than asserted as covered here.
+        assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
+        assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
+        assertTrue(stage.contains("CompositionLocalProvider(LocalFront provides (front && !open))"))
         assertTrue(source("assembly/SecondarySettings").contains("open = developer && renderer && !overlay"))
     }
 

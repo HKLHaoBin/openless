@@ -11,6 +11,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.openless.app.mainui.screens.MainUiCopy
 import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.LicenseSource
+import com.openless.app.mainui.compose.assembly.hasPackagedLicenseSource
+import com.openless.app.mainui.compose.assembly.licenseSource
 
 /**
  * Static contract for the Issue #74 Help & about destinations: typed entry keys,
@@ -374,16 +377,34 @@ class AboutSettingsContractTest {
         val spacerIndex = frame.indexOf("Spacer(")
         assertTrue(elseIndex >= 0)
         assertTrue(spacerIndex > elseIndex)
-        // The Spacer must not itself be guarded by another `if (front)`: a second guard would drop
-        // the reserved height on the background branch while the source string still matched.
-        val beforeSpacer = frame.substring(0, spacerIndex)
-        assertFalse(beforeSpacer.lastIndexOf("if (front)") > beforeSpacer.lastIndexOf("} else {"))
-        // The background Spacer must not be wrapped by a second foreground guard in either spelling:
-        // a direct `if (front)` or the `LocalFront.current` read would drop the reserved touch-target
-        // height on the covered source layer and clamp the retained end-of-list offset on return
-        // (review 6458108472 item 2). The Spacer sits in the retained `else` branch only.
-        assertFalse(beforeSpacer.lastIndexOf("if (LocalFront.current)") > beforeSpacer.lastIndexOf("} else {"))
-        assertFalse(beforeSpacer.contains("LocalFront.current"))
+        // Only the retained background `else` branch must stay free of a foreground guard. The
+        // frame top legitimately reads `val front = LocalFront.current` (AssemblyFrame.kt:60)
+        // before the Row, so the whole prefix before the Spacer must not be inspected; that read
+        // belongs to the foreground toolbar setup, not the background branch (review 6461745257
+        // item 2). The Spacer must not itself be guarded by another `if (front)`: a second guard
+        // would drop the reserved height on the background branch while the source string still
+        // matched.
+        val backgroundBranch = frame.substring(elseIndex, spacerIndex)
+        assertFalse(backgroundBranch.contains("LocalFront.current"))
+        assertFalse(backgroundBranch.lastIndexOf("if (front)") > backgroundBranch.lastIndexOf("} else {"))
+        // Negative fixture: a background placeholder wrapped in a foreground LocalFront guard must
+        // be detected by the branch-scoped check; the current implementation keeps the Spacer in the
+        // plain else branch without such a guard.
+        val guardedFixture = """
+            Row(
+                if (front) {
+                    OpenLessBackButton {}
+                } else {
+                    if (LocalFront.current) {
+                        Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))
+                    }
+                }
+            )
+        """
+        val guardedElse = guardedFixture.indexOf("} else {")
+        val guardedSpacer = guardedFixture.indexOf("Spacer(")
+        val guardedBranch = guardedFixture.substring(guardedElse, guardedSpacer)
+        assertTrue(guardedBranch.contains("LocalFront.current"))
         // The retained source-layer ChildPage (list) and the destination-layer ChildPage (detail)
         // are distinct: the list page keeps its toolbar/spacer height behind the detail layer, while
         // the detail ChildPage owns its own back action and sits above the retained source subtree.
@@ -490,55 +511,57 @@ class AboutSettingsContractTest {
         val models = aboutRoot.resolve("AboutSettingsModels.kt").readText()
         assertTrue(models.contains("retryable = false"))
 
-        // Runtime coverage under the actual production mapping rule: a read failure on the first
-        // attempt reaches a retryable Failed state, and a second successful read recovers to Ready
-        // for both the Resource-mapped MaterialKolor notice and the Asset-mapped librime notice.
+        // Runtime coverage through the real production mapping (review 6461745257 item 5): the
+        // resolver receives the production hasPackagedLicenseSource predicate, so the test and the
+        // production reader share the same licenseSource rule instead of a test-side name matcher.
+        // A read failure on the first attempt reaches a retryable Failed state, and a second
+        // successful read recovers to Ready for both the Resource-mapped MaterialKolor notice and
+        // the Asset-mapped librime notice.
         val attributions = LicenseAttributions.current
-        // Build the packaged-source predicate from the production mapping rule parsed above
-        // instead of copying the library names a second time in the test: the same condition
-        // substrings in licenseSource gate both the Resource-mapped MaterialKolor notice and the
-        // Asset-mapped librime notice, so the pairing assertions above catch a swapped production
-        // return (review 6455326377 item 6).
-        val productionSourceMapped: (LicenseDetail) -> Boolean = { detail ->
-            val key = detail.textKey
-            val kolorCondition = mappingBlock.contains("normalized.contains(\"materialkolor\")") ||
-                mappingBlock.contains("normalized.contains(\"material-color\")")
-            val rimeCondition = mappingBlock.contains("normalized.contains(\"librime\")")
-            (kolorCondition && (key.contains("materialkolor") || key.contains("material-color"))) ||
-                (rimeCondition && key.contains("librime"))
-        }
         val kolorDetail = attributions.details.first { it.name == "MaterialKolor" }
+        val kolorSource = licenseSource(kolorDetail)
+        assertNotNull(kolorSource)
+        assertTrue(kolorSource is LicenseSource.Resource)
+        assertEquals("META-INF/openless-mochi/LICENSE-MaterialKolor.txt", (kolorSource as LicenseSource.Resource).path)
+        assertTrue(hasPackagedLicenseSource(kolorDetail))
         var kolorReads = 0
         val kolorFlaky = LicenseDetailLoad.LicenseTextReader {
             kolorReads++
             if (kolorReads == 1) null else "MaterialKolor packaged notice body."
         }
-        val kolorFirst = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionSourceMapped)
+        val kolorFirst = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, ::hasPackagedLicenseSource)
         assertTrue(kolorFirst is LicenseDetailLoad.Failed)
-        val kolorRecovered = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionSourceMapped)
+        val kolorRecovered = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, ::hasPackagedLicenseSource)
         assertTrue(kolorRecovered is LicenseDetailLoad.Ready)
         assertTrue((kolorRecovered as LicenseDetailLoad.Ready).text.contains("MaterialKolor packaged notice body."))
 
         val rimeDetail = attributions.details.first { it.name == "librime" }
+        val rimeSource = licenseSource(rimeDetail)
+        assertNotNull(rimeSource)
+        assertTrue(rimeSource is LicenseSource.Asset)
+        assertEquals("rime/librime-LICENSE", (rimeSource as LicenseSource.Asset).path)
+        assertTrue(hasPackagedLicenseSource(rimeDetail))
         var rimeReads = 0
         val rimeFlaky = LicenseDetailLoad.LicenseTextReader {
             rimeReads++
             if (rimeReads == 1) "   " else "librime packaged notice body."
         }
-        val rimeFirst = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionSourceMapped)
+        val rimeFirst = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, ::hasPackagedLicenseSource)
         assertTrue(rimeFirst is LicenseDetailLoad.Failed)
-        val rimeRecovered = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionSourceMapped)
+        val rimeRecovered = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, ::hasPackagedLicenseSource)
         assertTrue(rimeRecovered is LicenseDetailLoad.Ready)
         assertTrue((rimeRecovered as LicenseDetailLoad.Ready).text.contains("librime packaged notice body."))
 
-        // An unmapped recorded library still resolves to a non-retryable unavailable failure; no
-        // packaged source exists for it, so retry cannot recover the notice.
+        // An unmapped recorded library still resolves to a non-retryable unavailable failure; the
+        // production predicate reports no packaged source for it, so retry cannot recover the notice.
         val unmappedDetail = attributions.details.first { it.name == "sherpa-onnx" }
+        assertFalse(hasPackagedLicenseSource(unmappedDetail))
         val unmapped = LicenseDetailLoad.resolve(
             unmappedDetail,
             attributions,
             LicenseDetailLoad.LicenseTextReader { "ignored" },
-        ) { false }
+            ::hasPackagedLicenseSource,
+        )
         assertTrue(unmapped is LicenseDetailLoad.Failed)
         assertFalse((unmapped as LicenseDetailLoad.Failed).retryable)
 

@@ -242,9 +242,9 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
 }
 
 /** Packaged seam carrying a recorded license notice: a classLoader java resource or an app asset. */
-private sealed interface LicenseSource {
-    data class Resource(val path: String) : LicenseSource
-    data class Asset(val path: String) : LicenseSource
+internal sealed interface LicenseSource {
+    internal data class Resource(val path: String) : LicenseSource
+    internal data class Asset(val path: String) : LicenseSource
 }
 
 /**
@@ -258,7 +258,7 @@ private sealed interface LicenseSource {
  * pinyin-simp, marisa-trie, yaml-cpp, leveldb, opencc and rapidjson have no shipped Compose-readable
  * notice yet; they resolve to a non-retryable unavailable failure instead of a blank or synthesized body.
  */
-private fun licenseSource(target: LicenseDetail): LicenseSource? {
+internal fun licenseSource(target: LicenseDetail): LicenseSource? {
     val normalized = target.textKey
     return when {
         normalized.contains("materialkolor") || normalized.contains("material-color") ->
@@ -270,7 +270,7 @@ private fun licenseSource(target: LicenseDetail): LicenseSource? {
 }
 
 /** True when the attribution maps to a shipped packaged resource or app asset carrying its notice. */
-private fun hasPackagedLicenseSource(target: LicenseDetail): Boolean = licenseSource(target) != null
+internal fun hasPackagedLicenseSource(target: LicenseDetail): Boolean = licenseSource(target) != null
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned
