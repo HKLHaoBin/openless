@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.assembly.toSettingsEntry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
@@ -500,6 +501,32 @@ class SettingsRouteContractTest {
             assertEquals(entry.name, entry.toSettingsEntry().name)
         }
 
+        // End-to-end production forwarding chain (review 6458108472 item 1): the list button's
+        // onClick hands the entry to the AboutSettingsLinks group callback; SettingsRouteContent
+        // forwards the route-level onOpenAboutEntry through unchanged; the host shell binds that
+        // callback to openSettings after the one-time toSettingsEntry mapping. The route-level
+        // callback receives the AboutSettingsEntry directly, so the legacy enum mapping happens only
+        // at the host boundary, never on the row click.
+        val routeContentBlock = balancedCallArguments(source, "SettingsRouteContent(")
+        assertTrue(routeContentBlock.contains("onOpenAboutEntry"))
+        assertFalse(routeContentBlock.contains("onOpenAboutEntry = {}"))
+        val aboutLinksBlock = balancedCallArguments(source, "AboutSettingsLinks(")
+        assertTrue(aboutLinksBlock.contains("open = onOpenAboutEntry"))
+        assertFalse(aboutLinksBlock.contains("open = {}"))
+        // The host openSettings parameter is the SettingsEntry-typed navigation sink; the row-level
+        // entry enum keeps its identity through the boundary mapping (name preserved one-to-one).
+        assertTrue(shell.contains("openSettings: (SettingsEntry) -> Unit"))
+        // The recorded host-boundary mapping must preserve every entry's destination: Help → Help,
+        // ReleaseNotes → ReleaseNotes, Privacy → Privacy, Licenses → Licenses. Read the mapping
+        // function body directly (the declaration has no call parentheses to balance).
+        val linksSource = locateAssemblyRoot().resolve("SettingsLinks.kt").readText()
+        val mappingStart = linksSource.indexOf("fun AboutSettingsEntry.toSettingsEntry")
+        assertTrue(mappingStart >= 0)
+        val mappingBlock = linksSource.substring(mappingStart)
+        AboutSettingsEntry.entries.forEach { entry ->
+            assertTrue(mappingBlock.contains("AboutSettingsEntry.${entry.name} -> SettingsEntry.${entry.name}"))
+        }
+
         // Non-empty pending save fence: edit then Save; capture the draft and pendingSave identity.
         // requireNotNull narrows the nullable pendingSave to a non-null value so the generation
         // and request fields compile under Kotlin null-safety; JUnit assertNotNull alone does not
@@ -737,6 +764,14 @@ class SettingsRouteContractTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/host") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate host source root from $cwd")
+    }
+
+    private fun locateAssemblyRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/assembly") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate assembly source root from $cwd")
     }
 
     /**

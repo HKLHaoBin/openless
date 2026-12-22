@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.openless.app.mainui.screens.MainUiCopy
+import com.openless.app.mainui.compose.assembly.SettingsEntry
 
 /**
  * Static contract for the Issue #74 Help & about destinations: typed entry keys,
@@ -377,6 +378,20 @@ class AboutSettingsContractTest {
         // the reserved height on the background branch while the source string still matched.
         val beforeSpacer = frame.substring(0, spacerIndex)
         assertFalse(beforeSpacer.lastIndexOf("if (front)") > beforeSpacer.lastIndexOf("} else {"))
+        // The background Spacer must not be wrapped by a second foreground guard in either spelling:
+        // a direct `if (front)` or the `LocalFront.current` read would drop the reserved touch-target
+        // height on the covered source layer and clamp the retained end-of-list offset on return
+        // (review 6458108472 item 2). The Spacer sits in the retained `else` branch only.
+        assertFalse(beforeSpacer.lastIndexOf("if (LocalFront.current)") > beforeSpacer.lastIndexOf("} else {"))
+        assertFalse(beforeSpacer.contains("LocalFront.current"))
+        // The retained source-layer ChildPage (list) and the destination-layer ChildPage (detail)
+        // are distinct: the list page keeps its toolbar/spacer height behind the detail layer, while
+        // the detail ChildPage owns its own back action and sits above the retained source subtree.
+        val listChildPage = secondary.indexOf("ChildPage(onBack = close, popsPage = true)")
+        val detailChildPage = secondary.indexOf("ChildPage(onBack = ::onDetailBack, popsPage = true)")
+        assertTrue(listChildPage >= 0 && detailChildPage > listChildPage)
+        assertTrue(secondary.contains("ShellLevel(open = selectedLicense != null, push = true, source = {"))
+        assertTrue(secondary.contains("val detail = selectedLicense ?: return@ShellLevel"))
         // The licenses list renders both the acknowledgment section and the third-party library
         // section, so the end-of-list library rows and their final divider remain part of the
         // retained source list.
@@ -429,9 +444,28 @@ class AboutSettingsContractTest {
         assertTrue(mappingBlock.contains("normalized.contains(\"librime\")"))
         assertTrue(mappingBlock.contains("LicenseSource.Asset(\"rime/librime-LICENSE\")"))
         assertTrue(mappingBlock.contains("else -> null"))
-        // Pairing guard: the Resource seam serves MaterialKolor only and the Asset seam serves
-        // librime only; swapping the two production return values would open the wrong packaged
-        // file for the component (review 6455326377 item 6).
+        // Pairing guard: each production branch binds its LicenseSource type to the complete
+        // packaged path for its own component. The Resource seam serves MaterialKolor only and the
+        // Asset seam serves librime only; swapping the two return expressions would still type-check
+        // and pair each type with a path, yet would open the other component's notice (review
+        // 6458108472 item 3). Parse each branch's condition together with its return expression so a
+        // swapped Resource/Asset return cannot pass.
+        data class LicenseBranch(val condition: String, val sourceType: String, val path: String)
+        val branches = Regex(
+            """normalized\.contains\("([^"]+)"\)\s*(?:\|\|\s*normalized\.contains\("([^"]+)"\))?\s*->\s*LicenseSource\.(Resource|Asset)\("([^"]+)"\)""",
+        ).findAll(mappingBlock).map { match ->
+            val condition = listOfNotNull(match.groupValues[1], match.groupValues[2])
+            LicenseBranch(condition.joinToString("|"), match.groupValues[3], match.groupValues[4])
+        }.toList()
+        assertEquals(2, branches.size)
+        val kolorBranch = branches.first { it.condition.contains("materialkolor") || it.condition.contains("material-color") }
+        val rimeBranch = branches.first { it.condition.contains("librime") }
+        assertEquals("Resource", kolorBranch.sourceType)
+        assertEquals("META-INF/openless-mochi/LICENSE-MaterialKolor.txt", kolorBranch.path)
+        assertEquals("Asset", rimeBranch.sourceType)
+        assertEquals("rime/librime-LICENSE", rimeBranch.path)
+        // Cross-pair negatives: the Resource branch must not carry the librime asset path and the
+        // Asset branch must not carry the MaterialKolor resource path.
         assertFalse(mappingBlock.contains("LicenseSource.Resource(\"rime/librime-LICENSE\")"))
         assertFalse(mappingBlock.contains("LicenseSource.Asset(\"META-INF/openless-mochi/LICENSE-MaterialKolor.txt\")"))
         assertEquals(2, Regex("LicenseSource\\.(Resource|Asset)\\(").findAll(mappingBlock).count())
