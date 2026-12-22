@@ -3,7 +3,15 @@ package com.openless.app.mainui.compose.assembly
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.focus.FocusProperties
 import androidx.compose.ui.focus.FocusRequester
+import com.openless.app.mainui.compose.bridge.ConnectionState
+import com.openless.app.mainui.compose.bridge.Issue14UiError
+import com.openless.app.mainui.compose.bridge.Issue14UiState
+import com.openless.app.mainui.compose.bridge.LifecycleState
+import com.openless.app.mainui.compose.host.ComposeHostState
+import com.openless.app.mainui.compose.host.HostConnectionNotice
 import com.openless.app.mainui.compose.navigation.FabRoute
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationRoute
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.settings.*
 import com.openless.app.mainui.compose.secondary.vocabulary.*
@@ -360,6 +368,70 @@ class AssemblyContractTest {
         assertTrue(stage.contains("if (!open || (slide?.fraction ?: 0f) > 0f) child.place(0, 0)"))
         assertTrue(stage.contains("Box(Modifier.fillMaxSize().focusRequester(childFocus).focusGroup().pointerInput(Unit) {}"))
         assertTrue(source("assembly/SecondarySettings").contains("open = developer && renderer && !overlay"))
+    }
+
+    @Test
+    fun retainedSettingsSourceKeepsViewportAndShieldsNoticeAcrossCoverCancelAndCommit() {
+        val root = generateSequence(Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .first { Files.isDirectory(it) }
+        fun source(path: String) = Files.readString(root.resolve("$path.kt")).replace("\r\n", "\n")
+        val shell = source("host/ComposeMochiShell")
+        val stage = source("assembly/ShellNavigation")
+        val frame = source("assembly/AssemblyFrame")
+        val secondary = source("assembly/SecondarySettings")
+
+        // Review 6469512326 item 1: compare the two recovery-notice states at the host-state level.
+        // The idle bridge carries no notice; a failed bridge derives a non-null unavailable
+        // notice through the real HostRecovery extension rather than a test-local fixture.
+        val settingsNavigation = PrimaryNavigationState(route = PrimaryNavigationRoute.Settings)
+        val noNotice = ComposeHostState(primaryNavigation = settingsNavigation)
+        val noticeBridge = Issue14UiState(
+            lifecycle = LifecycleState.STARTED,
+            connection = ConnectionState.FAILED,
+            error = Issue14UiError.NativeUnavailable,
+        )
+        val withNotice = ComposeHostState(bridge = noticeBridge, primaryNavigation = settingsNavigation)
+        assertEquals(null, noNotice.connectionNotice)
+        assertNotNull(withNotice.connectionNotice)
+        assertEquals(HostConnectionNotice.UNAVAILABLE, withNotice.connectionNotice)
+
+        // The retained source keeps its SettingsRoute body and list state composed; the recovery
+        // chrome mounts only while the source is foreground (showRecovery = primary && !fabMenuOpen),
+        // so a covered source never renders an operable background notice.
+        assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
+        assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
+
+        // Half-swipe cancellation and full commit are the two ShellLevel return branches. A cancel
+        // finishes with commit = false and never pops the retained source; a commit finishes
+        // through the edge-back decision. The retained source child stays placed whenever the open
+        // layer has any visible fraction (or while closed), so its list subtree survives the cover.
+        val cancel = stage.substringAfter("finally {").substringBefore("/**")
+        assertTrue(cancel.contains("owner.finish(page, commit = false)"))
+        assertFalse(cancel.contains("controller.end(") || cancel.contains("dispatcher.onBackPressed()"))
+        assertTrue(stage.contains("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)"))
+        assertTrue(stage.contains("if (!open || (slide?.fraction ?: 0f) > 0f) child.place(0, 0)"))
+
+        // The ChildPage toolbar reserves its touch-target height as a spacer while covered, so the
+        // retained list viewport keeps its original height; the list-level scroll state outlives the
+        // detail/list swap on the about secondary pages instead of rebuilding from the top.
+        val spacer = frame.substringAfter("Row(")
+        assertTrue(spacer.contains("if (front)"))
+        assertTrue(spacer.contains("Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))"))
+        assertTrue(secondary.contains("val listScroll = rememberScrollState()"))
+
+        // The destination full-size hit surface shields the retained source from pointer events;
+        // LocalFront excludes the covered source from focus and traversal, so the background notice
+        // cannot take focus, clicks or keyboard activation.
+        assertTrue(stage.contains("CompositionLocalProvider(LocalFront provides (front && !open))"))
+        assertTrue(stage.contains("Box(Modifier.fillMaxSize().focusRequester(childFocus).focusGroup().pointerInput(Unit) {}"))
+
+        // The mounted chrome's only action returns to Views; behind the open destination that
+        // button is unreachable through the shielded source layer.
+        val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
+        val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
+        assertTrue(guard in 0 until chrome.indexOf("Column("))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
     }
 
     @Test fun productionEdgesAndCredentialRejectionStayConnected() {
