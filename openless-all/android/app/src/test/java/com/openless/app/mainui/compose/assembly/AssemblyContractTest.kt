@@ -282,7 +282,13 @@ class AssemblyContractTest {
         val switch = shell.substringAfter("private fun ComposeMochiShellContent(").substringBefore("private fun PrimaryContent(")
         assertTrue(switch.substringBefore("when {").contains("val wordList = rememberSaveableStateHolder()"))
         assertTrue(switch.contains("VocabularyPage(state, entry, refresh) { words = null; refresh() }"))
-        assertTrue(switch.substringAfter("PrimaryBack(state, onIntent)").contains("{ preferences = it }, wordList)"))
+        // PrimaryContent receives the openSettings callback as its own named argument;
+        // the wordList holder follows it, then the appearance preview and its change
+        // callback. Parse the real call arguments instead of a stale collapsed form.
+        val primaryCall = switch.substringAfter("PrimaryBack(state, onIntent)").substringAfter("PrimaryContent(")
+        assertTrue(primaryCall.contains("{ preferences = it },"))
+        assertTrue(primaryCall.contains("wordList,"))
+        assertTrue(primaryCall.contains("appearancePreview.value,"))
         val words = shell.substringAfter("PrimaryRouteId.VOCABULARY -> key(").substringBefore("GlobalDockAndFab(")
         assertTrue(words.contains("val placeholder = state.bridge.vocabularyLoading"))
         assertTrue(words.contains("initialScrollPosition = initial"))
@@ -360,7 +366,10 @@ class AssemblyContractTest {
         assertTrue(primary.contains("modifier.focusRequester(targets[index])"))
         assertTrue(primary.contains(".focusProperties { fabTraversal(targets, index) }"))
         val routeFab = portal.substringAfter("FabAction(").substringBefore(") {")
-        assertTrue(routeFab.contains("label = label,"))
+        // The FAB label is localized per route before the call; the named argument
+        // passes `localizedLabel`, not the raw `label` parameter. Verify the real
+        // named argument while keeping the targets/index wiring assertions.
+        assertTrue(routeFab.contains("label = localizedLabel,"))
         assertTrue(routeFab.contains("targets = targets,"))
         assertTrue(routeFab.contains("index = index,"))
         assertTrue(portal.contains("FabAction(accessibilityLabels.closeFab, targets, targets.lastIndex)"))

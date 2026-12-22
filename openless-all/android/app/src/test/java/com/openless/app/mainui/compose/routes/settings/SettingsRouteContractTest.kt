@@ -158,6 +158,34 @@ class SettingsRouteContractTest {
             assertEquals(null, reduction.effect)
         }
 
+        // A theme-only request must reject a same-generation, higher-revision
+        // read-back whose theme differs; the wrong-theme snapshot does not replace
+        // the retained draft, and only the correct read-back completes the save.
+        val themeOnlySnapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val themeOnlySaving = reduceSettingsRoute(
+            SettingsRouteState.ready(themeOnlySnapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val themeOnlyEffect = themeOnlySaving.effect as SettingsRouteEffect.Save
+        val wrongTheme = SettingsRouteSnapshot(SettingsRouteTheme.LIGHT, 30, false, 5L)
+        val themeRejected = reduceSettingsRoute(
+            themeOnlySaving.state,
+            SettingsRouteIntent.SaveSucceeded(themeOnlyEffect.generation, wrongTheme),
+        )
+        assertEquals(themeOnlySaving.state, themeRejected.state)
+        assertEquals(null, themeRejected.effect)
+        assertEquals(SettingsRouteTheme.DARK, themeRejected.state.draft?.theme)
+
+        val themeAuthoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
+        val themeCompleted = reduceSettingsRoute(
+            themeOnlySaving.state,
+            SettingsRouteIntent.SaveSucceeded(themeOnlyEffect.generation, themeAuthoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(themeAuthoritative), themeCompleted.load)
+        assertEquals(SettingsRouteDraft.from(themeAuthoritative), themeCompleted.draft)
+        assertEquals(SettingsRouteFeedback.Saved(5L, true), themeCompleted.feedback)
+        assertEquals(null, themeCompleted.pendingSave)
+
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 45, true, 5L)
         val completed = reduceSettingsRoute(
             saving.state,
@@ -387,7 +415,23 @@ class SettingsRouteContractTest {
         assertFalse(lateIgnored.canEdit)
         assertEquals(uncertain.draft, lateIgnored.draft)
 
+        // A valid success delivered while the second generation is still Loading
+        // reconciles the pending save directly: the fence unlocks, the retained
+        // draft merges at the new revision, and the pending save clears. The
+        // post-failure retry branch is covered separately by the lateIgnored case
+        // above, so this path does not depend on a prior second failure.
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
+        val recoveredFromLoading = reduceSettingsRoute(
+            staleDuringLoading,
+            SettingsRouteIntent.LoadSucceeded(loadingSecondGeneration.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recoveredFromLoading.load)
+        assertEquals(SettingsRouteDraft.from(authoritative), recoveredFromLoading.draft)
+        assertEquals(SettingsRouteFeedback.Idle, recoveredFromLoading.feedback)
+        assertEquals(null, recoveredFromLoading.pendingSave)
+        assertFalse(recoveredFromLoading.hasUnresolvedSaveFence)
+        assertTrue(recoveredFromLoading.canEdit)
+
         val recovered = reduceSettingsRoute(
             secondFailed,
             SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
@@ -511,7 +555,23 @@ class SettingsRouteContractTest {
         assertFalse(lateIgnored.canEdit)
         assertEquals(uncertain.draft, lateIgnored.draft)
 
+        // The second-generation success arriving while still Loading unlocks the
+        // fence and merges the retained draft at the authoritative revision; this
+        // exercises the valid-success path without requiring a second failure first.
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
+        val recoveredFromLoading = reduceSettingsRoute(
+            staleDuringLoading,
+            SettingsRouteIntent.LoadSucceeded(loadingSecondGeneration.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recoveredFromLoading.load)
+        assertEquals(5L, recoveredFromLoading.draft?.baseRevision)
+        assertEquals(45, recoveredFromLoading.draft?.retentionDays)
+        assertEquals(true, recoveredFromLoading.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, recoveredFromLoading.draft?.theme)
+        assertEquals(null, recoveredFromLoading.pendingSave)
+        assertFalse(recoveredFromLoading.hasUnresolvedSaveFence)
+        assertTrue(recoveredFromLoading.canEdit)
+
         val recovered = reduceSettingsRoute(
             secondFailed,
             SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
@@ -997,9 +1057,22 @@ class SettingsRouteContractTest {
         assertFalse(lateIgnored.canEdit)
         assertEquals(uncertain.draft, lateIgnored.draft)
 
-        // The authoritative read reconciles the pending save; retained non-theme
-        // edits survive at the new revision instead of being replaced by the read-back.
+        // A valid second-generation success while still Loading reconciles the
+        // pending save and keeps the retained non-theme edits at the new revision;
+        // the post-failure retry branch remains covered by the lateIgnored case.
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
+        val recoveredFromLoading = reduceSettingsRoute(
+            staleDuringLoading,
+            SettingsRouteIntent.LoadSucceeded(loadingSecondGeneration.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recoveredFromLoading.load)
+        assertEquals(5L, recoveredFromLoading.draft?.baseRevision)
+        assertEquals(60, recoveredFromLoading.draft?.retentionDays)
+        assertEquals(true, recoveredFromLoading.draft?.debugAudio)
+        assertEquals(SettingsRouteTheme.DARK, recoveredFromLoading.draft?.theme)
+        assertEquals(SettingsRouteFeedback.Idle, recoveredFromLoading.feedback)
+        assertEquals(null, recoveredFromLoading.pendingSave)
+
         val recovered = reduceSettingsRoute(
             secondFailed,
             SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
@@ -1036,11 +1109,22 @@ class SettingsRouteContractTest {
     fun searchSectionsUseDisplayedValuesForVisibilityAndEmptyState() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
 
-        val appearance = settingsRouteSearchSections(snapshot, "System")
-        assertTrue(appearance.appearance.isNotEmpty())
-        assertTrue(appearance.hasVisibleSections)
+        // The display label depends on the explicit language flag; do not infer it
+        // from the runtime default Locale, which may be Chinese on a CI machine.
+        val appearanceEnglish = settingsRouteSearchSections(snapshot, "System", chinese = false)
+        assertTrue(appearanceEnglish.appearance.isNotEmpty())
+        assertTrue(appearanceEnglish.hasVisibleSections)
 
-        val retention = settingsRouteSearchSections(snapshot, "retention")
+        val appearanceChinese = settingsRouteSearchSections(snapshot, "系统", chinese = true)
+        assertTrue(appearanceChinese.appearance.isNotEmpty())
+        assertTrue(appearanceChinese.hasVisibleSections)
+
+        // A query that matches no displayed value leaves the appearance section empty.
+        val emptyAppearance = settingsRouteSearchSections(snapshot, "系统", chinese = false)
+        assertTrue(emptyAppearance.appearance.isEmpty())
+        assertFalse(emptyAppearance.hasVisibleSections)
+
+        val retention = settingsRouteSearchSections(snapshot, "retention", chinese = false)
         assertTrue(retention.retention.isNotEmpty())
         assertTrue(retention.hasVisibleSections)
     }
