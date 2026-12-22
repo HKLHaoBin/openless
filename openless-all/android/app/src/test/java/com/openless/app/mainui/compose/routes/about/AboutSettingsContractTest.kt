@@ -294,9 +294,10 @@ class AboutSettingsContractTest {
         assertTrue(secondary.contains("scroll = listScroll"))
         // The detail destination lives on its own ShellLevel layer above the retained list source:
         // the edge-swipe preview and the commit both return to that list, detail back clears one
-        // level only, and the outer ChildPage closes the secondary page on a second back. Reduced
-        // motion and system back are handled by the same ShellLevel/ShellStage back path; no second
-        // edge listener is added (review 6448271822 item 1).
+        // level only, and the source-layer ChildPage closes the secondary page on a second back.
+        // Reduced motion and system back are handled by the same ShellLevel/ShellStage back path;
+        // no second edge listener is added (review 6448271822 item 1).
+        // The list ChildPage itself sits inside that retained source subtree (review 6450851987 item 1).
         assertTrue(secondary.contains("ShellLevel(open = selectedLicense != null, push = true,"))
         assertTrue(secondary.contains("ChildPage(onBack = close, popsPage = true)"))
         assertTrue(secondary.contains("ChildPage(onBack = ::onDetailBack, popsPage = true)"))
