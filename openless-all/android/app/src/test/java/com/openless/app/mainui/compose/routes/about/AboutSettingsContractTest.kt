@@ -278,6 +278,7 @@ class AboutSettingsContractTest {
         val assemblyRoot = locateAssemblyRoot()
         val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
         val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
+        val frame = assemblyRoot.resolve("AssemblyFrame.kt").readText()
         val shell = assemblyRoot.resolve("../host/ComposeMochiShell.kt").normalize().readText()
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
 
@@ -290,15 +291,41 @@ class AboutSettingsContractTest {
         // The list ScrollState is hoisted above the detail/list swap so returning from a license
         // detail restores the prior list scroll position instead of rebuilding the list from the
         // top (review 6442881541 item 4); the page-level holder survives the detail dispose.
-        assertTrue(secondary.contains("val listScroll = rememberScrollState()"))
-        assertTrue(secondary.contains("scroll = listScroll"))
+        val listScrollHolder = secondary.indexOf("val listScroll = rememberScrollState()")
+        val shellLevelOpen = secondary.indexOf("ShellLevel(open = selectedLicense != null, push = true,")
+        assertTrue(listScrollHolder >= 0)
+        assertTrue(shellLevelOpen > listScrollHolder)
+        // Every source list screen shares that same hoisted listScroll; the detail pane keeps its
+        // own scroll state and must not receive the list holder (review 6453007979 item 3).
+        listOf(
+            "AboutSettingsEntry.Help -> HelpSettingsScreen",
+            "AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen",
+            "AboutSettingsEntry.Privacy -> PrivacySettingsScreen",
+            "AboutSettingsEntry.Licenses -> LicensesSettingsScreen",
+        ).forEach { screenCall ->
+            val callStart = secondary.indexOf(screenCall)
+            assertTrue(callStart >= 0)
+            val callEnd = secondary.indexOf(")", callStart)
+            val callBlock = secondary.substring(callStart, callEnd)
+            assertTrue(callBlock.contains("scroll = listScroll"))
+        }
+        val detailBlockStart = secondary.indexOf("val detail = selectedLicense ?: return@ShellLevel")
+        val detailChildCall = secondary.indexOf("ChildPage(onBack = ::onDetailBack, popsPage = true)")
+        val detailBlock = secondary.substring(detailBlockStart, detailChildCall)
+        assertFalse(detailBlock.contains("listScroll"))
+        // Detail lifecycle wiring: opening a license commits the selected target; the detail back
+        // clears the selection and resets the load state (cancel/commit/return path). The
+        // ShellLevel open flag derives from the committed selection, so the retained source
+        // subtree and its scroll holder stay alive across the detail open and return.
+        assertTrue(secondary.contains("fun openLicense(target: LicenseDetail) {\n        selectedLicense = target\n    }"))
+        assertTrue(secondary.contains("fun onDetailBack() {\n        selectedLicense = null\n        licenseLoad = LicenseDetailLoad.Loading\n    }"))
         // The detail destination lives on its own ShellLevel layer above the retained list source:
         // the edge-swipe preview and the commit both return to that list, detail back clears one
         // level only, and the source-layer ChildPage closes the secondary page on a second back.
         // Reduced motion and system back are handled by the same ShellLevel/ShellStage back path;
         // no second edge listener is added (review 6448271822 item 1).
         // The list ChildPage itself sits inside that retained source subtree (review 6450851987 item 1).
-        assertTrue(secondary.contains("ShellLevel(open = selectedLicense != null, push = true,"))
+        assertTrue(shellLevelOpen >= 0)
         assertTrue(secondary.contains("ChildPage(onBack = close, popsPage = true)"))
         assertTrue(secondary.contains("ChildPage(onBack = ::onDetailBack, popsPage = true)"))
         // The list ChildPage sits inside the retained ShellLevel source subtree, so its toolbar
@@ -311,6 +338,20 @@ class AboutSettingsContractTest {
         assertTrue(sourceMarker >= 0 && sourceMarker < listChild)
         assertTrue(listChild < destinationMarker)
         assertTrue(detailChild > destinationMarker)
+        // The covered source-layer toolbar row stays composed and measured: while behind the detail
+        // layer the row draws no button and exposes no semantics, the spacer still reserves the
+        // touch-target height so the list viewport keeps its original height and the retained
+        // end-of-list offset is not clamped on return (review 6453007979 item 3).
+        assertTrue(frame.contains("Row("))
+        assertTrue(frame.contains("Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))"))
+        // The licenses list renders both the acknowledgment section and the third-party library
+        // section, so the end-of-list library rows and their final divider remain part of the
+        // retained source list.
+        val aboutRoot = locateAboutRoot()
+        val licensesScreen = aboutRoot.resolve("AboutSettingsScreen.kt").readText()
+        assertTrue(licensesScreen.contains("attributions.acknowledgments.forEachIndexed"))
+        assertTrue(licensesScreen.contains("attributions.libraries.forEachIndexed"))
+        assertTrue(licensesScreen.contains("index != attributions.libraries.lastIndex"))
         // The single filtered about group lives in the route and opens through the real
         // openSettings callback; the host shell must not render a second unfiltered list.
         assertTrue(route.contains("onOpenAboutEntry"))
@@ -339,10 +380,33 @@ class AboutSettingsContractTest {
     fun packagedNoticeSeamsMapRealResourceAndAssetAndPrivacyFailureIsNonRetryable() {
         val assemblyRoot = locateAssemblyRoot()
         val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
-        // MaterialKolor notice reads from the packaged META-INF java resource; librime reads the
-        // staged rime/librime-LICENSE app asset verified by app/build.gradle.kts.
-        assertTrue(secondary.contains("META-INF/openless-mochi/LICENSE-MaterialKolor.txt"))
-        assertTrue(secondary.contains("rime/librime-LICENSE"))
+        // Verify the production mapping directly instead of matching a comment substring: each
+        // branch must carry its LicenseSource type and the complete packaged path, and the reader
+        // seam must open a classLoader resource for Resource sources and an app asset for Asset
+        // sources (review 6453007979 item 4).
+        val mappingStart = secondary.indexOf("private fun licenseSource(target: LicenseDetail)")
+        val mappingEnd = secondary.indexOf("private fun hasPackagedLicenseSource", mappingStart)
+        assertTrue(mappingStart >= 0 && mappingEnd > mappingStart)
+        val mappingBlock = secondary.substring(mappingStart, mappingEnd)
+        assertTrue(mappingBlock.contains("normalized.contains(\"materialkolor\")"))
+        assertTrue(mappingBlock.contains("normalized.contains(\"material-color\")"))
+        assertTrue(mappingBlock.contains(
+            'LicenseSource.Resource("META-INF/openless-mochi/LICENSE-MaterialKolor.txt")',
+        ))
+        assertTrue(mappingBlock.contains("normalized.contains(\"librime\")"))
+        assertTrue(mappingBlock.contains('LicenseSource.Asset("rime/librime-LICENSE")'))
+        assertTrue(mappingBlock.contains("else -> null"))
+        assertTrue(secondary.contains("context.classLoader.getResourceAsStream(source.path)"))
+        assertTrue(secondary.contains("context.assets.open(source.path)"))
+
+        // The packaged MaterialKolor resource file ships on disk; the librime asset basename must
+        // match the payload staged by app/build.gradle.kts.
+        val resourcesRoot = locateAppRoot().resolve("src/main/resources")
+        val kolorResource = resourcesRoot.resolve("META-INF/openless-mochi/LICENSE-MaterialKolor.txt")
+        assertTrue(Files.exists(kolorResource))
+        assertTrue(Files.size(kolorResource) > 0L)
+        val gradleFile = locateAppRoot().resolve("build.gradle.kts")
+        assertTrue(gradleFile.readText().contains("librime-LICENSE"))
 
         val aboutRoot = locateAboutRoot()
         val screen = aboutRoot.resolve("AboutSettingsScreen.kt").readText()
@@ -351,6 +415,53 @@ class AboutSettingsContractTest {
         assertTrue(screen.contains("licenseLoad.retryable"))
         val models = aboutRoot.resolve("AboutSettingsModels.kt").readText()
         assertTrue(models.contains("retryable = false"))
+
+        // Runtime coverage under the actual production mapping rule: a read failure on the first
+        // attempt reaches a retryable Failed state, and a second successful read recovers to Ready
+        // for both the Resource-mapped MaterialKolor notice and the Asset-mapped librime notice.
+        val attributions = LicenseAttributions.current
+        val productionMapped: (LicenseDetail) -> Boolean = { detail ->
+            val key = detail.textKey
+            key.contains("materialkolor") || key.contains("material-color") || key.contains("librime")
+        }
+        val kolorDetail = attributions.details.first { it.name == "MaterialKolor" }
+        var kolorReads = 0
+        val kolorFlaky = LicenseDetailLoad.LicenseTextReader {
+            kolorReads++
+            if (kolorReads == 1) null else "MaterialKolor packaged notice body."
+        }
+        val kolorFirst = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionMapped)
+        assertTrue(kolorFirst is LicenseDetailLoad.Failed)
+        val kolorRecovered = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionMapped)
+        assertTrue(kolorRecovered is LicenseDetailLoad.Ready)
+        assertTrue((kolorRecovered as LicenseDetailLoad.Ready).text.contains("MaterialKolor packaged notice body."))
+
+        val rimeDetail = attributions.details.first { it.name == "librime" }
+        var rimeReads = 0
+        val rimeFlaky = LicenseDetailLoad.LicenseTextReader {
+            rimeReads++
+            if (rimeReads == 1) "   " else "librime packaged notice body."
+        }
+        val rimeFirst = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionMapped)
+        assertTrue(rimeFirst is LicenseDetailLoad.Failed)
+        val rimeRecovered = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionMapped)
+        assertTrue(rimeRecovered is LicenseDetailLoad.Ready)
+        assertTrue((rimeRecovered as LicenseDetailLoad.Ready).text.contains("librime packaged notice body."))
+
+        // An unmapped recorded library still resolves to a non-retryable unavailable failure; no
+        // packaged source exists for it, so retry cannot recover the notice.
+        val unmappedDetail = attributions.details.first { it.name == "sherpa-onnx" }
+        val unmapped = LicenseDetailLoad.resolve(
+            unmappedDetail,
+            attributions,
+            LicenseDetailLoad.LicenseTextReader { "ignored" },
+        ) { false }
+        assertTrue(unmapped is LicenseDetailLoad.Failed)
+        assertFalse((unmapped as LicenseDetailLoad.Failed).retryable)
+
+        val privacyMissing = LicenseDetailLoad.resolvePrivacy(LicenseDetailLoad.LicenseTextReader { null })
+        assertTrue(privacyMissing is LicenseDetailLoad.Failed)
+        assertFalse((privacyMissing as LicenseDetailLoad.Failed).retryable)
     }
 
     @Test
@@ -376,5 +487,14 @@ class AboutSettingsContractTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/assembly") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate assembly source root from $cwd")
+    }
+
+    private fun locateAppRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?.parent
+            ?: error("Cannot locate app module root from $cwd")
     }
 }
