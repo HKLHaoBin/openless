@@ -522,7 +522,7 @@ private fun FloatingChrome(
                 ),
                 labels = if (chinese) labels.copy(
                     overview = "概览", vocabulary = "词典", style = "风格", settings = "设置",
-                    currentPage = "当前页面",
+                    currentPage = "当前页面", marketplace = "市场", translation = "翻译", history = "历史",
                 ) else labels,
                 accessibilityLabels = if (chinese) descriptions.copy(
                     dock = "主导航", openFab = "打开更多菜单", closeFab = "关闭更多菜单",
@@ -542,13 +542,14 @@ private fun FloatingChrome(
             FabPortal(
                 labels = if (chinese) labels.copy(
                     overview = "概览", vocabulary = "词典", style = "风格", settings = "设置",
-                    currentPage = "当前页面",
+                    currentPage = "当前页面", marketplace = "市场", translation = "翻译", history = "历史",
                 ) else labels,
                 accessibilityLabels = if (chinese) descriptions.copy(
                     dock = "主导航", openFab = "打开更多菜单", closeFab = "关闭更多菜单",
                     fabMenu = "更多导航操作",
                 ) else descriptions,
                 enabled = state.primaryNavigation.enabled,
+                languageTag = appearancePreview.languageTag,
             ) { value ->
                 onIntent(ComposeHostIntent.PrimaryNavigation(value))
             }

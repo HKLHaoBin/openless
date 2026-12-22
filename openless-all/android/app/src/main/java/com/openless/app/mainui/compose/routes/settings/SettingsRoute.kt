@@ -155,7 +155,7 @@ private fun SettingsReadyContent(
     val copy = settingsRouteCopy(chinese)
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
     val query = state.query.trim()
-    val matchedSections = settingsRouteSearchSections(snapshot, query, draft)
+    val matchedSections = settingsRouteSearchSections(snapshot, query, draft, chinese)
 
     Column(
         modifier = modifier

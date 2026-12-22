@@ -135,9 +135,12 @@ internal fun FabPortal(
     labels: DockLabels,
     accessibilityLabels: GlobalNavigationAccessibilityLabels,
     enabled: Boolean,
+    languageTag: String? = null,
     send: (PrimaryNavigationIntent) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
+    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
+    val chineseMenu = languageTag?.let { it == "zh" } ?: systemChinese
     val menuRoutes = remember { FabRoute.entries }
     val targets = remember { List(menuRoutes.size + 1) { FocusRequester() } }
     val progress = remember { Animatable(0f) }
@@ -168,8 +171,14 @@ internal fun FabPortal(
                         FabRoute.TRANSLATION -> labels.translation
                         FabRoute.HISTORY -> labels.history
                     }
+                    val localizedLabel = if (chineseMenu) when (route) {
+                        FabRoute.CURRENT_PAGE -> "当前页面"
+                        FabRoute.MARKET -> "市场"
+                        FabRoute.TRANSLATION -> "翻译"
+                        FabRoute.HISTORY -> "历史"
+                    } else label
                     FabAction(
-                        label = label,
+                        label = localizedLabel,
                         targets = targets,
                         index = index,
                         modifier = Modifier.testTag(GlobalFabSemantics.route(route)),

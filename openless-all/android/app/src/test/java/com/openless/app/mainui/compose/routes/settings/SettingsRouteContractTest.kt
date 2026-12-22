@@ -295,7 +295,7 @@ class SettingsRouteContractTest {
     }
 
     @Test
-    fun uncertainSaveFenceSurvivesPendingAndFailedReloadUntilAuthoritativeRead() {
+    fun uncertainSaveFenceIssuesNextGenerationAfterFailedRetryAndRejectsLateSuccessUntilAuthoritativeRead() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
         val saving = reduceSettingsRoute(
             SettingsRouteState.ready(snapshot),
@@ -310,7 +310,12 @@ class SettingsRouteContractTest {
             ),
         ).state
 
+        // RetryLoad issues a fresh generation; the fence and retained draft travel
+        // with it instead of reviving the old generation's pending baseline.
         val reloading = reduceSettingsRoute(uncertain, SettingsRouteIntent.RetryLoad)
+        val reloadEffect = reloading.effect as SettingsRouteEffect.Load
+        assertEquals(uncertain.requestGeneration + 1L, reloadEffect.generation)
+        assertEquals(uncertain.requestGeneration + 1L, reloading.state.requestGeneration)
         assertEquals(SettingsRouteLoad.Loading, reloading.state.load)
         assertEquals(uncertain.feedback, reloading.state.feedback)
         assertEquals(uncertain.pendingSave, reloading.state.pendingSave)
@@ -339,12 +344,38 @@ class SettingsRouteContractTest {
         assertFalse(staleIgnored.canEdit)
         assertEquals(uncertain.feedback, staleIgnored.feedback)
         assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
-        assertEquals(SettingsRouteDraft.from(snapshot), staleIgnored.draft)
+        // Before the authoritative read, the retained unconfirmed draft (DARK)
+        // stays intact behind the fence instead of being compared against the old
+        // snapshot draft; the post-reconciliation revision is checked after the
+        // successful next-generation read below.
+        assertEquals(uncertain.draft, staleIgnored.draft)
+
+        // The fresh failed generation must be retried once more to produce a new
+        // generation before the authoritative read can reconcile the pending save.
+        val secondReloading = reduceSettingsRoute(failed, SettingsRouteIntent.RetryLoad)
+        val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
+        assertEquals(failed.requestGeneration + 1L, secondReloadEffect.generation)
+        val secondFailed = reduceSettingsRoute(
+            secondReloading.state,
+            SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),
+        ).state
+        assertTrue(secondFailed.hasUnresolvedSaveFence)
+        assertFalse(secondFailed.canEdit)
+
+        // A success still arriving on the earlier retry generation after its failure
+        // is likewise dropped: the fence stays locked and the draft is not overwritten.
+        val lateIgnored = reduceSettingsRoute(
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(lateIgnored.hasUnresolvedSaveFence)
+        assertFalse(lateIgnored.canEdit)
+        assertEquals(uncertain.draft, lateIgnored.draft)
 
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
         val recovered = reduceSettingsRoute(
-            failed,
-            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, authoritative),
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
         ).state
         assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
         assertEquals(SettingsRouteDraft.from(authoritative), recovered.draft)
@@ -414,6 +445,8 @@ class SettingsRouteContractTest {
         ).state
 
         val reloading = reduceSettingsRoute(uncertain, SettingsRouteIntent.RetryLoad)
+        val reloadEffect = reloading.effect as SettingsRouteEffect.Load
+        assertEquals(uncertain.requestGeneration + 1L, reloadEffect.generation)
         val failed = reduceSettingsRoute(
             reloading.state,
             SettingsRouteIntent.LoadFailed(reloading.state.requestGeneration, "offline"),
@@ -432,14 +465,29 @@ class SettingsRouteContractTest {
         assertFalse(staleIgnored.canEdit)
         assertEquals(uncertain.feedback, staleIgnored.feedback)
         assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
-        assertEquals(uncertain.draft?.theme, staleIgnored.draft?.theme)
-        assertEquals(uncertain.draft?.retentionDaysText, staleIgnored.draft?.retentionDaysText)
-        assertEquals(uncertain.draft?.debugAudio, staleIgnored.draft?.debugAudio)
+        assertEquals(uncertain.draft, staleIgnored.draft)
+
+        // Retry from the failed generation issues another fresh generation; a late
+        // success on the first retry generation after failure stays dropped.
+        val secondReloading = reduceSettingsRoute(failed, SettingsRouteIntent.RetryLoad)
+        val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
+        assertEquals(failed.requestGeneration + 1L, secondReloadEffect.generation)
+        val secondFailed = reduceSettingsRoute(
+            secondReloading.state,
+            SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),
+        ).state
+        val lateIgnored = reduceSettingsRoute(
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(lateIgnored.hasUnresolvedSaveFence)
+        assertFalse(lateIgnored.canEdit)
+        assertEquals(uncertain.draft, lateIgnored.draft)
 
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 45, true, 5L)
         val recovered = reduceSettingsRoute(
-            failed,
-            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, authoritative),
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
         ).state
         assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
         assertEquals(5L, recovered.draft?.baseRevision)
@@ -864,8 +912,11 @@ class SettingsRouteContractTest {
         ).state
 
         // A failed reconciliation keeps the unresolved fence; the draft cannot issue
-        // a duplicate write while the outcome is unconfirmed.
+        // a duplicate write while the outcome is unconfirmed. RetryLoad issues a fresh
+        // generation that carries the fence and retained draft with it.
         val reloading = reduceSettingsRoute(uncertain, SettingsRouteIntent.RetryLoad)
+        val reloadEffect = reloading.effect as SettingsRouteEffect.Load
+        assertEquals(uncertain.requestGeneration + 1L, reloadEffect.generation)
         val failedLoad = reduceSettingsRoute(
             reloading.state,
             SettingsRouteIntent.LoadFailed(reloading.state.requestGeneration, "offline"),
@@ -887,16 +938,32 @@ class SettingsRouteContractTest {
         assertFalse(staleIgnored.canEdit)
         assertEquals(uncertain.feedback, staleIgnored.feedback)
         assertEquals(uncertain.pendingSave, staleIgnored.pendingSave)
-        assertEquals(uncertain.draft?.theme, staleIgnored.draft?.theme)
-        assertEquals(uncertain.draft?.retentionDaysText, staleIgnored.draft?.retentionDaysText)
-        assertEquals(uncertain.draft?.debugAudio, staleIgnored.draft?.debugAudio)
+        assertEquals(uncertain.draft, staleIgnored.draft)
+
+        // Retry from the failed generation issues another fresh generation; a late
+        // success on the first retry generation after failure stays dropped, and the
+        // retained draft and fence survive until the new generation reconciles.
+        val secondReloading = reduceSettingsRoute(failedLoad, SettingsRouteIntent.RetryLoad)
+        val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
+        assertEquals(failedLoad.requestGeneration + 1L, secondReloadEffect.generation)
+        val secondFailed = reduceSettingsRoute(
+            secondReloading.state,
+            SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),
+        ).state
+        val lateIgnored = reduceSettingsRoute(
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(failedLoad.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(lateIgnored.hasUnresolvedSaveFence)
+        assertFalse(lateIgnored.canEdit)
+        assertEquals(uncertain.draft, lateIgnored.draft)
 
         // The authoritative read reconciles the pending save; retained non-theme
         // edits survive at the new revision instead of being replaced by the read-back.
         val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
         val recovered = reduceSettingsRoute(
-            failedLoad,
-            SettingsRouteIntent.LoadSucceeded(failedLoad.requestGeneration, authoritative),
+            secondFailed,
+            SettingsRouteIntent.LoadSucceeded(secondFailed.requestGeneration, authoritative),
         ).state
         assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
         assertEquals(5L, recovered.draft?.baseRevision)

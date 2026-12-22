@@ -31,10 +31,12 @@ data class SettingsRouteSnapshot(
     }
 }
 
-enum class SettingsRouteTheme(val wireValue: String, val label: String) {
-    SYSTEM("system", "System"),
-    LIGHT("light", "Light"),
-    DARK("dark", "Dark");
+enum class SettingsRouteTheme(val wireValue: String, val label: String, val chineseLabel: String) {
+    SYSTEM("system", "System", "系统"),
+    LIGHT("light", "Light", "浅色"),
+    DARK("dark", "Dark", "深色");
+
+    fun displayLabel(chinese: Boolean): String = if (chinese) chineseLabel else label
 
     companion object {
         fun fromWire(value: String): SettingsRouteTheme? = values().firstOrNull { it.wireValue == value }
@@ -76,23 +78,46 @@ fun settingsRouteSearchSections(
     snapshot: SettingsRouteSnapshot,
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
+    chinese: Boolean = java.util.Locale.getDefault().language.startsWith("zh"),
 ): SettingsRouteSearchSections {
+    fun row(
+        id: String,
+        englishTitle: String,
+        chineseTitle: String,
+        value: String? = null,
+        keywords: String,
+        destination: SettingsRowDestination,
+    ) = SettingsRouteSearchRow(
+        id = id,
+        title = if (chinese) chineseTitle else englishTitle,
+        value = value,
+        keywords = keywords,
+        destination = destination,
+    )
+
     fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
+
+    val onOffValue = if (draft.debugAudio) {
+        if (chinese) "开" else "On"
+    } else {
+        if (chinese) "关" else "Off"
+    }
 
     return SettingsRouteSearchSections(
         input = matched(
             listOf(
-                SettingsRouteSearchRow("keyboard", "Add OpenLess Keyboard", keywords = "install enable keyboard", destination = SettingsRowDestination.Keyboard),
-                SettingsRouteSearchRow("voice", "Voice settings", keywords = "voice microphone speech", destination = SettingsRowDestination.Voice),
-                SettingsRouteSearchRow("typing", "Typing settings", keywords = "typing dictionary layout", destination = SettingsRowDestination.Typing),
+                row("keyboard", "Add OpenLess Keyboard", "添加 OpenLess 键盘", keywords = "install enable keyboard", destination = SettingsRowDestination.Keyboard),
+                row("voice", "Voice settings", "语音设置", keywords = "voice microphone speech", destination = SettingsRowDestination.Voice),
+                row("typing", "Typing settings", "打字设置", keywords = "typing dictionary layout", destination = SettingsRowDestination.Typing),
             ),
         ),
         appearance = matched(
             listOf(
-                SettingsRouteSearchRow(
+                row(
                     "appearance",
                     "Language & appearance",
-                    value = draft.theme.label,
+                    "语言与外观",
+                    value = draft.theme.displayLabel(chinese),
                     keywords = "theme language accent",
                     destination = SettingsRowDestination.Appearance,
                 ),
@@ -100,17 +125,19 @@ fun settingsRouteSearchSections(
         ),
         retention = matched(
             listOf(
-                SettingsRouteSearchRow(
+                row(
                     "retention",
                     "History retention days",
+                    "历史保留天数",
                     value = draft.retentionDaysText,
                     keywords = "history retention records",
                     destination = SettingsRowDestination.Retention,
                 ),
-                SettingsRouteSearchRow(
+                row(
                     "debug-audio",
                     "Retain debug audio",
-                    value = if (draft.debugAudio) "On" else "Off",
+                    "保留调试音频",
+                    value = onOffValue,
                     keywords = "debug recording audio",
                     destination = SettingsRowDestination.DebugAudio,
                 ),
@@ -118,10 +145,10 @@ fun settingsRouteSearchSections(
         ),
         about = matched(
             listOf(
-                SettingsRouteSearchRow("help", "Help center", keywords = "help documentation", destination = SettingsRowDestination.Help),
-                SettingsRouteSearchRow("release-notes", "Release notes", keywords = "release updates", destination = SettingsRowDestination.ReleaseNotes),
-                SettingsRouteSearchRow("privacy", "Privacy & data", keywords = "privacy security", destination = SettingsRowDestination.Privacy),
-                SettingsRouteSearchRow("license", "Open source licenses", keywords = "license", destination = SettingsRowDestination.Licenses),
+                row("help", "Help center", "帮助中心", keywords = "help documentation", destination = SettingsRowDestination.Help),
+                row("release-notes", "Release notes", "版本更新", keywords = "release updates", destination = SettingsRowDestination.ReleaseNotes),
+                row("privacy", "Privacy & data", "隐私与数据", keywords = "privacy security", destination = SettingsRowDestination.Privacy),
+                row("license", "Open source licenses", "开源许可", keywords = "license", destination = SettingsRowDestination.Licenses),
             ),
         ),
     )

@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.openless.app.mainui.compose.bridge.ConnectionState
 import com.openless.app.mainui.compose.bridge.Issue14UiError
@@ -57,11 +58,14 @@ internal fun accumulateRestoredScrollPosition(currentPosition: Int, consumed: In
     (currentPosition + consumed).coerceAtLeast(0)
 
 @Immutable
-enum class VocabularyFilter(val label: String) {
-    ALL("All"),
-    AUTOMATIC("Automatic"),
-    MANUAL("Manual"),
+enum class VocabularyFilter(val english: String, val chinese: String) {
+    ALL("All", "全部"),
+    AUTOMATIC("Automatic", "自动"),
+    MANUAL("Manual", "手动"),
 }
+
+internal fun VocabularyFilter.displayLabel(chinese: Boolean): String =
+    if (chinese) chinese else english
 
 sealed interface VocabularyRouteIntent {
     data object Add : VocabularyRouteIntent
@@ -325,7 +329,8 @@ private fun LazyListScope.vocabularyContentItems(
                         text = if (state.vocabulary.isEmpty()) {
                             if (chinese) "暂无词条" else "No vocabulary yet"
                         } else {
-                            if (chinese) "没有匹配「${filter.label}」的词条" else "No ${filter.label.lowercase()} words"
+                            if (chinese) "没有匹配「${filter.displayLabel(true)}」的词条"
+                            else "No ${filter.displayLabel(false).lowercase()} words"
                         },
                         style = tokens.typography.body,
                     )
@@ -369,7 +374,7 @@ private fun VocabularyFilters(
 ) {
     OpenLessSegmentedControl(
         selectedIndex = VocabularyFilter.entries.indexOf(activeFilter),
-        labels = VocabularyFilter.entries.map(VocabularyFilter::label),
+        labels = VocabularyFilter.entries.map { it.displayLabel(chinese) },
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.FILTERS),
