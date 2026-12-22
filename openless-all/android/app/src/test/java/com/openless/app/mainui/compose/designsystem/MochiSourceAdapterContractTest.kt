@@ -271,6 +271,21 @@ class MochiSourceAdapterContractTest {
         )
         assertFalse(rowTarget.contains(".clickable(") || rowTarget.contains(".pointerInput(") ||
             rowTarget.contains("detectTapGestures"))
+        // Review item 8: the actual OpenLessListActionRow wrapper wires rowKeyboardTarget onto
+        // the MochiListRow modifier chain and forwards onClick and enabled; disconnecting the
+        // modifier from the row (or dropping the onClick/enabled forwarding) breaks these
+        // assertions even when rowKeyboardTarget itself still compiles.
+        val actionRow = actionsSource.substringAfter("fun OpenLessListActionRow(").substringBefore("fun OpenLessSwitch(")
+        actionRow.requireParts(
+            "MochiListRow(",
+            ".then(rowKeyboardTarget(enabled = enabled, onClick = onClick))",
+            "onClick = onClick,",
+            "enabled = enabled,",
+        )
+        // The arm clears before the retained onClick fires, so a matching key-up activates
+        // once; blur and a cancelled press already clear the arm in the rowTarget guard above.
+        assertTrue(rowTarget.indexOf("armed = null") <
+            rowTarget.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 }

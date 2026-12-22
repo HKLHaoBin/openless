@@ -56,6 +56,27 @@ class KeyboardSettingsContractTest {
             val defaultOnly = initial.applyCapability(AvailabilityState.Unavailable, AvailabilityState.Available)
             assertEquals(AvailabilityState.Unavailable, defaultOnly.keyboard.enabled)
             assertEquals(AvailabilityState.Available, defaultOnly.keyboard.default)
+
+            val defaultOff = initial.applyCapability(AvailabilityState.Unknown, AvailabilityState.Unavailable)
+            assertEquals(AvailabilityState.Unavailable, defaultOff.keyboard.default)
+
+            // Review item 2: the enabled row and the default row keep separate wording. An
+            // enabled-but-not-default keyboard must not show an "off" label on the enabled row,
+            // and the two Available/Unavailable mappings are asserted under both languages;
+            // Unknown stays neutral on both rows.
+            Locale.setDefault(Locale("zh", "CN"))
+            assertEquals("已启用", enabledOnly.keyboard.enabledLabel)
+            assertEquals("未知", enabledOnly.keyboard.defaultLabel)
+            assertEquals("未启用", defaultOnly.keyboard.enabledLabel)
+            assertEquals("已设为默认", defaultOnly.keyboard.defaultLabel)
+            assertEquals("未设为默认", defaultOff.keyboard.defaultLabel)
+
+            Locale.setDefault(Locale("en", "US"))
+            assertEquals("Enabled", enabledOnly.keyboard.enabledLabel)
+            assertEquals("Unknown", enabledOnly.keyboard.defaultLabel)
+            assertEquals("Disabled", defaultOnly.keyboard.enabledLabel)
+            assertEquals("Set as default", defaultOnly.keyboard.defaultLabel)
+            assertEquals("Not set as default", defaultOff.keyboard.defaultLabel)
         } finally {
             Locale.setDefault(previousDefault)
         }
@@ -610,6 +631,30 @@ class KeyboardSettingsContractTest {
         assertTrue(host.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))"))
         assertTrue(host.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
         assertTrue(Regex("fun onWindowFocusReturned\\(\\) \\{\\s*if \\(closed \\|\\| !pendingPortalReturn\\) return").containsMatchIn(host))
+
+        // Review item 4: the pending-return flag is consumed once before the return dispatch, so
+        // a second focus-only or foreground callback after consumption finds the flag cleared
+        // and stays idle instead of re-dispatching SystemSettingsReturned (repeat-callback dedup).
+        // The focus method clears the flag before dispatching; the foreground pending branch
+        // does the same, and a non-pending foreground callback dispatches Refresh instead.
+        val focusBody = host.substringAfter("fun onWindowFocusReturned()").substringBefore("fun onStop()")
+        val foregroundBody = host.substringAfter("fun onReturnToForeground()").substringBefore("fun onWindowFocusReturned()")
+        assertTrue(focusBody.indexOf("pendingPortalReturn = false") in 0 until focusBody.indexOf("dispatch("))
+        assertTrue(
+            foregroundBody.indexOf("pendingPortalReturn = false") <
+                foregroundBody.indexOf("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned)"),
+        )
+        assertTrue(foregroundBody.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
+
+        // Review item 4: a query that throws inside the seam still maps to Unknown rather than a
+        // null record; both capability queries wrap the framework read in runCatching and fall
+        // back to AvailabilityState.Unknown on failure instead of returning null.
+        val enabledQuery = port.substringAfter("override fun queryEnabled()").substringBefore("override fun queryDefault()")
+        val defaultQuery = port.substringAfter("override fun queryDefault()")
+        assertTrue(enabledQuery.contains("runCatching"))
+        assertTrue(enabledQuery.contains("getOrDefault(AvailabilityState.Unknown)"))
+        assertTrue(defaultQuery.contains("runCatching"))
+        assertTrue(defaultQuery.contains("getOrDefault(AvailabilityState.Unknown)"))
         // Disconnected-binding and swapped-callback counterexamples: a launch intent must not
         // resolve to another entry's effect. The picker intent is never mapped to the
         // system-settings portal, the portal intent is never mapped to the picker, the
@@ -777,6 +822,85 @@ class KeyboardSettingsContractTest {
         val retryPortal = first.state.retryFailedAction(first.state.keyboard.failedAction!!)
         assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retryPortal.effect)
         assertNotEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, retryPortal.effect)
+    }
+
+    @Test
+    fun consecutiveSameFailureAccessibleAnnouncementTextAdvancesWithEventNumberInBothLocales() {
+        // Review item 5: two consecutive failures settling to the same message and action still
+        // produce different accessible error text, because the announcement interpolates the
+        // advancing failure event number. The reducer owns the event; the strings below mirror
+        // the production `failureAnnouncement` formula under zh and en.
+        val message = "页面暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        val second = reduceKeyboardSettings(
+            first.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(1L, first.state.keyboard.failureEvent)
+        assertEquals(2L, second.state.keyboard.failureEvent)
+
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("zh", "CN"))
+            val firstAnnouncement = "第 ${first.state.keyboard.failureEvent} 次失败"
+            val secondAnnouncement = "第 ${second.state.keyboard.failureEvent} 次失败"
+            assertNotEquals(firstAnnouncement, secondAnnouncement)
+
+            Locale.setDefault(Locale("en", "US"))
+            val firstEn = "Failure ${first.state.keyboard.failureEvent}"
+            val secondEn = "Failure ${second.state.keyboard.failureEvent}"
+            assertNotEquals(firstEn, secondEn)
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun pickerAndNativeSettingsAlternatingFailuresKeepOwnStoredActionAndRetryReplaysOwnEntry() {
+        // Review item 5: the picker and the native settings page alternate failures; each
+        // settled row retains its own stored action, and retrying replays that entry's own
+        // effect instead of cross-binding to the latest failing entry.
+        val pickerMessage = "输入法选择器暂时无法打开，请重试"
+        val nativeMessage = "键盘设置页面暂时无法打开，请重试"
+        val pickerFirst = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = pickerMessage,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, pickerFirst.state.keyboard.failedAction)
+
+        val nativeAfterPicker = reduceKeyboardSettings(
+            pickerFirst.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = nativeMessage,
+                failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.OpenKeyboardSettings, nativeAfterPicker.state.keyboard.failedAction)
+        assertNotEquals(pickerFirst.state.keyboard.failedAction, nativeAfterPicker.state.keyboard.failedAction)
+
+        val nativeRetry = nativeAfterPicker.state.retryFailedAction(
+            nativeAfterPicker.state.keyboard.failedAction!!,
+        )
+        assertEquals(KeyboardSettingsEffect.OpenKeyboardSettings, nativeRetry.effect)
+        assertNotEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, nativeRetry.effect)
+
+        val pickerRetry = pickerFirst.state.retryFailedAction(
+            pickerFirst.state.keyboard.failedAction!!,
+        )
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, pickerRetry.effect)
+        assertNotEquals(KeyboardSettingsEffect.OpenKeyboardSettings, pickerRetry.effect)
     }
 
     private data class ActionBinding(

@@ -456,6 +456,39 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(models.contains("return boundedCompletedModelCheckMessage(value) ?: fallback"))
     }
 
+    @Test
+    fun secondaryReturnRestoresLocatorSeedForVoiceKeyboardDeveloperInBothLocales() {
+        // Review item 7: the seed and the back-assignment live in the real SecondarySettings
+        // Composable, not in a test-assembled keyword list. On back press, an active overlay is
+        // closed first; otherwise a non-empty edited query resets to the stable entry locator,
+        // so the section list returns to the entry's own group after typing then returning.
+        val root = locateSettingsRoot()
+        val secondary = root.resolve("../assembly/SecondarySettings.kt").readText()
+        assertTrue(secondary.contains("var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }"))
+        assertTrue(secondary.contains("val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()"))
+        assertTrue(secondary.contains("clearQuery -> query = settingsEntryLocator(entry)"))
+
+        listOf(
+            SettingsEntry.Voice to listOf("voice"),
+            SettingsEntry.Keyboard to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Developer to listOf("developer"),
+        ).forEach { (entry, keywords) ->
+            val locator = settingsEntryLocator(entry)
+            listOf(Locale("zh", "CN"), Locale("en", "US")).forEach { locale ->
+                // The localized title must not be used as the seed query: it differs from the
+                // stable locator under zh and en, and a title-seeded match would depend on the
+                // translated label appearing in the stable keyword list.
+                assertNotEquals(locator, SettingsEntry.titleFor(entry, locale))
+            }
+            // Initial seed, blank clear, typed prefix, and the return-restored locator all match
+            // the entry's own section through the shared production matcher.
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(""), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("$locator extra"), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+        }
+    }
+
     private fun locateSettingsRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
         return generateSequence(cwd) { it.parent }

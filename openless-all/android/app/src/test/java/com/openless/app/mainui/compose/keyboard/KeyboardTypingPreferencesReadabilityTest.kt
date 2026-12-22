@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -143,15 +144,43 @@ class KeyboardTypingPreferencesReadabilityTest {
     }
 
     @Test
+    fun mixedWrongTypeNormalFalseAndMissingKeysKeepRawEvidenceAndNeighborReadability() {
+        // Review item 6 mixed store: one wrong-type row, one normal stored false, and two missing
+        // keys coexist in the same record. The production port keeps the raw false on the neighbor
+        // readable row, classifies the wrong-type row ReadFailed and the absent rows MissingKey;
+        // the reduction exposes the readable neighbor row while the failed row stays non-operable.
+        sharedPrefs().edit().clear().commit()
+        sharedPrefs().edit()
+            .putString("key_haptic_enabled", "not-a-boolean")
+            .putBoolean("cloud_pinyin_enabled", false)
+            .commit()
+        val record = queryRecord()
+        assertFalse(record.readable)
+        assertEquals(PreferenceFieldReadability.ReadFailed, record.hapticReadability)
+        assertEquals(PreferenceFieldReadability.Readable, record.cloudPinyinReadability)
+        assertFalse(record.cloudPinyinEnabled)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.publicDictionaryReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.englishSuggestionsReadability)
+
+        val state = mappedState(record).typing
+        assertEquals(PreferenceFieldReadability.Readable, state.cloudPinyinReadability)
+        assertTrue(state.cloudPinyinRowReadable)
+        assertFalse(state.hapticRowReadable)
+        assertEquals(PreferenceFieldReadability.MissingKey, state.publicDictionaryReadability)
+    }
+
+    @Test
     fun nativeSettingsActivityReadsMirrorRowsThroughSafeBooleanAndNeverRewritesStoredType() {
         // Review item 6 source-contract guard: the native settings Activity reads every mirrored
         // boolean row through `safeBoolean`, which catches a mismatched/failing read outside the
         // Compose launch-site runCatching and falls back to the supplied default. The stored
         // value is never rewritten from the Activity, so a wrong-type mixed with a normal false
         // and a missing key keeps its raw stored evidence instead of being coerced to a boolean.
-        val root = locateKeyboardRoot()
-        val activity = root.parent.parent.parent.resolve("kotlin/OpenLessKeyboardSettingsActivity.kt")
-            .readText()
+        val activityPath = locateActivitySource()
+        assertTrue("Activity source must exist and be readable: $activityPath", Files.isRegularFile(activityPath))
+        assertTrue("Activity source must not be empty: $activityPath", Files.size(activityPath) > 0)
+        val activity = activityPath.readText()
+
         val rowKeys = listOf(
             "key_haptic_enabled",
             "cloud_pinyin_enabled",
@@ -160,6 +189,12 @@ class KeyboardTypingPreferencesReadabilityTest {
         )
         rowKeys.forEach { key ->
             assertTrue("$key must read through safeBoolean", activity.contains("safeBoolean(\"$key\""))
+            // Each row's own write listener persists only its mirrored key; a listener writing a
+            // different mirrored key would corrupt the neighbor row's stored evidence.
+            assertTrue(
+                "$key listener must persist its own key",
+                Regex("putBoolean\\(\"$key\"").containsMatchIn(activity),
+            )
         }
         // A direct unguarded getBoolean for a mirrored row would throw at page creation for a
         // wrong-type store; the guard keeps every mirrored row on the safe helper.
@@ -168,6 +203,16 @@ class KeyboardTypingPreferencesReadabilityTest {
         // is not rewritten, and a missing key keeps its normal default openable entry.
         assertTrue(activity.contains("mismatchedBooleanKeys.add(key)"))
         assertTrue(activity.contains("fun safeBoolean(key: String, defaultValue: Boolean): Boolean = try {"))
+        // The notice appears only when at least one mismatched key was recorded, and carries both
+        // localized strings; deleting this block would leave the mixed-store failure silent.
+        assertTrue(activity.contains("if (mismatchedBooleanKeys.isNotEmpty())"))
+        assertTrue(activity.contains("Toast.makeText("))
+        assertTrue(activity.contains("部分键盘偏好读取类型不匹配"))
+        assertTrue(activity.contains("Some keyboard preferences have a mismatched stored type"))
+        // The helper itself never edits or writes a preference; only the row listeners persist.
+        val helperBody = activity.substringAfter("private fun safeBoolean").substringBefore("private val englishUi")
+        assertFalse(helperBody.contains("edit()"))
+        assertFalse(helperBody.contains("putBoolean"))
     }
 
     private fun locateKeyboardRoot(): Path {
@@ -176,6 +221,20 @@ class KeyboardTypingPreferencesReadabilityTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/keyboard") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate keyboard compose source root from $cwd")
+    }
+
+    /**
+     * Locates the Android module root (the directory holding `app/build.gradle.kts`), not the
+     * package directory reached by walking up from `compose/keyboard`. The native Activity lives
+     * at `<android-root>/kotlin/OpenLessKeyboardSettingsActivity.kt`, a sibling of the `app`
+     * module, so resolving `kotlin/...` from the package directory would miss the real target.
+     */
+    private fun locateActivitySource(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        val androidRoot = generateSequence(cwd) { it.parent }
+            .firstOrNull { Files.isRegularFile(it.resolve("app/build.gradle.kts")) }
+            ?: error("Cannot locate Android module root (app/build.gradle.kts) from $cwd")
+        return androidRoot.resolve("kotlin/OpenLessKeyboardSettingsActivity.kt")
     }
 
     @Test

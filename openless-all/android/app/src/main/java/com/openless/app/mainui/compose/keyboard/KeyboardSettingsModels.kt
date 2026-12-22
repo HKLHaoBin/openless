@@ -53,10 +53,10 @@ data class KeyboardCapabilityState(
     val failureEvent: Long = 0L,
 ) {
     val enabledLabel: String
-        get() = stateLabel(enabled)
+        get() = enabledStateLabel(enabled)
 
     val defaultLabel: String
-        get() = stateLabel(default)
+        get() = defaultStateLabel(default)
 
     fun copyCapability(
         enabled: AvailabilityState = this.enabled,
@@ -76,9 +76,19 @@ data class KeyboardCapabilityState(
         pendingAction = pendingAction,
     )
 
-    private fun stateLabel(state: AvailabilityState): String = when (state) {
-        AvailabilityState.Available -> stateText("已开启", "Enabled")
-        AvailabilityState.Unavailable -> stateText("未开启", "Disabled")
+    // Enabled and default are independent presentation states, so their copy must not reuse one
+    // shared on/off wording: an enabled-but-not-default keyboard would otherwise show both
+    // "enabled" and "disabled" on the two rows. The enabled row names registration state; the
+    // default row names the selected-input-method state; Unknown stays neutral on both rows.
+    private fun enabledStateLabel(state: AvailabilityState): String = when (state) {
+        AvailabilityState.Available -> stateText("已启用", "Enabled")
+        AvailabilityState.Unavailable -> stateText("未启用", "Disabled")
+        AvailabilityState.Unknown -> stateText("未知", "Unknown")
+    }
+
+    private fun defaultStateLabel(state: AvailabilityState): String = when (state) {
+        AvailabilityState.Available -> stateText("已设为默认", "Set as default")
+        AvailabilityState.Unavailable -> stateText("未设为默认", "Not set as default")
         AvailabilityState.Unknown -> stateText("未知", "Unknown")
     }
 

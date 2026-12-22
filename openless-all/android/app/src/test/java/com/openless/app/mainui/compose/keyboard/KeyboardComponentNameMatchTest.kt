@@ -136,6 +136,28 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun illegalPunctuationInPackageOrClassSegmentIsRejectedBeforeIdentityComparison() {
+        // Review item 3: a record such as `com.openless.app/.OpenLessImeService;` carries an
+        // illegal character in a class segment. The audit runs before the identity comparison,
+        // so these records land in Invalid and the production queryDefault maps them to Unknown;
+        // they must not reach the match predicate and be reported as an explicit non-default
+        // Unavailable keyboard.
+        val illegalRecords = listOf(
+            "com.openless.app/.OpenLessImeService;",
+            "com.openless.app/com.openless.app.OpenLessImeService;",
+            "com.openless.app;/com.openless.app.OpenLessImeService",
+            "com.openless.app/com.openless.app.OpenLess@ImeService",
+        )
+        illegalRecords.forEach { record ->
+            assertTrue(
+                "$record should be Invalid",
+                parseRegisteredImeComponent(record) is ImeComponentParseResult.Invalid,
+            )
+            assertFalse(matchesRegisteredImeComponent(record))
+        }
+    }
+
+    @Test
     fun cleanlyParsedForeignComponentIsConnectedButNotInvalid() {
         // A validly flattened component belonging to another keyboard parses to Component;
         // the match predicate rejects it. The production queryDefault path reports such a

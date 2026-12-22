@@ -146,7 +146,9 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
     // land in [Invalid] rather than reaching identity comparison.
     if (packageName.isEmpty() || className.isEmpty() || className.contains('/') ||
         packageName.contains(Regex("\\s")) || className.contains(Regex("\\s")) ||
-        className.endsWith('.') || className.contains("..")
+        className.endsWith('.') || className.contains("..") ||
+        !validComponentName(packageName, allowLeadingDot = false) ||
+        !validComponentName(className, allowLeadingDot = true)
     ) {
         return ImeComponentParseResult.Invalid
     }
@@ -154,6 +156,21 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
         packageName = packageName,
         className = className,
     )
+}
+
+/**
+ * Qualified-name segment audit before the identity comparison. A valid package/class part
+ * carries only identifier characters and dots; a manifest short-class fragment may keep its
+ * leading dot. Illegal punctuation (for example the trailing semicolon in
+ * `com.openless.app/.OpenLessImeService;`) or any non-identifier character must land in
+ * [ImeComponentParseResult.Invalid], so such a record maps to Unknown instead of reaching the
+ * match predicate and being reported as an explicit non-default Unavailable keyboard.
+ */
+private fun validComponentName(part: String, allowLeadingDot: Boolean): Boolean {
+    val body = if (allowLeadingDot && part.startsWith('.')) part.substring(1) else part
+    if (body.isEmpty()) return false
+    val segment = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    return body.split('.').all { segment.matches(it) }
 }
 
 /**

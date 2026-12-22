@@ -95,6 +95,10 @@ class KeyboardDefaultQueryMappingTest {
             "com.openless.app:OpenLessImeService",
             "com.openless.app/.",
             "com.openless.app/..OpenLessImeService",
+            "com.openless.app/.OpenLessImeService;",
+            "com.openless.app/com.openless.app.OpenLessImeService;",
+            "com.openless.app;/com.openless.app.OpenLessImeService",
+            "com.openless.app/com.openless.app.OpenLess@ImeService",
             "",
         )
         badRecords.forEach { record ->
