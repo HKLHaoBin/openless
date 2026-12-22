@@ -167,6 +167,17 @@ class KeyboardTypingPreferencesReadabilityTest {
         assertTrue(state.cloudPinyinRowReadable)
         assertFalse(state.hapticRowReadable)
         assertEquals(PreferenceFieldReadability.MissingKey, state.publicDictionaryReadability)
+
+        // Review 6466435407 item 5: the production read boundary must not rewrite the stored
+        // evidence. The wrong-type record keeps its raw String, the normal false keeps its
+        // boolean, and the absent keys are still absent after the read; the port never coerces
+        // or persists the mismatched row.
+        val stored = sharedPrefs()
+        assertEquals("not-a-boolean", stored.getString("key_haptic_enabled", null))
+        assertTrue(stored.contains("cloud_pinyin_enabled"))
+        assertFalse(stored.getBoolean("cloud_pinyin_enabled", true))
+        assertFalse(stored.contains("public_dictionary_updates"))
+        assertFalse(stored.contains("english_suggestions_enabled"))
     }
 
     @Test
@@ -206,6 +217,14 @@ class KeyboardTypingPreferencesReadabilityTest {
         // The notice appears only when at least one mismatched key was recorded, and carries both
         // localized strings; deleting this block would leave the mixed-store failure silent.
         assertTrue(activity.contains("if (mismatchedBooleanKeys.isNotEmpty())"))
+        // Review 6466435407 item 5: the notice is consumed at the Activity page-creation
+        // boundary: buildContent() (the safeBoolean reads that populate the mismatch list)
+        // runs before the notice branch. If the list were cleared ahead of this branch the
+        // ordering assertion would still pass but the mixed wrong-type store would stay silent.
+        val contentBuildIndex = activity.indexOf("setContentView(buildContent())")
+        val noticeIndex = activity.indexOf("if (mismatchedBooleanKeys.isNotEmpty())")
+        assertTrue(contentBuildIndex in 0 until noticeIndex)
+        assertTrue(activity.substring(noticeIndex).contains("mismatchedBooleanKeys"))
         val noticeBlock = activity
             .substringAfter("if (mismatchedBooleanKeys.isNotEmpty())")
             .substringBefore("WindowCompat.getInsetsController")

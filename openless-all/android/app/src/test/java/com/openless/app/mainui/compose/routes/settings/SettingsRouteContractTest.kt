@@ -2,9 +2,11 @@ package com.openless.app.mainui.compose.routes.settings
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -362,26 +364,39 @@ class SettingsRouteContractTest {
 
     @Test
     fun localizedChineseTitleReachesDestinationRowUnderZhQuery() {
-        // Review item 5: the localized display title participates in matching, so a Chinese
-        // query reaches the installation and typing rows; the English stored title still matches
-        // under the en query, and each matched row keeps its typed destination.
+        // Review 6466435407 item 2: the row builder derives its localized title from the
+        // default Locale, so the Chinese and English row sets are exercised under explicit
+        // locale control (restored afterwards) instead of relying on the JVM's ambient locale.
+        // Review item 3: each original-manuscript install keyword reaches the installation row
+        // only; the typing row must not match an install query.
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
 
-        val zhInstallation = settingsRouteSearchSections(snapshot, "添加 OpenLess 键盘")
-        assertEquals(1, zhInstallation.input.size)
-        assertEquals(SettingsRowDestination.Installation, zhInstallation.input.first().destination)
+        withLocale(Locale.CHINESE) {
+            val zhInstallation = settingsRouteSearchSections(snapshot, "添加 OpenLess 键盘")
+            assertEquals(1, zhInstallation.input.size)
+            assertEquals(SettingsRowDestination.Installation, zhInstallation.input.first().destination)
 
-        val zhTyping = settingsRouteSearchSections(snapshot, "打字设置")
-        assertEquals(1, zhTyping.input.size)
-        assertEquals(SettingsRowDestination.Typing, zhTyping.input.first().destination)
+            val zhTyping = settingsRouteSearchSections(snapshot, "打字设置")
+            assertEquals(1, zhTyping.input.size)
+            assertEquals(SettingsRowDestination.Typing, zhTyping.input.first().destination)
 
-        val enInstallation = settingsRouteSearchSections(snapshot, "Add OpenLess Keyboard")
-        assertEquals(1, enInstallation.input.size)
-        assertEquals(SettingsRowDestination.Installation, enInstallation.input.first().destination)
+            listOf("添加键盘", "安装", "启用").forEach { installQuery ->
+                val installRows = settingsRouteSearchSections(snapshot, installQuery).input
+                assertEquals("install query '$installQuery' must match exactly one row", 1, installRows.size)
+                assertEquals(SettingsRowDestination.Installation, installRows.first().destination)
+                assertNotEquals(SettingsRowDestination.Typing, installRows.first().destination)
+            }
+        }
 
-        val enTyping = settingsRouteSearchSections(snapshot, "Typing settings")
-        assertEquals(1, enTyping.input.size)
-        assertEquals(SettingsRowDestination.Typing, enTyping.input.first().destination)
+        withLocale(Locale.ENGLISH) {
+            val enInstallation = settingsRouteSearchSections(snapshot, "Add OpenLess Keyboard")
+            assertEquals(1, enInstallation.input.size)
+            assertEquals(SettingsRowDestination.Installation, enInstallation.input.first().destination)
+
+            val enTyping = settingsRouteSearchSections(snapshot, "Typing settings")
+            assertEquals(1, enTyping.input.size)
+            assertEquals(SettingsRowDestination.Typing, enTyping.input.first().destination)
+        }
 
         // A query unrelated to any input row leaves the input section empty.
         val none = settingsRouteSearchSections(snapshot, "zzz-no-such-row")
@@ -410,6 +425,8 @@ class SettingsRouteContractTest {
             value = null,
         )
         assertEquals("添加 OpenLess 键盘", installation.displayTitle(zh = true))
+        // An English request must read the stored English base title, not the Chinese override.
+        assertEquals("Add OpenLess Keyboard", installation.displayTitle(zh = false))
         assertEquals("Typing settings", typing.displayTitle(zh = false))
         assertEquals("打字设置", typing.displayTitle(zh = true))
         // The English locator tokens remain available on the internal suffix helper for matching,
@@ -482,6 +499,17 @@ class SettingsRouteContractTest {
         assertTrue(links.contains("SettingsRowDestination.Installation -> SettingsEntry.Installation"))
         assertTrue(links.contains("SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard"))
         assertTrue(links.contains("SettingsRowDestination.Typing -> SettingsEntry.Typing"))
+    }
+
+    /** Runs [block] under an explicit default Locale, restoring the previous locale afterwards. */
+    private inline fun <T> withLocale(locale: Locale, block: () -> T): T {
+        val previous = Locale.getDefault()
+        return try {
+            Locale.setDefault(locale)
+            block()
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     private fun locateRouteRoot(): Path {

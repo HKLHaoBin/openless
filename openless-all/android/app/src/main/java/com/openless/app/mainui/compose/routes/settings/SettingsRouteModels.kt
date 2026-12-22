@@ -52,8 +52,16 @@ data class SettingsRouteSearchRow(
     /** Locale-specific title shown on sighted rows; the internal [id] and [destination] stay unchanged. */
     val localizedTitle: String? = null,
 ) {
-    /** Visible row label for the current UI locale; falls back to the stored title before localization existed. */
-    fun displayTitle(zh: Boolean): String = localizedTitle?.takeIf { it.isNotEmpty() } ?: title
+    /**
+     * Visible row label for the requested UI language. The row keeps the English base title
+     * plus an optional localized override: a Chinese request reads the localized override,
+     * an English request reads the English base title, and the override falls back to the
+     * base title when absent.
+     */
+    fun displayTitle(zh: Boolean): String {
+        val localized = localizedTitle?.takeIf { it.isNotEmpty() } ?: return title
+        return if (zh) localized else title
+    }
 
     fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
@@ -119,7 +127,7 @@ fun settingsRouteSearchSections(
                     id = "keyboard",
                     title = "Add OpenLess Keyboard",
                     localizedTitle = if (zh) "添加 OpenLess 键盘" else "Add OpenLess Keyboard",
-                    keywords = "install enable keyboard",
+                    keywords = "install enable keyboard 添加键盘 安装 启用",
                     destination = SettingsRowDestination.Installation,
                 ),
                 SettingsRouteSearchRow(

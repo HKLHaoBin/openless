@@ -211,6 +211,51 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun portalReturnSettlesBusyOnceRepeatReturnStaysIdleAndRefreshLeavesPendingActionUntouched() {
+        // Review 6466435407 item 4: exercise the ordered success → return / failure / focus /
+        // foreground boundary at the reducer. A successful launch arms busy and records the
+        // pending action; the return consumes that pending action once, clears busy and emits a
+        // fresh query; a second return after settle finds nothing pending. A plain foreground
+        // Refresh queries the seam but must not touch busy or the pending action.
+        val idle = KeyboardSettingsState()
+
+        val opened = reduceKeyboardSettings(idle, KeyboardSettingsIntent.OpenSystemSettings)
+        assertTrue(opened.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, opened.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, opened.effect)
+
+        val returned = reduceKeyboardSettings(opened.state, KeyboardSettingsIntent.SystemSettingsReturned)
+        assertFalse(returned.state.keyboard.openingSystemSettings)
+        assertNull(returned.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.QueryState, returned.effect)
+
+        // A second return callback after settle: no pending action remains, busy stays clear.
+        val secondReturn = reduceKeyboardSettings(returned.state, KeyboardSettingsIntent.SystemSettingsReturned)
+        assertFalse(secondReturn.state.keyboard.openingSystemSettings)
+        assertNull(secondReturn.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.QueryState, secondReturn.effect)
+
+        // Failure path: unavailable settles busy, retains the failed action for retry, and emits
+        // no query effect; the pending action itself is consumed.
+        val reopened = reduceKeyboardSettings(idle, KeyboardSettingsIntent.OpenSystemSettings)
+        val failed = reduceKeyboardSettings(
+            reopened.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable("launch failed", KeyboardSettingsIntent.OpenSystemSettings),
+        )
+        assertFalse(failed.state.keyboard.openingSystemSettings)
+        assertNull(failed.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, failed.state.keyboard.failedAction)
+        assertNull(failed.effect)
+
+        // Plain foreground refresh, distinct from a portal return: query effect only; busy and
+        // pending action survive untouched.
+        val refresh = reduceKeyboardSettings(reopened.state, KeyboardSettingsIntent.Refresh)
+        assertTrue(refresh.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, refresh.state.keyboard.pendingAction)
+        assertEquals(KeyboardSettingsEffect.QueryState, refresh.effect)
+    }
+
+    @Test
     fun retryReplaysOriginalFailedActionWithoutRewritingCapabilityRecord() {
         val failedPicker = keyboardState(
             AvailabilityState.Available,
@@ -657,10 +702,19 @@ class KeyboardSettingsContractTest {
         // of leaving the row permanently busy.
         actionBindings.forEach { binding ->
             val branchBody = hostBranchBody(host, binding.effectName)
+            val trueIndex = branchBody.indexOf("pendingPortalReturn = true")
+            val elseIndex = branchBody.indexOf("} else {")
             assertTrue(
                 "opened ${binding.effectName} branch must set pendingPortalReturn",
-                branchBody.contains("pendingPortalReturn = true"),
+                trueIndex >= 0,
             )
+            // The flag belongs to the successful-open arm only: a reset moved into the failure
+            // branch (or a flag assignment after `else`) would leave busy stuck after a failed
+            // launch, and these branch-ordering checks catch that instead of inspecting the whole
+            // dispatch branch.
+            assertTrue(elseIndex > trueIndex)
+            val failureArm = branchBody.substring(elseIndex)
+            assertFalse(failureArm.contains("pendingPortalReturn = true"))
             assertTrue(
                 "unavailable ${binding.effectName} branch must retain its own failed action",
                 branchBody.contains("failedAction = KeyboardSettingsIntent.${binding.intentName}"),
