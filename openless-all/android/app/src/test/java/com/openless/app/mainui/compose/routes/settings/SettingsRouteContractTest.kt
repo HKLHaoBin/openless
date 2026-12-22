@@ -361,6 +361,66 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun localizedChineseTitleReachesDestinationRowUnderZhQuery() {
+        // Review item 5: the localized display title participates in matching, so a Chinese
+        // query reaches the installation and typing rows; the English stored title still matches
+        // under the en query, and each matched row keeps its typed destination.
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+
+        val zhInstallation = settingsRouteSearchSections(snapshot, "添加 OpenLess 键盘")
+        assertEquals(1, zhInstallation.input.size)
+        assertEquals(SettingsRowDestination.Installation, zhInstallation.input.first().destination)
+
+        val zhTyping = settingsRouteSearchSections(snapshot, "打字设置")
+        assertEquals(1, zhTyping.input.size)
+        assertEquals(SettingsRowDestination.Typing, zhTyping.input.first().destination)
+
+        val enInstallation = settingsRouteSearchSections(snapshot, "Add OpenLess Keyboard")
+        assertEquals(1, enInstallation.input.size)
+        assertEquals(SettingsRowDestination.Installation, enInstallation.input.first().destination)
+
+        val enTyping = settingsRouteSearchSections(snapshot, "Typing settings")
+        assertEquals(1, enTyping.input.size)
+        assertEquals(SettingsRowDestination.Typing, enTyping.input.first().destination)
+
+        // A query unrelated to any input row leaves the input section empty.
+        val none = settingsRouteSearchSections(snapshot, "zzz-no-such-row")
+        assertTrue(none.input.isEmpty())
+    }
+
+    @Test
+    fun accessibleRowNameUsesLocalizedTitleWithoutAppendingEnglishLocator() {
+        // Review item 6: the screen-reader name follows the localized row title; the stable
+        // destination locator stays available as the internal id/testTag token and must not be
+        // appended to the announcement as an English suffix.
+        val installation = SettingsRouteSearchRow(
+            id = "installation",
+            destination = SettingsRowDestination.Installation,
+            title = "Add OpenLess Keyboard",
+            localizedTitle = "添加 OpenLess 键盘",
+            keywords = "",
+            value = null,
+        )
+        val typing = SettingsRouteSearchRow(
+            id = "typing",
+            destination = SettingsRowDestination.Typing,
+            title = "Typing settings",
+            localizedTitle = "打字设置",
+            keywords = "",
+            value = null,
+        )
+        assertEquals("添加 OpenLess 键盘", installation.displayTitle(zh = true))
+        assertEquals("Typing settings", typing.displayTitle(zh = false))
+        assertEquals("打字设置", typing.displayTitle(zh = true))
+        // The English locator tokens remain available on the internal suffix helper for matching,
+        // but the route source no longer composes them into the row content description.
+        assertEquals("installation", settingsRouteRowDestinationSuffix(installation.destination))
+        assertEquals("typing", settingsRouteRowDestinationSuffix(typing.destination))
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        assertFalse(route.contains("\"\$rowTitle; \$rowSuffix\""))
+    }
+
+    @Test
     fun routeSourceUsesLiquidSearchSectionsAndFullDockClearanceWithoutPlatformAccess() {
         val source = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         assertTrue(source.contains("OpenLessSearchField"))
@@ -386,29 +446,42 @@ class SettingsRouteContractTest {
 
         assertTrue(models.contains("localizedTitle"))
         assertTrue(models.contains("fun displayTitle(zh: Boolean): String"))
+        // The locator suffix helper remains defined in the model (used for internal locator
+        // matching); the route no longer appends it to the accessible row name.
         assertTrue(models.contains("settingsRouteRowDestinationSuffix"))
-        // The installation row binds the Installation destination; the keyboard preview shortcut
-        // keeps its own Keyboard destination and is not remapped.
+        // The destination enum declares bare members (no type-name prefix); assert the real
+        // declaration rather than a prefixed `SettingsRowDestination.Keyboard, ...` literal.
+        assertTrue(models.contains("enum class SettingsRowDestination {"))
+        assertTrue(models.contains("Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,"))
+        // The installation, voice and typing rows bind their own destinations; the Keyboard
+        // destination is retained only by the keyboard preview shortcut (assembly link), not by
+        // any settings-root search row, so the row-level destination assignment is asserted here
+        // and the Keyboard shortcut mapping is asserted against SettingsLinks.kt below.
         assertTrue(models.contains("destination = SettingsRowDestination.Installation"))
-        assertTrue(models.contains("SettingsRowDestination.Keyboard, Installation, Voice"))
+        assertTrue(models.contains("destination = SettingsRowDestination.Typing"))
+        assertTrue(models.contains("destination = SettingsRowDestination.Voice"))
 
-        // The route renders the localized title and the locator suffix; it must not compose the
-        // raw enum `name` into the content description anymore.
+        // The route renders the localized title as the accessible name; the stable locator token
+        // stays on the internal row id/testTag instead of being appended to the screen-reader
+        // announcement, and the raw enum `name` must not compose into the description.
         assertTrue(route.contains("val rowTitle = row.displayTitle(zh)"))
-        assertTrue(route.contains("val rowSuffix = settingsRouteRowDestinationSuffix(row.destination)"))
-        assertTrue(route.contains("contentDescription = \"$rowTitle; $rowSuffix\""))
+        assertTrue(route.contains("val rowAccessibleName = rowTitle"))
+        assertTrue(route.contains("contentDescription = rowAccessibleName"))
         assertFalse(route.contains("row.destination.name"))
+        assertFalse(route.contains("settingsRouteRowDestinationSuffix(row.destination)"))
         assertTrue(route.contains("BasicText(rowTitle"))
     }
 
     @Test
     fun installationRowMapsToInstallationSecondaryEntryThroughAssemblyLink() {
         // Review item 2: the "add keyboard" row reaches the Installation secondary destination,
-        // which opens the real setup flow; the keyboard preview shortcut keeps its own entry.
+        // which opens the real setup flow; the keyboard preview shortcut keeps its own entry and
+        // the typing row keeps its own Typing entry.
         val assemblyRoot = locateRouteRoot().parent.resolve("assembly")
         val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
         assertTrue(links.contains("SettingsRowDestination.Installation -> SettingsEntry.Installation"))
         assertTrue(links.contains("SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard"))
+        assertTrue(links.contains("SettingsRowDestination.Typing -> SettingsEntry.Typing"))
     }
 
     private fun locateRouteRoot(): Path {

@@ -30,7 +30,6 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
-import com.openless.app.mainui.compose.routes.settings.settingsRouteRowDestinationSuffix
 import java.util.Locale
 
 object SettingsRouteSemantics {
@@ -287,13 +286,16 @@ private fun SettingsSection(
                 rows.forEachIndexed { index, row ->
                     val rowEntry = settingsEntryForRowDestination(row.destination)
                     val rowTitle = row.displayTitle(zh)
-                    val rowSuffix = settingsRouteRowDestinationSuffix(row.destination)
+                    // The stable locator token stays on the internal row id/testTag; the screen-reader
+                    // accessible name uses the localized entry title instead of appending the English
+                    // destination locator (e.g. no "installation"/"typing" suffix in the announcement).
+                    val rowAccessibleName = rowTitle
                     val rowModifier = if (rowEntry != null) {
                         Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
                             .semantics {
-                                contentDescription = "$rowTitle; $rowSuffix"
+                                contentDescription = rowAccessibleName
                                 role = Role.Button
                             }
                             .clickable(role = Role.Button) { openEntry(rowEntry) }
@@ -302,7 +304,7 @@ private fun SettingsSection(
                         Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics { contentDescription = "$rowTitle; $rowSuffix" }
+                            .semantics { contentDescription = rowAccessibleName }
                             .padding(tokens.spacing.card)
                     }
                     Row(

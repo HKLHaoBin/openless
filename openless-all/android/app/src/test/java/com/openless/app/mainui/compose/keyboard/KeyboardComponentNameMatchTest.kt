@@ -222,4 +222,28 @@ class KeyboardComponentNameMatchTest {
         )
         assertFalse(matchesRegisteredImeComponent(punctuationClass))
     }
+
+    @Test
+    fun combiningMarkInClassNameParsesAsForeignComponentWhileCurrentAndBadValueKeepStatesSeparate() {
+        // Review item 8: a combining mark such as U+0301 after `e` in `CaféService` is a valid
+        // Java identifier continuation character although it is neither \p{L} nor \p{N}. The
+        // clean foreign IME must parse to Component (not Invalid), while the current registered
+        // IME matches and a structurally broken record stays Invalid; Unknown must not be
+        // conflated with an explicit non-default foreign keyboard.
+        val combiningMark = "com.other.ime/.Cafe\u0301Service"
+        val combiningParsed = parseRegisteredImeComponent(combiningMark)
+        assertTrue(combiningParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(combiningMark))
+
+        // Current registered component still matches through its package and class.
+        val current = "com.openless.app/.OpenLessImeService"
+        assertTrue(parseRegisteredImeComponent(current) is ImeComponentParseResult.Component)
+        assertTrue(matchesRegisteredImeComponent(current))
+
+        // Bad record: empty class after the package stays Invalid and must not be reported as
+        // an explicit non-default foreign keyboard.
+        val badValue = "com.openless.app/"
+        assertTrue(parseRegisteredImeComponent(badValue) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(badValue))
+    }
 }

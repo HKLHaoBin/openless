@@ -895,14 +895,26 @@ class KeyboardSettingsContractTest {
         // its own `failedAction`; the screen source must not bind a fixed entry intent to the
         // retry onClick. The reducer-level alternating coverage above keeps the stored action
         // distinct, and this source-contract window pins the actual screen callback binding.
+        // The screen source is read inside this method's own scope through the shared root
+        // locator; the `screen` val in another test method must not be referenced here.
+        val root = locateKeyboardRoot()
+        val screen = root.resolve("KeyboardSettingsScreen.kt").readText()
         val errorTagMatch = Regex("testTag\\(KeyboardCapabilityState.ERROR_LAUNCH_FAILED\\)").find(screen)
             ?: error("Missing screen tag KeyboardCapabilityState.ERROR_LAUNCH_FAILED")
-        val (errorBlock, _) = controlWindow(screen, errorTagMatch.range.first)
+        // Review item 3: `val failedAction = state.keyboard.failedAction` lives outside the
+        // OpenLessListActionRow call (the controlWindow only spans the row's parens/arguments),
+        // so the outer stored-action read and the inner retry callback are verified in separate
+        // source windows instead of asserting both against the row window alone.
+        val errorLetMatch = Regex("state\\.keyboard\\.launchError\\?\\.let").find(screen)
+            ?: error("Missing launchError?.let error block")
+        val (_, errorBlockEnd) = controlWindow(screen, errorTagMatch.range.first)
+        val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
         assertTrue(errorBlock.contains("val failedAction = state.keyboard.failedAction"))
-        assertTrue(Regex("onClick = failedAction\\?\\.let \\{ action -> \\{ onIntent\\(action\\) \\} \\}").containsMatchIn(errorBlock))
-        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(errorBlock))
-        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(errorBlock))
-        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(errorBlock))
+        val (rowBlock, _) = controlWindow(screen, errorTagMatch.range.first)
+        assertTrue(Regex("onClick = failedAction\\?\\.let \\{ action -> \\{ onIntent\\(action\\) \\} \\}").containsMatchIn(rowBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(rowBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(rowBlock))
+        assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(rowBlock))
     }
 
     @Test

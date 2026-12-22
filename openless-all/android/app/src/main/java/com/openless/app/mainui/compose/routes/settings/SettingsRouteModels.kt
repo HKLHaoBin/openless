@@ -57,8 +57,13 @@ data class SettingsRouteSearchRow(
 
     fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
-        return normalizedQuery.isBlank() ||
-            "$title $keywords ${value.orEmpty()}".contains(normalizedQuery, ignoreCase = true)
+        if (normalizedQuery.isBlank()) return true
+        // The localized display title participates in the row match alongside the stored
+        // English title, keywords and value, so a Chinese query such as "打字设置" or
+        // "添加 OpenLess 键盘" reaches the same destination row under the zh UI locale.
+        val matchable = listOfNotNull(title, localizedTitle, keywords, value)
+            .joinToString(" ")
+        return matchable.contains(normalizedQuery, ignoreCase = true)
     }
 }
 

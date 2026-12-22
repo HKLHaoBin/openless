@@ -18,6 +18,7 @@ import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
 import com.openless.app.mainui.compose.history.HistoryUiState
 import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
+import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
@@ -170,6 +171,7 @@ class ComposeMainHost(
     private val onStyleEffect: (StyleRouteEffect) -> Unit = {},
     private val onSettingsEffect: (SettingsRouteEffect) -> Unit = {},
     private val onHistoryEffect: (ComposeHostHistoryEffect) -> Unit = {},
+    private val keyboardPortOverride: KeyboardCapabilityPort? = null,
 ) : AutoCloseable {
     private val normalizedActivityRestoration = composeRestorationForInitialFrame(
         initialRestoration,
@@ -223,7 +225,7 @@ class ComposeMainHost(
         },
         effectSink = { effect -> onHistoryEffect(ComposeHostHistoryEffect.History(effect)) },
     )
-    private val keyboardPort = AndroidKeyboardCapabilityPort(context.applicationContext)
+    private val keyboardPort: KeyboardCapabilityPort = keyboardPortOverride ?: AndroidKeyboardCapabilityPort(context.applicationContext)
     private val restorationLedger = ComposeHostRestorationLedger(
         initial = normalizedInitialRestoration,
         initialHistory = initialHistoryRestoration,

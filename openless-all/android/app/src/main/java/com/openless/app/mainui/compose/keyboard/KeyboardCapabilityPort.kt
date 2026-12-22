@@ -191,7 +191,10 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     // Unicode letter/number class-name segments: an external service may use a non-Latin
     // class name such as `拼音服务`; `$` still separates nested classes, and empty segments,
     // whitespace and punctuation remain rejected by the split and match checks below.
-    val segment = Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_]*")
+    // Identifier continuation characters also include Unicode combining marks (for example
+    // U+0301 after `e` in `CaféService`), which are neither \p{L} nor \p{N} but are valid
+    // Java identifier continuation characters; leading characters stay a letter/number/underscore.
+    val segment = Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_\\p{M}]*")
     return body.split('.').all { dotSegment ->
         dotSegment.split('$').all { nested -> nested.isNotEmpty() && segment.matches(nested) }
     }
