@@ -264,6 +264,8 @@ class MochiSourceAdapterContractTest {
             "val operable = enabled && onClick != null",
             "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
             "event.nativeKeyEvent.repeatCount == 0",
+            "armed = event.key",
+            "armed == event.key",
             "armed = null",
             "if (!event.nativeKeyEvent.isCanceled) onClick!!()",
             ".focusable(enabled = operable)",

@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.keyboard
 
 import android.app.Application
+import android.content.Context
 import android.provider.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +33,18 @@ class KeyboardDefaultQueryMappingTest {
 
     private fun port(): AndroidKeyboardCapabilityPort =
         AndroidKeyboardCapabilityPort(RuntimeEnvironment.application)
+
+    /**
+     * Review item 4: a secure-settings read that throws a [SecurityException] reaches the real
+     * [AndroidKeyboardCapabilityPort.queryDefault] path through the overridable read seam. The
+     * surrounding `runCatching` keeps the default slot Unknown; the enabled slot keeps its own
+     * independent query result instead of being filled with Unknown by the default failure.
+     */
+    private class ThrowingSecureDefaultPort(context: Context) : AndroidKeyboardCapabilityPort(context) {
+        override fun readSecureDefaultId(): String? {
+            throw SecurityException("fixture secure settings permission denied")
+        }
+    }
 
     private fun secureDefault(): String? = Settings.Secure.getString(
         RuntimeEnvironment.application.contentResolver,
@@ -99,6 +112,7 @@ class KeyboardDefaultQueryMappingTest {
             "com.openless.app/com.openless.app.OpenLessImeService;",
             "com.openless.app;/com.openless.app.OpenLessImeService",
             "com.openless.app/com.openless.app.OpenLess@ImeService",
+            "com.other\$ime/com.other.ime.OtherKeyboard",
             "",
         )
         badRecords.forEach { record ->
@@ -199,5 +213,29 @@ class KeyboardDefaultQueryMappingTest {
         val unknownDefault = mappedDefaultState(port().queryDefault())
         assertEquals(AvailabilityState.Unknown, unknownDefault.keyboard.default)
         assertEquals(AvailabilityState.Unknown, unknownDefault.keyboard.enabled)
+    }
+
+    @Test
+    fun nestedForeignComponentStaysExplicitlyUnavailableThroughProductionQuery() {
+        // Review item 2: a nested-class foreign IME parses cleanly and reports Unavailable
+        // (an explicit "no") rather than Unknown, matching the other clean foreign records.
+        setSecureDefault("com.other.ime/.Outer\$KeyboardService")
+        val query = port().queryDefault()
+        assertEquals(AvailabilityState.Unavailable, query)
+        val mapped = mappedDefaultState(query)
+        assertEquals(AvailabilityState.Unavailable, mapped.keyboard.default)
+    }
+
+    @Test
+    fun secureSettingsSecurityExceptionKeepsDefaultUnknownAndEnabledIndependent() {
+        // Review item 4: the injected SecurityException goes through the production queryDefault
+        // seam instead of a hand-built null record. The default slot maps to Unknown; the
+        // enabled slot retains its own query result and is not overwritten by the default failure.
+        val throwingPort = ThrowingSecureDefaultPort(RuntimeEnvironment.application)
+        assertEquals(AvailabilityState.Unknown, throwingPort.queryDefault())
+        val enabledQuery = throwingPort.queryEnabled()
+        val mapped = KeyboardSettingsState().applyCapability(enabledQuery, throwingPort.queryDefault())
+        assertEquals(AvailabilityState.Unknown, mapped.keyboard.default)
+        assertEquals(enabledQuery, mapped.keyboard.enabled)
     }
 }

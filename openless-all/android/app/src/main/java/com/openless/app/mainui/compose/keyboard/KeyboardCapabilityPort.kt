@@ -147,8 +147,8 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
     if (packageName.isEmpty() || className.isEmpty() || className.contains('/') ||
         packageName.contains(Regex("\\s")) || className.contains(Regex("\\s")) ||
         className.endsWith('.') || className.contains("..") ||
-        !validComponentName(packageName, allowLeadingDot = false) ||
-        !validComponentName(className, allowLeadingDot = true)
+        !validPackageName(packageName) ||
+        !validClassName(className, allowLeadingDot = true)
     ) {
         return ImeComponentParseResult.Invalid
     }
@@ -159,18 +159,33 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
 }
 
 /**
- * Qualified-name segment audit before the identity comparison. A valid package/class part
- * carries only identifier characters and dots; a manifest short-class fragment may keep its
- * leading dot. Illegal punctuation (for example the trailing semicolon in
- * `com.openless.app/.OpenLessImeService;`) or any non-identifier character must land in
- * [ImeComponentParseResult.Invalid], so such a record maps to Unknown instead of reaching the
- * match predicate and being reported as an explicit non-default Unavailable keyboard.
+ * Package-name segment audit before the identity comparison. A valid package part carries
+ * only identifier characters and dots; nested-class `$` separators belong to the class name
+ * only and must never appear in a package segment. Illegal punctuation (for example the
+ * trailing semicolon in `com.openless.app/.OpenLessImeService;`) or any non-identifier
+ * character lands in [ImeComponentParseResult.Invalid], so such a record maps to Unknown
+ * instead of reaching the match predicate and being reported as an explicit non-default
+ * Unavailable keyboard.
  */
-private fun validComponentName(part: String, allowLeadingDot: Boolean): Boolean {
+private fun validPackageName(part: String): Boolean {
+    if (part.isEmpty()) return false
+    val segment = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    return part.split('.').all { segment.matches(it) }
+}
+
+/**
+ * Class-name segment audit, kept separate from the package audit: a class may name a
+ * nested service such as `com.other.ime/.Outer$KeyboardService`, where `$` separates the
+ * outer and inner class names. The manifest short-class fragment may keep its leading dot;
+ * every dot segment still splits into identifier-only outer/inner pieces.
+ */
+private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     val body = if (allowLeadingDot && part.startsWith('.')) part.substring(1) else part
     if (body.isEmpty()) return false
     val segment = Regex("[A-Za-z_][A-Za-z0-9_]*")
-    return body.split('.').all { segment.matches(it) }
+    return body.split('.').all { dotSegment ->
+        dotSegment.split('$').all { nested -> nested.isNotEmpty() && segment.matches(nested) }
+    }
 }
 
 /**
@@ -199,7 +214,7 @@ internal fun matchesRegisteredImeComponent(flatId: String): Boolean =
  * retained [Context] is used only for framework service lookups; it is never
  * passed into Compose state.
  */
-internal class AndroidKeyboardCapabilityPort(
+internal open class AndroidKeyboardCapabilityPort(
     private val context: Context,
 ) : KeyboardCapabilityPort {
 
@@ -214,11 +229,18 @@ internal class AndroidKeyboardCapabilityPort(
         }.toAvailability()
     }.getOrDefault(AvailabilityState.Unknown)
 
+    /**
+     * Secure-settings read isolated behind an overridable seam so a contract test can inject a
+     * [SecurityException] through the real [queryDefault] path; the production read itself is
+     * unchanged and still runs inside the surrounding [runCatching] fallback.
+     */
+    internal open fun readSecureDefaultId(): String? = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.DEFAULT_INPUT_METHOD,
+    )
+
     override fun queryDefault(): AvailabilityState = runCatching {
-        val defaultId = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.DEFAULT_INPUT_METHOD,
-        )
+        val defaultId = readSecureDefaultId()
         when {
             // No stored default record: there is no evidence either way, so keep Unknown
             // rather than reporting Unavailable.

@@ -83,12 +83,7 @@ internal fun KeyboardSettingsScreen(
             // semantics node: a screen reader announces the second failure instead of
             // skipping an unchanged live-region text. The plain subtitle keeps the original
             // message for sighted users.
-            val failureAnnouncement = text("第 $failureEvent 次失败", "Failure $failureEvent")
-            val accessibleError = if (failureEvent > 0L) {
-                text("$message（$failureAnnouncement）", "$message ($failureAnnouncement)")
-            } else {
-                message
-            }
+            val accessibleError = keyboardAccessibleError(message = message, failureEvent = failureEvent, zh = zh)
             OpenLessListActionRow(
                 title = text("${errorZh}打开失败", "Failed to open $errorEn"),
                 subtitle = message,

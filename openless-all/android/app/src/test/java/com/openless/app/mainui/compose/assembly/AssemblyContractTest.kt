@@ -379,8 +379,10 @@ class AssemblyContractTest {
             "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(",
             "keyboardState = state.keyboard,", "onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },",
             "returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },",
+            "openEntry = { entry -> openSettings(entry) }",
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
+        assertTrue(source("assembly/SettingsLinks").contains("settingsEntryForRowDestination"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))
         assertTrue(settings.contains("SettingsSecondaryIntent.CredentialValidationCompleted("))

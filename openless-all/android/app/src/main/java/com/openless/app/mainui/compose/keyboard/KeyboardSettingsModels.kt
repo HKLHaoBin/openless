@@ -312,6 +312,22 @@ fun KeyboardSettingsState.retryFailedAction(
     failedAction: KeyboardSettingsIntent,
 ): KeyboardSettingsReduction = reduceKeyboardSettings(this, failedAction)
 
+/**
+ * Final accessible error text handed to the semantics `error(...)` modifier. The event number
+ * stays interpolated into the announcement so two consecutive failures that settle to the
+ * same message and action still produce a distinct accessible node; at event zero the plain
+ * message is returned unchanged. Kept as a pure function so the contract test can assert the
+ * composed final value in both locales without running Compose.
+ */
+internal fun keyboardAccessibleError(message: String, failureEvent: Long, zh: Boolean): String {
+    val announcement = if (zh) "第 $failureEvent 次失败" else "Failure $failureEvent"
+    return if (failureEvent > 0L) {
+        if (zh) "$message（$announcement）" else "$message ($announcement)"
+    } else {
+        message
+    }
+}
+
 /** Apply a fresh capability record returned by the native seam. Out-of-generation results are dropped by the owner. */
 fun KeyboardSettingsState.applyCapability(
     enabled: AvailabilityState,

@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.routes.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,10 +16,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.settingsEntryForRowDestination
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
@@ -50,6 +55,7 @@ internal fun settingsFeedbackOffersReload(feedback: SettingsRouteFeedback): Bool
 fun SettingsRoute(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
 ) {
@@ -65,7 +71,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.weight(1f))
+        SettingsRouteContent(state, onIntent, openEntry, Modifier.weight(1f))
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -78,6 +84,7 @@ fun SettingsRoute(
 private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -103,7 +110,7 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
-        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
+        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, openEntry, modifier)
     }
 }
 
@@ -112,6 +119,7 @@ private fun SettingsReadyContent(
     state: SettingsRouteState,
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -124,10 +132,10 @@ private fun SettingsReadyContent(
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
-        if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input)
+        if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input, openEntry)
         SettingsAppearanceSection(state, draft, onIntent, visible = matchedSections.appearance.isNotEmpty())
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about)
+        if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about, openEntry)
         if (!matchedSections.hasVisibleSections) {
             BasicText("No settings match this search.", style = tokens.typography.body)
         }
@@ -261,6 +269,7 @@ private fun SettingsSection(
     id: String,
     title: String,
     rows: List<SettingsRouteSearchRow>,
+    openEntry: (SettingsEntry) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -273,12 +282,26 @@ private fun SettingsSection(
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
                 rows.forEachIndexed { index, row ->
-                    Row(
-                        modifier = Modifier
+                    val rowEntry = settingsEntryForRowDestination(row.destination)
+                    val rowModifier = if (rowEntry != null) {
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(SettingsRouteSemantics.row(row.id))
+                            .semantics {
+                                contentDescription = "${row.title}; ${row.destination.name}"
+                                role = Role.Button
+                            }
+                            .clickable(role = Role.Button) { openEntry(rowEntry) }
+                            .padding(tokens.spacing.card)
+                    } else {
+                        Modifier
                             .fillMaxWidth()
                             .testTag(SettingsRouteSemantics.row(row.id))
                             .semantics { contentDescription = "${row.title}; ${row.destination.name}" }
-                            .padding(tokens.spacing.card),
+                            .padding(tokens.spacing.card)
+                    }
+                    Row(
+                        modifier = rowModifier,
                         horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                     ) {
                         BasicText(row.title, modifier = Modifier.weight(1f), style = tokens.typography.body)

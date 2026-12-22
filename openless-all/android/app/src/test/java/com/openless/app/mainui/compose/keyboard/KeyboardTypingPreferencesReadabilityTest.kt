@@ -206,7 +206,12 @@ class KeyboardTypingPreferencesReadabilityTest {
         // The notice appears only when at least one mismatched key was recorded, and carries both
         // localized strings; deleting this block would leave the mixed-store failure silent.
         assertTrue(activity.contains("if (mismatchedBooleanKeys.isNotEmpty())"))
-        assertTrue(activity.contains("Toast.makeText("))
+        val noticeBlock = activity
+            .substringAfter("if (mismatchedBooleanKeys.isNotEmpty())")
+            .substringBefore("WindowCompat.getInsetsController")
+        assertTrue(noticeBlock.contains("Toast.makeText("))
+        assertTrue(noticeBlock.contains(".show()"))
+        assertTrue(noticeBlock.indexOf(".show()") > noticeBlock.indexOf("Toast.makeText("))
         assertTrue(activity.contains("部分键盘偏好读取类型不匹配"))
         assertTrue(activity.contains("Some keyboard preferences have a mismatched stored type"))
         // The helper itself never edits or writes a preference; only the row listeners persist.

@@ -174,4 +174,25 @@ class KeyboardComponentNameMatchTest {
         assertTrue(mismatchedParsed is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(mismatchedPackage))
     }
+
+    @Test
+    fun nestedClassNameSegmentParsesAsForeignComponentWithoutMatching() {
+        // Review item 2: a nested service such as `com.other.ime/.Outer$KeyboardService`
+        // names a valid class through the `$` inner-class separator. It must parse to
+        // Component rather than being rejected by the package-only identifier rule, and the
+        // match predicate still rejects it because the package and class differ from the
+        // registered OpenLess IME.
+        val nestedForeign = "com.other.ime/.Outer\$KeyboardService"
+        val nestedParsed = parseRegisteredImeComponent(nestedForeign)
+        assertTrue(nestedParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(nestedForeign))
+
+        // The `$` separator belongs to the class name only; a `$` inside the package segment
+        // stays structurally invalid and must reach the identity comparison never.
+        val dollarInPackage = "com.other\$ime/com.other.ime.OtherKeyboard"
+        assertTrue(
+            parseRegisteredImeComponent(dollarInPackage) is ImeComponentParseResult.Invalid,
+        )
+        assertFalse(matchesRegisteredImeComponent(dollarInPackage))
+    }
 }

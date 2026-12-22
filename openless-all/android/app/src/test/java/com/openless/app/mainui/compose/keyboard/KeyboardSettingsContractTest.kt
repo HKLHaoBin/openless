@@ -645,6 +645,9 @@ class KeyboardSettingsContractTest {
                 foregroundBody.indexOf("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned)"),
         )
         assertTrue(foregroundBody.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
+        // Review item 3: the focus-only callback consumes a pending portal return and stays idle
+        // otherwise; it must not repeat the plain re-foreground Refresh dispatch.
+        assertFalse(focusBody.contains("KeyboardSettingsIntent.Refresh"))
 
         // Review item 4: a query that throws inside the seam still maps to Unknown rather than a
         // null record; both capability queries wrap the framework read in runCatching and fall
@@ -707,11 +710,10 @@ class KeyboardSettingsContractTest {
         val errorControl = controlWindow(screen, errorTagMatch.range.first)
         val errorBlockEnd = errorControl.second
         val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
-        // The failure event reaches the accessible error: accessibleError is derived from
-        // failureEvent (interpolated into the announced text) and passed to the semantics
-        // error(...) modifier. A fixed message string alone would not bind the event number.
-        assertTrue(Regex("val accessibleError = if \\(failureEvent > 0L\\)").containsMatchIn(errorBlock))
-        assertTrue(errorBlock.contains("\$failureEvent"))
+        // The failure event reaches the accessible error: accessibleError is composed by the
+        // pure production helper from failureEvent and passed to the semantics error(...)
+        // modifier. A fixed message string alone would not bind the event number.
+        assertTrue(errorBlock.contains("keyboardAccessibleError(message = message, failureEvent = failureEvent, zh = zh)"))
         assertTrue(Regex("error\\(accessibleError\\)").containsMatchIn(errorBlock))
         // Retry binds the stored failed action: the onClick replays `action` captured from
         // failedAction inside the error row; no fixed entry intent may be wired into it.
@@ -826,10 +828,10 @@ class KeyboardSettingsContractTest {
 
     @Test
     fun consecutiveSameFailureAccessibleAnnouncementTextAdvancesWithEventNumberInBothLocales() {
-        // Review item 5: two consecutive failures settling to the same message and action still
-        // produce different accessible error text, because the announcement interpolates the
-        // advancing failure event number. The reducer owns the event; the strings below mirror
-        // the production `failureAnnouncement` formula under zh and en.
+        // Review item 7: two consecutive failures settling to the same message and action still
+        // produce different final accessible error text. The composed final value comes from the
+        // pure production `keyboardAccessibleError` helper in zh and en; the reducer owns the
+        // advancing event number, and the helper binds that event into the announced suffix.
         val message = "页面暂时无法打开，请重试"
         val first = reduceKeyboardSettings(
             keyboardState(),
@@ -848,20 +850,21 @@ class KeyboardSettingsContractTest {
         assertEquals(1L, first.state.keyboard.failureEvent)
         assertEquals(2L, second.state.keyboard.failureEvent)
 
-        val previousLocale = Locale.getDefault()
-        try {
-            Locale.setDefault(Locale("zh", "CN"))
-            val firstAnnouncement = "第 ${first.state.keyboard.failureEvent} 次失败"
-            val secondAnnouncement = "第 ${second.state.keyboard.failureEvent} 次失败"
-            assertNotEquals(firstAnnouncement, secondAnnouncement)
+        val firstZh = keyboardAccessibleError(message, first.state.keyboard.failureEvent, zh = true)
+        val secondZh = keyboardAccessibleError(message, second.state.keyboard.failureEvent, zh = true)
+        assertEquals("$message（第 1 次失败）", firstZh)
+        assertEquals("$message（第 2 次失败）", secondZh)
+        assertNotEquals(firstZh, secondZh)
 
-            Locale.setDefault(Locale("en", "US"))
-            val firstEn = "Failure ${first.state.keyboard.failureEvent}"
-            val secondEn = "Failure ${second.state.keyboard.failureEvent}"
-            assertNotEquals(firstEn, secondEn)
-        } finally {
-            Locale.setDefault(previousLocale)
-        }
+        val firstEn = keyboardAccessibleError(message, first.state.keyboard.failureEvent, zh = false)
+        val secondEn = keyboardAccessibleError(message, second.state.keyboard.failureEvent, zh = false)
+        assertEquals("$message (Failure 1)", firstEn)
+        assertEquals("$message (Failure 2)", secondEn)
+        assertNotEquals(firstEn, secondEn)
+
+        // Event zero returns the plain message without an announcement suffix.
+        assertEquals(message, keyboardAccessibleError(message, 0L, zh = true))
+        assertEquals(message, keyboardAccessibleError(message, 0L, zh = false))
     }
 
     @Test

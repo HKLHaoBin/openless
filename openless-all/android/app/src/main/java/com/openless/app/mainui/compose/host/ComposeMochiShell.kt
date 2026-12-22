@@ -327,6 +327,7 @@ private fun PrimaryContent(
                     reserveDockClearance = false,
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
+                    openEntry = { entry -> openSettings(entry) },
                     modifier = Modifier.weight(1f),
                 )
                 SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }

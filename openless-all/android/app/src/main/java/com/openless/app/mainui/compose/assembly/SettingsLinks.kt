@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
 import java.util.Locale
 
 internal enum class SettingsEntry(
@@ -66,6 +67,26 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
         OverviewShortcutDestination.KeyboardPrefs -> SettingsEntry.Keyboard
         OverviewShortcutDestination.TypingPrefs -> SettingsEntry.Typing
         OverviewShortcutDestination.Installation -> SettingsEntry.Installation
+    }
+
+/**
+ * Bind a settings-root list row destination to its secondary settings entry.
+ * Only the keyboard and typing rows reach an existing #72 secondary destination;
+ * every other row stays a non-operable plain text row rather than opening an
+ * unavailable or later-issue page.
+ */
+internal fun settingsEntryForRowDestination(destination: SettingsRowDestination): SettingsEntry? =
+    when (destination) {
+        SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard
+        SettingsRowDestination.Typing -> SettingsEntry.Typing
+        SettingsRowDestination.Voice,
+        SettingsRowDestination.Appearance,
+        SettingsRowDestination.Retention,
+        SettingsRowDestination.DebugAudio,
+        SettingsRowDestination.Help,
+        SettingsRowDestination.ReleaseNotes,
+        SettingsRowDestination.Privacy,
+        SettingsRowDestination.Licenses -> null
     }
 
 /**
