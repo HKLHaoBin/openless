@@ -31,8 +31,8 @@ private val BUILT_IN_STYLE_IDS = setOf(
 )
 
 /** The root style-library route intentionally has no invented marketplace write port. */
-enum class StyleRootRoute(val title: String) {
-    LIBRARY("Styles"),
+enum class StyleRootRoute(val title: String, val chineseTitle: String) {
+    LIBRARY("Styles", "风格"),
 }
 
 @Immutable

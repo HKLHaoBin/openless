@@ -113,7 +113,7 @@ private fun SettingsRouteContent(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             BasicText(
-                text = "${copy.loadErrorPrefix}${load.message}",
+                text = "${copy.loadErrorPrefix}${settingsErrorBodyCopy(load.message, copy)}",
                 style = tokens.typography.footnote,
             )
             OpenLessSemanticButton(
@@ -123,7 +123,7 @@ private fun SettingsRouteContent(
             )
         }
         is SettingsRouteLoad.Unavailable -> BasicText(
-            text = "${copy.unavailablePrefix}${load.reason}",
+            text = "${copy.unavailablePrefix}${settingsErrorBodyCopy(load.reason, copy)}",
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
@@ -543,6 +543,12 @@ private data class SettingsRouteCopy(
     val saveDescription: String,
     val savingFeedback: String,
     val saveFailedPrefix: String,
+    val blankErrorMessage: String,
+    val invalidResponseMessage: String,
+    val transportUnavailableMessage: String,
+    val timeoutMessage: String,
+    val unconfirmedOutcomeMessage: String,
+    val nativeOperationFailedMessage: String,
     val conflictMessage: String,
     val noChangesMessage: String,
     val reloadLabel: String,
@@ -588,6 +594,12 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     saveDescription = "保存设置",
     savingFeedback = "正在保存设置…",
     saveFailedPrefix = "保存失败：",
+    blankErrorMessage = "保存结果未知。",
+    invalidResponseMessage = "设置响应无效。",
+    transportUnavailableMessage = "本地传输不可用。",
+    timeoutMessage = "请求超时。",
+    unconfirmedOutcomeMessage = "保存结果尚未确认。",
+    nativeOperationFailedMessage = "本地操作失败。",
     conflictMessage = "设置已在别处变更。保存此草稿前请先重新加载。",
     noChangesMessage = "没有需要保存的设置更改。",
     reloadLabel = "重新加载设置",
@@ -631,6 +643,12 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     saveDescription = "Save settings",
     savingFeedback = "Saving settings…",
     saveFailedPrefix = "Save failed: ",
+    blankErrorMessage = "Save outcome is unknown.",
+    invalidResponseMessage = "Settings response was invalid.",
+    transportUnavailableMessage = "Local transport is unavailable.",
+    timeoutMessage = "The request timed out.",
+    unconfirmedOutcomeMessage = "The save outcome is not confirmed.",
+    nativeOperationFailedMessage = "A local operation failed.",
     conflictMessage = "Settings changed elsewhere. Reload before saving this draft.",
     noChangesMessage = "No settings changes to save.",
     reloadLabel = "Reload settings",
@@ -646,6 +664,30 @@ private fun settingsValidationCopy(message: String, copy: SettingsRouteCopy): St
     SettingsRouteDraft.RETENTION_REQUIRED_MESSAGE -> copy.retentionRequiredMessage
     SettingsRouteDraft.RETENTION_INVALID_MESSAGE -> copy.retentionInvalidMessage
     else -> message
+}
+
+/**
+ * Maps known native/internal failure codes to localized display body text at the
+ * presentation layer. The reducer and host keep their typed English outcome
+ * messages; only the rendered feedback body is translated. Unknown native detail
+ * messages pass through unchanged so an unreleased diagnostic still reaches the
+ * user instead of being swallowed.
+ */
+private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): String {
+    val normalized = message.trim().lowercase()
+    val mapped = when {
+        message.isBlank() -> copy.blankErrorMessage
+        normalized == "invalid settings response" -> copy.invalidResponseMessage
+        normalized.contains("transport unavailable") || normalized.contains("transport offline") ->
+            copy.transportUnavailableMessage
+        normalized.contains("timed out") || normalized.contains("timeout") -> copy.timeoutMessage
+        normalized.contains("verification") || normalized.contains("durability") ->
+            copy.unconfirmedOutcomeMessage
+        normalized.contains("operation failed") || normalized.contains("native operation") ->
+            copy.nativeOperationFailedMessage
+        else -> null
+    }
+    return mapped ?: message
 }
 
 @Composable
@@ -712,7 +754,7 @@ private fun SettingsFeedback(
         } else {
             copy.settingsSaved.format(feedback.revision)
         }
-        is SettingsRouteFeedback.Error -> "${copy.saveFailedPrefix}${feedback.message}"
+        is SettingsRouteFeedback.Error -> "${copy.saveFailedPrefix}${settingsErrorBodyCopy(feedback.message, copy)}"
         is SettingsRouteFeedback.Conflict -> copy.conflictMessage
         is SettingsRouteFeedback.Validation -> settingsValidationCopy(feedback.message, copy)
         SettingsRouteFeedback.NoChanges -> copy.noChangesMessage

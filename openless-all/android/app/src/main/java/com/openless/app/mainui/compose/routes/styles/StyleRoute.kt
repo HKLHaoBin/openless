@@ -77,7 +77,7 @@ fun StyleRoute(
             horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             BasicText(
-                text = state.route.title,
+                text = if (chinese) state.route.chineseTitle else state.route.title,
                 modifier = Modifier
                     .weight(1f)
                     .semantics { heading() },
