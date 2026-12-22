@@ -355,6 +355,21 @@ class SettingsRouteContractTest {
         val secondReloading = reduceSettingsRoute(failed, SettingsRouteIntent.RetryLoad)
         val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
         assertEquals(failed.requestGeneration + 1L, secondReloadEffect.generation)
+        // While the second generation is still Loading, a late success arriving on
+        // the first stale generation must be rejected: the fence stays locked, the
+        // draft and pending save survive, and no authoritative revision is adopted.
+        val loadingSecondGeneration = secondReloading.state
+        assertEquals(SettingsRouteLoad.Loading, loadingSecondGeneration.load)
+        val staleDuringLoading = reduceSettingsRoute(
+            loadingSecondGeneration,
+            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(staleDuringLoading.hasUnresolvedSaveFence)
+        assertFalse(staleDuringLoading.canEdit)
+        assertEquals(loadingSecondGeneration.load, staleDuringLoading.load)
+        assertEquals(uncertain.feedback, staleDuringLoading.feedback)
+        assertEquals(uncertain.pendingSave, staleDuringLoading.pendingSave)
+        assertEquals(uncertain.draft, staleDuringLoading.draft)
         val secondFailed = reduceSettingsRoute(
             secondReloading.state,
             SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),
@@ -472,6 +487,18 @@ class SettingsRouteContractTest {
         val secondReloading = reduceSettingsRoute(failed, SettingsRouteIntent.RetryLoad)
         val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
         assertEquals(failed.requestGeneration + 1L, secondReloadEffect.generation)
+        val loadingSecondGeneration = secondReloading.state
+        assertEquals(SettingsRouteLoad.Loading, loadingSecondGeneration.load)
+        val staleDuringLoading = reduceSettingsRoute(
+            loadingSecondGeneration,
+            SettingsRouteIntent.LoadSucceeded(failed.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(staleDuringLoading.hasUnresolvedSaveFence)
+        assertFalse(staleDuringLoading.canEdit)
+        assertEquals(loadingSecondGeneration.load, staleDuringLoading.load)
+        assertEquals(uncertain.feedback, staleDuringLoading.feedback)
+        assertEquals(uncertain.pendingSave, staleDuringLoading.pendingSave)
+        assertEquals(uncertain.draft, staleDuringLoading.draft)
         val secondFailed = reduceSettingsRoute(
             secondReloading.state,
             SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),
@@ -946,6 +973,18 @@ class SettingsRouteContractTest {
         val secondReloading = reduceSettingsRoute(failedLoad, SettingsRouteIntent.RetryLoad)
         val secondReloadEffect = secondReloading.effect as SettingsRouteEffect.Load
         assertEquals(failedLoad.requestGeneration + 1L, secondReloadEffect.generation)
+        val loadingSecondGeneration = secondReloading.state
+        assertEquals(SettingsRouteLoad.Loading, loadingSecondGeneration.load)
+        val staleDuringLoading = reduceSettingsRoute(
+            loadingSecondGeneration,
+            SettingsRouteIntent.LoadSucceeded(failedLoad.requestGeneration, staleSnapshot),
+        ).state
+        assertTrue(staleDuringLoading.hasUnresolvedSaveFence)
+        assertFalse(staleDuringLoading.canEdit)
+        assertEquals(loadingSecondGeneration.load, staleDuringLoading.load)
+        assertEquals(uncertain.feedback, staleDuringLoading.feedback)
+        assertEquals(uncertain.pendingSave, staleDuringLoading.pendingSave)
+        assertEquals(uncertain.draft, staleDuringLoading.draft)
         val secondFailed = reduceSettingsRoute(
             secondReloading.state,
             SettingsRouteIntent.LoadFailed(secondReloading.state.requestGeneration, "offline again"),

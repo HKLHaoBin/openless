@@ -168,13 +168,15 @@ data class SettingsRouteDraft(
     val retentionDays: Int? get() = retentionDaysText.toIntOrNull()?.takeIf { it >= 0 }
     val validationMessage: String?
         get() = when {
-            retentionDaysText.isBlank() -> "Retention days are required."
-            retentionDays == null -> "Retention days must be a non-negative integer."
+            retentionDaysText.isBlank() -> RETENTION_REQUIRED_MESSAGE
+            retentionDays == null -> RETENTION_INVALID_MESSAGE
             else -> null
         }
 
     companion object {
         const val MAX_RETENTION_INPUT_LENGTH = 10
+        const val RETENTION_REQUIRED_MESSAGE = "Retention days are required."
+        const val RETENTION_INVALID_MESSAGE = "Retention days must be a non-negative integer."
 
         fun from(snapshot: SettingsRouteSnapshot): SettingsRouteDraft = SettingsRouteDraft(
             baseRevision = snapshot.revision,

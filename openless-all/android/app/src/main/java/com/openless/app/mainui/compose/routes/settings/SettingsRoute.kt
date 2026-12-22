@@ -230,7 +230,8 @@ private fun SettingsRetentionSection(
                         .padding(tokens.spacing.card),
                 )
                 draft.validationMessage?.let {
-                    BasicText(text = it, style = tokens.typography.footnote.copy(color = tokens.colors.error))
+                    val validationCopy = settingsValidationCopy(it, copy)
+                    BasicText(text = validationCopy, style = tokens.typography.footnote.copy(color = tokens.colors.error))
                 }
                 OpenLessSemanticButton(
                     label = if (draft.debugAudio) copy.debugAudioOnLabel else copy.debugAudioOffLabel,
@@ -548,6 +549,9 @@ private data class SettingsRouteCopy(
     val dismissLabel: String,
     val reloadDescription: String,
     val dismissDescription: String,
+    val retentionRequiredMessage: String,
+    val retentionInvalidMessage: String,
+    val uncertainSaveMessage: String,
 )
 
 private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese) SettingsRouteCopy(
@@ -590,6 +594,9 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     dismissLabel = "关闭",
     reloadDescription = "编辑前重新加载设置",
     dismissDescription = "关闭设置反馈",
+    retentionRequiredMessage = "请填写历史保留天数。",
+    retentionInvalidMessage = "历史保留天数必须是非负整数。",
+    uncertainSaveMessage = "上一次设置保存结果尚未确认。编辑前请先重新加载。",
 ) else SettingsRouteCopy(
     title = "Settings",
     searchPlaceholder = "Search settings…",
@@ -630,7 +637,16 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     dismissLabel = "Dismiss",
     reloadDescription = "Reload settings before editing",
     dismissDescription = "Dismiss settings feedback",
+    retentionRequiredMessage = "Retention days are required.",
+    retentionInvalidMessage = "Retention days must be a non-negative integer.",
+    uncertainSaveMessage = "The last settings save is unconfirmed. Reload before editing.",
 )
+
+private fun settingsValidationCopy(message: String, copy: SettingsRouteCopy): String = when (message) {
+    SettingsRouteDraft.RETENTION_REQUIRED_MESSAGE -> copy.retentionRequiredMessage
+    SettingsRouteDraft.RETENTION_INVALID_MESSAGE -> copy.retentionInvalidMessage
+    else -> message
+}
 
 @Composable
 private fun SettingsSection(
@@ -698,9 +714,9 @@ private fun SettingsFeedback(
         }
         is SettingsRouteFeedback.Error -> "${copy.saveFailedPrefix}${feedback.message}"
         is SettingsRouteFeedback.Conflict -> copy.conflictMessage
-        is SettingsRouteFeedback.Validation -> feedback.message
+        is SettingsRouteFeedback.Validation -> settingsValidationCopy(feedback.message, copy)
         SettingsRouteFeedback.NoChanges -> copy.noChangesMessage
-        is SettingsRouteFeedback.Uncertain -> feedback.message
+        is SettingsRouteFeedback.Uncertain -> copy.uncertainSaveMessage
     }
     Column(
         modifier = Modifier.testTag(SettingsRouteSemantics.FEEDBACK),

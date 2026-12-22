@@ -374,9 +374,23 @@ class AssemblyContractTest {
         assertFalse(source("assembly/SettingsLinks").contains("OverviewShortcuts("))
         listOf("HistoryFrame(", "HistorySecondaryScreen(",
             "VocabularyRouteIntent.Add -> openWords", "VocabularyRouteIntent.Menu -> openWords",
-            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(section, { onIntent(ComposeHostIntent.ReturnToViews) })",
+            "VocabularyPage(state",
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
+        // SecondarySettings and SettingsLinks pass the return/close callbacks and the
+        // preview language tag by name; parse the real call arguments instead of a
+        // stale collapsed call expression.
+        val settingsSectionCall = shell.substringAfter("SecondarySettings(").substringBefore("\n)")
+        assertTrue(settingsSectionCall.contains("section,"))
+        assertTrue(settingsSectionCall.contains("{ onIntent(ComposeHostIntent.ReturnToViews) }"))
+        assertTrue(settingsSectionCall.contains("close = { preferences = null }"))
+        assertTrue(settingsSectionCall.contains("languageTag = appearancePreview.value.languageTag,"))
+        assertFalse(settingsSectionCall.contains("languageTag = null"))
+        val linksCall = shell.substringAfter("SettingsLinks(").substringBefore("\n)")
+        assertTrue(linksCall.contains("openSettings,"))
+        assertTrue(linksCall.contains("{ onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }"))
+        assertTrue(linksCall.contains("languageTag = appearancePreview.languageTag,"))
+        assertFalse(linksCall.contains("languageTag = null"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))
         assertTrue(settings.contains("SettingsSecondaryIntent.CredentialValidationCompleted("))

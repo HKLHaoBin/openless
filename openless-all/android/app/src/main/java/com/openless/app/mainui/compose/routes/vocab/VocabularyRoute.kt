@@ -65,7 +65,7 @@ enum class VocabularyFilter(val english: String, val chinese: String) {
 }
 
 internal fun VocabularyFilter.displayLabel(chinese: Boolean): String =
-    if (chinese) chinese else english
+    if (chinese) this.chinese else english
 
 sealed interface VocabularyRouteIntent {
     data object Add : VocabularyRouteIntent
@@ -302,7 +302,7 @@ private fun LazyListScope.vocabularyContentItems(
                     verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                 ) {
                     BasicText(
-                        text = vocabularyError(state.error),
+                        text = vocabularyError(state.error, chinese),
                         style = tokens.typography.body.copy(color = tokens.colors.error),
                     )
                     OpenLessSemanticButton(
@@ -445,13 +445,13 @@ private fun VocabularyTopButton(
     )
 }
 
-private fun vocabularyError(error: Issue14UiError?): String = when (error) {
-    Issue14UiError.NativeUnavailable -> "Vocabulary service is unavailable."
+private fun vocabularyError(error: Issue14UiError?, chinese: Boolean): String = when (error) {
+    Issue14UiError.NativeUnavailable -> if (chinese) "词典服务暂不可用。" else "Vocabulary service is unavailable."
     is Issue14UiError.ContractViolation -> error.detail
     is Issue14UiError.ExecutorRejected -> error.detail
     is Issue14UiError.OperationFailed -> error.detail
-    Issue14UiError.MutationUncertain -> "Refresh vocabulary before trying again."
-    null -> "Vocabulary could not be loaded."
+    Issue14UiError.MutationUncertain -> if (chinese) "请先刷新词典，再重试操作。" else "Refresh vocabulary before trying again."
+    null -> if (chinese) "词典加载失败。" else "Vocabulary could not be loaded."
 }
 
 internal fun filterVocabularyRows(
