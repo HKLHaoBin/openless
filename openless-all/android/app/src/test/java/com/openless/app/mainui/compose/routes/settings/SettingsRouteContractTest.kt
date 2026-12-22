@@ -429,6 +429,14 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteTheme.DARK, edited.draft?.theme)
         assertEquals(null, edited.pendingSave)
 
+        // Production wiring chain under static contract: entry-list button onClick ->
+        // AboutSettingsLinks open -> SettingsRouteContent onOpenAboutEntry -> host shell callback.
+        // The recorder below stands in for the host navigation callback; these source checks keep
+        // the row click tied to this real chain instead of a test-only rewritten dispatch
+        // (review 6455326377 item 4).
+        val shell = locateHostRoot().resolve("ComposeMochiShell.kt").normalize().readText()
+        val entryListSource = locateAboutRoot().resolve("AboutSettingsScreen.kt").readText()
+
         // Real filtered targets through the shared about matcher: every matched row resolves to a
         // typed AboutSettingsEntry and its row destination matches that entry, so a query cannot
         // open the wrong page (review 6451976601 item 2; review 6453007979 item 2).
@@ -479,6 +487,18 @@ class SettingsRouteContractTest {
         val disconnectedCallback: (AboutSettingsEntry) -> Unit = {}
         dispatchViaProductionEntry(disconnectedCallback, allRows)
         assertTrue(disconnectedOpened.isEmpty())
+
+        // The production button forwards its entry to the group callback; the host shell binds the
+        // route callback to openSettings after the one-time toSettingsEntry mapping. An empty-lambda
+        // host binding must not satisfy the real wiring, and every entry keeps its host-boundary enum
+        // identity through that mapping.
+        assertTrue(entryListSource.contains("onClick = { open(entry) }"))
+        val routeCallBlock = balancedCallArguments(shell, "SettingsRoute(")
+        assertTrue(routeCallBlock.contains("onOpenAboutEntry = { entry -> openSettings(entry.toSettingsEntry()) }"))
+        assertFalse(routeCallBlock.contains("onOpenAboutEntry = {}"))
+        AboutSettingsEntry.entries.forEach { entry ->
+            assertEquals(entry.name, entry.toSettingsEntry().name)
+        }
 
         // Non-empty pending save fence: edit then Save; capture the draft and pendingSave identity.
         // requireNotNull narrows the nullable pendingSave to a non-null value so the generation
@@ -701,6 +721,22 @@ class SettingsRouteContractTest {
             .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes") }
             .firstOrNull { Files.isDirectory(it) }
             ?: error("Cannot locate route source root from $cwd")
+    }
+
+    private fun locateAboutRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/routes/about") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate about source root from $cwd")
+    }
+
+    private fun locateHostRoot(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/host") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate host source root from $cwd")
     }
 
     /**

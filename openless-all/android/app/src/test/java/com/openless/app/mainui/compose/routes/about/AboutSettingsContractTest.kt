@@ -305,10 +305,30 @@ class AboutSettingsContractTest {
         ).forEach { screenCall ->
             val callStart = secondary.indexOf(screenCall)
             assertTrue(callStart >= 0)
-            val callEnd = secondary.indexOf(")", callStart)
-            val callBlock = secondary.substring(callStart, callEnd)
+            val parenStart = secondary.indexOf("(", callStart)
+            assertTrue(parenStart > callStart)
+            // Parse the complete call boundary by matching parentheses instead of taking the
+            // first ')', which closes the inner Modifier.fillMaxSize() paren pair before the
+            // `scroll = listScroll` argument is reached (review 6455326377 item 2).
+            val callBlock = balancedCallBlock(secondary, parenStart)
             assertTrue(callBlock.contains("scroll = listScroll"))
         }
+        // Counterexamples: a call without the scroll binding must not match; the balanced parser
+        // still closes on the nested Modifier.fillMaxSize() paren pair inside each unbound call.
+        listOf(
+            "HelpSettingsScreen(Modifier.fillMaxSize())",
+            "ReleaseNotesSettingsScreen(\n version = version,\n modifier = Modifier.fillMaxSize(),\n)",
+            "PrivacySettingsScreen(modifier = Modifier.fillMaxSize(), licenseLoad = privacyLoad)",
+            "LicensesSettingsScreen(attributions = attributions, modifier = Modifier.fillMaxSize())",
+        ).forEach { unbound ->
+            val block = balancedCallBlock(unbound, unbound.indexOf("("))
+            assertFalse(block.contains("scroll = listScroll"))
+        }
+        val nestedParenPositive = "HelpSettingsScreen(Modifier.fillMaxSize(), scroll = listScroll)"
+        assertTrue(
+            balancedCallBlock(nestedParenPositive, nestedParenPositive.indexOf("("))
+                .contains("scroll = listScroll"),
+        )
         val detailBlockStart = secondary.indexOf("val detail = selectedLicense ?: return@ShellLevel")
         val detailChildCall = secondary.indexOf("ChildPage(onBack = ::onDetailBack, popsPage = true)")
         val detailBlock = secondary.substring(detailBlockStart, detailChildCall)
@@ -342,8 +362,21 @@ class AboutSettingsContractTest {
         // layer the row draws no button and exposes no semantics, the spacer still reserves the
         // touch-target height so the list viewport keeps its original height and the retained
         // end-of-list offset is not clamped on return (review 6453007979 item 3).
+        // The foreground branch draws the back button; the retained background branch reserves the
+        // same touch-target height with the Spacer. While behind the detail layer the source list
+        // keeps its viewport height, so the retained end-of-list offset survives preview, cancel,
+        // commit and the return to the list (review 6455326377 item 5).
         assertTrue(frame.contains("Row("))
+        assertTrue(frame.contains("OpenLessBackButton"))
         assertTrue(frame.contains("Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))"))
+        val elseIndex = frame.indexOf("} else {")
+        val spacerIndex = frame.indexOf("Spacer(")
+        assertTrue(elseIndex >= 0)
+        assertTrue(spacerIndex > elseIndex)
+        // The Spacer must not itself be guarded by another `if (front)`: a second guard would drop
+        // the reserved height on the background branch while the source string still matched.
+        val beforeSpacer = frame.substring(0, spacerIndex)
+        assertFalse(beforeSpacer.lastIndexOf("if (front)") > beforeSpacer.lastIndexOf("} else {"))
         // The licenses list renders both the acknowledgment section and the third-party library
         // section, so the end-of-list library rows and their final divider remain part of the
         // retained source list.
@@ -391,11 +424,17 @@ class AboutSettingsContractTest {
         assertTrue(mappingBlock.contains("normalized.contains(\"materialkolor\")"))
         assertTrue(mappingBlock.contains("normalized.contains(\"material-color\")"))
         assertTrue(mappingBlock.contains(
-            'LicenseSource.Resource("META-INF/openless-mochi/LICENSE-MaterialKolor.txt")',
+            "LicenseSource.Resource(\"META-INF/openless-mochi/LICENSE-MaterialKolor.txt\")",
         ))
         assertTrue(mappingBlock.contains("normalized.contains(\"librime\")"))
-        assertTrue(mappingBlock.contains('LicenseSource.Asset("rime/librime-LICENSE")'))
+        assertTrue(mappingBlock.contains("LicenseSource.Asset(\"rime/librime-LICENSE\")"))
         assertTrue(mappingBlock.contains("else -> null"))
+        // Pairing guard: the Resource seam serves MaterialKolor only and the Asset seam serves
+        // librime only; swapping the two production return values would open the wrong packaged
+        // file for the component (review 6455326377 item 6).
+        assertFalse(mappingBlock.contains("LicenseSource.Resource(\"rime/librime-LICENSE\")"))
+        assertFalse(mappingBlock.contains("LicenseSource.Asset(\"META-INF/openless-mochi/LICENSE-MaterialKolor.txt\")"))
+        assertEquals(2, Regex("LicenseSource\\.(Resource|Asset)\\(").findAll(mappingBlock).count())
         assertTrue(secondary.contains("context.classLoader.getResourceAsStream(source.path)"))
         assertTrue(secondary.contains("context.assets.open(source.path)"))
 
@@ -406,6 +445,7 @@ class AboutSettingsContractTest {
         assertTrue(Files.exists(kolorResource))
         assertTrue(Files.size(kolorResource) > 0L)
         val gradleFile = locateAppRoot().resolve("build.gradle.kts")
+        assertTrue(Files.exists(gradleFile))
         assertTrue(gradleFile.readText().contains("librime-LICENSE"))
 
         val aboutRoot = locateAboutRoot()
@@ -420,9 +460,18 @@ class AboutSettingsContractTest {
         // attempt reaches a retryable Failed state, and a second successful read recovers to Ready
         // for both the Resource-mapped MaterialKolor notice and the Asset-mapped librime notice.
         val attributions = LicenseAttributions.current
-        val productionMapped: (LicenseDetail) -> Boolean = { detail ->
+        // Build the packaged-source predicate from the production mapping rule parsed above
+        // instead of copying the library names a second time in the test: the same condition
+        // substrings in licenseSource gate both the Resource-mapped MaterialKolor notice and the
+        // Asset-mapped librime notice, so the pairing assertions above catch a swapped production
+        // return (review 6455326377 item 6).
+        val productionSourceMapped: (LicenseDetail) -> Boolean = { detail ->
             val key = detail.textKey
-            key.contains("materialkolor") || key.contains("material-color") || key.contains("librime")
+            val kolorCondition = mappingBlock.contains("normalized.contains(\"materialkolor\")") ||
+                mappingBlock.contains("normalized.contains(\"material-color\")")
+            val rimeCondition = mappingBlock.contains("normalized.contains(\"librime\")")
+            (kolorCondition && (key.contains("materialkolor") || key.contains("material-color"))) ||
+                (rimeCondition && key.contains("librime"))
         }
         val kolorDetail = attributions.details.first { it.name == "MaterialKolor" }
         var kolorReads = 0
@@ -430,9 +479,9 @@ class AboutSettingsContractTest {
             kolorReads++
             if (kolorReads == 1) null else "MaterialKolor packaged notice body."
         }
-        val kolorFirst = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionMapped)
+        val kolorFirst = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionSourceMapped)
         assertTrue(kolorFirst is LicenseDetailLoad.Failed)
-        val kolorRecovered = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionMapped)
+        val kolorRecovered = LicenseDetailLoad.resolve(kolorDetail, attributions, kolorFlaky, productionSourceMapped)
         assertTrue(kolorRecovered is LicenseDetailLoad.Ready)
         assertTrue((kolorRecovered as LicenseDetailLoad.Ready).text.contains("MaterialKolor packaged notice body."))
 
@@ -442,9 +491,9 @@ class AboutSettingsContractTest {
             rimeReads++
             if (rimeReads == 1) "   " else "librime packaged notice body."
         }
-        val rimeFirst = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionMapped)
+        val rimeFirst = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionSourceMapped)
         assertTrue(rimeFirst is LicenseDetailLoad.Failed)
-        val rimeRecovered = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionMapped)
+        val rimeRecovered = LicenseDetailLoad.resolve(rimeDetail, attributions, rimeFlaky, productionSourceMapped)
         assertTrue(rimeRecovered is LicenseDetailLoad.Ready)
         assertTrue((rimeRecovered as LicenseDetailLoad.Ready).text.contains("librime packaged notice body."))
 
@@ -491,10 +540,36 @@ class AboutSettingsContractTest {
 
     private fun locateAppRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
-        return generateSequence(cwd) { it.parent }
+        val mainDir = generateSequence(cwd) { it.parent }
             .map { it.resolve("app/src/main") }
             .firstOrNull { Files.isDirectory(it) }
-            ?.parent
+            ?: error("Cannot locate app source root from $cwd")
+        // app/src/main -> app/src -> app module root: a single parent previously stopped at
+        // app/src, leaving app/src/src/main/resources and app/src/build.gradle.kts unresolved
+        // (review 6455326377 item 3).
+        return mainDir.parent?.parent
             ?: error("Cannot locate app module root from $cwd")
+    }
+
+    /**
+     * Returns the text inside the parentheses opening at [parenStart], matching paren depth. The
+     * scan stops at the closing paren of this call, so an inner `Modifier.fillMaxSize()` paren
+     * pair cannot truncate the inspected arguments (review 6455326377 item 2). The inspected call
+     * arguments contain no parenthesized text inside comments or string literals.
+     */
+    private fun balancedCallBlock(source: String, parenStart: Int): String {
+        var depth = 1
+        var index = parenStart + 1
+        while (index < source.length) {
+            when (source[index]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return source.substring(parenStart + 1, index)
+                }
+            }
+            index++
+        }
+        error("Unbalanced parentheses in call at $parenStart")
     }
 }
