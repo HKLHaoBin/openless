@@ -528,6 +528,35 @@ class SettingsRouteContractTest {
         val stringMaskedBlock = balancedCallArguments(stringMasked, "AboutSettingsLinks(")
         assertFalse(aboutBlockBindsRealCallback(stringMaskedBlock))
 
+        // Negative (review 6450851987 item 2): a commented-out full AboutSettingsLinks call
+        // precedes the real call. The token must be located in effective code, not in the comment;
+        // otherwise the parser would read the comment's onOpenAboutEntry binding while the real
+        // top-level open argument is an empty lambda.
+        val commentDecoy = """
+            /* AboutSettingsLinks(open = onOpenAboutEntry,) */
+            AboutSettingsLinks(
+                open = {},
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val commentDecoyBlock = balancedCallArguments(commentDecoy, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(commentDecoyBlock))
+
+        // Negative (review 6450851987 item 2): the call shape and callback reference appear only
+        // inside a string literal printed before the real call. Literal interiors are masked
+        // before token location, so this string decoy cannot shadow the empty-lambda real binding.
+        val stringDecoy = """
+            val note = "AboutSettingsLinks(open = onOpenAboutEntry,)"
+            AboutSettingsLinks(
+                open = {},
+                visibleEntries = visibleAboutEntries,
+                showVersion = state.query.isBlank(),
+            )
+        """.trimIndent()
+        val stringDecoyBlock = balancedCallArguments(stringDecoy, "AboutSettingsLinks(")
+        assertFalse(aboutBlockBindsRealCallback(stringDecoyBlock))
+
         // Positive: a parenthesized bare reference still binds the real callback; the complete
         // argument must equal the host callback, not merely start with its name.
         val parenthesized = """
@@ -573,23 +602,28 @@ class SettingsRouteContractTest {
      * not included in the inspected block.
      */
     private fun balancedCallArguments(source: String, callToken: String): String {
-        val open = source.indexOf(callToken)
+        // Locate the opening token in effective code only: comments are removed and string/char
+        // literal interiors are masked before the search, so a commented-out full call or a call
+        // shape printed inside a string literal cannot shadow the real call (review 6450851987
+        // item 2).
+        val code = source.maskCommentsAndLiterals()
+        val open = code.indexOf(callToken)
         check(open >= 0) { "Missing call token $callToken in route source" }
         val parenStart = open + callToken.length
         var depth = 1
         var index = parenStart
-        while (index < source.length) {
-            val c = source[index]
+        while (index < code.length) {
+            val c = code[index]
             when {
                 c == '"' || c == '\'' -> {
                     val quote = c
                     index++
-                    while (index < source.length) {
-                        if (source[index] == '\\') {
+                    while (index < code.length) {
+                        if (code[index] == '\\') {
                             index += 2
                             continue
                         }
-                        if (source[index] == quote) {
+                        if (code[index] == quote) {
                             index++
                             break
                         }
@@ -597,14 +631,14 @@ class SettingsRouteContractTest {
                     }
                     continue
                 }
-                c == '/' && index + 1 < source.length && source[index + 1] == '/' -> {
-                    while (index < source.length && source[index] != '\n') index++
+                c == '/' && index + 1 < code.length && code[index + 1] == '/' -> {
+                    while (index < code.length && code[index] != '\n') index++
                     continue
                 }
-                c == '/' && index + 1 < source.length && source[index + 1] == '*' -> {
+                c == '/' && index + 1 < code.length && code[index + 1] == '*' -> {
                     index += 2
-                    while (index + 1 < source.length &&
-                        !(source[index] == '*' && source[index + 1] == '/')
+                    while (index + 1 < code.length &&
+                        !(code[index] == '*' && code[index + 1] == '/')
                     ) index++
                     index += 2
                     continue
@@ -612,12 +646,56 @@ class SettingsRouteContractTest {
                 c == '(' -> depth++
                 c == ')' -> {
                     depth--
-                    if (depth == 0) return source.substring(parenStart, index)
+                    if (depth == 0) return code.substring(parenStart, index)
                 }
             }
             index++
         }
         error("Unbalanced parentheses in $callToken call")
+    }
+
+    /**
+     * Removes `/* … */` and `// …` comments and masks the interior of string/char literals
+     * (keeping only the quote characters and escaped pairs), so a callback reference or call
+     * shape appearing only in a comment or printed string cannot be located as the real call.
+     */
+    private fun String.maskCommentsAndLiterals(): String {
+        val noComments = stripCodeComments()
+        val sb = StringBuilder()
+        var inLiteral = false
+        var quote = ' '
+        var index = 0
+        while (index < noComments.length) {
+            val c = noComments[index]
+            if (inLiteral) {
+                if (c == '\\') {
+                    sb.append(c)
+                    if (index + 1 < noComments.length) {
+                        sb.append(noComments[index + 1])
+                        index += 2
+                    } else {
+                        index++
+                    }
+                    continue
+                }
+                if (c == quote) {
+                    inLiteral = false
+                    sb.append(c)
+                }
+                index++
+                continue
+            }
+            when {
+                c == '"' || c == '\'' -> {
+                    inLiteral = true
+                    quote = c
+                    sb.append(c)
+                }
+                else -> sb.append(c)
+            }
+            index++
+        }
+        return sb.toString()
     }
 
     /**

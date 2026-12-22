@@ -194,15 +194,19 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     // Two-level back: the detail destination sits on its own ShellLevel layer above the retained
     // list source, so the edge-swipe preview and the commit both return to the original license
     // list (the retained source layer) instead of exposing the settings root behind the detail.
-    // Detail back clears only the detail level; the outer list-level ChildPage closes the secondary
-    // page on a second back. No second edge listener is added: the single ShellStage gesture owns
-    // both levels, and reduced motion follows the existing ShellLevel motion branch.
+    // The list-level ChildPage lives inside the retained source subtree, so its toolbar and back
+    // registration follow the source's foreground LocalFront: while the detail layer covers it,
+    // the source ChildPage draws no second button and registers no back target; when the detail
+    // disposes, the source returns to the front and its registration re-runs. Detail back clears
+    // only the detail level; the source ChildPage closes the secondary page on a second back. No
+    // second edge listener is added: the single ShellStage gesture owns both levels, and reduced
+    // motion follows the existing ShellLevel motion branch (review 6450851987 item 1).
     fun onDetailBack() {
         selectedLicense = null
         licenseLoad = LicenseDetailLoad.Loading
     }
-    ChildPage(onBack = close, popsPage = true) {
-        ShellLevel(open = selectedLicense != null, push = true, source = {
+    ShellLevel(open = selectedLicense != null, push = true, source = {
+        ChildPage(onBack = close, popsPage = true) {
             when (aboutEntry) {
                 AboutSettingsEntry.Help -> HelpSettingsScreen(Modifier.fillMaxSize(), scroll = listScroll)
                 AboutSettingsEntry.ReleaseNotes -> ReleaseNotesSettingsScreen(
@@ -223,16 +227,16 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                     scroll = listScroll,
                 )
             }
-        }) {
-            val detail = selectedLicense ?: return@ShellLevel
-            ChildPage(onBack = ::onDetailBack, popsPage = true) {
-                LicenseDetailScreen(
-                    target = detail,
-                    load = licenseLoad,
-                    onRetry = ::retryLicense,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        }
+    }) {
+        val detail = selectedLicense ?: return@ShellLevel
+        ChildPage(onBack = ::onDetailBack, popsPage = true) {
+            LicenseDetailScreen(
+                target = detail,
+                load = licenseLoad,
+                onRetry = ::retryLicense,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

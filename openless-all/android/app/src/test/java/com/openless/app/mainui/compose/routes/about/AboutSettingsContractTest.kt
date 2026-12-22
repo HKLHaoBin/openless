@@ -300,6 +300,16 @@ class AboutSettingsContractTest {
         assertTrue(secondary.contains("ShellLevel(open = selectedLicense != null, push = true,"))
         assertTrue(secondary.contains("ChildPage(onBack = close, popsPage = true)"))
         assertTrue(secondary.contains("ChildPage(onBack = ::onDetailBack, popsPage = true)"))
+        // The list ChildPage sits inside the retained ShellLevel source subtree, so its toolbar
+        // and back registration follow the source foreground LocalFront; the detail ChildPage
+        // sits in the destination layer only (review 6450851987 item 1).
+        val sourceMarker = secondary.indexOf("source = {")
+        val listChild = secondary.indexOf("ChildPage(onBack = close, popsPage = true)")
+        val destinationMarker = secondary.indexOf("}) {", sourceMarker)
+        val detailChild = secondary.indexOf("ChildPage(onBack = ::onDetailBack, popsPage = true)")
+        assertTrue(sourceMarker >= 0 && sourceMarker < listChild)
+        assertTrue(listChild < destinationMarker)
+        assertTrue(detailChild > destinationMarker)
         // The single filtered about group lives in the route and opens through the real
         // openSettings callback; the host shell must not render a second unfiltered list.
         assertTrue(route.contains("onOpenAboutEntry"))
