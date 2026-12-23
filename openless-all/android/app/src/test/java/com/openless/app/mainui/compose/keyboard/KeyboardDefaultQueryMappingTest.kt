@@ -293,7 +293,16 @@ class KeyboardDefaultQueryMappingTest {
         setSecureDefault(anonymousSuffixRecord)
         assertEquals(AvailabilityState.Unavailable, port().queryDefault())
 
-        val dollarOnlySegmentRecord = "com.other.ime/.Outer\$\$"
+        // Review 6477740990 item 1: `Outer$$` still carries letters, so the foreign IME
+        // parses cleanly through queryDefault and reports Unavailable (an explicit "no")
+        // rather than Unknown.
+        val trailingDollarDollarRecord = "com.other.ime/.Outer\$\$"
+        setSecureDefault(trailingDollarDollarRecord)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        // A segment that is only `$` names no real class; the audit rejects it before the
+        // identity comparison, so this broken record stays Unknown.
+        val dollarOnlySegmentRecord = "com.other.ime/.$"
         setSecureDefault(dollarOnlySegmentRecord)
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
 

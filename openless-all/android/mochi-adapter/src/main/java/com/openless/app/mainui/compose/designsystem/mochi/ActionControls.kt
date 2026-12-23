@@ -267,12 +267,18 @@ fun OpenLessListSection(
  */
 @Composable
 private fun rowKeyboardTarget(
+    identity: String,
     enabled: Boolean,
     onClick: (() -> Unit)?,
 ): Modifier {
     val operable = enabled && onClick != null
-    var focused by remember { mutableStateOf(false) }
-    var armed by remember(operable) { mutableStateOf<Key?>(null) }
+    // Review 6477740990 item 3: focus and the key arm are keyed on the stable row identity.
+    // When the list reorders under a filter and this composable slot binds to a different
+    // row, the state restarts on identity change: the previous row's focus and key arm are
+    // cleared instead of lingering on the retained callback. The vendor row's own pointer
+    // gesture is isolated separately by the keyed wrapper in OpenLessListActionRow below.
+    var focused by remember(identity) { mutableStateOf(false) }
+    var armed by remember(identity, operable) { mutableStateOf<Key?>(null) }
     // Review 6475213595 item 3: the pinned fork's row highlight is driven only by the touch
     // press value, so a Tab-traversed row showed no visible focus. This adapter layer draws
     // the focus outline itself; it adds no second touch/pointer handler (the fork keeps the
@@ -315,6 +321,7 @@ private fun rowKeyboardTarget(
 @Composable
 fun OpenLessListActionRow(
     title: String,
+    rowId: String = "",
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     value: String? = null,
@@ -324,20 +331,26 @@ fun OpenLessListActionRow(
     semanticsModifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
-    MochiListRow(
-        title = title,
-        modifier = modifier
-            .then(semanticsModifier)
-            .then(rowKeyboardTarget(enabled = enabled, onClick = onClick)),
-        onClick = onClick,
-        subtitle = subtitle,
-        value = value,
-        chevron = chevron,
-        trailing = trailing,
-        enabled = enabled,
-        colors = MochiListDefaults.colors(),
-        leadingStyle = MochiListLeadingStyle.Symbol,
-    )
+    // Review 6477740990 item 3: key the vendor row on its stable id so a list reorder under
+    // the search filter disposes the previous row subtree (and cancels its retained pointer
+    // gesture) before the slot binds to the replacement row. An empty rowId keeps the legacy
+    // fixed-row behavior for callers that do not expose a stable identity.
+    key(rowId) {
+        MochiListRow(
+            title = title,
+            modifier = modifier
+                .then(semanticsModifier)
+                .then(rowKeyboardTarget(identity = rowId, enabled = enabled, onClick = onClick)),
+            onClick = onClick,
+            subtitle = subtitle,
+            value = value,
+            chevron = chevron,
+            trailing = trailing,
+            enabled = enabled,
+            colors = MochiListDefaults.colors(),
+            leadingStyle = MochiListLeadingStyle.Symbol,
+        )
+    }
 }
 
 /** OpenLess-owned boundary for the pinned fork's real switch. */

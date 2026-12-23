@@ -306,6 +306,7 @@ private fun SettingsSection(
                         // search matching and the non-operable rows below are unchanged.
                         OpenLessListActionRow(
                             title = rowTitle,
+                            rowId = row.id,
                             value = row.value,
                             modifier = rowModifier,
                             onClick = { openEntry(rowEntry) },

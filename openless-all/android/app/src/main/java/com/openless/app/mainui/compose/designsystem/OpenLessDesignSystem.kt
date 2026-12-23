@@ -802,6 +802,7 @@ fun OpenLessListSection(
 @Composable
 fun OpenLessListActionRow(
     title: String,
+    rowId: String = "",
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     value: String? = null,
@@ -813,6 +814,7 @@ fun OpenLessListActionRow(
 ) {
     PinnedOpenLessListActionRow(
         title = title,
+        rowId = rowId,
         modifier = modifier,
         subtitle = subtitle,
         value = value,

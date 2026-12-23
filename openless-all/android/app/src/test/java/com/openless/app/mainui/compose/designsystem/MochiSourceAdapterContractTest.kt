@@ -262,6 +262,8 @@ class MochiSourceAdapterContractTest {
         val rowTarget = actionsSource.substringAfter("private fun rowKeyboardTarget(").substringBefore("@Composable\nfun OpenLessListActionRow(")
         rowTarget.requireParts(
             "val operable = enabled && onClick != null",
+            "var focused by remember(identity) { mutableStateOf(false) }",
+            "var armed by remember(identity, operable) { mutableStateOf<Key?>(null) }",
             "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
             "event.nativeKeyEvent.repeatCount == 0",
             "armed = event.key",
@@ -273,14 +275,15 @@ class MochiSourceAdapterContractTest {
         )
         assertFalse(rowTarget.contains(".clickable(") || rowTarget.contains(".pointerInput(") ||
             rowTarget.contains("detectTapGestures"))
-        // Review item 8: the actual OpenLessListActionRow wrapper wires rowKeyboardTarget onto
-        // the MochiListRow modifier chain and forwards onClick and enabled; disconnecting the
-        // modifier from the row (or dropping the onClick/enabled forwarding) breaks these
-        // assertions even when rowKeyboardTarget itself still compiles.
+        // Review 6477740990 item 3: the wrapper keys the vendor row on its stable id so a list
+        // reorder disposes the previous row subtree (and its retained pointer gesture) before
+        // the slot binds to the replacement row; the key arm/focus state restart on identity
+        // change instead of firing on the replacement row's retained callback.
         val actionRow = actionsSource.substringAfter("fun OpenLessListActionRow(").substringBefore("fun OpenLessSwitch(")
         actionRow.requireParts(
             "MochiListRow(",
-            ".then(rowKeyboardTarget(enabled = enabled, onClick = onClick))",
+            "key(rowId) {",
+            ".then(rowKeyboardTarget(identity = rowId, enabled = enabled, onClick = onClick))",
             "onClick = onClick,",
             "enabled = enabled,",
         )

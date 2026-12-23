@@ -525,19 +525,19 @@ class SettingsRouteContractTest {
 
     @Test
     fun operableRowsResolveByStableIdAcrossUnfilteredAndFilteredListsWithoutGestureCrossTalk() {
-        // Review 6475213595 item 2: while a finger holds a row, the search query can change the
+        // Review 6477740990 item 3: while a finger holds a row, the search query can change the
         // visible list (e.g. the first "add keyboard" row becomes the typing row under a Chinese
-        // query). The pinned fork keeps its single tap gesture and reads the latest callback through
-        // rememberUpdatedState; the OpenLess-owned boundary therefore resolves each operable row
-        // by its stable row id, so an in-flight gesture or key on one row cannot release onto a
-        // different row after the list reorders. The shared search matching and the non-operable
-        // plain rows are unchanged.
+        // query). The OpenLess-owned boundary resolves each operable row by its stable row id and
+        // keys the vendor row on that id, so an in-flight gesture or key arm on one row cannot
+        // release onto a different row after the list reorders. The shared search matching and
+        // the non-operable plain rows are unchanged.
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
         val unfiltered = settingsRouteSearchSections(snapshot, "", SettingsRouteDraft.from(snapshot))
         val filtered = settingsRouteSearchSections(snapshot, "typing", SettingsRouteDraft.from(snapshot))
 
-        // The operable installation and typing rows keep their stable ids in both the unfiltered
-        // and filtered lists; the voice row stays non-operable in both.
+        // The operable installation and typing rows keep their stable ids in the unfiltered
+        // list; the voice row stays non-operable. The both-entries-exist check belongs to the
+        // unfiltered state only.
         fun rowById(rows: List<SettingsRouteSearchRow>, id: String) = rows.firstOrNull { it.id == id }
         val unfilteredInstallation = rowById(unfiltered.input, "keyboard")
         val unfilteredTyping = rowById(unfiltered.input, "typing")
@@ -545,25 +545,27 @@ class SettingsRouteContractTest {
         val filteredTyping = rowById(filtered.input, "typing")
         assertTrue(unfilteredInstallation != null)
         assertTrue(unfilteredTyping != null)
-        assertTrue(filteredInstallation != null)
-        assertTrue(filteredTyping != null)
         assertEquals(SettingsRowDestination.Installation, unfilteredInstallation!!.destination)
         assertEquals(SettingsRowDestination.Typing, unfilteredTyping!!.destination)
-        assertEquals(SettingsRowDestination.Installation, filteredInstallation!!.destination)
-        assertEquals(SettingsRowDestination.Typing, filteredTyping!!.destination)
 
-        // The filtered list contains only the typing match; the installation row's stable id and
-        // destination do not change when the list reorders, so a held gesture bound to the
-        // installation row cannot resolve to the typing row on release.
+        // Review 6477740990 item 2: under the `typing` query the installation row's title and
+        // keywords do not match, so it is filtered out; the filtered list contains only the
+        // typing match. The installation row must not be required to survive the filter, and
+        // its stable id/destination are asserted against the unfiltered list above.
+        assertTrue(filteredInstallation == null)
+        assertTrue(filteredTyping != null)
         assertEquals(1, filtered.input.size)
         assertEquals("typing", filtered.input.first().id)
+        assertEquals(SettingsRowDestination.Typing, filteredTyping!!.destination)
 
         // Source contract: the route renders each operable row through the shared list-row path
-        // with the stable testTag derived from the row id, and the retained click owner opens the
-        // resolved entry for that row; the non-operable rows keep the plain text-row branch.
+        // keyed on the stable row id, with the stable testTag derived from the row id, and the
+        // retained click owner opens the resolved entry for that row; the non-operable rows keep
+        // the plain text-row branch.
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
         assertTrue(route.contains("val rowEntry = settingsEntryForRowDestination(row.destination)"))
         assertTrue(route.contains("OpenLessListActionRow("))
+        assertTrue(route.contains("rowId = row.id,"))
         assertTrue(route.contains("onClick = { openEntry(rowEntry) }"))
         assertTrue(route.contains("testTag(SettingsRouteSemantics.row(row.id))"))
         assertTrue(route.contains("if (rowEntry != null) role = Role.Button"))
