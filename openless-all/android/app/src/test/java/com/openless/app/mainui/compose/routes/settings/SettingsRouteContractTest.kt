@@ -380,7 +380,7 @@ class SettingsRouteContractTest {
             assertEquals(1, zhTyping.input.size)
             assertEquals(SettingsRowDestination.Typing, zhTyping.input.first().destination)
 
-            listOf("添加键盘", "安装", "启用").forEach { installQuery ->
+            listOf("添加键盘", "安装", "启用", "keyboard 启用").forEach { installQuery ->
                 val installRows = settingsRouteSearchSections(snapshot, installQuery).input
                 assertEquals("install query '$installQuery' must match exactly one row", 1, installRows.size)
                 assertEquals(SettingsRowDestination.Installation, installRows.first().destination)
@@ -399,7 +399,7 @@ class SettingsRouteContractTest {
             // Review 6470236728 item 2: each original-manuscript typing keyword reaches only the
             // Typing row; none of these install-oriented queries or unrelated rows steals it.
             listOf(
-                "默认布局", "全拼", "英文", "翻译输出", "自动学习", "词库同步",
+                "默认布局", "全拼", "英文", "翻译输出", "自动学习", "词库同步", "typing 默认布局",
             ).forEach { typingQuery ->
                 val typingRows = settingsRouteSearchSections(snapshot, typingQuery).input
                 assertEquals("typing query '$typingQuery' must match exactly one row", 1, typingRows.size)

@@ -131,7 +131,9 @@ fun settingsRouteSearchSections(
                     // and "安装 keyboard" are retained as adjacent keyword pairs so the whole-phrase
                     // substring match reaches this row; the shared section matching algorithm and
                     // the typing row data are unchanged.
-                    keywords = "install enable keyboard 添加键盘 安装 启用 install keyboard 安装 keyboard",
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "keyboard 启用" is
+                    // kept as a contiguous pair on this row; only this row's keyword data changes.
+                    keywords = "install enable keyboard 添加键盘 安装 启用 install keyboard 安装 keyboard keyboard 启用",
                     destination = SettingsRowDestination.Installation,
                 ),
                 SettingsRouteSearchRow(
@@ -153,7 +155,10 @@ fun settingsRouteSearchSections(
                     // layout" is retained as an adjacent keyword pair so the whole-phrase substring
                     // match reaches this row; only this row's keyword data changes, not the shared
                     // search matching.
-                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "typing 默认布局" is
+                    // kept as a contiguous pair on this row; other English and Chinese typing
+                    // keywords and the installation row data are unchanged.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 默认布局 全拼 英文 翻译输出 自动学习 词库同步 typing 默认布局",
                     destination = SettingsRowDestination.Typing,
                 ),
             ),

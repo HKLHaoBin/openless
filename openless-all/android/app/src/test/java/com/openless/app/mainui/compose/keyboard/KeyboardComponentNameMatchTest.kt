@@ -250,8 +250,7 @@ class KeyboardComponentNameMatchTest {
         // Review 6482422247 item 2: a segment that leads with `$` and continues with
         // identifier characters (an inner/anonymous class fragment such as `$Outer`) names a
         // real class: it parses to Component and the match predicate still rejects this
-        // foreign IME. Only a `$`-only segment with no identifier character names no real
-        // class and stays Invalid before the identity comparison.
+        // foreign IME.
         val leadingDollar = "com.other.ime/.\$Outer"
         assertTrue(parseRegisteredImeComponent(leadingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(leadingDollar))
@@ -266,11 +265,12 @@ class KeyboardComponentNameMatchTest {
         val trailingDollarDollar = "com.other.ime/.Outer\$\$"
         assertTrue(parseRegisteredImeComponent(trailingDollarDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(trailingDollarDollar))
-        // A segment that is only `$` with no identifier character names no real class: the
-        // audit rejects it before identity comparison, so this record stays Invalid and the
-        // production queryDefault maps it to Unknown rather than an explicit foreign default.
+        // Review 6485727644 item 1: a `$`-only class fragment after framework expansion
+        // (e.g. `com.other.ime/.$`) parses as a foreign Component; the match predicate rejects
+        // it and queryDefault maps it to the explicit Unavailable bucket, not Unknown. Empty
+        // segments, whitespace, punctuation and doubled/trailing dots still stay Invalid.
         val dollarOnlySegment = "com.other.ime/.$"
-        assertTrue(parseRegisteredImeComponent(dollarOnlySegment) is ImeComponentParseResult.Invalid)
+        assertTrue(parseRegisteredImeComponent(dollarOnlySegment) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(dollarOnlySegment))
     }
 

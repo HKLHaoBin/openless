@@ -207,21 +207,15 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     // segment never acts as that separator.
     val identifier = Regex("[\\p{L}\\p{N}_$][\\p{L}\\p{N}_\\p{M}$]*")
     return body.split('.').all { dotSegment ->
-        dotSegment.isNotEmpty() &&
-            identifier.matches(dotSegment) &&
-            // Review 6482422247 item 2: the leading/continuation regex already allows a `$`
-            // segment, so the extra letter/number/underscore guard must reject only a
-            // `$`-only segment (which names no identifier), not a legal segment that leads
-            // with a `$` and continues with identifier characters. A bare `$`-only record
-            // stays Invalid/Unknown; a cleanly parsed foreign record still reaches the
-            // Unavailable bucket through the match predicate.
-            segmentHasIdentifierCharacter(dotSegment)
+        // Review 6485727644 item 1: a `$`-only class fragment (the framework-expanded short
+        // class such as `com.other.ime/.$`) names a legal nested/anonymous inner class piece
+        // and parses to Component so the foreign record reaches the explicit Unavailable
+        // bucket. Empty segments, whitespace, punctuation, doubled dots and trailing dots
+        // still fail the identifier match and stay Invalid; the package audit rejects `$`
+        // separately.
+        dotSegment.isNotEmpty() && identifier.matches(dotSegment)
     }
 }
-
-/** True when the segment carries a letter, digit or underscore outside its `$` characters. */
-private fun segmentHasIdentifierCharacter(dotSegment: String): Boolean =
-    dotSegment.any { (it.isLetterOrDigit() || it == '_') && it != '$' }
 
 /**
  * Equality check for an already parsed component: the registered package and exact class
