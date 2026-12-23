@@ -46,7 +46,9 @@ internal fun styleRouteNoticeCopy(notice: String?, chinese: Boolean): String? = 
 /**
  * Maps known native load-failure and unavailable reason codes to localized display
  * body text. The reducer keeps its English outcome message; only the rendered body is
- * translated. Unrecognized native detail messages pass through unchanged.
+ * translated. An unrecognized engineering diagnostic falls back to a generic localized
+ * failure message instead of leaking the raw native detail into the Chinese/English
+ * notice.
  */
 internal fun styleRouteReasonCopy(message: String, chinese: Boolean): String {
     val normalized = message.trim().lowercase()
@@ -60,7 +62,8 @@ internal fun styleRouteReasonCopy(message: String, chinese: Boolean): String {
             if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
         else -> null
     }
-    return mapped ?: message
+    val generic = if (chinese) "本地操作失败。" else "A local operation failed."
+    return mapped ?: generic
 }
 
 private val BUILT_IN_STYLE_IDS = setOf(

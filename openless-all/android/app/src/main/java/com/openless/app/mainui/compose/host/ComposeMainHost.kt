@@ -209,6 +209,12 @@ class ComposeMainHost(
     private var started = false
     private var closed = false
     private var historyRouteInstance = initialHistoryRestoration.routeInstance
+    // Generation of the settings read whose native queue scope was cancelled when
+    // the host stopped. A still-Loading request on this generation owns no live
+    // callback: on the next start the host re-dispatches a single replacement read;
+    // older callbacks are already dropped by the reducer generation fence, and the
+    // replacement path never re-sends an outstanding save.
+    private var settingsLoadCancelledGeneration: Long = -1L
 
     val state: ComposeHostState get() = stateHolder.value
 
@@ -248,6 +254,13 @@ class ComposeMainHost(
             val savedPrimaryNavigation = state.primaryNavigation
             val savedHistorySecondaryState = state.historySecondary
             historyHolder.dispatch(HistoryIntent.Stop)
+            // Record a read still in flight when its queue scope closes: the stopped
+            // host will never receive that callback, so the restart path must treat the
+            // generation as cancelled instead of waiting for it. Only a read is marked;
+            // an in-flight save keeps its Uncertain reconciliation path below.
+            if (state.settings.load is SettingsRouteLoad.Loading) {
+                settingsLoadCancelledGeneration = state.settings.requestGeneration
+            }
             adapter.onStop()
             restorationLedger.captureHost(
                 composeHostRestorationForStop(
@@ -704,16 +717,20 @@ class ComposeMainHost(
         // fence are left untouched.
         //
         // requestGeneration == 0 distinguishes "the first read has never been
-        // dispatched" from "a read is already in flight". The pre-dispatch Loading
-        // cold start (initial state and ordinary snapshot restoration) still needs
-        // this first Load; an in-flight read (positive generation) must not dispatch a
-        // duplicate that would advance the reducer request generation and drop the
-        // first successful read-back. Only a failed read (Error) may be retried on a
-        // later activation.
+        // dispatched" from "a read was already dispatched". A read whose queue scope was
+        // cancelled on stop carries no live callback, so its recorded generation is
+        // eligible for one replacement read on restart; other in-flight generations
+        // must not dispatch a duplicate that advances the reducer generation and drops
+        // the first successful read-back. Stale callbacks are rejected by the reducer
+        // generation fence, and this path emits a Load effect only, never a re-sent
+        // save. Only a failed read (Error) may be retried on a later activation.
         when (state.settings.load) {
             is SettingsRouteLoad.Error -> dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
             SettingsRouteLoad.Loading -> {
-                if (state.settings.requestGeneration == 0L) {
+                val generation = state.settings.requestGeneration
+                val cancelledRestart = generation == settingsLoadCancelledGeneration
+                if (generation == 0L || cancelledRestart) {
+                    settingsLoadCancelledGeneration = -1L
                     dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
                 }
             }

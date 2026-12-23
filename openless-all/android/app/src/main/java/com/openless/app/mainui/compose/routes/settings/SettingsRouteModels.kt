@@ -345,6 +345,11 @@ sealed interface SettingsRouteIntent {
         // must leave the current draft, baseline snapshot and pending save fence
         // untouched. Recreation restores pass false so persisted state is rebuilt.
         val feedbackOnly: Boolean = false,
+        // Marks this dismissal as the current feedback's own close action. A late
+        // stale Saved-dismiss callback omits this flag, so the reducer can tell the
+        // definitive Error being closed now apart from an older clear callback that
+        // must not erase a newer failure.
+        val clearError: Boolean = false,
     ) : SettingsRouteIntent
 }
 
@@ -510,7 +515,8 @@ fun reduceSettingsRoute(
         // The current definitive Error is a real failure rather than a stale Saved
         // message: its own "close" action clears the feedback only, while a late
         // old Saved-dismiss callback must leave the newer Error untouched.
-        val dismissingCurrentError = state.feedback is SettingsRouteFeedback.Error
+        val dismissingCurrentError = intent.clearError &&
+            state.feedback is SettingsRouteFeedback.Error
         if (intent.feedbackOnly) {
             // A feedback-only dismissal clears a stale Saved/Idle message but must
             // not rewrite a save fence: while a pending save or an Uncertain

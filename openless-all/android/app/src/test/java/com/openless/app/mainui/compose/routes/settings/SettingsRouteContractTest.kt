@@ -889,13 +889,15 @@ class SettingsRouteContractTest {
                 query = error.query,
                 draft = error.draft,
                 feedbackOnly = true,
+                clearError = true,
             ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
         assertEquals(SettingsRouteFeedback.Idle, dismissed.feedback)
 
         // A late callback that clears an old Saved message must not erase the newer
-        // current error: the feedback-only dismissal distinguishes the two paths.
+        // current error: the stale callback omits the current-error clearError flag, so
+        // the feedback-only dismissal distinguishes the two paths.
         val lateStaleSavedDismissal = reduceSettingsRoute(
             error,
             SettingsRouteIntent.Restore(
@@ -933,6 +935,7 @@ class SettingsRouteContractTest {
                 query = error.query,
                 draft = error.draft,
                 feedbackOnly = true,
+                clearError = true,
             ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
@@ -1417,10 +1420,12 @@ class SettingsRouteContractTest {
         // unavailable in the row trailing label instead of being shown as active.
         assertTrue(route.contains("openlessLanguageAvailable(preview.languageTag)"))
         assertTrue(route.contains("languageUnavailableSuffix"))
-        // An unavailable language cycle keeps the last valid index instead of
-        // publishing the unavailable tag as the applied selection.
-        assertTrue(route.contains("if (nextTag != null && !openlessLanguageAvailable(nextTag)) {"))
-        assertTrue(route.contains("next = current"))
+        // The cycle walks forward entry by entry and breaks on the first available
+        // tag; an unavailable entry (Japanese resources are not bundled) is skipped
+        // instead of being published as the applied selection or kept on `current`.
+        assertTrue(route.contains("if (nextTag != null && openlessLanguageAvailable(nextTag)) break"))
+        assertFalse(route.contains("!openlessLanguageAvailable(nextTag)"))
+        assertFalse(route.contains("next = current"))
     }
 
     private fun locateSettingsRouteSource(): String {

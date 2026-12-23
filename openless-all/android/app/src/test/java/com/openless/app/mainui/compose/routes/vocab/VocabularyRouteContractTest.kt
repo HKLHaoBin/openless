@@ -136,9 +136,15 @@ class VocabularyRouteContractTest {
 
     @Test fun vocabularyTitlesFollowEffectivePreviewLanguage() {
         val source = locateComposeRoot().resolve("routes/vocab/VocabularyRoute.kt").readText()
-        // Both the large title and the scroll-collapsed compact title resolve through
-        // the same effective-language flag instead of a fixed English "Vocabulary".
-        assertTrue(source.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
+        // The compact (scroll-collapsed) title and the large list title are checked in
+        // their own blocks: a fixed English fallback in one must not be hidden by the
+        // shared localized string matching the other.
+        val compactBlock = source.substringAfter("if (compactTitle) {").substringBefore("LazyColumn(")
+        assertTrue(compactBlock.contains("testTag(VocabularyRouteSemantics.COMPACT_TITLE)"))
+        assertTrue(compactBlock.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
+        val largeTitleBlock = source.substringAfter("item {").substringBefore("item {")
+        assertTrue(largeTitleBlock.contains("testTag(VocabularyRouteSemantics.LARGE_TITLE)"))
+        assertTrue(largeTitleBlock.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
         assertTrue(source.contains("openlessIsChinese(languageTag)"))
     }
 

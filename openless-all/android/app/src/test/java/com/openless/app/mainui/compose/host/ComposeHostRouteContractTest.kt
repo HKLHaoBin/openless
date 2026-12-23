@@ -362,10 +362,19 @@ class ComposeHostRouteContractTest {
         // first read still pending) from an in-flight read (positive generation): the
         // former dispatches the initial Load on the bridge-ready activation; the latter
         // must not dispatch a duplicate that advances the generation and drops the first
-        // successful read-back. A failed read (Error) still retries on a later activation.
+        // successful read-back. A read whose queue scope was cancelled on stop is the
+        // recorded cancelled generation and receives one replacement read on restart;
+        // the path emits a Load effect only and never re-sends an outstanding save.
+        // A failed read (Error) still retries on a later activation.
         assertTrue(retry.contains("SettingsRouteLoad.Loading"))
         assertTrue(retry.contains("state.settings.requestGeneration == 0L"))
+        assertTrue(retry.contains("settingsLoadCancelledGeneration"))
+        assertTrue(retry.contains("generation == settingsLoadCancelledGeneration"))
         assertFalse(retry.contains("state.settings.load is SettingsRouteLoad.Loading"))
+        // On stop the host records the generation of a read still Loading; that scope
+        // was cancelled, so no live callback belongs to it. The recorded marker drives
+        // the single replacement read above; stale callbacks stay fenced by generation.
+        assertTrue(host.contains("settingsLoadCancelledGeneration = state.settings.requestGeneration"))
     }
 
     @Test

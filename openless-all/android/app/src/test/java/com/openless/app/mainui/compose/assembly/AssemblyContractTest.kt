@@ -360,7 +360,14 @@ class AssemblyContractTest {
         assertFalse(fallbackChromeCall.contains("languageTag = null"))
         // The fallback notice threads the preview language tag through to its chrome,
         // so a history secondary page recovery prompt follows the preview language.
-        assertTrue(shell.contains("languageTag = appearancePreview.value.languageTag,"))
+        // Check the actual ComposeMochiShellContent call site instead of a whole-file
+        // match: another caller's `languageTag` argument must not satisfy this guard.
+        val shellContent = shell.substringAfter("private fun ComposeMochiShellContent(")
+            .substringBefore("private fun PrimaryContent(")
+        val fallbackNoticeCall = shellContent.substringAfter("ComposeHostFallbackNotice(", "")
+            .substringBefore(") {", "")
+        assertTrue(fallbackNoticeCall.contains("languageTag = appearancePreview.value.languageTag,"))
+        assertFalse(fallbackNoticeCall.contains("languageTag = null"))
         assertTrue(source("assembly/SecondarySettings").contains("open = developer && renderer && !overlay"))
     }
 

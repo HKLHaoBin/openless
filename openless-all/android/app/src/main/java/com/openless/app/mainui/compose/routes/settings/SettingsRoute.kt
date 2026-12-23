@@ -847,6 +847,7 @@ private fun SettingsFeedback(
                                 query = state.query,
                                 draft = state.draft,
                                 feedbackOnly = true,
+                                clearError = true,
                             ),
                         )
                     }

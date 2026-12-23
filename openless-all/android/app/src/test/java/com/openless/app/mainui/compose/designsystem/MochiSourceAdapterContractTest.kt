@@ -62,8 +62,16 @@ class MochiSourceAdapterContractTest {
         observer.requireParts("PointerEventPass.Initial", "it.id == owner", "!yielded && change.changedToUp()",
             "PointerEventPass.Final", "if (!change.pressed) reset()", "change.previousPressed && change.isConsumed",
             "onCancelPointerInput() = reset()", "owner = null", "gate.allowed = true")
-        assertFalse(actionsSource.contains(".consume(") || actionsSource.contains(".semantics {") ||
+        assertFalse(actionsSource.contains(".consume(") ||
             actionsSource.contains("detectTapGestures") || observer.contains("onClick"))
+        // The segmented control's candidate helper may add its own semantics node; the
+        // plain button/icon action implementations must not add a second interaction
+        // takeover semantics node. Scope that check to those implementations instead of
+        // banning `.semantics {` from the whole adapter file.
+        listOf("MochiTextAction", "MochiIconAction").forEach { name ->
+            val implementation = actionsSource.substringAfter("fun $name(").substringBefore("\n}")
+            assertFalse(implementation.contains(".semantics {"))
+        }
         target.requireParts("remember(enabled)", "event.nativeKeyEvent.repeatCount == 0",
             "if (!event.nativeKeyEvent.isCanceled) onClick()")
         val release = target.substringAfter("KeyEventType.KeyUp && armed == event.key")
@@ -158,7 +166,7 @@ class MochiSourceAdapterContractTest {
             "OpenLessSegmentedFocusAction(",
             "var candidate by remember",
             "candidateSemantics",
-            "contentDescription = \"Candidate: $candidateLabel\"",
+            "contentDescription = \"Candidate: \$candidateLabel\"",
             "onActivate = onSelect",
             "MochiSegmentedControl(",
         )
@@ -311,5 +319,23 @@ class MochiSourceAdapterContractTest {
             "fun OpenLessSegmentedControl(", "fun OpenLessListRow(", "fun OpenLessSwitch(",
         )
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+    }
+
+    @Test
+    fun seedSwatchKeepsPerOptionSeedPreviewConsistentAcrossEnabledAndDisabledStates() {
+        val seedSource = adapter.resolve("SeedControls.kt").readText()
+        val enabledBranch = seedSource.substringAfter("if (enabled) {").substringBefore("} else {")
+        enabledBranch.requireParts("MochiSeedSwatch(", "seed = seed,", "selected = selected,", "onClick = onClick,")
+        // The disabled/non-interactive preview keeps the option's own seed container at a
+        // reduced alpha, the selected ring still marks the current choice, and the
+        // interactive library swatch is not mounted behind the fence.
+        val disabledBranch = seedSource.substringAfter("} else {")
+        disabledBranch.requireParts("container.copy(alpha = SwatchDisabledSeedAlpha)", "CircleShape",
+            "selected", "clearAndSetSemantics {}")
+        assertFalse(disabledBranch.contains("MochiSeedSwatch("))
+        // The public facade passes the actual option seed through as its own disabled
+        // container, so the preview and the applied color stay tied to the same option.
+        val facade = api.substringAfter("fun OpenLessSeedSwatch(")
+        facade.requireParts("PinnedOpenLessSeedSwatch(", "seed = seed,", "container = seed,")
     }
 }

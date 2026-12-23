@@ -187,8 +187,10 @@ class StyleRouteContractTest {
         assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response", false))
         assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response.", false))
         assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response.", true))
-        assertEquals("native detail", styleRouteReasonCopy("native detail", true))
-        assertEquals("native detail", styleRouteReasonCopy("native detail", false))
+        // An unrecognized engineering diagnostic falls back to a generic localized
+        // failure body instead of leaking the raw native detail into the notice.
+        assertEquals("本地操作失败。", styleRouteReasonCopy("native detail", true))
+        assertEquals("A local operation failed.", styleRouteReasonCopy("native detail", false))
         assertEquals("风格响应无效。", styleRouteReasonCopy("", true))
         assertEquals("Invalid style response", styleRouteReasonCopy("", false))
         assertEquals("本地列表数据无效。", styleRouteReasonCopy("Invalid native list", true))
