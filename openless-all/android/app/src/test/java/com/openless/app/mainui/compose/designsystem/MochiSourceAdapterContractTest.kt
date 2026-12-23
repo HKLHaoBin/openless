@@ -147,12 +147,17 @@ class MochiSourceAdapterContractTest {
             "LayoutDirection.Rtl",
             "val rtl =",
             "val delta = if (rtl) -step else step",
+            "var armedTarget by remember(enabled)",
+            "armedTarget = candidate",
+            "armedKey = null",
+            "armedTarget = null",
+            "onActivate(target)",
         )
         val segmented = actionsSource.substringAfter("fun OpenLessSegmentedControl(").substringBefore("fun OpenLessListRow(")
         segmented.requireParts(
             "OpenLessSegmentedFocusAction(",
             "var candidate by remember",
-            "onActivate = { onSelect(candidate) }",
+            "onActivate = onSelect",
             "MochiSegmentedControl(",
         )
         val row = actionsSource.substringAfter("fun OpenLessListRow(").substringBefore("fun OpenLessSwitch(")

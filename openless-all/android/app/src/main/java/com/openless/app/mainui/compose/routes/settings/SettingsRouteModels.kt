@@ -379,17 +379,28 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SetDebugAudio -> editSettingsRoute(state) { copy(debugAudio = intent.enabled) }
     SettingsRouteIntent.Save -> beginSettingsRouteSave(state)
     SettingsRouteIntent.RetryLoad -> {
-        val generation = state.requestGeneration + 1L
-        val preserveSaveFence = state.hasUnresolvedSaveFence
-        SettingsRouteReduction(
-            state.copy(
-                load = SettingsRouteLoad.Loading,
-                feedback = if (preserveSaveFence) state.feedback else SettingsRouteFeedback.Idle,
-                requestGeneration = generation,
-                pendingSave = if (preserveSaveFence) state.pendingSave else null,
-            ),
-            SettingsRouteEffect.Load(generation),
-        )
+        // A reload issued while a write is still in flight (Saving) is a stale
+        // operation: accepting it would advance the read generation, and an early
+        // read-back would otherwise clear the pending save and drop the later write
+        // completion. The Uncertain fence keeps its explicit reconciliation reload
+        // entry; only the in-flight Saving fence rejects the old reload.
+        val savingInFlight = state.pendingSave != null &&
+            state.feedback is SettingsRouteFeedback.Saving
+        if (savingInFlight) {
+            SettingsRouteReduction(state)
+        } else {
+            val generation = state.requestGeneration + 1L
+            val preserveSaveFence = state.hasUnresolvedSaveFence
+            SettingsRouteReduction(
+                state.copy(
+                    load = SettingsRouteLoad.Loading,
+                    feedback = if (preserveSaveFence) state.feedback else SettingsRouteFeedback.Idle,
+                    requestGeneration = generation,
+                    pendingSave = if (preserveSaveFence) state.pendingSave else null,
+                ),
+                SettingsRouteEffect.Load(generation),
+            )
+        }
     }
     is SettingsRouteIntent.LoadSucceeded -> if (intent.generation != state.requestGeneration) {
         SettingsRouteReduction(state)
@@ -407,12 +418,17 @@ fun reduceSettingsRoute(
             submitted,
             intent.snapshot,
         )
+        // While a write is still Saving, an early authoritative read reconciles the
+        // draft/baseline but must not consume the pending save: clearing it here would
+        // leave the later SaveSucceeded/SaveFailed completion unmatched. The Uncertain
+        // fence is the case an authoritative read resolves, so its pending save clears.
+        val writeInFlight = pending != null && state.feedback is SettingsRouteFeedback.Saving
         SettingsRouteReduction(
             state.copy(
                 load = SettingsRouteLoad.Ready(intent.snapshot),
                 draft = mergedDraft,
-                feedback = SettingsRouteFeedback.Idle,
-                pendingSave = null,
+                feedback = if (writeInFlight) state.feedback else SettingsRouteFeedback.Idle,
+                pendingSave = if (writeInFlight) pending else null,
                 baseline = intent.snapshot,
             ),
         )
@@ -506,6 +522,9 @@ fun reduceSettingsRoute(
                 // outcome stays Uncertain instead of being revived to an in-flight Saving
                 // state. Only a genuine pending write still Saving maps back to Saving.
                 state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
+                // A definitive Error is a real outcome, not a stale Saved message: a
+                // late old Saved-dismiss callback must not clear a newer failure.
+                state.feedback is SettingsRouteFeedback.Error -> state.feedback
                 state.pendingSave != null -> SettingsRouteFeedback.Saving
                 else -> SettingsRouteFeedback.Idle
             }
@@ -539,7 +558,8 @@ fun reduceSettingsRoute(
             // unmatched) or revive an older draft over the newer edits.
             val currentFence = state.pendingSave != null ||
                 state.feedback is SettingsRouteFeedback.Uncertain ||
-                state.feedback is SettingsRouteFeedback.Conflict
+                state.feedback is SettingsRouteFeedback.Conflict ||
+                state.feedback is SettingsRouteFeedback.Saving
             val restoredLoad = when {
                 intent.snapshot == null -> state.load
                 unresolvedFence -> SettingsRouteLoad.Ready(intent.snapshot)
@@ -550,6 +570,11 @@ fun reduceSettingsRoute(
                 // recreation payload; the reload entry and unresolved fence stay put.
                 state.feedback is SettingsRouteFeedback.Conflict -> state.feedback
                 state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
+                // A write still in flight keeps its Saving feedback, pending request
+                // and save generation across a recreation Restore; downgrading to
+                // Idle here would break the pending-save constructor constraint and
+                // make the later completion unreachable.
+                state.feedback is SettingsRouteFeedback.Saving -> state.feedback
                 intent.uncertain -> SettingsRouteFeedback.Uncertain(
                     "The last settings save is unconfirmed. Reload before editing.",
                 )

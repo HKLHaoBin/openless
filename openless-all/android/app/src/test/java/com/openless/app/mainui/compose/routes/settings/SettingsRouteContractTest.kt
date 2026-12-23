@@ -821,6 +821,13 @@ class SettingsRouteContractTest {
         )
         assertFalse(disabledBlock.contains("MochiSeedSwatch("))
         assertFalse(disabledBlock.contains("onClick"))
+        // The facade feeds each option's own seed as the disabled preview container so
+        // the five swatches stay distinguishable; it must not share the theme
+        // accentContainer fill behind the fence.
+        val facade = locateComposeRoot().resolve("designsystem/OpenLessDesignSystem.kt").readText()
+        val swatchFacade = facade.substringAfter("fun OpenLessSeedSwatch(").substringBefore(")\n}")
+        assertTrue(swatchFacade.contains("container = seed"))
+        assertFalse(swatchFacade.contains("container = tokens.colors.accentContainer"))
     }
 
     @Test
@@ -1090,6 +1097,81 @@ class SettingsRouteContractTest {
         assertEquals(pending, restored.pendingSave)
         assertEquals(SettingsRouteFeedback.Saving, restored.feedback)
         assertEquals(saving.state.draft, restored.draft)
+        assertEquals(saving.state.saveGeneration, restored.saveGeneration)
+
+        // The retained pending request and generation still match the later write
+        // completion: the authoritative SaveSucceeded must be consumable instead of
+        // being dropped as an unmatched stale result.
+        val completed = reduceSettingsRoute(
+            restored,
+            SettingsRouteIntent.SaveSucceeded(pending.generation, snapshot),
+        ).state
+        assertTrue(completed.feedback is SettingsRouteFeedback.Saved)
+        assertEquals(null, completed.pendingSave)
+    }
+
+    @Test
+    fun staleReloadIsRejectedWhileSaveIsInFlightAndEarlyReadKeepsThePendingSave() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val saveEffect = saving.effect as SettingsRouteEffect.Save
+        val pending = saving.state.pendingSave!!
+
+        // A stale reload during Saving must not issue a new read: the reducer keeps
+        // the state untouched and emits no Load effect, so the in-flight write fence
+        // survives until its own completion.
+        val rejectedReload = reduceSettingsRoute(saving.state, SettingsRouteIntent.RetryLoad)
+        assertEquals(null, rejectedReload.effect)
+        assertEquals(saving.state, rejectedReload.state)
+
+        // If a read-back arrives before the write, it reconciles the draft/baseline but
+        // must not consume the pending save; clearing it here would drop the later
+        // write completion.
+        val earlyRead = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.LoadSucceeded(saving.state.requestGeneration, snapshot),
+        ).state
+        assertEquals(pending, earlyRead.pendingSave)
+        assertEquals(SettingsRouteFeedback.Saving, earlyRead.feedback)
+
+        // The later write completion still matches the retained pending request.
+        val completed = reduceSettingsRoute(
+            earlyRead,
+            SettingsRouteIntent.SaveSucceeded(saveEffect.generation, snapshot),
+        ).state
+        assertTrue(completed.feedback is SettingsRouteFeedback.Saved)
+        assertEquals(null, completed.pendingSave)
+    }
+
+    @Test
+    fun feedbackOnlyDismissalDoesNotClearANewerDefinitiveSaveError() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val saveEffect = saving.effect as SettingsRouteEffect.Save
+        val error = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(saveEffect.generation, SettingsRouteSaveFailure.Error("offline")),
+        ).state
+        assertTrue(error.feedback is SettingsRouteFeedback.Error)
+
+        // A late old Saved-dismiss callback (feedback-only Restore) must not clear the
+        // newer definitive failure; Error stays Error instead of being downgraded.
+        val dismissed = reduceSettingsRoute(
+            error,
+            SettingsRouteIntent.Restore(
+                query = error.query,
+                draft = error.draft,
+                feedbackOnly = true,
+            ),
+        ).state
+        assertTrue(dismissed.feedback is SettingsRouteFeedback.Error)
+        assertEquals(error.pendingSave, dismissed.pendingSave)
     }
 
     @Test
@@ -1305,6 +1387,10 @@ class SettingsRouteContractTest {
         // unavailable in the row trailing label instead of being shown as active.
         assertTrue(route.contains("openlessLanguageAvailable(preview.languageTag)"))
         assertTrue(route.contains("languageUnavailableSuffix"))
+        // An unavailable language cycle keeps the last valid index instead of
+        // publishing the unavailable tag as the applied selection.
+        assertTrue(route.contains("if (nextTag != null && !openlessLanguageAvailable(nextTag)) {"))
+        assertTrue(route.contains("next = current"))
     }
 
     private fun locateSettingsRouteSource(): String {

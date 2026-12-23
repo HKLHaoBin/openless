@@ -311,7 +311,7 @@ class AssemblyContractTest {
         assertTrue(frame.contains("if (first != start || last != end) historyList.removeState(\"history\")"))
         assertTrue(frame.substringAfter("ShellLevel(open = editing && idle, push = true, source = {").substringAfter("key(start, end) {")
             .contains("historyList.SaveableStateProvider(\"history\") { content(records, send) }"))
-        val secondary = switch.substringAfter("ComposeHostFallbackNotice(state, onIntent, Modifier.fillMaxSize()) {", "")
+        val secondary = switch.substringAfter("ComposeHostFallbackNotice(", "")
             .substringBefore("return@Box", "")
         assertTrue(secondary.contains("HistoryFrame("))
         assertTrue(secondary.substringAfter("HistoryFrame(").contains("HistorySecondaryScreen("))

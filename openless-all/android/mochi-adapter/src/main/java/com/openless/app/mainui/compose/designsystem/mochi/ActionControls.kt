@@ -250,22 +250,24 @@ private fun OpenLessSegmentedFocusAction(
     candidate: Int,
     resetIndex: Int,
     onCandidate: (Int) -> Unit,
-    onActivate: () -> Unit,
+    onActivate: (Int) -> Unit,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
     var armedKey by remember(enabled) { mutableStateOf<Key?>(null) }
+    // The target captured when Enter/Space was pressed. Arrow keys only move the
+    // visible candidate; they must not change the item a matching key-up activates.
+    var armedTarget by remember(enabled) { mutableStateOf<Int?>(null) }
     val lastIndex = (itemCount - 1).coerceAtLeast(0)
     // The pinned fork lays segments out RTL-reversed (index 0 on the right), so the
     // arrow-key step follows the active layout direction instead of a fixed index
-    // sign. TODO(confirmation): this mapping should be re-checked against the
-    // pinned vendor segmented control once its RTL ordering contract is verified;
-    // the keyboard candidate still drives the Enter/Space activation below.
+    // sign. The keyboard candidate still drives the Enter/Space activation below.
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     return Modifier
         .onFocusChanged {
             focused = it.isFocused
             if (!focused) {
                 armedKey = null
+                armedTarget = null
                 onCandidate(resetIndex.coerceIn(0, lastIndex))
             }
         }
@@ -276,16 +278,24 @@ private fun OpenLessSegmentedFocusAction(
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent true
                     val step = if (event.key == Key.DirectionRight) 1 else -1
                     val delta = if (rtl) -step else step
+                    // A candidate change revokes the confirmation armed on the previous
+                    // target: releasing Enter must submit the item the user actually
+                    // confirmed, not the one under the original press.
+                    armedKey = null
+                    armedTarget = null
                     onCandidate((candidate + delta).coerceIn(0, lastIndex))
                     true
                 }
                 Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                         armedKey = event.key
+                        armedTarget = candidate
                     }
                     if (event.type == KeyEventType.KeyUp && armedKey == event.key) {
+                        val target = armedTarget
                         armedKey = null
-                        if (!event.nativeKeyEvent.isCanceled) onActivate()
+                        armedTarget = null
+                        if (!event.nativeKeyEvent.isCanceled && target != null) onActivate(target)
                     }
                     true
                 }
@@ -320,7 +330,7 @@ fun OpenLessSegmentedControl(
                     candidate = candidate,
                     resetIndex = clampedSelected,
                     onCandidate = { candidate = it },
-                    onActivate = { onSelect(candidate) },
+                    onActivate = onSelect,
                 ),
             )
             .then(semanticsModifier),

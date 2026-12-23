@@ -501,7 +501,16 @@ private fun SettingsAppearanceSection(
                 onClick = {
                     if (state.canEdit) {
                         val current = if (languageIndex >= 0) languageIndex else -1
-                        val next = (current + 1).mod(settingsRouteUiLanguages.size)
+                        var next = (current + 1).mod(settingsRouteUiLanguages.size)
+                        // An unavailable language (Japanese resources are not bundled)
+                        // must not replace the last valid selection: keep the previous
+                        // valid index so the applied copy does not fall back to the
+                        // system locale on an English system. The row trailing label
+                        // still surfaces the unavailable suffix for the chosen preview.
+                        val nextTag = settingsRouteUiLanguages.getOrNull(next)?.id
+                        if (nextTag != null && !openlessLanguageAvailable(nextTag)) {
+                            next = current
+                        }
                         onPreviewChange(preview.copy(languageIndex = next))
                         dismissStaleSaved()
                     }

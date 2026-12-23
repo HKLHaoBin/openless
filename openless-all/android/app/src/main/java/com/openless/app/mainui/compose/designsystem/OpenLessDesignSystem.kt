@@ -919,7 +919,10 @@ fun OpenLessSeedSwatch(
         modifier = modifier,
         semanticsModifier = semanticsModifier,
         enabled = enabled,
-        container = tokens.colors.accentContainer,
+        // The disabled preview draws each option's own seed hue (not the shared
+        // accentContainer) so all five swatches stay distinguishable while the row
+        // remains non-interactive behind the fence.
+        container = seed,
         onContainer = tokens.colors.onAccentContainer,
     )
 }
