@@ -387,6 +387,15 @@ class SettingsRouteContractTest {
                 assertNotEquals(SettingsRowDestination.Typing, installRows.first().destination)
             }
 
+            // Review 6482422247 item 3: the manuscript continuous install phrase reaches the
+            // installation row only; the typing row must not match the install phrase.
+            listOf("安装 keyboard", "install keyboard").forEach { installQuery ->
+                val installRows = settingsRouteSearchSections(snapshot, installQuery).input
+                assertEquals("install phrase '$installQuery' must match exactly one row", 1, installRows.size)
+                assertEquals(SettingsRowDestination.Installation, installRows.first().destination)
+                assertNotEquals(SettingsRowDestination.Typing, installRows.first().destination)
+            }
+
             // Review 6470236728 item 2: each original-manuscript typing keyword reaches only the
             // Typing row; none of these install-oriented queries or unrelated rows steals it.
             listOf(
@@ -416,6 +425,13 @@ class SettingsRouteContractTest {
                     assertEquals(SettingsRowDestination.Typing, typingRows.first().destination)
                     assertNotEquals(SettingsRowDestination.Installation, typingRows.first().destination)
                 }
+
+            // Review 6482422247 item 3: the manuscript continuous "typing default layout" phrase
+            // reaches the Typing row only; the installation row must not steal it.
+            val typingPhraseRows = settingsRouteSearchSections(snapshot, "typing default layout").input
+            assertEquals("typing phrase 'typing default layout' must match exactly one row", 1, typingPhraseRows.size)
+            assertEquals(SettingsRowDestination.Typing, typingPhraseRows.first().destination)
+            assertNotEquals(SettingsRowDestination.Installation, typingPhraseRows.first().destination)
         }
 
         // A query unrelated to any input row leaves the input section empty.

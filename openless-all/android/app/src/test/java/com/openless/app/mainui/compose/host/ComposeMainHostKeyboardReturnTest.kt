@@ -294,11 +294,25 @@ class ComposeMainHostKeyboardReturnTest {
             assertEquals("one default query per foreground return", 1, port.defaultQueryCount - defaultBeforeReturn)
             assertEquals("one preference query per foreground return", 1, port.preferenceQueryCount - preferenceBeforeReturn)
 
-            // No pending portal remains: the next foreground callback is a plain refresh requery
-            // rather than another portal return; the plain refresh also queries each slot once.
+            // Review 6482422247 regression gap: the first foreground return consumes the portal
+            // return. Before treating the next callback as a plain refresh, send the first and a
+            // repeated focus-only recovery: neither may add an enabled, default or preference
+            // query. The plain foreground refresh is then exercised separately below.
             val enabledAfterConsumedReturn = port.enabledQueryCount
             val defaultAfterConsumedReturn = port.defaultQueryCount
             val preferenceAfterConsumedReturn = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+            assertEquals("first focus recovery adds no enabled query", enabledAfterConsumedReturn, port.enabledQueryCount)
+            assertEquals("first focus recovery adds no default query", defaultAfterConsumedReturn, port.defaultQueryCount)
+            assertEquals("first focus recovery adds no preference query", preferenceAfterConsumedReturn, port.preferenceQueryCount)
+
+            host.onWindowFocusReturned()
+            assertEquals("repeated focus recovery adds no enabled query", enabledAfterConsumedReturn, port.enabledQueryCount)
+            assertEquals("repeated focus recovery adds no default query", defaultAfterConsumedReturn, port.defaultQueryCount)
+            assertEquals("repeated focus recovery adds no preference query", preferenceAfterConsumedReturn, port.preferenceQueryCount)
+
+            // No pending portal remains: the next foreground callback is a plain refresh requery
+            // rather than another portal return; the plain refresh also queries each slot once.
             host.onReturnToForeground()
             assertEquals("plain refresh queries enabled once", 1, port.enabledQueryCount - enabledAfterConsumedReturn)
             assertEquals("plain refresh queries default once", 1, port.defaultQueryCount - defaultAfterConsumedReturn)

@@ -247,11 +247,11 @@ class KeyboardComponentNameMatchTest {
         assertTrue(parseRegisteredImeComponent(trailingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(trailingDollar))
 
-        // Review 6475213595 item 1: after the framework expands the manifest short fragment, a
-        // class segment may begin with `$` (inner/anonymous class fragments such as `Outer$1` or
-        // `$Outer`), which is a legal Java identifier character. Such a foreign record parses to
-        // Component and the match predicate still rejects it; only a `$`-only segment with no
-        // identifier character names no real class and stays Invalid before the identity comparison.
+        // Review 6482422247 item 2: a segment that leads with `$` and continues with
+        // identifier characters (an inner/anonymous class fragment such as `$Outer`) names a
+        // real class: it parses to Component and the match predicate still rejects this
+        // foreign IME. Only a `$`-only segment with no identifier character names no real
+        // class and stays Invalid before the identity comparison.
         val leadingDollar = "com.other.ime/.\$Outer"
         assertTrue(parseRegisteredImeComponent(leadingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(leadingDollar))
@@ -267,8 +267,8 @@ class KeyboardComponentNameMatchTest {
         assertTrue(parseRegisteredImeComponent(trailingDollarDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(trailingDollarDollar))
         // A segment that is only `$` with no identifier character names no real class: the
-        // extra any-letter/underscore condition rejects it before identity comparison, so
-        // this record stays Invalid and the production queryDefault maps it to Unknown.
+        // audit rejects it before identity comparison, so this record stays Invalid and the
+        // production queryDefault maps it to Unknown rather than an explicit foreign default.
         val dollarOnlySegment = "com.other.ime/.$"
         assertTrue(parseRegisteredImeComponent(dollarOnlySegment) is ImeComponentParseResult.Invalid)
         assertFalse(matchesRegisteredImeComponent(dollarOnlySegment))

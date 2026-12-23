@@ -140,6 +140,10 @@ class KeyboardSettingsContractTest {
         assertEquals("系统设置页面暂时无法打开，请重试", settled.state.keyboard.launchError)
         assertEquals(KeyboardSettingsIntent.OpenSystemSettings, settled.state.keyboard.failedAction)
         assertEquals(1L, settled.state.keyboard.failureEvent)
+        // Review 6482422247 item 1: the retained failure carries a stable retry row id derived
+        // from the failed action and its advancing event, isolating the row's in-flight key arm
+        // and focus state from a replacement failure that binds the same row slot.
+        assertEquals("keyboard.retry.OpenSystemSettings.1", settled.state.keyboard.failedRowId)
         assertNull(settled.effect)
     }
 
@@ -170,6 +174,12 @@ class KeyboardSettingsContractTest {
         assertEquals(portalMessage, second.state.keyboard.launchError)
         assertEquals(KeyboardSettingsIntent.OpenSystemSettings, second.state.keyboard.failedAction)
         assertNotEquals(first.state.keyboard.failureEvent, second.state.keyboard.failureEvent)
+        // Review 6482422247 item 1: consecutive failures of the same entry still produce a
+        // distinct retry row id, so the replacement failure disposes the previous row subtree
+        // and cancels its retained arm/focus instead of reusing the older callback's state.
+        assertNotEquals(first.state.keyboard.failedRowId, second.state.keyboard.failedRowId)
+        assertEquals("keyboard.retry.OpenSystemSettings.1", first.state.keyboard.failedRowId)
+        assertEquals("keyboard.retry.OpenSystemSettings.2", second.state.keyboard.failedRowId)
 
         // The picker and native-settings entries also advance their own failure events on
         // consecutive failures; the retry row still replays the original failed action.
@@ -540,6 +550,10 @@ class KeyboardSettingsContractTest {
         assertNull(cleared.state.keyboard.launchError)
         assertFalse(cleared.state.keyboard.openingSystemSettings)
         assertNull(cleared.effect)
+        // Review 6482422247 item 1: clearing the error also resets the retry row identity, so a
+        // later failure starts from a clean arm/focus state instead of inheriting the old row id.
+        assertEquals("", cleared.state.keyboard.failedRowId)
+        assertEquals(0L, cleared.state.keyboard.failureEvent)
     }
 
     @Test
@@ -863,6 +877,10 @@ class KeyboardSettingsContractTest {
         // The event source is the stored state failure event, not a fixed literal: swapping
         // the source to `1L` or the receiver to a `.let` chain must leave this binding absent.
         assertTrue(errorBlock.contains("val failureEvent = state.keyboard.failureEvent"))
+        // Review 6482422247 item 1: the retry row receives the stable failed-row identity instead
+        // of the default empty id, so the keyed wrapper and identity-keyed arm/focus state
+        // restart when the retained failure is replaced by a newer one.
+        assertTrue(errorBlock.contains("rowId = state.keyboard.failedRowId"))
         // The busy announcement names the pending action; the error title names the failed
         // action through the shared action-label helper instead of a fixed system-settings copy.
         assertTrue(screen.contains("state.keyboard.pendingAction"))
@@ -924,6 +942,7 @@ class KeyboardSettingsContractTest {
         assertEquals(0L, cleared.state.keyboard.failureEvent)
         assertNull(cleared.state.keyboard.launchError)
         assertNull(cleared.state.keyboard.failedAction)
+        assertEquals("", cleared.state.keyboard.failedRowId)
     }
 
     @Test
@@ -953,6 +972,12 @@ class KeyboardSettingsContractTest {
         )
         assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, second.state.keyboard.failedAction)
         assertNotEquals(first.state.keyboard.failedAction, second.state.keyboard.failedAction)
+        // Review 6482422247 item 1: alternating failures produce distinct retry row ids even
+        // though they bind the same row slot; the replacement row's arm/focus state restarts on
+        // identity change instead of lingering on the older action's callback.
+        assertNotEquals(first.state.keyboard.failedRowId, second.state.keyboard.failedRowId)
+        assertEquals("keyboard.retry.OpenSystemSettings.1", first.state.keyboard.failedRowId)
+        assertEquals("keyboard.retry.ChooseDefaultKeyboard.2", second.state.keyboard.failedRowId)
 
         val retryPicker = second.state.retryFailedAction(second.state.keyboard.failedAction!!)
         assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, retryPicker.effect)

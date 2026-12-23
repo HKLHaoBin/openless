@@ -88,6 +88,7 @@ internal fun KeyboardSettingsScreen(
                 title = text("${errorZh}打开失败", "Failed to open $errorEn"),
                 subtitle = message,
                 value = text("可重试", "Retryable"),
+                rowId = state.keyboard.failedRowId,
                 enabled = !busy,
                 chevron = true,
                 modifier = Modifier.testTag(KeyboardCapabilityState.ERROR_LAUNCH_FAILED),

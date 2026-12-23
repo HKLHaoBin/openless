@@ -38,6 +38,13 @@ data class KeyboardCapabilityState(
     /** The original failed action, retained so the retry row replays the same entry. Null when no error. */
     val failedAction: KeyboardSettingsIntent? = null,
     /**
+     * Stable retry identity for the retained failure: the failed action plus its failure
+     * event number, so the retry row's key arm/focus state is isolated from any other row
+     * that binds the same slot after the retained error is replaced by a newer failure. The
+     * row id is derived from this pair; an empty value means no retained failure.
+     */
+    val failedRowId: String = "",
+    /**
      * The action currently being launched while busy; retained so the busy announcement and
      * later failure copy name the real entry (system portal, picker, or native settings page)
      * instead of a generic system-settings label. Null when no launch request is in flight.
@@ -66,6 +73,7 @@ data class KeyboardCapabilityState(
         failedAction: KeyboardSettingsIntent? = this.failedAction,
         failureEvent: Long = this.failureEvent,
         pendingAction: KeyboardSettingsIntent? = this.pendingAction,
+        failedRowId: String = this.failedRowId,
     ): KeyboardCapabilityState = copy(
         enabled = enabled,
         default = default,
@@ -74,6 +82,7 @@ data class KeyboardCapabilityState(
         failedAction = failedAction,
         failureEvent = failureEvent,
         pendingAction = pendingAction,
+        failedRowId = failedRowId,
     )
 
     // Enabled and default are independent presentation states, so their copy must not reuse one
@@ -281,13 +290,17 @@ fun reduceKeyboardSettings(
         // retry row replays the same portal, picker or native settings entry. The failure
         // event number advances on every dispatch even when the message and action are
         // identical to the previous failure, so repeated consecutive failures still
-        // trigger a fresh visible feedback and announcement pass.
+        // trigger a fresh visible feedback and announcement pass. The retry row id pairs
+        // the failed action with that advancing event, isolating the in-flight key arm/
+        // focus state from a replacement failure that binds the same row slot.
+        val nextEvent = state.keyboard.failureEvent + 1L
         val settled = state.keyboard.copyCapability(
             openingSystemSettings = false,
             launchError = intent.message,
             failedAction = intent.failedAction,
             pendingAction = null,
-            failureEvent = state.keyboard.failureEvent + 1L,
+            failureEvent = nextEvent,
+            failedRowId = retryRowId(intent.failedAction, nextEvent),
         )
         KeyboardSettingsReduction(state.copy(keyboard = settled), null)
     }
@@ -298,9 +311,21 @@ fun reduceKeyboardSettings(
             failedAction = null,
             pendingAction = null,
             failureEvent = 0L,
+            failedRowId = "",
         )
         KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
     }
+}
+
+/**
+ * Stable retry row id for a retained failure: the failed action identity plus the advancing
+ * failure event number. Two failures of the same entry still produce a distinct id, so the
+ * key arm/focus state restarts on replacement instead of lingering on the older callback; a
+ * null/blank id keeps the legacy fixed-row behavior for callers without a stable identity.
+ */
+internal fun retryRowId(failedAction: KeyboardSettingsIntent?, failureEvent: Long): String {
+    if (failedAction == null) return ""
+    return "keyboard.retry.${failedAction.javaClass.simpleName}.$failureEvent"
 }
 
 /**
@@ -339,6 +364,7 @@ fun KeyboardSettingsState.applyCapability(
         openingSystemSettings = false,
         launchError = null,
         failureEvent = 0L,
+        failedRowId = "",
     ),
 )
 

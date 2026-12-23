@@ -300,8 +300,11 @@ class KeyboardDefaultQueryMappingTest {
         setSecureDefault(trailingDollarDollarRecord)
         assertEquals(AvailabilityState.Unavailable, port().queryDefault())
 
-        // A segment that is only `$` names no real class; the audit rejects it before the
-        // identity comparison, so this broken record stays Unknown.
+        // Review 6482422247 item 2: a segment that is only `$` names no real class; the audit
+        // rejects it before the identity comparison, so this broken record stays Unknown. A
+        // cleanly parsed foreign record still reaches the explicit Unavailable bucket; the app's
+        // own record reports Available, and a null/blank record stays Unknown, keeping the
+        // app/foreign/query-failure three states separate.
         val dollarOnlySegmentRecord = "com.other.ime/.$"
         setSecureDefault(dollarOnlySegmentRecord)
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
@@ -315,6 +318,32 @@ class KeyboardDefaultQueryMappingTest {
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
         setSecureDefault("com.openless.app/")
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
+    fun dollarOnlySegmentStaysUnknownWhileLeadingDollarForeignImeStaysUnavailableAfterCancelRefresh() {
+        // Review 6482422247 item 2: a leading-`$` inner/anonymous class fragment is a legal
+        // class-name segment, so the foreign IME parses cleanly and reports Unavailable after
+        // the picker cancel/return refresh; a `$`-only segment names no real class and stays
+        // Unknown. The app's own record reports Available, keeping the app/foreign/query-failure
+        // three states separate through the production queryDefault seam.
+        val leadingDollarForeign = "com.other.ime/.\$Outer"
+        setSecureDefault(leadingDollarForeign)
+        val beforeCancelRefresh = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, beforeCancelRefresh.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, beforeCancelRefresh.keyboard.enabled)
+
+        val refreshed = mappedDefaultState(port().queryDefault())
+        assertEquals(beforeCancelRefresh.keyboard.default, refreshed.keyboard.default)
+        assertEquals(beforeCancelRefresh.keyboard.enabled, refreshed.keyboard.enabled)
+
+        // The `$`-only segment record stays Invalid/Unknown; it must not be reported as an
+        // explicit foreign default.
+        setSecureDefault("com.other.ime/.$")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
     }
 
     @Test

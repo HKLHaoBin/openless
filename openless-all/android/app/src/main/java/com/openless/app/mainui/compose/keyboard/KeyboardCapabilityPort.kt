@@ -187,9 +187,8 @@ private fun validPackageName(part: String): Boolean {
  *
  * A `$` is a legal Java identifier character inside a class fragment (anonymous and inner
  * classes use names such as `Outer$1` or `Outer$Inner`), so it may lead a dot segment after
- * the framework expands the short class fragment; what still fails the audit is an empty
- * segment — a doubled dot, a bare leading/trailing dot, or a fragment that is only `$`
- * characters with no identifier character at all.
+ * the framework expands the short class fragment; a segment that consists only of `$`
+ * characters still fails the audit because it names no real class.
  */
 private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     val body = if (allowLeadingDot && part.startsWith('.')) part.substring(1) else part
@@ -209,12 +208,20 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     val identifier = Regex("[\\p{L}\\p{N}_$][\\p{L}\\p{N}_\\p{M}$]*")
     return body.split('.').all { dotSegment ->
         dotSegment.isNotEmpty() &&
-            // The leading identifier character may be a `$` (inner/anonymous class fragment);
-            // a `$`-only segment names no real class and still fails the audit here.
             identifier.matches(dotSegment) &&
-            dotSegment.any { it.isLetterOrDigit() || it == '_' }
+            // Review 6482422247 item 2: the leading/continuation regex already allows a `$`
+            // segment, so the extra letter/number/underscore guard must reject only a
+            // `$`-only segment (which names no identifier), not a legal segment that leads
+            // with a `$` and continues with identifier characters. A bare `$`-only record
+            // stays Invalid/Unknown; a cleanly parsed foreign record still reaches the
+            // Unavailable bucket through the match predicate.
+            segmentHasIdentifierCharacter(dotSegment)
     }
 }
+
+/** True when the segment carries a letter, digit or underscore outside its `$` characters. */
+private fun segmentHasIdentifierCharacter(dotSegment: String): Boolean =
+    dotSegment.any { (it.isLetterOrDigit() || it == '_') && it != '$' }
 
 /**
  * Equality check for an already parsed component: the registered package and exact class

@@ -127,7 +127,11 @@ fun settingsRouteSearchSections(
                     id = "keyboard",
                     title = "Add OpenLess Keyboard",
                     localizedTitle = if (zh) "添加 OpenLess 键盘" else "Add OpenLess Keyboard",
-                    keywords = "install enable keyboard 添加键盘 安装 启用",
+                    // Review 6482422247 item 3: the manuscript continuous phrases "install keyboard"
+                    // and "安装 keyboard" are retained as adjacent keyword pairs so the whole-phrase
+                    // substring match reaches this row; the shared section matching algorithm and
+                    // the typing row data are unchanged.
+                    keywords = "install enable keyboard 添加键盘 安装 启用 install keyboard 安装 keyboard",
                     destination = SettingsRowDestination.Installation,
                 ),
                 SettingsRouteSearchRow(
@@ -145,7 +149,11 @@ fun settingsRouteSearchSections(
                     // layout, full pinyin, English, translation output, auto-learning, dictionary
                     // sync) live only on this row; the shared section-matching algorithm and the
                     // installation row data are unchanged.
-                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
+                    // Review 6482422247 item 3: the manuscript continuous phrase "typing default
+                    // layout" is retained as an adjacent keyword pair so the whole-phrase substring
+                    // match reaches this row; only this row's keyword data changes, not the shared
+                    // search matching.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
                     destination = SettingsRowDestination.Typing,
                 ),
             ),
