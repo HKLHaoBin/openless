@@ -462,14 +462,14 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
 
         // Production forwarding chain (review 6461745257 item 4; review 6466396432 item 3;
-        // review 6469512326 item 2): the row button hands the entry to the AboutSettingsLinks
-        // group `open` callback; SettingsRouteContent binds that group argument to the route-level
-        // `onOpenAboutEntry` unchanged; the host shell binds that callback to `openSettings`
-        // after the one-time `toSettingsEntry` mapping. Each stage records what it actually
-        // receives, so a dropped or disconnected middle callback leaves an observable gap between
-        // stages instead of passing on the host recorder alone. Row navigation never dispatches a
-        // SettingsRouteIntent to the reducer; the static block checks below reject a disconnected
-        // empty-lambda binding as well.
+        // review 6469512326 item 2; review 6471505605 item 2): the row button hands the entry to
+        // the AboutSettingsLinks group `open` callback; SettingsRouteContent forwards that group
+        // argument to the route-level `onOpenAboutEntry` unchanged; the host shell binds the route
+        // callback to `openSettings` after the one-time `toSettingsEntry` mapping. The test sinks
+        // below follow that same stage order, so a dropped group, a swallowed route callback or an
+        // empty middle binding leaves an observable gap between recorders instead of being hidden
+        // by a single host recorder. Row navigation never dispatches a SettingsRouteIntent to the
+        // reducer; the static block checks below reject a disconnected empty-lambda binding.
         val groupReceived = mutableListOf<AboutSettingsEntry>()
         val routeReceived = mutableListOf<AboutSettingsEntry>()
         val hostReceived = mutableListOf<SettingsEntry>()
@@ -482,47 +482,69 @@ class SettingsRouteContractTest {
             groupReceived += entry
             routeOnOpenAboutEntry(entry)
         }
-        // Each actual row opens its own typed destination exactly once: the recorded target must
-        // equal the production `toSettingsEntry()` mapping for that entry, the row's typed
-        // destination must match, and no duplicate target may appear in the ordered navigation.
+        // Each actual row opens its own typed destination exactly once: the group and route
+        // recorders hold the same ordered entry, the recorded host target equals the production
+        // `toSettingsEntry()` mapping for that entry, and no duplicate target appears in order.
         allRows.forEach { row ->
             val entry = AboutSettingsEntry.fromRouteKey(row.id)
             assertNotNull(entry)
             assertEquals(expectedDestinations[row.id], row.destination)
-            val before = groupReceived.size
+            val groupBefore = groupReceived.size
+            val routeBefore = routeReceived.size
+            val hostBefore = hostReceived.size
             groupOpen(entry!!)
-            assertEquals(before + 1, groupReceived.size)
+            assertEquals(groupBefore + 1, groupReceived.size)
+            assertEquals(routeBefore + 1, routeReceived.size)
+            assertEquals(entry, routeReceived.last())
+            assertEquals(hostBefore + 1, hostReceived.size)
             assertEquals(entry.toSettingsEntry(), hostReceived.last())
         }
         assertEquals(allRows.size, groupReceived.size)
         assertEquals(groupReceived, routeReceived)
         assertEquals(AboutSettingsEntry.entries.map { it.toSettingsEntry() }, hostReceived)
         assertEquals(hostReceived.size, hostReceived.distinct().size)
-        // The filtered query keeps one recorded navigation for the single matched destination.
+        // The filtered query keeps one recorded navigation for the single matched destination; the
+        // route recorder and host sink each receive that one matched entry once.
+        val filteredRouteReceived = mutableListOf<AboutSettingsEntry>()
         val filteredHost = mutableListOf<SettingsEntry>()
         val filteredHostSink: (SettingsEntry) -> Unit = { filteredHost += it }
-        val filteredRoute: (AboutSettingsEntry) -> Unit = { entry -> filteredHostSink(entry.toSettingsEntry()) }
+        val filteredRoute: (AboutSettingsEntry) -> Unit = { entry ->
+            filteredRouteReceived += entry
+            filteredHostSink(entry.toSettingsEntry())
+        }
         val filteredGroup: (AboutSettingsEntry) -> Unit = { entry -> filteredRoute(entry) }
         licenseRows.forEach { row ->
             val entry = AboutSettingsEntry.fromRouteKey(row.id)
             assertNotNull(entry)
             filteredGroup(entry!!)
         }
+        assertEquals(licenseRows.size, filteredRouteReceived.size)
         assertEquals(licenseRows.size, filteredHost.size)
         assertEquals(SettingsEntry.Licenses, filteredHost.single())
         assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
 
-        // Negative: a disconnected middle stage (group open swallows the entry instead of
-        // forwarding it to the route callback) leaves the host sink empty. The route recorder
-        // behind the dropped group would have received every entry on the real chain; an empty
-        // group callback therefore shows up as a zero-length host record, matching what an
-        // empty-lambda production binding would do. The static aboutBlockBindsRealCallback check
-        // rejects that source wiring in the call block inspected below.
+        // Negative: a disconnected group stage swallows the entry instead of forwarding it to the
+        // route callback; neither the route recorder nor the host sink receives anything. An empty
+        // group callback shows up as a zero-length route and host record, matching an empty-lambda
+        // production binding; the static aboutBlockBindsRealCallback check rejects that wiring.
+        val droppedGroupRoute = mutableListOf<AboutSettingsEntry>()
         val droppedHost = mutableListOf<SettingsEntry>()
-        val droppedRoute: (AboutSettingsEntry) -> Unit = { entry -> droppedHost.add(entry.toSettingsEntry()) }
+        val droppedRoute: (AboutSettingsEntry) -> Unit = { entry ->
+            droppedGroupRoute += entry
+            droppedHost.add(entry.toSettingsEntry())
+        }
         val droppedGroup: (AboutSettingsEntry) -> Unit = { _ -> }
         allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(droppedGroup) }
+        assertTrue(droppedGroupRoute.isEmpty())
         assertTrue(droppedHost.isEmpty())
+        // Negative: a route-stage callback that swallows the entry after the group still keeps the
+        // host sink empty, so a disconnected middle callback on either side of the route recorder
+        // is observable rather than passing on the host recorder alone.
+        val swallowedHost = mutableListOf<SettingsEntry>()
+        val routeSwallow: (AboutSettingsEntry) -> Unit = { _ -> }
+        val groupToSwallow: (AboutSettingsEntry) -> Unit = { entry -> routeSwallow(entry) }
+        allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(groupToSwallow) }
+        assertTrue(swallowedHost.isEmpty())
 
         // The production button forwards its entry to the group callback; the host shell binds the
         // route callback to openSettings after the one-time toSettingsEntry mapping. An empty-lambda

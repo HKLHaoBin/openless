@@ -401,6 +401,15 @@ class AssemblyContractTest {
         // so a covered source never renders an operable background notice.
         assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
         assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
+        // The settings root body occupies a weight(1f) row inside the retained Column; the recovery
+        // chrome mounts only while showRecovery is true. Covered-source scroll-offset restoration,
+        // last-row visibility and a non-zero retained offset are runtime layout and scroll-state
+        // properties: the app-layer scroll save/restore seam and a vendor list ScrollState held
+        // outside this editable module do not exist yet, and runtime viewport measurement and real
+        // button dispatch are not exercised in this JVM contract suite. They remain residual
+        // blockers and are not asserted as measured, visible or restored here (review 6471505605
+        // item 1).
+        assertTrue(shell.contains("modifier = Modifier.weight(1f),"))
 
         // Half-swipe cancellation and full commit are the two ShellLevel return branches. A cancel
         // finishes with commit = false and never pops the retained source; a commit finishes
