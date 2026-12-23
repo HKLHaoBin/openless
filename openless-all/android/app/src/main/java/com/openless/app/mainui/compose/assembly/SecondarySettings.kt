@@ -164,6 +164,13 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     var licenseJob by remember { mutableStateOf<Job?>(null) }
     var privacyJob by remember { mutableStateOf<Job?>(null) }
     var pendingLicenseTarget by remember { mutableStateOf<LicenseDetail?>(null) }
+    // Foreground fence: a packaged read starts only while the page is active. The flag mirrors
+    // the host lifecycle, so a composition effect cannot relaunch a read after ON_STOP; the
+    // in-flight job itself is cancelled on exit, switch, retry and stop rather than merely
+    // invalidated by a generation bump.
+    var pageForeground by remember {
+        mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
+    }
 
     val licenseReader = remember(attributions) {
         LicenseDetailLoad.LicenseTextReader { target ->
@@ -192,6 +199,17 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     // state is written back on the composition thread and only for the current generation and
     // pending target.
     fun startLicenseRead(target: LicenseDetail) {
+        // Only start a read while the page is active and the target is still the selected detail.
+        if (!pageForeground) return
+        val prior = licenseJob
+        // A second restore for the same already-loaded target must not relaunch; otherwise the
+        // ON_START observer and the selectedLicense effect would each start a read on resume.
+        if (prior != null && prior.isActive && pendingLicenseTarget === target) return
+        // Switching entry, retrying or opening the next attribution cancels the previous in-flight
+        // read before the new job launches, so the retained job reference belongs to the active
+        // read and ON_STOP cancels the job still running rather than only the latest overwrite.
+        prior?.cancel()
+        licenseJob = null
         val generation = ++licenseGeneration
         pendingLicenseTarget = target
         licenseLoad = LicenseDetailLoad.Loading
@@ -204,6 +222,9 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
 
     fun startPrivacyRead() {
+        if (!pageForeground) return
+        privacyJob?.cancel()
+        privacyJob = null
         val generation = ++privacyGeneration
         privacyLoad = LicenseDetailLoad.Loading
         privacyJob = scope.launch {
@@ -222,10 +243,13 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     // same reader; the saved identity alone does not retain the packaged detail text.
     LaunchedEffect(selectedLicense) {
         val target = selectedLicense ?: run {
-            // Leaving the detail invalidates the in-flight read: bump the generation and clear the
-            // pending target so a late retry result cannot write back into the shared load state.
+            // Leaving the detail invalidates and cancels the in-flight read: bump the generation,
+            // clear the pending target and cancel the job so a late retry result cannot write back
+            // into the shared load state and the cancelled work stops instead of running to finish.
             licenseGeneration++
             pendingLicenseTarget = null
+            licenseJob?.cancel()
+            licenseJob = null
             licenseLoad = LicenseDetailLoad.Loading
             return@LaunchedEffect
         }
@@ -251,6 +275,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
+                    pageForeground = false
                     licenseJob?.cancel()
                     licenseJob = null
                     privacyJob?.cancel()
@@ -260,6 +285,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                     pendingLicenseTarget = null
                 }
                 Lifecycle.Event.ON_START -> {
+                    pageForeground = true
                     selectedLicense?.let { startLicenseRead(it) }
                     if (aboutEntry == AboutSettingsEntry.Privacy) startPrivacyRead()
                 }

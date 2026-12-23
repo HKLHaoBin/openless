@@ -449,6 +449,71 @@ class AboutSettingsContractTest {
         assertFalse(secondary.contains("SettingsEntry.Feedback"))
     }
 
+    @Test
+    fun licenseReadJobIsCancelledOnExitSwitchRetryAndStopAndDedupedOnRestore() {
+        val assemblyRoot = locateAssemblyRoot()
+        val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
+
+        // Review 6480919654: the packaged license read is owned jointly by the current entry and
+        // the active lifecycle. A read starts only while the page is foreground; the previous
+        // in-flight job is cancelled before a new one launches on switch, retry or the next detail,
+        // and the same already-active target is not relaunched on restore.
+
+        // Foreground fence derived from the host lifecycle state.
+        assertTrue(secondary.contains("var pageForeground by remember {"))
+        assertTrue(secondary.contains(
+            "mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)",
+        ))
+        assertTrue(secondary.contains("if (!pageForeground) return"))
+
+        // startLicenseRead cancels the prior job before assigning the new one, and skips a second
+        // launch when an active job already targets the same detail (ON_START observer + the
+        // selectedLicense effect must not each start a read on resume).
+        val licenseReadStart = secondary.indexOf("fun startLicenseRead(target: LicenseDetail) {")
+        assertTrue(licenseReadStart >= 0)
+        val licenseReadBlock = secondary.substring(licenseReadStart, secondary.indexOf("fun startPrivacyRead()"))
+        assertTrue(licenseReadBlock.contains("val prior = licenseJob"))
+        assertTrue(licenseReadBlock.contains(
+            "if (prior != null && prior.isActive && pendingLicenseTarget === target) return",
+        ))
+        assertTrue(licenseReadBlock.contains("prior?.cancel()"))
+        assertTrue(licenseReadBlock.contains("licenseJob = null"))
+
+        // Leaving the detail invalidates and cancels the in-flight job instead of merely bumping the
+        // generation, so the cancelled read stops rather than running to finish in the background.
+        val effectStart = secondary.indexOf("LaunchedEffect(selectedLicense) {")
+        assertTrue(effectStart >= 0)
+        val effectBlock = secondary.substring(effectStart, secondary.indexOf("fun openLicense("))
+        assertTrue(effectBlock.contains("licenseJob?.cancel()"))
+        assertTrue(effectBlock.contains("licenseJob = null"))
+        assertTrue(effectBlock.contains("pendingLicenseTarget = null"))
+
+        // ON_STOP/ON_DESTROY clears the foreground fence and cancels both jobs; ON_START restores
+        // the fence before re-reading only the currently selected target.
+        val stopStart = secondary.indexOf("Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {")
+        assertTrue(stopStart >= 0)
+        val stopBlock = secondary.substring(stopStart, secondary.indexOf("Lifecycle.Event.ON_START -> {"))
+        assertTrue(stopBlock.contains("pageForeground = false"))
+        assertTrue(stopBlock.contains("licenseJob?.cancel()"))
+        assertTrue(stopBlock.contains("privacyJob?.cancel()"))
+        val startStart = secondary.indexOf("Lifecycle.Event.ON_START -> {")
+        assertTrue(startStart >= 0)
+        val startBlock = secondary.substring(startStart, secondary.indexOf("else -> Unit"))
+        assertTrue(startBlock.contains("pageForeground = true"))
+        assertTrue(startBlock.contains("selectedLicense?.let { startLicenseRead(it) }"))
+
+        // The privacy read likewise cancels its prior job before relaunching on retry.
+        val privacyStart = secondary.indexOf("fun startPrivacyRead() {")
+        assertTrue(privacyStart >= 0)
+        val privacyBlock = secondary.substring(privacyStart, secondary.indexOf("LaunchedEffect(privacyReader)"))
+        assertTrue(privacyBlock.contains("privacyJob?.cancel()"))
+        assertTrue(privacyBlock.contains("privacyJob = null"))
+
+        // Positive: the license launch assignment itself stays present; the prior-cancel guard above
+        // is what distinguishes this from the overwrite-only pattern.
+        assertTrue(secondary.contains("licenseJob = scope.launch {"))
+    }
+
     private fun locateRouteRoot(): Path {
         val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
         return generateSequence(cwd) { it.parent }
