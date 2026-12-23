@@ -1,0 +1,333 @@
+package com.openless.app.mainui.compose.host
+
+import android.app.Application
+import android.content.Context
+import com.openless.app.mainui.compose.bridge.Issue14Restoration
+import com.openless.app.mainui.core.NativeCommandQueue
+import com.openless.app.mainui.core.NativeUiGateway
+import com.openless.app.mainui.compose.keyboard.AvailabilityState
+import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
+import com.openless.app.mainui.compose.keyboard.TypingPreferenceRecord
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
+
+/**
+ * #72 host-level boundary coverage for the system portal / picker launch return.
+ *
+ * Review 6471506168 flagged that the earlier contract tests only checked source order
+ * (`pendingPortalReturn = true` before `else`): swapping the `if (opened)` condition would
+ * still pass those order assertions while routing a successful open into the failure arm (and a
+ * failed open into the success arm). These exercises construct the real [ComposeMainHost] and
+ * drive the actual host state boundary through an injected keyboard seam, so success, failure,
+ * focus-only return, foreground return, plain refresh, and a repeated busy launch are observed
+ * through the reducer state rather than source text.
+ *
+ * The bridge and history ports keep their production gateway-backed wiring; the test never starts
+ * the host lifecycle, so no native queue, JNI call, or started-lifecycle request is issued.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], application = Application::class, manifest = Config.NONE)
+class ComposeMainHostKeyboardReturnTest {
+
+    private data class LaunchEntry(
+        val intent: KeyboardSettingsIntent,
+    )
+
+    private val entries = listOf(
+        LaunchEntry(KeyboardSettingsIntent.OpenSystemSettings),
+        LaunchEntry(KeyboardSettingsIntent.ChooseDefaultKeyboard),
+        LaunchEntry(KeyboardSettingsIntent.OpenKeyboardSettings),
+    )
+
+    private class FakeKeyboardPort : KeyboardCapabilityPort {
+        var openedByIntent: Map<KeyboardSettingsIntent, Boolean> = emptyMap()
+        var openSystemSettingsCount = 0
+            private set
+        var openPickerCount = 0
+            private set
+        var openActivityCount = 0
+            private set
+        var enabledQueryCount = 0
+            private set
+        var defaultQueryCount = 0
+            private set
+        var preferenceQueryCount = 0
+            private set
+
+        override fun queryEnabled(): AvailabilityState {
+            enabledQueryCount++
+            return AvailabilityState.Available
+        }
+
+        override fun queryDefault(): AvailabilityState {
+            defaultQueryCount++
+            return AvailabilityState.Available
+        }
+
+        override fun queryTypingPreferences(): TypingPreferenceRecord {
+            preferenceQueryCount++
+            return TypingPreferenceRecord(
+                hapticEnabled = false,
+                cloudPinyinEnabled = false,
+                publicDictionaryUpdates = false,
+                englishSuggestionsEnabled = false,
+                readable = false,
+            )
+        }
+
+        override fun openSystemSettings(): Boolean {
+            openSystemSettingsCount++
+            return openedByIntent[KeyboardSettingsIntent.OpenSystemSettings] ?: false
+        }
+
+        override fun openDefaultKeyboardPicker(): Boolean {
+            openPickerCount++
+            return openedByIntent[KeyboardSettingsIntent.ChooseDefaultKeyboard] ?: false
+        }
+
+        override fun openKeyboardSettingsActivity(): Boolean {
+            openActivityCount++
+            return openedByIntent[KeyboardSettingsIntent.OpenKeyboardSettings] ?: false
+        }
+    }
+
+    private class FixtureGateway : NativeUiGateway {
+        private val queue = NativeCommandQueue(
+            worker = Executor { it.run() },
+            delivery = Executor { it.run() },
+        ) { _, _ -> JSONObject().put("value", JSONObject()).toString() }
+
+        override fun openScope(): NativeCommandQueue.Scope = queue.openScope()
+
+        override fun initialize(
+            context: Context,
+            scope: NativeCommandQueue.Scope,
+            onResult: (Result<JSONObject>) -> Unit,
+        ): NativeCommandQueue.Call = queue.submitDecoded(
+            scope,
+            "initialize",
+            "{}",
+            { JSONObject(it).get("value") as JSONObject },
+            onResult,
+        )
+
+        override fun <T> invoke(
+            scope: NativeCommandQueue.Scope,
+            command: String,
+            args: JSONObject,
+            decode: (Any) -> T,
+            onResult: (Result<T>) -> Unit,
+        ): NativeCommandQueue.Call = queue.submitDecoded(
+            scope,
+            command,
+            args.toString(),
+            { decode(JSONObject(it).get("value")) },
+            onResult,
+        )
+    }
+
+    private fun newHost(port: FakeKeyboardPort): ComposeMainHost = ComposeMainHost(
+        context = RuntimeEnvironment.application,
+        gateway = FixtureGateway(),
+        initialRestoration = Issue14Restoration(
+            "overview",
+            "my-styles",
+            emptyMap(),
+            emptyList(),
+            false,
+        ),
+        onReturnToViews = {},
+        keyboardPortOverride = port,
+    )
+
+    private fun launch(host: ComposeMainHost, intent: KeyboardSettingsIntent) {
+        host.dispatch(ComposeHostIntent.Keyboard(intent))
+    }
+
+    @Test
+    fun successfulPickerFocusReturnClearsBusyConsumesFlagOnceAndRequeries() {
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.ChooseDefaultKeyboard to true)
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+            val launched = host.state.keyboard.keyboard
+            assertTrue("launch arms the busy flag", launched.openingSystemSettings)
+            assertEquals(
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                launched.pendingAction,
+            )
+            assertNull("no failure before a successful open", launched.launchError)
+            assertNull("no retained failed action before a successful open", launched.failedAction)
+
+            val queriesBeforeReturn = Triple(port.enabledQueryCount, port.defaultQueryCount, port.preferenceQueryCount)
+            host.onWindowFocusReturned()
+
+            val returned = host.state.keyboard.keyboard
+            assertFalse("focus return clears the busy flag", returned.openingSystemSettings)
+            assertNull("focus return clears the pending action", returned.pendingAction)
+            assertEquals(AvailabilityState.Available, returned.enabled)
+            assertEquals(AvailabilityState.Available, returned.default)
+            assertTrue("return requeries the enabled record", port.enabledQueryCount > queriesBeforeReturn.first)
+            assertTrue("return requeries the default record", port.defaultQueryCount > queriesBeforeReturn.second)
+            assertTrue("return requeries the mirrored preferences", port.preferenceQueryCount > queriesBeforeReturn.third)
+
+            // The portal-return flag is consumed once: a second focus-only callback stays idle and
+            // must not dispatch another SystemSettingsReturned requery.
+            val enabledAfterSecondFocus = port.enabledQueryCount
+            val defaultAfterSecondFocus = port.defaultQueryCount
+            val preferenceAfterSecondFocus = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+            assertEquals(enabledAfterSecondFocus, port.enabledQueryCount)
+            assertEquals(defaultAfterSecondFocus, port.defaultQueryCount)
+            assertEquals(preferenceAfterSecondFocus, port.preferenceQueryCount)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun successfulLaunchForegroundReturnIsConsumedOnceThenPlainRefreshRuns() {
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.OpenSystemSettings to true)
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.OpenSystemSettings)
+            assertTrue(host.state.keyboard.keyboard.openingSystemSettings)
+
+            val enabledAfterFirstLaunch = port.enabledQueryCount
+            host.onReturnToForeground()
+            val returned = host.state.keyboard.keyboard
+            assertFalse(returned.openingSystemSettings)
+            assertNull(returned.pendingAction)
+            assertTrue("first foreground return requeries", port.enabledQueryCount > enabledAfterFirstLaunch)
+
+            // No pending portal remains: the next foreground callback is a plain refresh requery
+            // rather than another portal return.
+            val enabledAfterConsumedReturn = port.enabledQueryCount
+            host.onReturnToForeground()
+            assertTrue("plain re-foreground refreshes the record", port.enabledQueryCount > enabledAfterConsumedReturn)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun failedLaunchClearsBusyImmediatelyAndKeepsTheFailureRecord() {
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.ChooseDefaultKeyboard to false)
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+            val failed = host.state.keyboard.keyboard
+            assertFalse("failed open leaves the busy flag cleared", failed.openingSystemSettings)
+            assertNull("failed open clears the pending action", failed.pendingAction)
+            assertTrue("failed open retains an accessible error", !failed.launchError.isNullOrEmpty())
+            assertEquals(
+                KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                failed.failedAction,
+            )
+            assertTrue("failure event advanced", failed.failureEvent >= 1L)
+
+            // A failed launch owns no pending return: a later focus-only callback stays idle and a
+            // later foreground callback refreshes the record instead of replaying the failed portal.
+            val enabledAfterFailure = port.enabledQueryCount
+            host.onWindowFocusReturned()
+            assertEquals(enabledAfterFailure, port.enabledQueryCount)
+            val enabledBeforeRefresh = port.enabledQueryCount
+            host.onReturnToForeground()
+            assertTrue("plain foreground refreshes after a failed launch", port.enabledQueryCount > enabledBeforeRefresh)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun plainForegroundWithoutAnyLaunchRefreshesAndFocusOnlyStaysIdle() {
+        val port = FakeKeyboardPort()
+        val host = newHost(port)
+        try {
+            val enabledBeforeForeground = port.enabledQueryCount
+            host.onReturnToForeground()
+            assertTrue("plain re-foreground refreshes without a portal", port.enabledQueryCount > enabledBeforeForeground)
+
+            val enabledBeforeFocus = port.enabledQueryCount
+            val defaultBeforeFocus = port.defaultQueryCount
+            val preferenceBeforeFocus = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+            assertEquals(enabledBeforeFocus, port.enabledQueryCount)
+            assertEquals(defaultBeforeFocus, port.defaultQueryCount)
+            assertEquals(preferenceBeforeFocus, port.preferenceQueryCount)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun repeatedLaunchWhileBusyDoesNotReopenThePort() {
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.OpenKeyboardSettings to true)
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.OpenKeyboardSettings)
+            val openAfterFirst = port.openActivityCount
+            launch(host, KeyboardSettingsIntent.OpenKeyboardSettings)
+            assertEquals(openAfterFirst, port.openActivityCount)
+            assertTrue(host.state.keyboard.keyboard.openingSystemSettings)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun everyLaunchEntryKeepsBusyUntilReturnOnSuccessAndClearsOnFailure() {
+        entries.forEach { entry ->
+            val successPort = FakeKeyboardPort().apply {
+                openedByIntent = mapOf(entry.intent to true)
+            }
+            val successHost = newHost(successPort)
+            try {
+                launch(successHost, entry.intent)
+                val busy = successHost.state.keyboard.keyboard
+                assertTrue("${entry.intent} success arms busy", busy.openingSystemSettings)
+                assertEquals(entry.intent, busy.pendingAction)
+                assertNull("${entry.intent} success has no error before return", busy.launchError)
+
+                successHost.onWindowFocusReturned()
+                val settled = successHost.state.keyboard.keyboard
+                assertFalse("${entry.intent} success focus return clears busy", settled.openingSystemSettings)
+                assertNull("${entry.intent} success focus return clears pending action", settled.pendingAction)
+            } finally {
+                successHost.close()
+            }
+
+            val failurePort = FakeKeyboardPort().apply {
+                openedByIntent = mapOf(entry.intent to false)
+            }
+            val failureHost = newHost(failurePort)
+            try {
+                launch(failureHost, entry.intent)
+                val failed = failureHost.state.keyboard.keyboard
+                assertFalse("${entry.intent} failure clears busy", failed.openingSystemSettings)
+                assertNull("${entry.intent} failure clears pending action", failed.pendingAction)
+                assertEquals(entry.intent, failed.failedAction)
+            } finally {
+                failureHost.close()
+            }
+        }
+    }
+}

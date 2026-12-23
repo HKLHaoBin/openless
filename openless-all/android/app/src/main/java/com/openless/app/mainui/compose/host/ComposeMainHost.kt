@@ -3,6 +3,7 @@ package com.openless.app.mainui.compose.host
 import android.content.Context
 import com.openless.app.mainui.compose.bridge.GatewayIssue14NativePort
 import com.openless.app.mainui.compose.bridge.Issue14LifecycleAdapter
+import com.openless.app.mainui.compose.bridge.Issue14NativePort
 import com.openless.app.mainui.compose.bridge.Issue14Restoration
 import com.openless.app.mainui.compose.bridge.Issue14UiIntent
 import com.openless.app.mainui.compose.bridge.Issue14UiState
@@ -13,6 +14,7 @@ import com.openless.app.mainui.compose.history.GatewayHistoryPort
 import com.openless.app.mainui.compose.history.HistoryEffect
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
+import com.openless.app.mainui.compose.history.HistoryPort
 import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
@@ -172,6 +174,11 @@ class ComposeMainHost(
     private val onSettingsEffect: (SettingsRouteEffect) -> Unit = {},
     private val onHistoryEffect: (ComposeHostHistoryEffect) -> Unit = {},
     private val keyboardPortOverride: KeyboardCapabilityPort? = null,
+    // Internal test seams: the production wiring still constructs the gateway-backed bridge and
+    // history ports; these optional overrides let a host-level exercise drive the keyboard
+    // launch/return state boundary without touching native queue, JNI, or the started lifecycle.
+    internal val bridgePortOverride: Issue14NativePort? = null,
+    internal val historyPortOverride: HistoryPort? = null,
 ) : AutoCloseable {
     private val normalizedActivityRestoration = composeRestorationForInitialFrame(
         initialRestoration,
@@ -200,7 +207,7 @@ class ComposeMainHost(
     )
     private val adapter = Issue14LifecycleAdapter(
         context = context.applicationContext,
-        port = GatewayIssue14NativePort(gateway),
+        port = bridgePortOverride ?: GatewayIssue14NativePort(gateway),
         stateSink = { next ->
             val previousBridge = stateHolder.value.bridge
             stateHolder.value = stateHolder.value.copy(
@@ -214,7 +221,7 @@ class ComposeMainHost(
         },
     )
     private val historyHolder = HistoryStateHolder(
-        port = GatewayHistoryPort(gateway),
+        port = historyPortOverride ?: GatewayHistoryPort(gateway),
         stateSink = { next ->
             val currentSecondary = stateHolder.value.historySecondary
             val reconciledSecondary = reconcileHistorySecondaryForHistoryState(currentSecondary, next)
