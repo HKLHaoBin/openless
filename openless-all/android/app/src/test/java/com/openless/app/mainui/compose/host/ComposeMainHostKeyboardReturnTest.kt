@@ -51,6 +51,8 @@ class ComposeMainHostKeyboardReturnTest {
 
     private class FakeKeyboardPort : KeyboardCapabilityPort {
         var openedByIntent: Map<KeyboardSettingsIntent, Boolean> = emptyMap()
+        var enabledState: AvailabilityState = AvailabilityState.Available
+        var defaultState: AvailabilityState = AvailabilityState.Available
         var openSystemSettingsCount = 0
             private set
         var openPickerCount = 0
@@ -66,12 +68,12 @@ class ComposeMainHostKeyboardReturnTest {
 
         override fun queryEnabled(): AvailabilityState {
             enabledQueryCount++
-            return AvailabilityState.Available
+            return enabledState
         }
 
         override fun queryDefault(): AvailabilityState {
             defaultQueryCount++
-            return AvailabilityState.Available
+            return defaultState
         }
 
         override fun queryTypingPreferences(): TypingPreferenceRecord {
@@ -198,9 +200,69 @@ class ComposeMainHostKeyboardReturnTest {
     }
 
     @Test
+    fun cancelledPickerReturnKeepsEnabledAvailableAndDefaultUnavailableWithSingleRequery() {
+        // Review 6472659243 item 3: the cancel case leaves another keyboard as the default, so the
+        // enabled record stays Available while the default record is Unavailable. The previous
+        // seam returned both records as Available and the test only asserted the count grew; a
+        // swapped `applyCapability(enabled, enabled)` would still have passed. This injected
+        // scenario pins the two slots apart after the focus return, and counts each requery so a
+        // return triggers one enabled query, one default query and one preference query only.
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.ChooseDefaultKeyboard to true)
+            enabledState = AvailabilityState.Available
+            defaultState = AvailabilityState.Unavailable
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.ChooseDefaultKeyboard)
+            assertTrue("launch arms the busy flag", host.state.keyboard.keyboard.openingSystemSettings)
+
+            val enabledBeforeReturn = port.enabledQueryCount
+            val defaultBeforeReturn = port.defaultQueryCount
+            val preferenceBeforeReturn = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+
+            val returned = host.state.keyboard.keyboard
+            assertFalse("focus return clears the busy flag", returned.openingSystemSettings)
+            assertNull("focus return clears the pending action", returned.pendingAction)
+            assertEquals(AvailabilityState.Available, returned.enabled)
+            assertEquals(AvailabilityState.Unavailable, returned.default)
+            assertEquals(
+                "one enabled query per returned launch",
+                1,
+                port.enabledQueryCount - enabledBeforeReturn,
+            )
+            assertEquals(
+                "one default query per returned launch",
+                1,
+                port.defaultQueryCount - defaultBeforeReturn,
+            )
+            assertEquals(
+                "one preference query per returned launch",
+                1,
+                port.preferenceQueryCount - preferenceBeforeReturn,
+            )
+
+            // The portal-return flag is consumed once: a second focus-only callback stays idle and
+            // must not dispatch another SystemSettingsReturned requery.
+            val enabledAfterSecondFocus = port.enabledQueryCount
+            val defaultAfterSecondFocus = port.defaultQueryCount
+            val preferenceAfterSecondFocus = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+            assertEquals(enabledAfterSecondFocus, port.enabledQueryCount)
+            assertEquals(defaultAfterSecondFocus, port.defaultQueryCount)
+            assertEquals(preferenceAfterSecondFocus, port.preferenceQueryCount)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
     fun successfulLaunchForegroundReturnIsConsumedOnceThenPlainRefreshRuns() {
         val port = FakeKeyboardPort().apply {
             openedByIntent = mapOf(KeyboardSettingsIntent.OpenSystemSettings to true)
+            enabledState = AvailabilityState.Available
+            defaultState = AvailabilityState.Unavailable
         }
         val host = newHost(port)
         try {
@@ -212,6 +274,10 @@ class ComposeMainHostKeyboardReturnTest {
             val returned = host.state.keyboard.keyboard
             assertFalse(returned.openingSystemSettings)
             assertNull(returned.pendingAction)
+            // The foreground portal return keeps the enabled/default slots separate: the enabled
+            // record is Available while the cancelled foreign default stays Unavailable.
+            assertEquals(AvailabilityState.Available, returned.enabled)
+            assertEquals(AvailabilityState.Unavailable, returned.default)
             assertTrue("first foreground return requeries", port.enabledQueryCount > enabledAfterFirstLaunch)
 
             // No pending portal remains: the next foreground callback is a plain refresh requery

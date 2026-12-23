@@ -510,6 +510,20 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun installationAndTypingEntriesReuseSharedListRowPathWhileOtherRowsStayPlain() {
+        // Review 6472659243 item 2: the Installation ("Add OpenLess Keyboard") and Typing
+        // ("Typing settings") entries reuse the shared pinned list-row boundary (facade -> adapter
+        // MochiListRow with rowKeyboardTarget) instead of a hand-rolled Row + BasicText + clickable.
+        // The same SettingsSection renders both unfiltered and query-matched rows; rows without an
+        // entry owner keep the plain text-row branch, so the cancel/non-operable path is untouched.
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        assertTrue(route.contains("val rowEntry = settingsEntryForRowDestination(row.destination)"))
+        assertTrue(route.contains("OpenLessListActionRow("))
+        assertTrue(route.contains("onClick = { openEntry(rowEntry) }"))
+        assertTrue(route.contains("if (rowEntry != null) role = Role.Button"))
+    }
+
+    @Test
     fun installationRowMapsToInstallationSecondaryEntryThroughAssemblyLink() {
         // Review item 2: the "add keyboard" row reaches the Installation secondary destination,
         // which opens the real setup flow; the keyboard preview shortcut keeps its own entry and

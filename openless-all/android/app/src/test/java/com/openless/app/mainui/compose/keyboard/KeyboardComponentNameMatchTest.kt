@@ -240,10 +240,16 @@ class KeyboardComponentNameMatchTest {
         assertFalse(matchesRegisteredImeComponent(nestedForeign))
         assertTrue(matchesRegisteredImeComponent("com.openless.app/.OpenLessImeService"))
 
-        // A structurally empty dollar segment still lands in Invalid before identity comparison.
+        // A trailing `$` names the same nested class fragment; the `$` is a legal Java class-name
+        // character, not the package/class `/` separator, so the record parses to Component and the
+        // match predicate still rejects this foreign IME. Only a leading `$` segment (an identifier
+        // with nothing on its left) stays Invalid before the identity comparison.
         val trailingDollar = "com.other.ime/.Outer\$"
-        assertTrue(parseRegisteredImeComponent(trailingDollar) is ImeComponentParseResult.Invalid)
+        assertTrue(parseRegisteredImeComponent(trailingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(trailingDollar))
+        val leadingDollar = "com.other.ime/.\$Outer"
+        assertTrue(parseRegisteredImeComponent(leadingDollar) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(leadingDollar))
     }
 
     @Test

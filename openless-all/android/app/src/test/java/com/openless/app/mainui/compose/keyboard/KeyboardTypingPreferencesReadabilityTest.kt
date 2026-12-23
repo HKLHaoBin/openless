@@ -181,6 +181,55 @@ class KeyboardTypingPreferencesReadabilityTest {
     }
 
     @Test
+    fun wrongTypeHapticFalseCloudAndMissingKeysReachNoticeBoundaryWithoutRewritingStore() {
+        // Review 6472659243 item 4: a wrong-type vibration row, a normal stored-false cloud pinyin
+        // row, and a missing sibling key coexist in the same store. The production read boundary
+        // classifies the failed row ReadFailed and the readable neighbor Readable; the recoverable
+        // notice is consumed at the Activity page-creation boundary, where the safeBoolean reads
+        // populate the mismatch list ahead of the Toast branch. The raw neighbor values and the
+        // absent keys survive the read unchanged. Activity creation, page opening and Toast render
+        // are not executed here (native lifecycle gap tracked separately); this regression pins the
+        // source boundary and the stored evidence instead.
+        sharedPrefs().edit().clear().commit()
+        sharedPrefs().edit()
+            .putString("key_haptic_enabled", "not-a-boolean")
+            .putBoolean("cloud_pinyin_enabled", false)
+            .commit()
+        val record = queryRecord()
+        assertFalse(record.readable)
+        assertEquals(PreferenceFieldReadability.ReadFailed, record.hapticReadability)
+        assertEquals(PreferenceFieldReadability.Readable, record.cloudPinyinReadability)
+        assertFalse(record.cloudPinyinEnabled)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.publicDictionaryReadability)
+        assertEquals(PreferenceFieldReadability.MissingKey, record.englishSuggestionsReadability)
+
+        // The read never coerces or persists the mismatched row: the wrong-type String keeps its
+        // raw value, the neighbor false keeps its boolean, and the missing keys stay absent.
+        val stored = sharedPrefs()
+        assertEquals("not-a-boolean", stored.getString("key_haptic_enabled", null))
+        assertTrue(stored.contains("cloud_pinyin_enabled"))
+        assertFalse(stored.getBoolean("cloud_pinyin_enabled", true))
+        assertFalse(stored.contains("public_dictionary_updates"))
+        assertFalse(stored.contains("english_suggestions_enabled"))
+
+        val activity = locateActivitySource().readText()
+        // The notice branch fires only after the mismatch list recorded its wrong-type key; the
+        // add(key) call precedes the branch in source order, and the helper never edits the store.
+        assertTrue(activity.indexOf("mismatchedBooleanKeys.add(key)") <
+            activity.indexOf("if (mismatchedBooleanKeys.isNotEmpty())"))
+        val noticeBlock = activity
+            .substringAfter("if (mismatchedBooleanKeys.isNotEmpty())")
+            .substringBefore("WindowCompat.getInsetsController")
+        assertTrue(noticeBlock.contains("Toast.makeText("))
+        assertTrue(noticeBlock.contains(".show()"))
+        assertTrue(noticeBlock.indexOf(".show()") > noticeBlock.indexOf("Toast.makeText("))
+        val helperBody = activity.substringAfter("private fun safeBoolean").substringBefore("private val englishUi")
+        assertFalse(helperBody.contains("edit()"))
+        assertFalse(helperBody.contains("putBoolean"))
+        assertFalse(Regex("mismatchedBooleanKeys\\.clear\\(\\)").containsMatchIn(activity))
+    }
+
+    @Test
     fun nativeSettingsActivityReadsMirrorRowsThroughSafeBooleanAndNeverRewritesStoredType() {
         // Review item 6 source-contract guard: the native settings Activity reads every mirrored
         // boolean row through `safeBoolean`, which catches a mismatched/failing read outside the

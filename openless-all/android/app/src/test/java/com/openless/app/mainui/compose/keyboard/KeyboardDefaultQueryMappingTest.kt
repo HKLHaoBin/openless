@@ -267,6 +267,36 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun dollarClassNameSegmentsCoverNoYesUnknownThroughProductionQueryDefault() {
+        // Review 6472659243 item 1: the production queryDefault path distinguishes the component
+        // `/` separator from the legal `$` class-name character. A foreign nested service with a
+        // trailing `$` and a doubled `$` segment parse cleanly and report Unavailable (an explicit
+        // "no"); a leading `$` segment stays structurally Invalid and maps to Unknown; the app's
+        // own registered service reports Available (Yes); null/blank and bad records stay Unknown.
+        val trailingDollarForeign = "com.other.ime/.Outer\$"
+        setSecureDefault(trailingDollarForeign)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        val doubledDollarForeign = "com.other.ime/.Ime\$\$Service"
+        setSecureDefault(doubledDollarForeign)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        val leadingDollarRecord = "com.other.ime/.\$Outer"
+        setSecureDefault(leadingDollarRecord)
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+
+        setSecureDefault(null)
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+        setSecureDefault("   ")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+        setSecureDefault("com.openless.app/")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
     fun secureSettingsSecurityExceptionKeepsDefaultUnknownAndEnabledIndependent() {
         // Review item 4: the injected SecurityException goes through the production queryDefault
         // seam instead of a hand-built null record. The default slot maps to Unknown; the

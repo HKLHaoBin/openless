@@ -299,6 +299,14 @@ class MochiSourceAdapterContractTest {
         assertTrue(keyUpGuard in 0 until clearIndex && clearIndex < onClickIndex)
         assertTrue(rowTarget.contains("if (!operable || !focused) return@onKeyEvent false"))
         assertTrue(rowTarget.contains("if (!focused) armed = null"))
+        // Review 6472659243 item 5: the retained callback has a single invocation site, so a matching
+        // non-cancelled key-up activates the row once. A repeated release cannot re-arm through the
+        // repeatCount == 0 key-down guard; a mismatched key falls through to `else -> false`, a
+        // cancelled press skips the callback, blur clears the arm, and a disabled/non-operable row
+        // returns false before any focus or key handling reaches the retained onClick.
+        assertEquals(1, rowTarget.split("onClick!!()").size - 1)
+        assertTrue(rowTarget.contains("else -> false"))
+        assertTrue(rowTarget.contains("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 }

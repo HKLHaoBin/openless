@@ -194,15 +194,16 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     // Identifier continuation characters also include Unicode combining marks (for example
     // U+0301 after `e` in `CaféService`), which are neither \p{L} nor \p{N} but are valid
     // Java identifier continuation characters; leading characters stay a letter/number/underscore.
-    // A `$` belongs to the class name itself: it appears between nested classes (`Outer$Inner`)
-    // and inside a doubled-separator foreign record (`Ime$$Service`), so it is accepted as an
-    // identifier continuation character rather than split into an empty nesting level. Only a
-    // leading or trailing `$` (a segment that names no identifier on that side) fails the audit.
+    // A `$` belongs to the class name itself: it appears between nested classes (`Outer$Inner`),
+    // at the end of a nested service fragment (`Outer$`), and inside a doubled-separator foreign
+    // record (`Ime$$Service`), so it is accepted as an identifier continuation character rather
+    // than split into an empty nesting level. The `/` separator splits package from class; the
+    // `$` character inside a class segment never acts as that separator. A leading `$` still
+    // fails the audit because such a segment names no identifier on the left side.
     val segment = Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_\\p{M}$]*")
     return body.split('.').all { dotSegment ->
         dotSegment.isNotEmpty() &&
             !dotSegment.startsWith('$') &&
-            !dotSegment.endsWith('$') &&
             segment.matches(dotSegment)
     }
 }

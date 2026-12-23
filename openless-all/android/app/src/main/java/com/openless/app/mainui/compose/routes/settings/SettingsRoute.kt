@@ -1,7 +1,6 @@
 package com.openless.app.mainui.compose.routes.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +26,7 @@ import com.openless.app.mainui.compose.assembly.settingsEntryForRowDestination
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
+import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
@@ -290,29 +290,34 @@ private fun SettingsSection(
                     // accessible name uses the localized entry title instead of appending the English
                     // destination locator (e.g. no "installation"/"typing" suffix in the announcement).
                     val rowAccessibleName = rowTitle
-                    val rowModifier = if (rowEntry != null) {
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics {
-                                contentDescription = rowAccessibleName
-                                role = Role.Button
-                            }
-                            .clickable(role = Role.Button) { openEntry(rowEntry) }
-                            .padding(tokens.spacing.card)
+                    val rowModifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsRouteSemantics.row(row.id))
+                        .semantics {
+                            contentDescription = rowAccessibleName
+                            if (rowEntry != null) role = Role.Button
+                        }
+                    if (rowEntry != null) {
+                        // The Installation ("Add OpenLess Keyboard") and Typing ("Typing settings")
+                        // entries route through the shared pinned list-row boundary (facade -> adapter
+                        // MochiListRow with rowKeyboardTarget) instead of a hand-rolled Row + BasicText
+                        // + clickable. The stable testTag, accessible name, Button role, and the
+                        // single-focus keyboard activation keep riding that shared path; the shared
+                        // search matching and the non-operable rows below are unchanged.
+                        OpenLessListActionRow(
+                            title = rowTitle,
+                            value = row.value,
+                            modifier = rowModifier,
+                            onClick = { openEntry(rowEntry) },
+                        )
                     } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics { contentDescription = rowAccessibleName }
-                            .padding(tokens.spacing.card)
-                    }
-                    Row(
-                        modifier = rowModifier,
-                        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-                    ) {
-                        BasicText(rowTitle, modifier = Modifier.weight(1f), style = tokens.typography.body)
-                        row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                        Row(
+                            modifier = rowModifier.padding(tokens.spacing.card),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                        ) {
+                            BasicText(rowTitle, modifier = Modifier.weight(1f), style = tokens.typography.body)
+                            row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                        }
                     }
                     if (index != rows.lastIndex) {
                         Spacer(
