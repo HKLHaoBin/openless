@@ -173,7 +173,13 @@ class ComposeMainHostKeyboardReturnTest {
             assertNull("no failure before a successful open", launched.launchError)
             assertNull("no retained failed action before a successful open", launched.failedAction)
 
-            val queriesBeforeReturn = Triple(port.enabledQueryCount, port.defaultQueryCount, port.preferenceQueryCount)
+            // Review 6475213595 item 4: after a successful launch the focus-only return restores
+            // focus and clears busy/pending; the requery runs exactly once for the enabled,
+            // default and preference slots. Counts are checked by exact delta rather than "grew",
+            // so a second requery or a missed slot cannot slip through.
+            val enabledBeforeReturn = port.enabledQueryCount
+            val defaultBeforeReturn = port.defaultQueryCount
+            val preferenceBeforeReturn = port.preferenceQueryCount
             host.onWindowFocusReturned()
 
             val returned = host.state.keyboard.keyboard
@@ -181,12 +187,13 @@ class ComposeMainHostKeyboardReturnTest {
             assertNull("focus return clears the pending action", returned.pendingAction)
             assertEquals(AvailabilityState.Available, returned.enabled)
             assertEquals(AvailabilityState.Available, returned.default)
-            assertTrue("return requeries the enabled record", port.enabledQueryCount > queriesBeforeReturn.first)
-            assertTrue("return requeries the default record", port.defaultQueryCount > queriesBeforeReturn.second)
-            assertTrue("return requeries the mirrored preferences", port.preferenceQueryCount > queriesBeforeReturn.third)
+            assertEquals("one enabled query per focus return", 1, port.enabledQueryCount - enabledBeforeReturn)
+            assertEquals("one default query per focus return", 1, port.defaultQueryCount - defaultBeforeReturn)
+            assertEquals("one preference query per focus return", 1, port.preferenceQueryCount - preferenceBeforeReturn)
 
             // The portal-return flag is consumed once: a second focus-only callback stays idle and
-            // must not dispatch another SystemSettingsReturned requery.
+            // must not dispatch another SystemSettingsReturned requery (repeated focus does not
+            // query again).
             val enabledAfterSecondFocus = port.enabledQueryCount
             val defaultAfterSecondFocus = port.defaultQueryCount
             val preferenceAfterSecondFocus = port.preferenceQueryCount
@@ -269,7 +276,12 @@ class ComposeMainHostKeyboardReturnTest {
             launch(host, KeyboardSettingsIntent.OpenSystemSettings)
             assertTrue(host.state.keyboard.keyboard.openingSystemSettings)
 
-            val enabledAfterFirstLaunch = port.enabledQueryCount
+            // Review 6475213595 item 4: the foreground portal return also restores focus and
+            // requeries each slot exactly once; exact deltas replace the earlier "count grew"
+            // check, which a repeated or missing query could satisfy.
+            val enabledBeforeReturn = port.enabledQueryCount
+            val defaultBeforeReturn = port.defaultQueryCount
+            val preferenceBeforeReturn = port.preferenceQueryCount
             host.onReturnToForeground()
             val returned = host.state.keyboard.keyboard
             assertFalse(returned.openingSystemSettings)
@@ -278,13 +290,19 @@ class ComposeMainHostKeyboardReturnTest {
             // record is Available while the cancelled foreign default stays Unavailable.
             assertEquals(AvailabilityState.Available, returned.enabled)
             assertEquals(AvailabilityState.Unavailable, returned.default)
-            assertTrue("first foreground return requeries", port.enabledQueryCount > enabledAfterFirstLaunch)
+            assertEquals("one enabled query per foreground return", 1, port.enabledQueryCount - enabledBeforeReturn)
+            assertEquals("one default query per foreground return", 1, port.defaultQueryCount - defaultBeforeReturn)
+            assertEquals("one preference query per foreground return", 1, port.preferenceQueryCount - preferenceBeforeReturn)
 
             // No pending portal remains: the next foreground callback is a plain refresh requery
-            // rather than another portal return.
+            // rather than another portal return; the plain refresh also queries each slot once.
             val enabledAfterConsumedReturn = port.enabledQueryCount
+            val defaultAfterConsumedReturn = port.defaultQueryCount
+            val preferenceAfterConsumedReturn = port.preferenceQueryCount
             host.onReturnToForeground()
-            assertTrue("plain re-foreground refreshes the record", port.enabledQueryCount > enabledAfterConsumedReturn)
+            assertEquals("plain refresh queries enabled once", 1, port.enabledQueryCount - enabledAfterConsumedReturn)
+            assertEquals("plain refresh queries default once", 1, port.defaultQueryCount - defaultAfterConsumedReturn)
+            assertEquals("plain refresh queries preferences once", 1, port.preferenceQueryCount - preferenceAfterConsumedReturn)
         } finally {
             host.close()
         }

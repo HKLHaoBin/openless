@@ -242,14 +242,25 @@ class KeyboardComponentNameMatchTest {
 
         // A trailing `$` names the same nested class fragment; the `$` is a legal Java class-name
         // character, not the package/class `/` separator, so the record parses to Component and the
-        // match predicate still rejects this foreign IME. Only a leading `$` segment (an identifier
-        // with nothing on its left) stays Invalid before the identity comparison.
+        // match predicate still rejects this foreign IME.
         val trailingDollar = "com.other.ime/.Outer\$"
         assertTrue(parseRegisteredImeComponent(trailingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(trailingDollar))
+
+        // Review 6475213595 item 1: after the framework expands the manifest short fragment, a
+        // class segment may begin with `$` (inner/anonymous class fragments such as `Outer$1` or
+        // `$Outer`), which is a legal Java identifier character. Such a foreign record parses to
+        // Component and the match predicate still rejects it; only a `$`-only segment with no
+        // identifier character names no real class and stays Invalid before the identity comparison.
         val leadingDollar = "com.other.ime/.\$Outer"
-        assertTrue(parseRegisteredImeComponent(leadingDollar) is ImeComponentParseResult.Invalid)
+        assertTrue(parseRegisteredImeComponent(leadingDollar) is ImeComponentParseResult.Component)
         assertFalse(matchesRegisteredImeComponent(leadingDollar))
+        val anonymousSuffix = "com.other.ime/.Outer\$1"
+        assertTrue(parseRegisteredImeComponent(anonymousSuffix) is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(anonymousSuffix))
+        val dollarOnlySegment = "com.other.ime/.Outer\$\$"
+        assertTrue(parseRegisteredImeComponent(dollarOnlySegment) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(dollarOnlySegment))
     }
 
     @Test

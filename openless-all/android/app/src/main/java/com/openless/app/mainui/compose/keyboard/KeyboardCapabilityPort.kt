@@ -184,6 +184,12 @@ private fun validPackageName(part: String): Boolean {
  * also carry Unicode identifier characters (for example a localized service class such as
  * `com.other.ime/.拼音服务`), so the audit accepts Unicode identifier parts while still
  * rejecting punctuation, whitespace and empty segments.
+ *
+ * A `$` is a legal Java identifier character inside a class fragment (anonymous and inner
+ * classes use names such as `Outer$1` or `Outer$Inner`), so it may lead a dot segment after
+ * the framework expands the short class fragment; what still fails the audit is an empty
+ * segment — a doubled dot, a bare leading/trailing dot, or a fragment that is only `$`
+ * characters with no identifier character at all.
  */
 private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     val body = if (allowLeadingDot && part.startsWith('.')) part.substring(1) else part
@@ -195,16 +201,18 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     // U+0301 after `e` in `CaféService`), which are neither \p{L} nor \p{N} but are valid
     // Java identifier continuation characters; leading characters stay a letter/number/underscore.
     // A `$` belongs to the class name itself: it appears between nested classes (`Outer$Inner`),
-    // at the end of a nested service fragment (`Outer$`), and inside a doubled-separator foreign
-    // record (`Ime$$Service`), so it is accepted as an identifier continuation character rather
-    // than split into an empty nesting level. The `/` separator splits package from class; the
-    // `$` character inside a class segment never acts as that separator. A leading `$` still
-    // fails the audit because such a segment names no identifier on the left side.
-    val segment = Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_\\p{M}$]*")
+    // at the end of a nested service fragment (`Outer$`), inside an anonymous suffix
+    // (`Outer$1`) and inside a doubled-separator foreign record (`Ime$$Service`), so it is
+    // accepted as an identifier continuation character rather than split into an empty nesting
+    // level. The `/` separator splits package from class; the `$` character inside a class
+    // segment never acts as that separator.
+    val identifier = Regex("[\\p{L}\\p{N}_$][\\p{L}\\p{N}_\\p{M}$]*")
     return body.split('.').all { dotSegment ->
         dotSegment.isNotEmpty() &&
-            !dotSegment.startsWith('$') &&
-            segment.matches(dotSegment)
+            // The leading identifier character may be a `$` (inner/anonymous class fragment);
+            // a `$`-only segment names no real class and still fails the audit here.
+            identifier.matches(dotSegment) &&
+            dotSegment.any { it.isLetterOrDigit() || it == '_' }
     }
 }
 

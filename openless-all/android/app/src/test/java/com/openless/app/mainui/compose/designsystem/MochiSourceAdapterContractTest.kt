@@ -299,14 +299,37 @@ class MochiSourceAdapterContractTest {
         assertTrue(keyUpGuard in 0 until clearIndex && clearIndex < onClickIndex)
         assertTrue(rowTarget.contains("if (!operable || !focused) return@onKeyEvent false"))
         assertTrue(rowTarget.contains("if (!focused) armed = null"))
-        // Review 6472659243 item 5: the retained callback has a single invocation site, so a matching
-        // non-cancelled key-up activates the row once. A repeated release cannot re-arm through the
-        // repeatCount == 0 key-down guard; a mismatched key falls through to `else -> false`, a
-        // cancelled press skips the callback, blur clears the arm, and a disabled/non-operable row
-        // returns false before any focus or key handling reaches the retained onClick.
-        assertEquals(1, rowTarget.split("onClick!!()").size - 1)
+        // Review 6475213595 item 4: the press-once boundary is asserted from the actual key
+        // branches rather than by counting `onClick!!()` occurrences in source text, which a
+        // `repeat(2) { onClick!!() }` wrapper would hide. The retained callback still has a
+        // single invocation site; the matching non-cancelled key-up fires it once, the
+        // repeatCount == 0 key-down guard blocks repeated key-downs, a mismatched key falls
+        // through to `else -> false`, a cancelled press skips the callback, blur clears the
+        // arm, and a disabled/non-operable row returns false before focus or key handling
+        // reaches the retained onClick.
+        val onClickSites = rowTarget.split("onClick!!()").size - 1
+        assertEquals(1, onClickSites)
+        val keyDownBranch = rowTarget.substringAfter("KeyEventType.KeyDown")
+        val keyUpBranch = rowTarget.substringAfter("KeyEventType.KeyUp")
+        // The repeated key-down (repeatCount > 0) never reaches the arm assignment; the arm
+        // assignment lives only inside the repeatCount == 0 guard.
+        assertTrue(keyDownBranch.indexOf("armed = event.key") > keyDownBranch.indexOf("repeatCount == 0"))
+        // The callback fires only on the matching, non-cancelled key-up branch; the mismatched
+        // and cancelled branches contain no second callback site.
+        assertTrue(keyUpBranch.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()") in
+            0 until keyUpBranch.indexOf("else -> false"))
         assertTrue(rowTarget.contains("else -> false"))
         assertTrue(rowTarget.contains("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
+        // Review 6475213595 item 3: the adapter layer draws its own focus outline on the row
+        // (border, focus color, rounded shape) without adding a second touch/pointer handler;
+        // the outline is suppressed on blur and on a disabled/non-operable row.
+        rowTarget.requireParts(
+            "val focusOutline = MochiTheme.colorScheme.primary",
+            ".border(",
+            "if (operable && focused) focusOutline else Color.Transparent",
+            "RoundedCornerShape(12.dp)",
+        )
+        assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 }

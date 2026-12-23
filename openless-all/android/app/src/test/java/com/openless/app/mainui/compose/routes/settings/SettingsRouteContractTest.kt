@@ -524,6 +524,52 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun operableRowsResolveByStableIdAcrossUnfilteredAndFilteredListsWithoutGestureCrossTalk() {
+        // Review 6475213595 item 2: while a finger holds a row, the search query can change the
+        // visible list (e.g. the first "add keyboard" row becomes the typing row under a Chinese
+        // query). The pinned fork keeps its single tap gesture and reads the latest callback through
+        // rememberUpdatedState; the OpenLess-owned boundary therefore resolves each operable row
+        // by its stable row id, so an in-flight gesture or key on one row cannot release onto a
+        // different row after the list reorders. The shared search matching and the non-operable
+        // plain rows are unchanged.
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val unfiltered = settingsRouteSearchSections(snapshot, "", SettingsRouteDraft.from(snapshot))
+        val filtered = settingsRouteSearchSections(snapshot, "typing", SettingsRouteDraft.from(snapshot))
+
+        // The operable installation and typing rows keep their stable ids in both the unfiltered
+        // and filtered lists; the voice row stays non-operable in both.
+        fun rowById(rows: List<SettingsRouteSearchRow>, id: String) = rows.firstOrNull { it.id == id }
+        val unfilteredInstallation = rowById(unfiltered.input, "keyboard")
+        val unfilteredTyping = rowById(unfiltered.input, "typing")
+        val filteredInstallation = rowById(filtered.input, "keyboard")
+        val filteredTyping = rowById(filtered.input, "typing")
+        assertTrue(unfilteredInstallation != null)
+        assertTrue(unfilteredTyping != null)
+        assertTrue(filteredInstallation != null)
+        assertTrue(filteredTyping != null)
+        assertEquals(SettingsRowDestination.Installation, unfilteredInstallation!!.destination)
+        assertEquals(SettingsRowDestination.Typing, unfilteredTyping!!.destination)
+        assertEquals(SettingsRowDestination.Installation, filteredInstallation!!.destination)
+        assertEquals(SettingsRowDestination.Typing, filteredTyping!!.destination)
+
+        // The filtered list contains only the typing match; the installation row's stable id and
+        // destination do not change when the list reorders, so a held gesture bound to the
+        // installation row cannot resolve to the typing row on release.
+        assertEquals(1, filtered.input.size)
+        assertEquals("typing", filtered.input.first().id)
+
+        // Source contract: the route renders each operable row through the shared list-row path
+        // with the stable testTag derived from the row id, and the retained click owner opens the
+        // resolved entry for that row; the non-operable rows keep the plain text-row branch.
+        val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
+        assertTrue(route.contains("val rowEntry = settingsEntryForRowDestination(row.destination)"))
+        assertTrue(route.contains("OpenLessListActionRow("))
+        assertTrue(route.contains("onClick = { openEntry(rowEntry) }"))
+        assertTrue(route.contains("testTag(SettingsRouteSemantics.row(row.id))"))
+        assertTrue(route.contains("if (rowEntry != null) role = Role.Button"))
+    }
+
+    @Test
     fun installationRowMapsToInstallationSecondaryEntryThroughAssemblyLink() {
         // Review item 2: the "add keyboard" row reaches the Installation secondary destination,
         // which opens the real setup flow; the keyboard preview shortcut keeps its own entry and

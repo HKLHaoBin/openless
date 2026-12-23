@@ -271,8 +271,8 @@ class KeyboardDefaultQueryMappingTest {
         // Review 6472659243 item 1: the production queryDefault path distinguishes the component
         // `/` separator from the legal `$` class-name character. A foreign nested service with a
         // trailing `$` and a doubled `$` segment parse cleanly and report Unavailable (an explicit
-        // "no"); a leading `$` segment stays structurally Invalid and maps to Unknown; the app's
-        // own registered service reports Available (Yes); null/blank and bad records stay Unknown.
+        // "no"); the app's own registered service reports Available (Yes); null/blank and bad
+        // records stay Unknown.
         val trailingDollarForeign = "com.other.ime/.Outer\$"
         setSecureDefault(trailingDollarForeign)
         assertEquals(AvailabilityState.Unavailable, port().queryDefault())
@@ -281,8 +281,20 @@ class KeyboardDefaultQueryMappingTest {
         setSecureDefault(doubledDollarForeign)
         assertEquals(AvailabilityState.Unavailable, port().queryDefault())
 
+        // Review 6475213595 item 1: a leading `$` segment after short-fragment expansion is a
+        // legal inner/anonymous class fragment, so this foreign IME parses cleanly and reports
+        // Unavailable (an explicit "no") instead of Unknown; a `$`-only segment still fails the
+        // structural audit and maps to Unknown.
         val leadingDollarRecord = "com.other.ime/.\$Outer"
         setSecureDefault(leadingDollarRecord)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        val anonymousSuffixRecord = "com.other.ime/.Outer\$1"
+        setSecureDefault(anonymousSuffixRecord)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        val dollarOnlySegmentRecord = "com.other.ime/.Outer\$\$"
+        setSecureDefault(dollarOnlySegmentRecord)
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
 
         setSecureDefault("com.openless.app/.OpenLessImeService")

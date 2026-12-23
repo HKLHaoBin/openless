@@ -729,18 +729,29 @@ class KeyboardSettingsContractTest {
         assertTrue(host.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
         assertTrue(Regex("fun onWindowFocusReturned\\(\\) \\{\\s*if \\(closed \\|\\| !pendingPortalReturn\\) return").containsMatchIn(host))
 
-        // Review item 4: the pending-return flag is consumed once before the return dispatch, so
-        // a second focus-only or foreground callback after consumption finds the flag cleared
-        // and stays idle instead of re-dispatching SystemSettingsReturned (repeat-callback dedup).
-        // The focus method clears the flag before dispatching; the foreground pending branch
-        // does the same, and a non-pending foreground callback dispatches Refresh instead.
+        // Review 6475213595 item 4: the pending-return flag is consumed once before the return
+        // dispatch, so a second focus-only or foreground callback after consumption finds the
+        // flag cleared and stays idle instead of re-dispatching SystemSettingsReturned
+        // (repeat-callback dedup). The focus method clears the flag before dispatching; the
+        // foreground pending branch does the same, and a non-pending foreground callback
+        // dispatches Refresh instead.
+        // The assertions use strict index existence (>= 0) and ordered comparisons: an
+        // `indexOf` returning -1 must not be treated as a valid "before" position, so a missing
+        // clear statement or a missing dispatch fails the test instead of passing by accident.
         val focusBody = host.substringAfter("fun onWindowFocusReturned()").substringBefore("fun onStop()")
         val foregroundBody = host.substringAfter("fun onReturnToForeground()").substringBefore("fun onWindowFocusReturned()")
-        assertTrue(focusBody.indexOf("pendingPortalReturn = false") in 0 until focusBody.indexOf("dispatch("))
-        assertTrue(
-            foregroundBody.indexOf("pendingPortalReturn = false") <
-                foregroundBody.indexOf("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned)"),
+        val focusClearIndex = focusBody.indexOf("pendingPortalReturn = false")
+        val focusDispatchIndex = focusBody.indexOf("dispatch(")
+        assertTrue(focusClearIndex >= 0)
+        assertTrue(focusDispatchIndex >= 0)
+        assertTrue(focusClearIndex < focusDispatchIndex)
+        val foregroundClearIndex = foregroundBody.indexOf("pendingPortalReturn = false")
+        val foregroundReturnDispatchIndex = foregroundBody.indexOf(
+            "dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned)",
         )
+        assertTrue(foregroundClearIndex >= 0)
+        assertTrue(foregroundReturnDispatchIndex >= 0)
+        assertTrue(foregroundClearIndex < foregroundReturnDispatchIndex)
         assertTrue(foregroundBody.contains("dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))"))
         // Review item 3: the focus-only callback consumes a pending portal return and stays idle
         // otherwise; it must not repeat the plain re-foreground Refresh dispatch.

@@ -1,8 +1,10 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -271,7 +273,18 @@ private fun rowKeyboardTarget(
     val operable = enabled && onClick != null
     var focused by remember { mutableStateOf(false) }
     var armed by remember(operable) { mutableStateOf<Key?>(null) }
+    // Review 6475213595 item 3: the pinned fork's row highlight is driven only by the touch
+    // press value, so a Tab-traversed row showed no visible focus. This adapter layer draws
+    // the focus outline itself; it adds no second touch/pointer handler (the fork keeps the
+    // single tap gesture), and the outline disappears on blur or when the row is disabled.
+    val focusOutline = MochiTheme.colorScheme.primary
+    val rowShape = RoundedCornerShape(12.dp)
     return Modifier
+        .border(
+            width = if (operable && focused) 2.dp else 1.dp,
+            color = if (operable && focused) focusOutline else Color.Transparent,
+            shape = rowShape,
+        )
         .onFocusChanged {
             focused = it.isFocused
             if (!focused) armed = null
