@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -168,6 +169,36 @@ class OpenLessDesignSystemTest {
             listOf(Color(0xFF2B5EED), Color(0xFF0A84FF), Color(0xFF0EA5E9), Color(0xFF5856D6), Color(0xFF10B981)),
             seeds,
         )
+        // Verify the real ink/fill contrast pairing per seed, theme and state:
+        // normal fills the accent seed; accent and selected fill the mixed container.
+        for (seed in seeds) {
+            for (dark in listOf(false, true)) {
+                val tokens = OpenLessMochiAdapter.tokens(OpenLessAppearance(dark = dark, accentSeed = seed))
+                assertForegroundWinsContrast(tokens.colors.accent, tokens.colors.onAccent)
+                assertForegroundWinsContrast(tokens.colors.accentContainer, tokens.colors.onAccentContainer)
+            }
+        }
+    }
+
+    private fun linearChannel(channel: Float): Float =
+        if (channel <= 0.03928f) channel / 12.92f
+        else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
+    private fun relativeLuminance(color: Color): Float =
+        0.2126f * linearChannel(color.red) + 0.7152f * linearChannel(color.green) +
+            0.0722f * linearChannel(color.blue)
+
+    private fun contrastRatio(ink: Color, fill: Color): Double {
+        val lighter = maxOf(relativeLuminance(fill), relativeLuminance(ink)).toDouble()
+        val darker = minOf(relativeLuminance(fill), relativeLuminance(ink)).toDouble()
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    private fun assertForegroundWinsContrast(fill: Color, ink: Color) {
+        val black = contrastRatio(Color.Black, fill)
+        val white = contrastRatio(Color.White, fill)
+        val actual = contrastRatio(ink, fill)
+        assertEquals(maxOf(black, white), actual, 1e-3)
     }
 
     private fun String.requireParts(vararg parts: String) {

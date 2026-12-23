@@ -9,13 +9,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusable
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -231,6 +233,59 @@ private fun OpenLessKeyboardFocusAction(
         .focusable(enabled = enabled)
 }
 
+/**
+ * Focus/key handling for the segmented control. The fork exposes per-segment
+ * click semantics but no per-segment focus, so the adapter keeps one focusable
+ * host: arrow keys move the keyboard candidate between segments, and a matching
+ * Enter/Space key-up activates that candidate. Touch selection stays owned by
+ * the fork widget; this modifier installs no second pointer handler. Focus loss,
+ * a canceled key-up, or a disabled control never fire activation.
+ */
+@Composable
+private fun OpenLessSegmentedFocusAction(
+    enabled: Boolean,
+    itemCount: Int,
+    candidate: Int,
+    resetIndex: Int,
+    onCandidate: (Int) -> Unit,
+    onActivate: () -> Unit,
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    var armedKey by remember(enabled) { mutableStateOf<Key?>(null) }
+    val lastIndex = (itemCount - 1).coerceAtLeast(0)
+    return Modifier
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) {
+                armedKey = null
+                onCandidate(resetIndex.coerceIn(0, lastIndex))
+            }
+        }
+        .onKeyEvent { event ->
+            if (!enabled || !focused) return@onKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft, Key.DirectionRight -> {
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent true
+                    val delta = if (event.key == Key.DirectionRight) 1 else -1
+                    onCandidate((candidate + delta).coerceIn(0, lastIndex))
+                    true
+                }
+                Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        armedKey = event.key
+                    }
+                    if (event.type == KeyEventType.KeyUp && armedKey == event.key) {
+                        armedKey = null
+                        if (!event.nativeKeyEvent.isCanceled) onActivate()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable(enabled = enabled)
+}
+
 /** OpenLess-owned boundary for the pinned fork's real segmented control. */
 @Composable
 fun OpenLessSegmentedControl(
@@ -241,12 +296,24 @@ fun OpenLessSegmentedControl(
     semanticsModifier: Modifier = Modifier,
     onSelect: (Int) -> Unit,
 ) {
+    val lastIndex = (labels.size - 1).coerceAtLeast(0)
+    val clampedSelected = selectedIndex.coerceIn(0, lastIndex)
+    var candidate by remember(clampedSelected, labels.size) { mutableStateOf(clampedSelected) }
     MochiSegmentedControl(
-        selectedIndex = selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)),
+        selectedIndex = clampedSelected,
         onSelect = onSelect,
         items = labels.toImmutableList(),
         modifier = modifier
-            .then(OpenLessKeyboardFocusAction(enabled) { onSelect(selectedIndex) })
+            .then(
+                OpenLessSegmentedFocusAction(
+                    enabled = enabled,
+                    itemCount = labels.size,
+                    candidate = candidate,
+                    resetIndex = clampedSelected,
+                    onCandidate = { candidate = it },
+                    onActivate = { onSelect(candidate) },
+                ),
+            )
             .then(semanticsModifier),
         enabled = enabled,
         colors = MochiSegmentedDefaults.colors(),

@@ -246,20 +246,24 @@ data class OpenLessColors(
         }
 
         /**
-         * Choose the readable foreground from the actual fill instead of a fixed
-         * white/black pairing. A seeded accent such as light emerald (#10B981)
-         * leaves fixed white text at a low contrast ratio, and a container mixed
-         * toward white (light) or black (dark) needs the opposite foreground. The
-         * sRGB relative-luminance threshold keeps the result stable across the five
-         * accent seeds in both themes.
+         * Choose the readable foreground from the actual fill by comparing the real
+         * black/white contrast ratios, instead of a fixed luminance threshold. A
+         * seeded accent such as light emerald (#10B981) leaves fixed white text at a
+         * low contrast ratio; the container mixed toward white (light) or black
+         * (dark) likewise needs the opposite foreground.
          */
         private fun readableForeground(fill: Color): Color {
             fun linear(channel: Float): Float =
                 if (channel <= 0.03928f) channel / 12.92f
                 else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
-            val luminance = 0.2126f * linear(fill.red) +
-                0.7152f * linear(fill.green) + 0.0722f * linear(fill.blue)
-            return if (luminance > 0.45f) Color.Black else Color.White
+            fun luminance(c: Color): Float =
+                0.2126f * linear(c.red) + 0.7152f * linear(c.green) + 0.0722f * linear(c.blue)
+            fun contrast(ink: Color): Double {
+                val lighter = maxOf(luminance(fill), luminance(ink)).toDouble()
+                val darker = minOf(luminance(fill), luminance(ink)).toDouble()
+                return (lighter + 0.05) / (darker + 0.05)
+            }
+            return if (contrast(Color.Black) >= contrast(Color.White)) Color.Black else Color.White
         }
 
         private fun lerpColor(from: Color, to: Color, fraction: Float): Color {
@@ -543,8 +547,7 @@ private val OpenLessComponentState.interactive: Boolean get() = enabled && !busy
 private fun OpenLessTokens.palette(state: OpenLessComponentState) = ActionPalette(
     fill = if (state.selected || state.accent) colors.accentContainer else colors.accent,
     ink = when {
-        state.selected -> colors.onAccentContainer
-        state.accent -> colors.accent
+        state.selected || state.accent -> colors.onAccentContainer
         else -> colors.onAccent
     },
     disabledFill = colors.disabledContainer,

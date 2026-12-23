@@ -540,7 +540,12 @@ fun reduceSettingsRoute(
             SettingsRouteReduction(
                 state.copy(
                     load = restoredLoad,
-                    baseline = if (unresolvedFence) intent.snapshot ?: state.baseline else null,
+                    // Keep the retained snapshot as a read-only merge basis so an
+                    // unedited field is not mistaken for a draft edit after a
+                    // conflict-recreation reload. The route still stays Loading and
+                    // non-editable until the authoritative read-back; retaining this
+                    // reference does not restore write permission on the old revision.
+                    baseline = intent.snapshot ?: state.baseline,
                     query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
                     draft = intent.draft,
                     feedback = restoredFeedback,

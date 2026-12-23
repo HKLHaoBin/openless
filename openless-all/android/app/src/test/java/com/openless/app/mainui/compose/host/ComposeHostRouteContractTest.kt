@@ -243,15 +243,24 @@ class ComposeHostRouteContractTest {
         val settings = SettingsRouteState.ready(
             SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L),
         )
-        val edited = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
+        // The theme selection starts its own theme-only Save effect; retain that
+        // effect instead of dropping it before the manual Save check.
+        val themed = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
             settings,
             SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
-        ).state
-        val settingsEffect = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
-            edited,
+        )
+        val first = themed.effect as SettingsRouteEffect.Save
+        assertEquals(4L, first.request.expectedRevision)
+        assertEquals(SettingsRouteTheme.DARK, first.request.edits.theme)
+        assertEquals(null, first.request.edits.retentionDays)
+        assertEquals(null, first.request.edits.debugAudio)
+        // The draft is now Saving behind the pending fence; a second manual Save
+        // issues no further write.
+        val second = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
+            themed.state,
             SettingsRouteIntent.Save,
-        ).effect
-        assertTrue(settingsEffect is SettingsRouteEffect.Save)
+        )
+        assertEquals(null, second.effect)
     }
 
     @Test
@@ -340,9 +349,11 @@ class ComposeHostRouteContractTest {
         val activation = host.substringAfter("private fun activateRegisteredRoute(").substringBefore("private fun dispatchSettingsRouteIfLoading(")
         // The bridge-ready activation refreshes the settings route through the existing
         // RetryLoad -> Load chain before the registered route branch, so a cold start
-        // on a non-settings page still reads the persisted theme.
-        assertTrue(activation.contains("dispatchSettingsRouteIfLoading()"))
-        assertTrue(activation.contains("PrimaryRouteId.SETTINGS"))
+        // on a non-settings page still reads the persisted theme. The bootstrap fires
+        // exactly once: the SETTINGS branch must not issue a second RetryLoad that would
+        // advance the generation and drop the first successful read-back.
+        assertEquals(1, activation.split("dispatchSettingsRouteIfLoading()").size - 1)
+        assertTrue(activation.contains("PrimaryRouteId.SETTINGS -> Unit"))
         val retry = host.substringAfter("private fun dispatchSettingsRouteIfLoading(").substringBefore("private fun ")
         assertTrue(retry.contains("SettingsRouteIntent.RetryLoad"))
         assertTrue(retry.contains("SettingsRouteLoad.Loading"))

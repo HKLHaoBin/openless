@@ -113,7 +113,7 @@ private fun SettingsRouteContent(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             BasicText(
-                text = "${copy.loadErrorPrefix}${settingsErrorBodyCopy(load.message, copy)}",
+                text = "${copy.loadErrorPrefix}${settingsErrorBodyCopy(load.message, copy, readStage = true)}",
                 style = tokens.typography.footnote,
             )
             OpenLessSemanticButton(
@@ -123,7 +123,7 @@ private fun SettingsRouteContent(
             )
         }
         is SettingsRouteLoad.Unavailable -> BasicText(
-            text = "${copy.unavailablePrefix}${settingsErrorBodyCopy(load.reason, copy)}",
+            text = "${copy.unavailablePrefix}${settingsErrorBodyCopy(load.reason, copy, readStage = true)}",
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
@@ -553,6 +553,8 @@ private data class SettingsRouteCopy(
     val savingFeedback: String,
     val saveFailedPrefix: String,
     val blankErrorMessage: String,
+    val blankReadMessage: String,
+    val readGateBusyMessage: String,
     val invalidResponseMessage: String,
     val invalidNativeListMessage: String,
     val invalidSettingsSnapshotMessage: String,
@@ -611,6 +613,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     savingFeedback = "正在保存设置…",
     saveFailedPrefix = "保存失败：",
     blankErrorMessage = "保存结果未知。",
+    blankReadMessage = "设置读取失败；请重试。",
+    readGateBusyMessage = "首选项读取锁忙；请稍后重试。",
     invalidResponseMessage = "设置响应无效。",
     invalidNativeListMessage = "本地列表数据无效。",
     invalidSettingsSnapshotMessage = "本地设置快照无效。",
@@ -667,6 +671,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     savingFeedback = "Saving settings…",
     saveFailedPrefix = "Save failed: ",
     blankErrorMessage = "Save outcome is unknown.",
+    blankReadMessage = "Settings could not be read; please retry.",
+    readGateBusyMessage = "The preferences read lock is busy; please retry.",
     invalidResponseMessage = "Settings response was invalid.",
     invalidNativeListMessage = "The local list data is invalid.",
     invalidSettingsSnapshotMessage = "The local settings snapshot is invalid.",
@@ -698,14 +704,16 @@ private fun settingsValidationCopy(message: String, copy: SettingsRouteCopy): St
 /**
  * Maps known native/internal failure codes to localized display body text at the
  * presentation layer. The reducer and host keep their typed English outcome
- * messages; only the rendered feedback body is translated. Unknown native detail
- * messages pass through unchanged so an unreleased diagnostic still reaches the
- * user instead of being swallowed.
+ * messages; only the rendered feedback body is translated. The read stage
+ * (settings snapshot load) and the write stage (settings save) keep separate
+ * fallback copy: a poisoned preferences gate on a read must not be shown as a
+ * refused write. An unrecognized or blank diagnostic falls back to the generic
+ * localized message instead of passing the raw native detail through.
  */
-private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): String {
+private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy, readStage: Boolean = false): String {
     val normalized = message.trim().lowercase()
     val mapped = when {
-        message.isBlank() -> copy.blankErrorMessage
+        message.isBlank() -> if (readStage) copy.blankReadMessage else copy.blankErrorMessage
         normalized == "invalid settings response" -> copy.invalidResponseMessage
         normalized.contains("invalid native list") -> copy.invalidNativeListMessage
         normalized.contains("invalid settings snapshot") -> copy.invalidSettingsSnapshotMessage
@@ -717,13 +725,14 @@ private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): Str
         normalized.contains("invalid settings revision") -> copy.invalidRevisionMessage
         normalized.contains("revision must be an integer") -> copy.invalidRevisionIntegerMessage
         normalized.contains("invalid history retention") -> copy.invalidRetentionMessage
-        normalized.contains("poisoned") -> copy.operationNotPerformedMessage
+        normalized.contains("poisoned") || normalized.contains("gate lock") ->
+            if (readStage) copy.readGateBusyMessage else copy.operationNotPerformedMessage
         normalized.contains("operation not performed") -> copy.operationNotPerformedMessage
         normalized.contains("operation failed") || normalized.contains("native operation") ->
             copy.nativeOperationFailedMessage
         else -> null
     }
-    return mapped ?: message
+    return mapped ?: copy.nativeOperationFailedMessage
 }
 
 @Composable

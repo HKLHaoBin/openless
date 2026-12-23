@@ -945,7 +945,7 @@ class SettingsRouteContractTest {
     }
 
     @Test
-    fun nonFenceRecreationRestoreDoesNotPromoteStaleSnapshotToEditableReady() {
+    fun nonFenceRecreationRestoreKeepsReadOnlyBaselineUntilAuthoritativeReadBack() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 9L)
         val edited = reduceSettingsRoute(
             SettingsRouteState.ready(snapshot),
@@ -953,10 +953,10 @@ class SettingsRouteContractTest {
         ).state
 
         // A conflict followed by a failed reload persists an old revision snapshot
-        // with no pending write and no Uncertain outcome. The recreation restore must
-        // not promote that unverified document to Ready/Idle: the route stays Loading
-        // until the bridge-ready authoritative read-back, and the old revision cannot
-        // be submitted again.
+        // with no pending write and no Uncertain outcome. The recreation restore keeps
+        // that snapshot as a read-only merge basis so an unedited field is not mistaken
+        // for a draft edit; it must not promote the unverified document to Ready/Idle,
+        // and the old revision cannot be submitted again.
         val restored = reduceSettingsRoute(
             edited,
             SettingsRouteIntent.Restore(
@@ -968,13 +968,26 @@ class SettingsRouteContractTest {
             ),
         ).state
         assertEquals(SettingsRouteLoad.Loading, restored.load)
-        assertEquals(null, restored.baseline)
+        assertEquals(snapshot, restored.baseline)
         assertFalse(restored.canEdit)
         // Retained uncommitted draft fields survive the wait for the read-back.
         assertEquals("60", restored.draft?.retentionDaysText)
         assertEquals(SettingsRouteTheme.DARK, restored.draft?.theme)
         // No save effect can issue against the unverified old revision.
         assertEquals(null, reduceSettingsRoute(restored, SettingsRouteIntent.Save).effect)
+
+        // Authoritative read-back: untouched theme and audio follow the snapshot; only
+        // the genuine retention-days edit survives at the new revision.
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.LIGHT, 45, true, 10L)
+        val recovered = reduceSettingsRoute(
+            restored,
+            SettingsRouteIntent.LoadSucceeded(restored.requestGeneration, authoritative),
+        ).state
+        assertEquals(SettingsRouteLoad.Ready(authoritative), recovered.load)
+        assertEquals(authoritative, recovered.baseline)
+        assertEquals("60", recovered.draft?.retentionDaysText)
+        assertEquals(SettingsRouteTheme.LIGHT, recovered.draft?.theme)
+        assertEquals(true, recovered.draft?.debugAudio)
     }
 
     @Test
@@ -1213,6 +1226,11 @@ class SettingsRouteContractTest {
         // localized bodies instead of falling through to raw English text.
         assertTrue(route.contains("normalized.contains(\"invalid settings revision\")"))
         assertTrue(route.contains("normalized.contains(\"operation not performed\")"))
+        // Read and write stages keep separate fallback copy: a poisoned preferences
+        // gate on a load must not render as a refused write.
+        assertTrue(route.contains("settingsErrorBodyCopy(load.message, copy, readStage = true)"))
+        assertTrue(route.contains("blankReadMessage"))
+        assertTrue(route.contains("readGateBusyMessage"))
         // A Japanese selection keeps its own tag; missing Japanese copy is marked
         // unavailable in the row trailing label instead of being shown as active.
         assertTrue(route.contains("openlessLanguageAvailable(preview.languageTag)"))

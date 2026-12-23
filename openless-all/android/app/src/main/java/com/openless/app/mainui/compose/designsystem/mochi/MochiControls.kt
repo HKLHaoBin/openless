@@ -84,8 +84,7 @@ internal fun MochiButtonContent(
     val tokens = OpenLessTheme.tokens
     val color = when {
         !state.enabled || state.busy -> tokens.colors.disabledContent
-        state.selected -> tokens.colors.onAccentContainer
-        state.accent -> tokens.colors.accent
+        state.selected || state.accent -> tokens.colors.onAccentContainer
         else -> tokens.colors.onAccent
     }
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

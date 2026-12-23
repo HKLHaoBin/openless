@@ -45,8 +45,8 @@ class MochiSourceAdapterContractTest {
             "if (!enabled || !focused)", "KeyEventType.KeyUp && armed == event.key", "if (!focused) armed = null")
         assertFalse(target.contains(".clickable(") || target.contains(".pointerInput(") || target.contains(".mochiAction("))
         api.requireParts("OpenLessComponentState.interactive: Boolean get() = enabled && !busy",
-            "state.selected || state.accent", "state.selected -> colors.onAccentContainer",
-            "state.accent -> colors.accent", "disabledInk = colors.disabledContent")
+            "state.selected || state.accent", "state.selected || state.accent -> colors.onAccentContainer",
+            "disabledInk = colors.disabledContent")
         actionsSource.requireParts("MochiButton(", "MochiIconButton(", "MochiProgressRing(", "yieldToScroll = true")
         for (name in listOf("MochiTextAction", "MochiIconAction")) {
             val implementation = actionsSource.substringAfter("fun $name(").substringBefore("\n}")
@@ -114,10 +114,12 @@ class MochiSourceAdapterContractTest {
         api.requireParts(
             "val accent: Boolean = false",
             "state.selected || state.accent",
-            "state.accent -> colors.accent",
+            "state.selected || state.accent -> colors.onAccentContainer",
             "selected = state.selected",
         )
-        controls.requireParts("state.selected -> tokens.colors.onAccentContainer", "state.accent -> tokens.colors.accent")
+        controls.requireParts(
+            "state.selected || state.accent -> tokens.colors.onAccentContainer",
+        )
     }
 
     @Test
@@ -135,7 +137,11 @@ class MochiSourceAdapterContractTest {
         )
         val segmented = actionsSource.substringAfter("fun OpenLessSegmentedControl(").substringBefore("fun OpenLessListRow(")
         segmented.requireParts(
-            "OpenLessKeyboardFocusAction(enabled) { onSelect(selectedIndex) }",
+            "OpenLessSegmentedFocusAction(",
+            "var candidate by remember",
+            "Key.DirectionLeft",
+            "Key.DirectionRight",
+            "onActivate = { onSelect(candidate) }",
             "MochiSegmentedControl(",
         )
         val row = actionsSource.substringAfter("fun OpenLessListRow(").substringBefore("fun OpenLessSwitch(")

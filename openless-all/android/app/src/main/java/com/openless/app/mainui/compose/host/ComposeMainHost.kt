@@ -676,12 +676,16 @@ class ComposeMainHost(
         // snapshot and a preserved pending-save fence are left untouched. A late
         // result on a stale generation is rejected by the reducer generation fence,
         // so it cannot overwrite a newer draft edit.
+        // The single bootstrap dispatch above covers both the overview and the
+        // settings cold start. The SETTINGS branch must not issue a second RetryLoad:
+        // while the first request is still Loading, a second call advances the
+        // generation and the first successful read-back would be dropped by the
+        // reducer generation fence.
         dispatchSettingsRouteIfLoading()
         when (ComposeHostRouteRegistry.registrationFor(route)?.id) {
             com.openless.app.mainui.compose.navigation.PrimaryRouteId.STYLES ->
                 dispatch(ComposeHostIntent.Style(StyleRouteIntent.Refresh))
-            com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS ->
-                dispatchSettingsRouteIfLoading()
+            com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS -> Unit
             else -> Unit
         }
     }

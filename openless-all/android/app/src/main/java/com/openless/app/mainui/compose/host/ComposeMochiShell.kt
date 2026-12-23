@@ -72,7 +72,6 @@ import com.openless.app.mainui.compose.routes.vocab.VocabularyRoute
 import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryScreen
-import com.openless.app.mainui.screens.MainUiCopy
 
 internal object ComposeHostGlobalNavigationContract {
     val labels = DockLabels(
@@ -348,7 +347,9 @@ private fun PrimaryContent(
                     modifier = Modifier.weight(1f),
                     languageTag = appearancePreview.languageTag,
                 )
-                if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
+                if (showRecovery) ComposeHostChrome(
+                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
+                )
             }
         } else if (registeredRoute == com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -365,7 +366,9 @@ private fun PrimaryContent(
                     { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
                     languageTag = appearancePreview.languageTag,
                 )
-                if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
+                if (showRecovery) ComposeHostChrome(
+                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
+                )
             }
         } else {
             Column(
@@ -477,7 +480,9 @@ private fun PrimaryContent(
                     }
                 }
                 // Only this branch mounts the primary HistoryScreen and its scrim.
-                if (showRecovery && !detail) ComposeHostChrome(state = state, onIntent = onIntent)
+                if (showRecovery && !detail) ComposeHostChrome(
+                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
+                )
             }
         }
     }
@@ -582,10 +587,14 @@ private fun ComposeHostChrome(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
+    languageTag: String? = null,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
     val tokens = OpenLessTheme.tokens
+    // The restore button follows the preview language instead of the system Locale:
+    // an English system with a Chinese preview must not render an English restore label.
+    val chinese = openlessIsChinese(languageTag)
     Column(
         modifier = Modifier
             .testTag("host.recovery")
@@ -596,7 +605,7 @@ private fun ComposeHostChrome(
     ) {
         HostRecovery(state, onIntent)
         OpenLessSemanticButton(
-            label = MainUiCopy().text("返回原界面", "Return to original interface"),
+            label = if (chinese) "返回原界面" else "Return to original interface",
             state = OpenLessComponentState(),
             modifier = if (secondary) Modifier else Modifier.fillMaxWidth(),
             onClick = { onIntent(ComposeHostIntent.ReturnToViews) },
