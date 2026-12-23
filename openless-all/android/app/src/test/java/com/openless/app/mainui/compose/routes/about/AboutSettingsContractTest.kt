@@ -257,6 +257,41 @@ class AboutSettingsContractTest {
     }
 
     @Test
+    fun fromBuildConfigNormalizesEmptyWhitespaceVersionNameToUnresolvedAndKeepsRealRelease() {
+        // The factory owns the blank-version normalization: an empty or whitespace-only packaged
+        // versionName must resolve to the existing unresolved sentinel rather than throwing the
+        // non-blank `require` at assembly time, while a real release string keeps its label. The
+        // BuildConfig value itself is generated at build time, so this contract checks the factory's
+        // normalization branch against the unresolved sentinel and the non-blank factory rule.
+        val models = locateAboutRoot().resolve("AboutSettingsModels.kt").readText()
+
+        // Normalization branch present before the AboutVersionInfo construction in the factory.
+        val factoryStart = models.indexOf("fun fromBuildConfig(): AboutVersionInfo {")
+        assertTrue(factoryStart >= 0)
+        val factoryBlock = models.substring(factoryStart, models.indexOf("}", factoryStart) + 1)
+        assertTrue(factoryBlock.contains("raw.isNullOrBlank()"))
+        assertTrue(factoryBlock.contains("return if (raw.isNullOrBlank()) unresolved else AboutVersionInfo("))
+        assertTrue(factoryBlock.contains("val raw = com.openless.app.BuildConfig.VERSION_NAME"))
+
+        // The unresolved sentinel remains a valid, non-blank fallback; a real non-blank release
+        // string constructs a populated label instead of replacing it with the sentinel.
+        val fallback = AboutVersionInfo.unresolved
+        assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, fallback.versionLabel)
+        assertEquals(AboutVersionInfo.VERSION_SOURCE_GRADLE_VERSION_NAME, fallback.source)
+        val realRelease = AboutVersionInfo(versionLabel = "2.0.3-Beta.4", source = fallback.source)
+        assertEquals("2.0.3-Beta.4", realRelease.versionLabel)
+        assertNotEquals(AboutVersionInfo.UNRESOLVED_VERSION, realRelease.versionLabel)
+
+        // The root entry list (SettingsLinks) and the secondary Help/About page (SecondarySettings)
+        // both bind the same factory, so the blank-version fallback applies consistently to root and
+        // child destinations instead of diverging between them.
+        val links = locateAssemblyRoot().resolve("SettingsLinks.kt").readText()
+        val secondary = locateAssemblyRoot().resolve("SecondarySettings.kt").readText()
+        assertTrue(links.contains("AboutVersionInfo.fromBuildConfig()"))
+        assertTrue(secondary.contains("AboutVersionInfo.fromBuildConfig()"))
+    }
+
+    @Test
     fun sourceFilesKeepFeatureLayerFreeOfDirectMochiImportsAndNetworkCalls() {
         val root = locateAboutRoot()
         val models = root.resolve("AboutSettingsModels.kt").readText()
@@ -512,6 +547,23 @@ class AboutSettingsContractTest {
         // Positive: the license launch assignment itself stays present; the prior-cancel guard above
         // is what distinguishes this from the overwrite-only pattern.
         assertTrue(secondary.contains("licenseJob = scope.launch {"))
+
+        // Review 6487096840 item 3: the read itself must respond to cancellation, not just the
+        // late-result guard. The reader seam reads in a chunked cancellable loop with an
+        // `ensureActive()` checkpoint between chunks, so a cancelled job interrupts between reads
+        // and the `use` block closes the stream; the prior blocking `readText()` call (which cannot
+        // observe cancellation mid-read) must not remain. The generation/target guard in the launch
+        // block still discards any late body, so a cancelled read cannot overwrite the current detail.
+        val readerStart = secondary.indexOf("val licenseReader = remember(attributions) {")
+        assertTrue(readerStart >= 0)
+        val readerBlock = secondary.substring(readerStart, secondary.indexOf("var privacyLoad by remember"))
+        assertTrue(readerBlock.contains("ensureActive()"))
+        assertTrue(readerBlock.contains("reader.read(buffer)"))
+        assertTrue(readerBlock.contains("append(buffer, 0, read)"))
+        assertTrue(readerBlock.contains("stream.bufferedReader().use { reader ->"))
+        assertFalse(readerBlock.contains("it.readText()"))
+        // The same launch-level generation and pending-target guard continues to fence late results.
+        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result"))
     }
 
     private fun locateRouteRoot(): Path {

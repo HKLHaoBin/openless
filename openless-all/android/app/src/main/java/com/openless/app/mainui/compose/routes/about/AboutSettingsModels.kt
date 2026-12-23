@@ -354,10 +354,20 @@ data class AboutVersionInfo(
         /**
          * Real packaged version bound at the assembly layer from the generated `BuildConfig.VERSION_NAME`;
          * the release notes page and the root entry list share this single value so they cannot drift.
+         *
+         * A missing property already falls back to `package.json` in `app/build.gradle.kts`, but an
+         * explicitly provided pure-whitespace `openlessVersionName` reaches `BuildConfig.VERSION_NAME`
+         * as blank. Such a value cannot satisfy the [AboutVersionInfo] non-blank `require`, so the
+         * factory normalizes an empty or whitespace-only string to the existing [unresolved] sentinel
+         * instead of throwing at assembly time; a real release string (including one with internal
+         * spaces) keeps its trimmed-equivalent raw label, and no version number is fabricated.
          */
-        fun fromBuildConfig(): AboutVersionInfo = AboutVersionInfo(
-            versionLabel = com.openless.app.BuildConfig.VERSION_NAME,
-            source = VERSION_SOURCE_GRADLE_VERSION_NAME,
-        )
+        fun fromBuildConfig(): AboutVersionInfo {
+            val raw = com.openless.app.BuildConfig.VERSION_NAME
+            return if (raw.isNullOrBlank()) unresolved else AboutVersionInfo(
+                versionLabel = raw,
+                source = VERSION_SOURCE_GRADLE_VERSION_NAME,
+            )
+        }
     }
 }

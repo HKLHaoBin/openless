@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 
 internal enum class PreviewStatus(val message: String) {
     Preview("Voice, keyboard and pipeline previews only. Changes are not applied."),
@@ -181,7 +182,23 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                     is LicenseSource.Resource -> context.classLoader.getResourceAsStream(source.path)
                     is LicenseSource.Asset -> context.assets.open(source.path)
                 } ?: return@LicenseTextReader null
-                stream.bufferedReader().use { it.readText() }
+                // Read in a cancellable loop instead of one blocking `readText()`: a cancelled
+                // job (exit, switch, retry or host stop) can interrupt between chunks and close the
+                // stream on the `use` exit, instead of letting the synchronous read run to finish
+                // before the cancellation guard takes effect. The generation/target guard in the
+                // launch block still discards any late result; this loop only stops the in-flight
+                // read and releases its resource promptly.
+                stream.bufferedReader().use { reader ->
+                    buildString {
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            ensureActive()
+                            val read = reader.read(buffer)
+                            if (read < 0) break
+                            append(buffer, 0, read)
+                        }
+                    }
+                }
             }.getOrNull()?.takeIf { it.isNotBlank() }
         }
     }
@@ -347,8 +364,12 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
 
 /** Packaged seam carrying a recorded license notice: a classLoader java resource or an app asset. */
 internal sealed interface LicenseSource {
-    internal data class Resource(val path: String) : LicenseSource
-    internal data class Asset(val path: String) : LicenseSource
+    // Nested declarations inside a sealed interface inherit the interface's visibility; Kotlin
+    // 2.2.10 rejects an explicit `internal` modifier on a member nested in an interface parent, so
+    // the subtypes stay package-visible through the enclosing `internal interface` without a
+    // redundant modifier on the data classes themselves.
+    data class Resource(val path: String) : LicenseSource
+    data class Asset(val path: String) : LicenseSource
 }
 
 /**

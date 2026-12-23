@@ -616,6 +616,39 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
         assertFalse(saving.canEdit)
 
+        // Review 6487096840 regression gap: check the draft, pending-save generation and request
+        // identity separately for each actual about destination's entry/return round trip instead
+        // of comparing one shared `saving` snapshot around the whole group open loop. The host
+        // return dispatches no SettingsRouteIntent to this reducer, so after each destination the
+        // draft reference, pending save reference, generation and request must still match the Save
+        // issued before that destination opened.
+        AboutSettingsEntry.entries.forEach { entry ->
+            val perEntryDraft = saving.draft
+            val perEntryPending = saving.pendingSave
+            assertNotNull(perEntryDraft)
+            assertNotNull(perEntryPending)
+            groupReceived.clear()
+            routeReceived.clear()
+            hostReceived.clear()
+            groupOpen(entry)
+            assertEquals(1, groupReceived.size)
+            assertEquals(1, routeReceived.size)
+            assertEquals(1, hostReceived.size)
+            assertEquals(entry, routeReceived.last())
+            assertEquals(entry.toSettingsEntry(), hostReceived.last())
+            // Reducer state is untouched by the navigation round trip: the draft and pending fence
+            // keep reference identity, and the pending generation/request remain the issued Save's.
+            assertSame(perEntryDraft, saving.draft)
+            assertSame(perEntryPending, saving.pendingSave)
+            assertEquals(perEntryPending!!.generation, saving.pendingSave!!.generation)
+            assertEquals(perEntryPending.request, saving.pendingSave!!.request)
+            assertEquals(perEntryPending.request.expectedRevision, saving.pendingSave!!.request.expectedRevision)
+            assertEquals(perEntryPending.request.edits, saving.pendingSave!!.request.edits)
+            assertEquals(SettingsRouteTheme.DARK, saving.draft!!.theme)
+            assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
+            assertFalse(saving.canEdit)
+        }
+
         // Restore is the only reducer transition that replaces the draft and pending save; the
         // about row must not dispatch it. The identity fence here documents what a row-path
         // Restore regression would break, alongside the static block check below.
