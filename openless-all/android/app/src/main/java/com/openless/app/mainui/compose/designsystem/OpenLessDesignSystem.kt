@@ -471,7 +471,15 @@ internal fun openlessEffectiveLanguage(languageTag: String?): String = when (lan
 internal fun openlessLanguageAvailable(languageTag: String?): Boolean =
     languageTag == null || languageTag != "ja"
 
-internal fun openlessIsChinese(languageTag: String?): Boolean = openlessEffectiveLanguage(languageTag) == "zh"
+internal fun openlessIsChinese(languageTag: String?): Boolean {
+    // A tag whose resources are not bundled yet (Japanese) must not flip shipped
+    // Chinese copy to English: it defers to the system/last valid language instead
+    // of resolving through the unavailable tag itself.
+    if (languageTag != null && !openlessLanguageAvailable(languageTag)) {
+        return java.util.Locale.getDefault().language.startsWith("zh")
+    }
+    return openlessEffectiveLanguage(languageTag) == "zh"
+}
 
 /** Stable product-facing seam for a replaceable visual implementation. */
 interface OpenLessVisualAdapter {

@@ -465,9 +465,14 @@ private fun vocabularyContractCopy(detail: String, chinese: Boolean): String {
             if (chinese) "本地列表数据无效。" else "The local list data is invalid."
         normalized.contains("invalid settings snapshot") ->
             if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
+        normalized.contains("vocabulary identity is required") ->
+            if (chinese) "词条标识缺失，请刷新后重试。" else "Vocabulary identity is required. Refresh before retrying."
         else -> null
     }
-    return known ?: detail
+    // An unreleased diagnostic must never be echoed raw: fall back to a localized
+    // generic contract message instead of leaking internal English detail.
+    return known ?: if (chinese) "词典命令校验未通过，请刷新后重试。" else
+        "A vocabulary command check failed. Refresh before retrying."
 }
 
 internal fun filterVocabularyRows(

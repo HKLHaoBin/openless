@@ -181,6 +181,7 @@ private fun ComposeHostFallbackNotice(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     modifier: Modifier,
+    languageTag: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val history = state.historySecondary
@@ -189,7 +190,7 @@ private fun ComposeHostFallbackNotice(
         history?.liftedRecordId != null || history?.selection?.isSelecting == true
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth(), content = content)
-        if (!covered) ComposeHostChrome(state, onIntent, secondary = true)
+        if (!covered) ComposeHostChrome(state, onIntent, secondary = true, languageTag = languageTag)
     }
 }
 
@@ -208,7 +209,11 @@ private fun ComposeMochiShellContent(
     // A terminal host only accepts ReturnToViews. A restored sheet or FAB must not trap focus.
     if (state.recoveryClosed) {
         Box(modifier.padding(vertical = OpenLessTheme.tokens.spacing.section)) {
-            ComposeHostChrome(state = state, onIntent = onIntent)
+            ComposeHostChrome(
+                state = state,
+                onIntent = onIntent,
+                languageTag = appearancePreview.value.languageTag,
+            )
         }
         return
     }
@@ -242,7 +247,12 @@ private fun ComposeMochiShellContent(
         key(state.bridge.route, state.bridge.section, history, section, entry) {
             Box(modifier = modifier) {
                 if (state.historySecondary != null) {
-                    ComposeHostFallbackNotice(state, onIntent, Modifier.fillMaxSize()) {
+                    ComposeHostFallbackNotice(
+                        state,
+                        onIntent,
+                        Modifier.fillMaxSize(),
+                        languageTag = appearancePreview.value.languageTag,
+                    ) {
                         val tokens = OpenLessTheme.tokens
                         HistoryFrame(
                         state = state.historySecondary,
@@ -603,7 +613,7 @@ private fun ComposeHostChrome(
             .padding(horizontal = tokens.spacing.page, vertical = if (secondary) tokens.spacing.page else 0.dp),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        HostRecovery(state, onIntent)
+        HostRecovery(state, onIntent, languageTag = languageTag)
         OpenLessSemanticButton(
             label = if (chinese) "返回原界面" else "Return to original interface",
             state = OpenLessComponentState(),

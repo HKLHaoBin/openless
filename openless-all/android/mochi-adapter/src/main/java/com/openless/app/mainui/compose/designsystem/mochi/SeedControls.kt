@@ -88,7 +88,11 @@ fun OpenLessSeedSwatch(
             Box(
                 Modifier
                     .size(SwatchDrawSize)
-                    .background(seed.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)
+                    // The disabled preview shares the same seed/container basis as the
+                    // enabled library swatch so one option keeps a consistent color
+                    // preview across the idle and saving states; only the fill alpha is
+                    // reduced while the row stays non-interactive behind the fence.
+                    .background(container.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)
                     .then(if (selected) {
                         Modifier.border(SwatchRingWidth, onContainer.copy(alpha = 0.55f), CircleShape)
                     } else Modifier)

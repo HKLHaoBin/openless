@@ -71,7 +71,7 @@ class MochiSourceAdapterContractTest {
         val label = controls.substringAfter("fun MochiButtonContent(").substringBefore("fun MochiSearchDecoration(")
         label.substringBefore("MochiMeasuredText(").requireParts("if (content != null)", "Row(content = content)", "return")
         label.requireParts("MochiMeasuredText(", "text = label", "tokens.colors.disabledContent",
-            "state.selected -> tokens.colors.onAccentContainer", "LocalDensity.current.fontScale <= 1f")
+            "state.selected || state.accent -> tokens.colors.onAccentContainer", "LocalDensity.current.fontScale <= 1f")
         val editor = api.substringAfter("fun OpenLessSearchField(").substringBefore("fun OpenLessFloatingActionButton(")
         editor.requireParts("BasicTextField(", "value = query", "enabled = enabled", "onValueChange = onQueryChange",
             "modifier = modifier", "tokens.spacing.searchBar", "this.contentDescription = contentDescription",
@@ -135,12 +135,23 @@ class MochiSourceAdapterContractTest {
             "if (!focused) armedKey = null",
             ".focusable(enabled = enabled)",
         )
+        // The direction-key branches live in the standalone focus action, which is
+        // declared before the segmented control; extract it separately so the contract
+        // can still detect a removed left/right key or a fixed (non-RTL-aware) delta.
+        val focusAction = actionsSource.substringAfter("fun OpenLessSegmentedFocusAction(")
+            .substringBefore("fun OpenLessSegmentedControl(")
+        focusAction.requireParts(
+            "Key.DirectionLeft",
+            "Key.DirectionRight",
+            "LocalLayoutDirection.current",
+            "LayoutDirection.Rtl",
+            "val rtl =",
+            "val delta = if (rtl) -step else step",
+        )
         val segmented = actionsSource.substringAfter("fun OpenLessSegmentedControl(").substringBefore("fun OpenLessListRow(")
         segmented.requireParts(
             "OpenLessSegmentedFocusAction(",
             "var candidate by remember",
-            "Key.DirectionLeft",
-            "Key.DirectionRight",
             "onActivate = { onSelect(candidate) }",
             "MochiSegmentedControl(",
         )

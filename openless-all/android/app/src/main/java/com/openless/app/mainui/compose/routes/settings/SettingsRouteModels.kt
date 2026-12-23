@@ -493,8 +493,15 @@ fun reduceSettingsRoute(
             // Idle here would break the pending-save constructor constraint and
             // let the host re-open submission on a stale pre-recomposition
             // callback, risking a duplicate write. The draft, verified baseline
-            // snapshot, query and save generation stay untouched.
+            // snapshot, query and save generation stay untouched. The dismissal
+            // carries the query captured before recomposition; it must not be
+            // written back, so a newer query typed after the stale callback was
+            // scheduled survives the late arrival.
             val retainedFeedback: SettingsRouteFeedback = when {
+                // A definitive Conflict is a real outcome, not a stale Saved message:
+                // it stays Conflict instead of being downgraded to Idle, otherwise the
+                // reload entry would disappear while the revision still conflicts.
+                state.feedback is SettingsRouteFeedback.Conflict -> state.feedback
                 // The real outcome wins over a late stale clear callback: an Uncertain
                 // outcome stays Uncertain instead of being revived to an in-flight Saving
                 // state. Only a genuine pending write still Saving maps back to Saving.
@@ -504,7 +511,6 @@ fun reduceSettingsRoute(
             }
             SettingsRouteReduction(
                 state.copy(
-                    query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
                     feedback = retainedFeedback,
                 ),
             )
@@ -525,12 +531,25 @@ fun reduceSettingsRoute(
             // bridge-ready RetryLoad chain performs the authoritative read-back;
             // retained uncommitted draft fields survive that read behind the fence.
             val unresolvedFence = intent.pendingSave != null || intent.uncertain
+            // A late pre-recomposition Restore must not replace an in-flight write or
+            // an unresolved/conflict outcome already recorded in the current state.
+            // The pending write generation and its matching draft stay owned by the
+            // current reducer state; an old snapshot carried by the stale callback
+            // cannot clear pendingSave (which would leave the later write result
+            // unmatched) or revive an older draft over the newer edits.
+            val currentFence = state.pendingSave != null ||
+                state.feedback is SettingsRouteFeedback.Uncertain ||
+                state.feedback is SettingsRouteFeedback.Conflict
             val restoredLoad = when {
                 intent.snapshot == null -> state.load
                 unresolvedFence -> SettingsRouteLoad.Ready(intent.snapshot)
                 else -> SettingsRouteLoad.Loading
             }
             val restoredFeedback = when {
+                // A definitive Conflict or Uncertain outcome wins over the stale
+                // recreation payload; the reload entry and unresolved fence stay put.
+                state.feedback is SettingsRouteFeedback.Conflict -> state.feedback
+                state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
                 intent.uncertain -> SettingsRouteFeedback.Uncertain(
                     "The last settings save is unconfirmed. Reload before editing.",
                 )
@@ -546,11 +565,12 @@ fun reduceSettingsRoute(
                     // non-editable until the authoritative read-back; retaining this
                     // reference does not restore write permission on the old revision.
                     baseline = intent.snapshot ?: state.baseline,
-                    query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-                    draft = intent.draft,
+                    query = if (currentFence) state.query else
+                        intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
+                    draft = if (currentFence) state.draft else intent.draft,
                     feedback = restoredFeedback,
                     saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
-                    pendingSave = intent.pendingSave,
+                    pendingSave = if (currentFence) state.pendingSave else intent.pendingSave,
                 ),
             )
         }

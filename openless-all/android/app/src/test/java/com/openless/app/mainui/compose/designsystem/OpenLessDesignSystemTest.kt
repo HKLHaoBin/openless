@@ -152,7 +152,9 @@ class OpenLessDesignSystemTest {
         assertFalse(openlessLanguageAvailable("ja"))
         assertTrue(openlessLanguageAvailable("en"))
         assertTrue(openlessLanguageAvailable("zh"))
-        assertFalse(openlessIsChinese("ja"))
+        // An unavailable tag mirrors the system/last valid language instead of forcing
+        // English copy; it must agree with the unset-tag system fallback.
+        assertEquals(openlessIsChinese(null), openlessIsChinese("ja"))
     }
 
     @Test

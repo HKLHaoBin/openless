@@ -347,8 +347,11 @@ class AssemblyContractTest {
         val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
         val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
         assertTrue(guard in 0 until chrome.indexOf("Column("))
-        assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
-        assertTrue(shell.contains("if (!covered) ComposeHostChrome(state, onIntent, secondary = true)"))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
+        assertTrue(chrome.contains("languageTag = languageTag"))
+        // The fallback notice threads the preview language tag through to its chrome,
+        // so a history secondary page recovery prompt follows the preview language.
+        assertTrue(shell.contains("languageTag = appearancePreview.value.languageTag,"))
         assertTrue(source("assembly/SecondarySettings").contains("open = developer && renderer && !overlay"))
     }
 

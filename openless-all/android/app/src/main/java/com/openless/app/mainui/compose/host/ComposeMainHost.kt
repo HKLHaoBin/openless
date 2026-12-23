@@ -696,11 +696,11 @@ class ComposeMainHost(
         // it through the existing RetryLoad -> Load effect chain, so the persisted
         // theme is read back before the shell can follow the system theme on the first
         // frame. A retained authoritative snapshot (Ready) and a preserved pending-save
-        // fence are left untouched; the retry only re-reads while the route has no
-        // verified snapshot yet.
-        if (state.settings.load is SettingsRouteLoad.Loading ||
-            state.settings.load is SettingsRouteLoad.Error
-        ) {
+        // fence are left untouched. An in-flight read (Loading) must not dispatch a
+        // second RetryLoad: a duplicate activation would advance the reducer request
+        // generation and drop the first successful read-back by the generation fence.
+        // Only a failed read (Error) may be retried on a later activation.
+        if (state.settings.load is SettingsRouteLoad.Error) {
             dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
         }
     }

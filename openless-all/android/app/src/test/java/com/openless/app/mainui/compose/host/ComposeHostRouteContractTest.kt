@@ -28,6 +28,7 @@ import com.openless.app.mainui.compose.routes.styles.StyleRouteIntent
 import com.openless.app.mainui.compose.routes.styles.StyleRouteState
 import com.openless.app.mainui.screens.NativeMainCapabilities
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -356,8 +357,11 @@ class ComposeHostRouteContractTest {
         assertTrue(activation.contains("PrimaryRouteId.SETTINGS -> Unit"))
         val retry = host.substringAfter("private fun dispatchSettingsRouteIfLoading(").substringBefore("private fun ")
         assertTrue(retry.contains("SettingsRouteIntent.RetryLoad"))
-        assertTrue(retry.contains("SettingsRouteLoad.Loading"))
         assertTrue(retry.contains("SettingsRouteLoad.Error"))
+        // An in-flight read (Loading) must not trigger a second RetryLoad: a duplicate
+        // activation would advance the reducer request generation and drop the first
+        // successful read-back by the generation fence. Only a failed read retries.
+        assertFalse(retry.contains("state.settings.load is SettingsRouteLoad.Loading"))
     }
 
     @Test

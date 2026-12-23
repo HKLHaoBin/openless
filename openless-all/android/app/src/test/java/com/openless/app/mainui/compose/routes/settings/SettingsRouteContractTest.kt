@@ -802,16 +802,25 @@ class SettingsRouteContractTest {
         val source = locateAdapterRoot().resolve("SeedControls.kt").readText()
         source.requireParts(
             "if (enabled) {",
-            "MochiSeedSwatch(",
-            "background(seed.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)",
-            "clearAndSetSemantics {}",
             ".size(SwatchTouchTarget)",
             "CircleShape",
         )
-        // The disabled draw layer keeps the per-seed tinted fill and selected ring,
-        // but stays non-interactive: no gated click wrapper that lets library
-        // selection feedback fire while saving or unresolved.
-        assertFalse(source.contains("onClick = { if (enabled) onClick() }"))
+        // Split the enabled and disabled branches instead of matching whole-file
+        // keywords: the inner interactive library swatch must exist only in the
+        // enabled branch, and the disabled branch must not carry any click handler
+        // that could emit library selection feedback while saving or unresolved.
+        val enabledBlock = source.substringAfter("if (enabled) {").substringBefore("} else {")
+        val disabledBlock = source.substringAfter("} else {").substringBefore("}\n    }")
+        enabledBlock.requireParts(
+            "MochiSeedSwatch(",
+            "onClick = onClick",
+        )
+        disabledBlock.requireParts(
+            "background(container.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)",
+            "clearAndSetSemantics {}",
+        )
+        assertFalse(disabledBlock.contains("MochiSeedSwatch("))
+        assertFalse(disabledBlock.contains("onClick"))
     }
 
     @Test
@@ -1020,6 +1029,67 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), dismissed.feedback)
         assertEquals(uncertain.pendingSave, dismissed.pendingSave)
         assertFalse(dismissed.canEdit)
+    }
+
+    @Test
+    fun feedbackOnlyRestoreKeepsNewerQueryAndConflictReloadEntry() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val effect = saving.effect as SettingsRouteEffect.Save
+        val conflict = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.SaveFailed(
+                effect.generation,
+                SettingsRouteSaveFailure.Conflict(expectedRevision = 4L, actualRevision = 5L),
+            ),
+        ).state
+        val queried = reduceSettingsRoute(conflict, SettingsRouteIntent.SearchChanged("dark")).state
+
+        // A late stale Saved callback carries the old query; the feedback-only dismissal
+        // must not write it back over the newer query, and the Conflict must stay Conflict
+        // so the reload entry does not disappear while the revision still conflicts.
+        val dismissed = reduceSettingsRoute(
+            queried,
+            SettingsRouteIntent.Restore(
+                query = "old-query",
+                draft = queried.draft,
+                feedbackOnly = true,
+            ),
+        ).state
+        assertEquals("dark", dismissed.query)
+        assertEquals(SettingsRouteFeedback.Conflict(4L, 5L), dismissed.feedback)
+        assertTrue(settingsFeedbackOffersReload(dismissed.feedback))
+    }
+
+    @Test
+    fun staleRestoreWhileSavingKeepsPendingSaveAndDraftInsteadOfClearingTheWrite() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        )
+        val pending = saving.state.pendingSave
+        require(pending != null)
+
+        // A pre-recomposition recreation Restore arrives while the write is still in
+        // flight; it must not clear pendingSave (which would leave the later write
+        // result unmatched) or revive an older draft over the current edits.
+        val restored = reduceSettingsRoute(
+            saving.state,
+            SettingsRouteIntent.Restore(
+                query = "old",
+                draft = saving.state.draft,
+                snapshot = null,
+                pendingSave = null,
+                uncertain = false,
+            ),
+        ).state
+        assertEquals(pending, restored.pendingSave)
+        assertEquals(SettingsRouteFeedback.Saving, restored.feedback)
+        assertEquals(saving.state.draft, restored.draft)
     }
 
     @Test

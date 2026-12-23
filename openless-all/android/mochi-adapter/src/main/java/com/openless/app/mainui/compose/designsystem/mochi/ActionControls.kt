@@ -25,9 +25,11 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonColors
@@ -253,6 +255,12 @@ private fun OpenLessSegmentedFocusAction(
     var focused by remember { mutableStateOf(false) }
     var armedKey by remember(enabled) { mutableStateOf<Key?>(null) }
     val lastIndex = (itemCount - 1).coerceAtLeast(0)
+    // The pinned fork lays segments out RTL-reversed (index 0 on the right), so the
+    // arrow-key step follows the active layout direction instead of a fixed index
+    // sign. TODO(confirmation): this mapping should be re-checked against the
+    // pinned vendor segmented control once its RTL ordering contract is verified;
+    // the keyboard candidate still drives the Enter/Space activation below.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     return Modifier
         .onFocusChanged {
             focused = it.isFocused
@@ -266,7 +274,8 @@ private fun OpenLessSegmentedFocusAction(
             when (event.key) {
                 Key.DirectionLeft, Key.DirectionRight -> {
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent true
-                    val delta = if (event.key == Key.DirectionRight) 1 else -1
+                    val step = if (event.key == Key.DirectionRight) 1 else -1
+                    val delta = if (rtl) -step else step
                     onCandidate((candidate + delta).coerceIn(0, lastIndex))
                     true
                 }

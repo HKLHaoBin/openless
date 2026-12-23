@@ -37,10 +37,15 @@ class VocabularyRouteContractTest {
             "A local operation failed. Please try again.",
             vocabularyError(Issue14UiError.OperationFailed("boom"), false),
         )
-        // Unknown internal detail still reaches the user verbatim as a safe fallback.
+        // An unreleased diagnostic must never be echoed raw: it falls back to a
+        // localized generic contract message instead of leaking internal English detail.
         assertEquals(
-            "raw internal detail",
+            "A vocabulary command check failed. Refresh before retrying.",
             vocabularyError(Issue14UiError.ContractViolation("raw internal detail"), false),
+        )
+        assertEquals(
+            "Vocabulary identity is required. Refresh before retrying.",
+            vocabularyError(Issue14UiError.ContractViolation("Vocabulary identity is required"), false),
         )
     }
 
