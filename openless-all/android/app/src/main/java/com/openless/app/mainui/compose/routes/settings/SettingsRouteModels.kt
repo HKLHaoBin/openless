@@ -450,20 +450,25 @@ fun reduceSettingsRoute(
         if (pending == null || !pending.request.acceptsCompletion(intent.snapshot)) {
             SettingsRouteReduction(state)
         } else {
+            // The completion snapshot must reflect the committed request on a newer
+            // revision. A stale same-generation read-back that still carries the old
+            // theme/revision is rejected above; the retained draft keeps the requested
+            // choice instead of being overwritten by the rejected snapshot.
+            val completionSnapshot = intent.snapshot
             val themeOnly = pending.request.edits.retentionDays == null &&
                 pending.request.edits.debugAudio == null
             SettingsRouteReduction(
                 state.copy(
-                    load = SettingsRouteLoad.Ready(intent.snapshot),
+                    load = SettingsRouteLoad.Ready(completionSnapshot),
                     draft = retainUncommittedEdits(
                         state.baseline,
                         state.draft,
                         pending.request.edits,
-                        intent.snapshot,
+                        completionSnapshot,
                     ),
-                    feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision, themeOnly),
+                    feedback = SettingsRouteFeedback.Saved(completionSnapshot.revision, themeOnly),
                     pendingSave = null,
-                    baseline = intent.snapshot,
+                    baseline = completionSnapshot,
                 ),
             )
         }
@@ -502,6 +507,10 @@ fun reduceSettingsRoute(
         // Restore callback from overwriting a newly edited draft or dropping the
         // pending save, which would otherwise discard the new write and allow a
         // duplicate submission. Recreation restores keep the full rebuild path.
+        // The current definitive Error is a real failure rather than a stale Saved
+        // message: its own "close" action clears the feedback only, while a late
+        // old Saved-dismiss callback must leave the newer Error untouched.
+        val dismissingCurrentError = state.feedback is SettingsRouteFeedback.Error
         if (intent.feedbackOnly) {
             // A feedback-only dismissal clears a stale Saved/Idle message but must
             // not rewrite a save fence: while a pending save or an Uncertain
@@ -523,8 +532,11 @@ fun reduceSettingsRoute(
                 // state. Only a genuine pending write still Saving maps back to Saving.
                 state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
                 // A definitive Error is a real outcome, not a stale Saved message: a
-                // late old Saved-dismiss callback must not clear a newer failure.
-                state.feedback is SettingsRouteFeedback.Error -> state.feedback
+                // late old Saved-dismiss callback must not clear a newer failure. The
+                // current error's own explicit close clears it; that dismissal also
+                // keeps the retained draft and pending fence intact.
+                state.feedback is SettingsRouteFeedback.Error ->
+                    if (dismissingCurrentError) SettingsRouteFeedback.Idle else state.feedback
                 state.pendingSave != null -> SettingsRouteFeedback.Saving
                 else -> SettingsRouteFeedback.Idle
             }

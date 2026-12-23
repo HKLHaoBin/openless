@@ -26,6 +26,8 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -253,10 +255,13 @@ private fun OpenLessSegmentedFocusAction(
     onActivate: (Int) -> Unit,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
-    var armedKey by remember(enabled) { mutableStateOf<Key?>(null) }
+    // The armed key and target are invalidated whenever the applied selection
+    // changes externally (touch or accessibility): a late key-up must not submit
+    // the segment the press started on after a newer selection replaced it.
+    var armedKey by remember(enabled, resetIndex) { mutableStateOf<Key?>(null) }
     // The target captured when Enter/Space was pressed. Arrow keys only move the
     // visible candidate; they must not change the item a matching key-up activates.
-    var armedTarget by remember(enabled) { mutableStateOf<Int?>(null) }
+    var armedTarget by remember(enabled, resetIndex) { mutableStateOf<Int?>(null) }
     val lastIndex = (itemCount - 1).coerceAtLeast(0)
     // The pinned fork lays segments out RTL-reversed (index 0 on the right), so the
     // arrow-key step follows the active layout direction instead of a fixed index
@@ -318,6 +323,15 @@ fun OpenLessSegmentedControl(
     val lastIndex = (labels.size - 1).coerceAtLeast(0)
     val clampedSelected = selectedIndex.coerceIn(0, lastIndex)
     var candidate by remember(clampedSelected, labels.size) { mutableStateOf(clampedSelected) }
+    // The keyboard candidate is an unselected preview, not the committed item:
+    // the host exposes its label separately for assistive technology without
+    // marking the segment selected, and the fork keeps the selected styling honest.
+    val candidateLabel = labels.getOrNull(candidate)
+    val candidateSemantics = if (candidate != clampedSelected && candidateLabel != null) {
+        Modifier.semantics { contentDescription = "Candidate: $candidateLabel" }
+    } else {
+        Modifier
+    }
     MochiSegmentedControl(
         selectedIndex = clampedSelected,
         onSelect = onSelect,
@@ -333,6 +347,7 @@ fun OpenLessSegmentedControl(
                     onActivate = onSelect,
                 ),
             )
+            .then(candidateSemantics)
             .then(semanticsModifier),
         enabled = enabled,
         colors = MochiSegmentedDefaults.colors(),

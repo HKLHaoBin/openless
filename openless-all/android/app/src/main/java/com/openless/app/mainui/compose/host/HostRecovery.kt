@@ -76,10 +76,17 @@ internal fun HostRecovery(
             }
         }
     }
-    state.migrationNotice?.let { text ->
+    state.migrationNotice?.let {
         OpenLessGlassSurface(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(tokens.spacing.card), verticalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-                BasicText(text, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = tokens.typography.body)
+                BasicText(
+                    copy(
+                        "语音编辑正在迁移。不会读取、替换或写入外部文本。",
+                        "Voice edit is being migrated. No external text will be read, replaced, or written.",
+                    ),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = tokens.typography.body,
+                )
                 if (!state.recoveryClosed) {
                     OpenLessSemanticButton(
                         label = copy("知道了", "OK"),

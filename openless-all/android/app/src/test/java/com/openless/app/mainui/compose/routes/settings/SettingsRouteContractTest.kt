@@ -885,10 +885,26 @@ class SettingsRouteContractTest {
         // back to the snapshot must not be resurrected.
         val dismissed = reduceSettingsRoute(
             error,
-            SettingsRouteIntent.Restore(error.query, error.draft),
+            SettingsRouteIntent.Restore(
+                query = error.query,
+                draft = error.draft,
+                feedbackOnly = true,
+            ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
         assertEquals(SettingsRouteFeedback.Idle, dismissed.feedback)
+
+        // A late callback that clears an old Saved message must not erase the newer
+        // current error: the feedback-only dismissal distinguishes the two paths.
+        val lateStaleSavedDismissal = reduceSettingsRoute(
+            error,
+            SettingsRouteIntent.Restore(
+                query = error.query,
+                draft = error.draft,
+                feedbackOnly = true,
+            ),
+        ).state
+        assertEquals(error.feedback, lateStaleSavedDismissal.feedback)
     }
 
     @Test
@@ -913,7 +929,11 @@ class SettingsRouteContractTest {
 
         val dismissed = reduceSettingsRoute(
             error,
-            SettingsRouteIntent.Restore(error.query, error.draft),
+            SettingsRouteIntent.Restore(
+                query = error.query,
+                draft = error.draft,
+                feedbackOnly = true,
+            ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
         assertEquals(60, dismissed.draft?.retentionDays)
@@ -1101,13 +1121,18 @@ class SettingsRouteContractTest {
 
         // The retained pending request and generation still match the later write
         // completion: the authoritative SaveSucceeded must be consumable instead of
-        // being dropped as an unmatched stale result.
+        // being dropped as an unmatched stale result. The completion snapshot is the
+        // same generation's newer revision that reflects the requested DARK theme;
+        // the old SYSTEM/revision-4 snapshot must not be handed to SaveSucceeded.
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
         val completed = reduceSettingsRoute(
             restored,
-            SettingsRouteIntent.SaveSucceeded(pending.generation, snapshot),
+            SettingsRouteIntent.SaveSucceeded(pending.generation, authoritative),
         ).state
         assertTrue(completed.feedback is SettingsRouteFeedback.Saved)
         assertEquals(null, completed.pendingSave)
+        assertEquals(authoritative, completed.baseline)
+        assertEquals(SettingsRouteDraft.from(authoritative), completed.draft)
     }
 
     @Test
@@ -1138,12 +1163,17 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteFeedback.Saving, earlyRead.feedback)
 
         // The later write completion still matches the retained pending request.
+        // The read-back reflects the committed DARK theme on revision 5; the stale
+        // SYSTEM/revision-4 snapshot is kept only for the rejected completion path.
+        val authoritative = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 5L)
         val completed = reduceSettingsRoute(
             earlyRead,
-            SettingsRouteIntent.SaveSucceeded(saveEffect.generation, snapshot),
+            SettingsRouteIntent.SaveSucceeded(saveEffect.generation, authoritative),
         ).state
         assertTrue(completed.feedback is SettingsRouteFeedback.Saved)
         assertEquals(null, completed.pendingSave)
+        assertEquals(authoritative, completed.baseline)
+        assertEquals(SettingsRouteDraft.from(authoritative), completed.draft)
     }
 
     @Test

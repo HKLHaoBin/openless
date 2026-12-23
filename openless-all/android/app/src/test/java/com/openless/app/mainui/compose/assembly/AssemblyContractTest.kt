@@ -349,6 +349,15 @@ class AssemblyContractTest {
         assertTrue(guard in 0 until chrome.indexOf("Column("))
         assertTrue(chrome.indexOf("HostRecovery(state, onIntent") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
         assertTrue(chrome.contains("languageTag = languageTag"))
+        // The fallback notice only mounts the recovery chrome while it is not covered
+        // by the open history sheet; the occlusion guard is checked on this call site
+        // itself, not via a whole-file language string that would match other callers.
+        val fallback = shell.substringAfter("private fun ComposeHostFallbackNotice(", "")
+            .substringBefore("private fun ComposeMochiShellContent(", "")
+        assertTrue(fallback.contains("if (!covered) ComposeHostChrome("))
+        val fallbackChromeCall = fallback.substringAfter("if (!covered) ComposeHostChrome(", "")
+        assertTrue(fallbackChromeCall.contains("languageTag = languageTag"))
+        assertFalse(fallbackChromeCall.contains("languageTag = null"))
         // The fallback notice threads the preview language tag through to its chrome,
         // so a history secondary page recovery prompt follows the preview language.
         assertTrue(shell.contains("languageTag = appearancePreview.value.languageTag,"))

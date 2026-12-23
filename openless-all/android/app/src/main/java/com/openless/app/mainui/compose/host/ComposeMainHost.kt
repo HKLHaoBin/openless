@@ -45,6 +45,9 @@ import com.openless.app.mainui.core.NativeUiGateway
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 
+/** Marker stored in [ComposeHostState.migrationNotice]; the bilingual body is resolved at render time. */
+internal const val MIGRATION_NOTICE_FLAG = "migration-notice:voice-edit"
+
 sealed interface ComposeHostIntent {
     data object Retry : ComposeHostIntent
     data object ReturnToViews : ComposeHostIntent
@@ -452,9 +455,11 @@ class ComposeMainHost(
     }
 
     fun showMigrationNotice() {
-        if (!closed) stateHolder.value = stateHolder.value.copy(
-            migrationNotice = "Voice edit is being migrated. No external text will be read, replaced, or written.",
-        )
+        // The flag only records that the migration notice should be shown; its
+        // bilingual body is rendered by HostRecovery from the current preview
+        // language, so a late-arriving notice follows the active UI language
+        // instead of staying pinned to a fixed English string.
+        if (!closed) stateHolder.value = stateHolder.value.copy(migrationNotice = MIGRATION_NOTICE_FLAG)
     }
 
     /** External NativeEntryPoints replace the route without creating navigation history. */
@@ -706,7 +711,7 @@ class ComposeMainHost(
         // first successful read-back. Only a failed read (Error) may be retried on a
         // later activation.
         when (state.settings.load) {
-            SettingsRouteLoad.Error -> dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
+            is SettingsRouteLoad.Error -> dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
             SettingsRouteLoad.Loading -> {
                 if (state.settings.requestGeneration == 0L) {
                     dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))

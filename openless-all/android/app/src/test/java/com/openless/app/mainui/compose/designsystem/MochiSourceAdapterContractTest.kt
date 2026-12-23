@@ -147,7 +147,7 @@ class MochiSourceAdapterContractTest {
             "LayoutDirection.Rtl",
             "val rtl =",
             "val delta = if (rtl) -step else step",
-            "var armedTarget by remember(enabled)",
+            "var armedTarget by remember(enabled, resetIndex)",
             "armedTarget = candidate",
             "armedKey = null",
             "armedTarget = null",
@@ -157,6 +157,8 @@ class MochiSourceAdapterContractTest {
         segmented.requireParts(
             "OpenLessSegmentedFocusAction(",
             "var candidate by remember",
+            "candidateSemantics",
+            "contentDescription = \"Candidate: $candidateLabel\"",
             "onActivate = onSelect",
             "MochiSegmentedControl(",
         )

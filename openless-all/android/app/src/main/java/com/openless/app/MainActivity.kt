@@ -23,6 +23,7 @@ import com.openless.app.mainui.components.*
 import com.openless.app.mainui.capture.MainRecordingPort
 import com.openless.app.mainui.capture.MainRecordingOwner
 import com.openless.app.mainui.compose.bridge.Issue14Restoration
+import com.openless.app.mainui.compose.host.MIGRATION_NOTICE_FLAG
 import com.openless.app.mainui.compose.host.ComposeActivityRestoration
 import com.openless.app.mainui.compose.host.ComposeMainHost
 import com.openless.app.mainui.compose.host.ComposeMochiShell
@@ -381,7 +382,7 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
             initialHistorySecondarySelectionMode = composeHistorySecondarySelectionMode,
             initialMigrationNotice = if (voiceEditNotice) {
                 voiceEditNotice = false
-                "Voice edit is being migrated. No external text will be read, replaced, or written."
+                MIGRATION_NOTICE_FLAG
             } else null,
             onReturnToViews = { returnToViews() },
             onStyleEffect = ::dispatchComposeStyleEffect,
