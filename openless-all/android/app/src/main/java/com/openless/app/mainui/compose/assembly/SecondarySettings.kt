@@ -192,7 +192,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                     buildString {
                         val buffer = CharArray(4096)
                         while (true) {
-                            ensureActive()
+                            // Check composition-scope liveness between chunks; the reader seam itself
+                            // remains a non-suspend function, so per-read Job cancellation is still
+                            // fenced by the generation/target guard (see blocker seam in the review
+                            // follow-up). The `use` block closes the stream when this read exits.
+                            scope.ensureActive()
                             val read = reader.read(buffer)
                             if (read < 0) break
                             append(buffer, 0, read)
