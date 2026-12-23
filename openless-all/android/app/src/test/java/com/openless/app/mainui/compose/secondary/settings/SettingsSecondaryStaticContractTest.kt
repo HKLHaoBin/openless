@@ -281,6 +281,19 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
+    fun screenKeepsBothMutableStateImportsForProviderFieldAndPositionState() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        // Review 6486979911 item 1: the screen calls both mutableIntStateOf (acceptedIndex, the
+        // keyboard position state) and mutableStateOf (the provider edit field); both runtime
+        // imports must resolve, otherwise compilation fails at either call site.
+        assertTrue(screen.contains("import androidx.compose.runtime.mutableIntStateOf"))
+        assertTrue(screen.contains("import androidx.compose.runtime.mutableStateOf"))
+        assertTrue(screen.contains("remember(value) { mutableIntStateOf("))
+        assertTrue(screen.contains("mutableStateOf<ProviderInput?>(null)"))
+    }
+
+    @Test
     fun previewRowHeightUsesHalfUpRoundingNotTruncation() {
         val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
         assertTrue(models.contains("(34f * ratio).roundToInt().coerceAtLeast(20)"))
