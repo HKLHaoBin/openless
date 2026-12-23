@@ -236,7 +236,6 @@ data class OpenLessColors(
             dockSelection = Color(0xFF173A7A),
         )
 
-        /**
         /** Lighten/darken a seed toward a tinted container surface without a
          * third-party color library: light mode lifts the seed toward white,
          * dark mode presses it toward black. The resulting container stays
