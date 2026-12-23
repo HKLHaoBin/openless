@@ -21,6 +21,9 @@ import com.openless.app.mainui.compose.routes.about.LicensesSettingsScreen
 import com.openless.app.mainui.compose.routes.about.PrivacySettingsScreen
 import com.openless.app.mainui.compose.routes.about.ReleaseNotesSettingsScreen
 import com.openless.app.mainui.compose.secondary.settings.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class PreviewStatus(val message: String) {
     Preview("Voice, keyboard and pipeline previews only. Changes are not applied."),
@@ -142,8 +145,14 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     // scroll position instead of rebuilding the list from the top. The detail pane keeps its own
     // scroll state.
     val listScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var selectedLicense by rememberSaveable(stateSaver = LicenseDetailSaver) { mutableStateOf<LicenseDetail?>(null) }
     var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
+    // Monotonic generation per in-flight read: a result arriving after the detail was closed, the
+    // entry switched or a newer retry started is discarded, so a late body cannot overwrite the
+    // page currently shown. The LaunchedEffect coroutine also cancels when its key changes.
+    var licenseGeneration by remember { mutableStateOf(0) }
+    var privacyGeneration by remember { mutableStateOf(0) }
 
     val licenseReader = remember(attributions) {
         LicenseDetailLoad.LicenseTextReader { target ->
@@ -167,16 +176,30 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         LicenseDetailLoad.LicenseTextReader { null }
     }
 
+    // Packaged resource/asset reads run on the IO dispatcher instead of the composition thread:
+    // a slow read must not block drawing, back navigation or the return gesture. The resolved
+    // state is written back on the composition thread and only for the current generation.
     LaunchedEffect(privacyReader) {
-        privacyLoad = LicenseDetailLoad.resolvePrivacy(privacyReader)
+        val generation = ++privacyGeneration
+        val result = withContext(Dispatchers.IO) {
+            LicenseDetailLoad.resolvePrivacy(privacyReader)
+        }
+        if (generation == privacyGeneration) privacyLoad = result
     }
 
     // Restore a previously selected license across recreation and re-read its body through the
     // same reader; the saved identity alone does not retain the packaged detail text.
     LaunchedEffect(selectedLicense) {
-        val target = selectedLicense ?: return@LaunchedEffect
+        val target = selectedLicense ?: run {
+            licenseLoad = LicenseDetailLoad.Loading
+            return@LaunchedEffect
+        }
+        val generation = ++licenseGeneration
         licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+        val result = withContext(Dispatchers.IO) {
+            LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+        }
+        if (generation == licenseGeneration) licenseLoad = result
     }
 
     fun openLicense(target: LicenseDetail) {
@@ -184,12 +207,24 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     fun retryLicense() {
         val target = selectedLicense ?: return
-        licenseLoad = LicenseDetailLoad.Loading
-        licenseLoad = LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+        scope.launch {
+            val generation = ++licenseGeneration
+            licenseLoad = LicenseDetailLoad.Loading
+            val result = withContext(Dispatchers.IO) {
+                LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+            }
+            if (generation == licenseGeneration) licenseLoad = result
+        }
     }
     fun retryPrivacy() {
-        privacyLoad = LicenseDetailLoad.Loading
-        privacyLoad = LicenseDetailLoad.resolvePrivacy(privacyReader)
+        scope.launch {
+            val generation = ++privacyGeneration
+            privacyLoad = LicenseDetailLoad.Loading
+            val result = withContext(Dispatchers.IO) {
+                LicenseDetailLoad.resolvePrivacy(privacyReader)
+            }
+            if (generation == privacyGeneration) privacyLoad = result
+        }
     }
     // Two-level back: the detail destination sits on its own ShellLevel layer above the retained
     // list source, so the edge-swipe preview and the commit both return to the original license

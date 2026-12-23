@@ -9,6 +9,7 @@ import com.openless.app.mainui.compose.bridge.Issue14UiState
 import com.openless.app.mainui.compose.bridge.LifecycleState
 import com.openless.app.mainui.compose.host.ComposeHostState
 import com.openless.app.mainui.compose.host.HostConnectionNotice
+import com.openless.app.mainui.compose.host.connectionNotice
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
@@ -349,7 +350,7 @@ class AssemblyContractTest {
         val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
         val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
         assertTrue(guard in 0 until chrome.indexOf("Column("))
-        assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
         assertTrue(shell.contains("if (!covered) ComposeHostChrome(state, onIntent, secondary = true)"))
         // Review 6461745257 item 3 / review 6466396432 item 2: a retained source layer keeps
         // composition and list state, but its recovery notice chrome stays gated on the foreground
@@ -395,6 +396,10 @@ class AssemblyContractTest {
         assertEquals(null, noNotice.connectionNotice)
         assertNotNull(withNotice.connectionNotice)
         assertEquals(HostConnectionNotice.UNAVAILABLE, withNotice.connectionNotice)
+        // Neither fixture carries a migration notice; the retained settings chrome therefore
+        // derives its operability from the foreground flag only, not from a test-local override.
+        assertNull(noNotice.migrationNotice)
+        assertNull(withNotice.migrationNotice)
 
         // The retained source keeps its SettingsRoute body and list state composed; the recovery
         // chrome mounts only while the source is foreground (showRecovery = primary && !fabMenuOpen),
@@ -406,6 +411,9 @@ class AssemblyContractTest {
         val settingsBranch = shell.substringAfter("PrimaryRouteId.SETTINGS) {")
         assertTrue(settingsBranch.contains("if (state.connectionNotice != null || state.migrationNotice != null)"))
         assertTrue(settingsBranch.contains("ComposeHostChrome(state = state, onIntent = onIntent, operable = showRecovery)"))
+        // The settings branch must not bind the chrome operability to a literal true: a covered
+        // source keeps the slot mounted but its notice stays non-operable through showRecovery.
+        assertFalse(settingsBranch.contains("operable = true"))
         // The covered chrome stays mounted so the weight(1f) settings body keeps the same viewport
         // height; its actions are disabled through the component state rather than removed from
         // the layout. HostRecovery forwards the enabled flag to its retry and dismiss buttons.
@@ -450,11 +458,12 @@ class AssemblyContractTest {
         assertTrue(stage.contains("Box(Modifier.fillMaxSize().focusRequester(childFocus).focusGroup().pointerInput(Unit) {}"))
 
         // The mounted chrome's only action returns to Views; behind the open destination that
-        // button is unreachable through the shielded source layer.
-        val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
+        // button is unreachable through the shielded source layer. The chrome guard precedes the
+        // HostRecovery call, and the call forwards the operable flag as its enabled argument in
+        // the declared order (state, onIntent, enabled = operable).
         val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
         assertTrue(guard in 0 until chrome.indexOf("Column("))
-        assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
     }
 
     @Test fun productionEdgesAndCredentialRejectionStayConnected() {

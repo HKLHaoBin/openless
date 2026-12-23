@@ -651,6 +651,13 @@ class SettingsRouteContractTest {
         AboutSettingsEntry.entries.forEach { entry ->
             assertTrue(mappingBlock.contains("AboutSettingsEntry.${entry.name} -> SettingsEntry.${entry.name}"))
         }
+        // The AboutSettingsLinks group forwards its own `open` parameter unchanged to the entry
+        // list (SettingsLinks.kt: AboutSettingsEntryList(open = open, ...)). Replacing that group
+        // binding with an empty callback must fail this anchor instead of passing on the route and
+        // host recorders alone (review 6475214941 item 5).
+        val entryListBlock = balancedCallArguments(linksSource, "AboutSettingsEntryList(")
+        assertEquals("open", topLevelOpenArgument(entryListBlock))
+        assertFalse(entryListBlock.contains("open = {}"))
 
         // The route callback receives the AboutSettingsEntry directly; the legacy enum mapping
         // happens once at the host shell boundary, so no second conversion occurs on the row click.
