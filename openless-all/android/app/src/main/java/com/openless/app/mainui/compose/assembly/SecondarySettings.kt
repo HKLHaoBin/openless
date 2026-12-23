@@ -6,6 +6,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.secondary.settings.*
 
 internal enum class PreviewStatus(val message: String) {
@@ -132,8 +133,7 @@ internal fun SecondarySettings(
     // Resolve the preview language before the unavailable-page early return so the
     // placeholder destination title and description follow the same locale as the
     // editable secondary settings instead of bypassing the language choice.
-    val chinese = languageTag?.let { it == "zh" } ?:
-        java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = openlessIsChinese(languageTag)
     val unavailableMessage = settingsDestinationUnavailableMessage(entry, chinese)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(

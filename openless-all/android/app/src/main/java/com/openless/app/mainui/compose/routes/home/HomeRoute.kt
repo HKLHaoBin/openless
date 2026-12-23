@@ -29,6 +29,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessStatistic
 import com.openless.app.mainui.compose.designsystem.OpenLessStatisticsCard
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.navigation.ScrollPositionPx
 import com.openless.app.mainui.compose.overview.OverviewBackendState
 import com.openless.app.mainui.compose.overview.OverviewCapabilityState
@@ -73,8 +74,7 @@ fun HomeRoute(
     val tokens = OpenLessTheme.tokens
     // The preview language chosen in settings owns the empty-state copy; an unset
     // preview defers to the system locale instead of pinning Chinese.
-    val chinese = languageTag?.let { it == "zh" } ?:
-        java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = openlessIsChinese(languageTag)
     val scroll = rememberScrollState(initialScrollPosition.value)
     val currentScrollPositionChanged by rememberUpdatedState(onScrollPositionChanged)
     LaunchedEffect(scroll) {

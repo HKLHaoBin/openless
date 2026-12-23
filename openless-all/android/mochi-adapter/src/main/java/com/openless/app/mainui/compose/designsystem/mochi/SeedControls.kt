@@ -51,6 +51,8 @@ fun OpenLessSeedSwatch(
     modifier: Modifier = Modifier,
     semanticsModifier: Modifier = Modifier,
     enabled: Boolean = true,
+    container: Color = seed,
+    onContainer: Color = Color.White,
 ) {
     Box(
         modifier = modifier
@@ -74,12 +76,16 @@ fun OpenLessSeedSwatch(
                     .clearAndSetSemantics {},
             )
         } else {
+            // The disabled/non-interactive preview draws the same accent
+            // container and foreground the applied palette uses, instead of a
+            // flat seed circle, so the saved-or-saving swatch matches the enabled
+            // selection rather than showing an unrelated solid color.
             Box(
                 Modifier
                     .size(SwatchDrawSize)
-                    .background(seed, CircleShape)
+                    .background(container, CircleShape)
                     .then(if (selected) {
-                        Modifier.border(SwatchRingWidth, Color.White.copy(alpha = 0.55f), CircleShape)
+                        Modifier.border(SwatchRingWidth, onContainer.copy(alpha = 0.55f), CircleShape)
                     } else Modifier)
                     .padding(SwatchRingGap)
                     .clearAndSetSemantics {},

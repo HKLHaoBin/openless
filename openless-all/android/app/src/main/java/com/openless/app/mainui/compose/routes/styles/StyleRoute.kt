@@ -31,6 +31,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 
 object StyleRouteSemantics {
     const val ROOT = "routes.styles.root"
@@ -61,8 +62,7 @@ fun StyleRoute(
     val tokens = OpenLessTheme.tokens
     // The preview language chosen in settings owns this route's labels and
     // semantics; an unset preview defers to the system locale instead of English.
-    val chinese = languageTag?.let { it == "zh" } ?:
-        java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = openlessIsChinese(languageTag)
     Column(
         modifier = modifier
             .fillMaxSize()

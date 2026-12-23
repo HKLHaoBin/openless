@@ -54,6 +54,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLightCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessPageLayer
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.history.HistoryDetailPhase
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
@@ -501,12 +502,7 @@ private fun FloatingChrome(
     } else {
         locales[0]?.language?.startsWith("zh") ?: false
     }
-    val chinese = when (val tag = appearancePreview.languageTag) {
-        "zh" -> true
-        "en", "ja" -> false
-        null -> systemZh
-        else -> tag.startsWith("zh", ignoreCase = true) || systemZh
-    }
+    val chinese = openlessIsChinese(appearancePreview.languageTag)
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
     val fabFocusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }

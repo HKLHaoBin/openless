@@ -108,7 +108,7 @@ class VocabularyRouteContractTest {
         // Both the large title and the scroll-collapsed compact title resolve through
         // the same effective-language flag instead of a fixed English "Vocabulary".
         assertTrue(source.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
-        assertTrue(source.contains("languageTag?.let { it == \"zh\" }"))
+        assertTrue(source.contains("openlessIsChinese(languageTag)"))
     }
 
     private fun locateComposeRoot(): Path {

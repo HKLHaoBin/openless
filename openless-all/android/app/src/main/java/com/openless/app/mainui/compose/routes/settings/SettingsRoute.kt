@@ -31,6 +31,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -62,8 +63,7 @@ fun SettingsRoute(
     onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
-    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
-    val chinese = appearancePreview.languageTag?.let { it == "zh" } ?: systemChinese
+    val chinese = openlessIsChinese(appearancePreview.languageTag)
     val copy = settingsRouteCopy(chinese)
     OpenLessLargeTitlePage(
         title = copy.title,
@@ -99,8 +99,7 @@ private fun SettingsRouteContent(
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
-    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val chinese = openlessIsChinese(preview.languageTag)
     val copy = settingsRouteCopy(chinese)
     when (val load = state.load) {
         SettingsRouteLoad.Loading -> BasicText(
@@ -150,8 +149,7 @@ private fun SettingsReadyContent(
     lightCanvas: OpenLessLightCanvas,
 ) {
     val tokens = OpenLessTheme.tokens
-    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
-    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val chinese = openlessIsChinese(preview.languageTag)
     val copy = settingsRouteCopy(chinese)
     val draft = state.draft?.takeIf { it.baseRevision == snapshot.revision } ?: SettingsRouteDraft.from(snapshot)
     val query = state.query.trim()
@@ -338,8 +336,7 @@ private fun SettingsAppearanceSection(
     // session-scoped UI previews: they drive the current session's canvas and
     // navigation appearance, but nothing here is reported as saved or persisted
     // to the dock, title or menu.
-    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
-    val chinese = preview.languageTag?.let { it == "zh" } ?: systemChinese
+    val chinese = openlessIsChinese(preview.languageTag)
     val copy = settingsRouteCopy(chinese)
     val accentIndex = preview.accentIndex
     val languageIndex = preview.languageIndex

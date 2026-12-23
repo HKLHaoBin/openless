@@ -139,8 +139,7 @@ internal fun FabPortal(
     send: (PrimaryNavigationIntent) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    val systemChinese = java.util.Locale.getDefault().language.startsWith("zh")
-    val chineseMenu = languageTag?.let { it == "zh" } ?: systemChinese
+    val chineseMenu = openlessIsChinese(languageTag)
     val menuRoutes = remember { FabRoute.entries }
     val targets = remember { List(menuRoutes.size + 1) { FocusRequester() } }
     val progress = remember { Animatable(0f) }

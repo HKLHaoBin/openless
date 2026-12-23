@@ -740,7 +740,7 @@ class SettingsRouteContractTest {
         assertFalse(route.contains("SettingsRouteIntent.SetLocale"))
 
         val links = composeRoot.resolve("assembly/SettingsLinks.kt").readText()
-        links.requireParts("languageTag: String? = null", "languageTag?.let")
+        links.requireParts("languageTag: String? = null", "openlessIsChinese(languageTag)")
         val secondary = composeRoot.resolve("assembly/SecondarySettings.kt").readText()
         secondary.requireParts("languageTag: String? = null", "entryLabel")
 
@@ -763,15 +763,15 @@ class SettingsRouteContractTest {
         // (null) defers to the system locale instead of pinning English. The
         // system locale must not be OR-ed into an explicit English choice.
         val floatingChrome = shell.substringAfter("private fun FloatingChrome(")
-        assertTrue(floatingChrome.contains("\"zh\" -> true"))
-        assertTrue(floatingChrome.contains("\"en\", \"ja\" -> false"))
-        // The unset-preview branch resolves to the systemZh locale flag, not a fixed
-        // LocalConfiguration spelling; verify the real language branch instead.
+        // The chrome resolves its zh/en boolean through the shared effective-language
+        // helper; the explicit Japanese tag falls to the English copy branch there.
+        assertTrue(floatingChrome.contains("openlessIsChinese(appearancePreview.languageTag)"))
+        // The unset-preview branch still guards the platform locale list locally.
         // The platform locale list (android.os.LocaleList) exposes the public
         // size()/isEmpty() count APIs and get(int) lookup, not a Kotlin List
         // property or a getSize() getter; the empty-list guard must use the public
         // empty-list predicate. The contract pins the guard semantics, not spelling.
-        assertTrue(floatingChrome.contains("null -> systemZh"))
+        assertTrue(floatingChrome.contains("val systemZh"))
         val localeGuard = floatingChrome.substringAfter("val locales").substringBefore("val chinese")
         assertTrue(localeGuard.contains("isEmpty()"))
         assertFalse(floatingChrome.contains("getSize()"))
@@ -934,7 +934,9 @@ class SettingsRouteContractTest {
             ),
         ).state
 
-        assertEquals(SettingsRouteFeedback.Idle, dismissed.feedback)
+        // The pending save fence stays Saving; a feedback-only dismissal must
+        // not force Idle while a write is outstanding.
+        assertEquals(SettingsRouteFeedback.Saving, dismissed.feedback)
         assertEquals("60", dismissed.draft?.retentionDaysText)
         assertEquals(SettingsRouteTheme.DARK, dismissed.draft?.theme)
         assertEquals(snapshot, dismissed.baseline)

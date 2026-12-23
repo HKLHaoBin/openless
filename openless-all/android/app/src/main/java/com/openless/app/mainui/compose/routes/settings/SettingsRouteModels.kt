@@ -487,10 +487,22 @@ fun reduceSettingsRoute(
         // pending save, which would otherwise discard the new write and allow a
         // duplicate submission. Recreation restores keep the full rebuild path.
         if (intent.feedbackOnly) {
+            // A feedback-only dismissal clears a stale Saved/Idle message but must
+            // not rewrite a save fence: while a pending save or an Uncertain
+            // outcome is outstanding, the write remains Saving/Uncertain. Forcing
+            // Idle here would break the pending-save constructor constraint and
+            // let the host re-open submission on a stale pre-recomposition
+            // callback, risking a duplicate write. The draft, verified baseline
+            // snapshot, query and save generation stay untouched.
+            val retainedFeedback: SettingsRouteFeedback = when {
+                state.pendingSave != null -> SettingsRouteFeedback.Saving
+                state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
+                else -> SettingsRouteFeedback.Idle
+            }
             SettingsRouteReduction(
                 state.copy(
                     query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-                    feedback = SettingsRouteFeedback.Idle,
+                    feedback = retainedFeedback,
                 ),
             )
         } else {

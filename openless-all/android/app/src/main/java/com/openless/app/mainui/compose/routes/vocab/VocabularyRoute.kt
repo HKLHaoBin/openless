@@ -49,6 +49,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTokens
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.navigation.ScrollPositionPx
 import com.openless.app.mainui.screens.NativeVocabulary
 import kotlinx.coroutines.flow.first
@@ -123,8 +124,7 @@ fun VocabularyRoute(
     val tokens = OpenLessTheme.tokens
     // The preview language chosen in settings owns the auxiliary action
     // descriptions; an unset preview defers to the system locale instead of English.
-    val chinese = languageTag?.let { it == "zh" } ?:
-        java.util.Locale.getDefault().language.startsWith("zh")
+    val chinese = openlessIsChinese(languageTag)
     var activeFilter by remember(filter) { mutableStateOf(filter) }
     val selectFilter: (VocabularyFilter) -> Unit = { candidate ->
         applyVocabularyFilterSelection(candidate, { activeFilter = it }, onIntent)

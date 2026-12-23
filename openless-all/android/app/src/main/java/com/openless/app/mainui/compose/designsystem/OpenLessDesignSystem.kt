@@ -236,6 +236,36 @@ data class OpenLessColors(
             dockSelection = Color(0xFF173A7A),
         )
 
+        /**
+         * Foreground on the accent fill. The fixed light palette pairs the
+         * accent with white and the dark palette with black; a seeded accent
+         * keeps that pairing instead of inheriting the old onAccent role, which
+         * on a light emerald seed left white text at a low contrast ratio.
+         */
+        private fun accentOnColor(isDark: Boolean): Color = if (isDark) Color.Black else Color.White
+
+        /** Lighten/darken a seed toward a tinted container surface without a
+         * third-party color library: light mode lifts the seed toward white,
+         * dark mode presses it toward black. The resulting container stays
+         * visibly tied to the seed instead of the fixed palette's container. */
+        private fun accentContainerColor(seed: Color, isDark: Boolean): Color {
+            val target = if (isDark) Color.Black else Color.White
+            return lerpColor(seed, target, if (isDark) 0.62f else 0.82f)
+        }
+
+        private fun lerpColor(from: Color, to: Color, fraction: Float): Color {
+            val f = fraction.coerceIn(0f, 1f)
+            return Color(
+                red = lerpChannel(from.red, to.red, f),
+                green = lerpChannel(from.green, to.green, f),
+                blue = lerpChannel(from.blue, to.blue, f),
+                alpha = lerpChannel(from.alpha, to.alpha, f),
+            )
+        }
+
+        private fun lerpChannel(from: Float, to: Float, fraction: Float): Float =
+            from + (to - from) * fraction
+
         fun forAppearance(appearance: OpenLessAppearance): OpenLessColors {
             val preferences = appearance.accessibility
             val dark = appearance.dark || preferences.flatDark
@@ -245,11 +275,17 @@ data class OpenLessColors(
                 appearance.lightCanvas == OpenLessLightCanvas.PLAIN -> Plain
                 else -> Sky
             }
-            // A preview accent seed overrides only the seed key; onAccent and
-            // accentContainer remain resolved by the fixed palette. Unspecified
-            // leaves the palette default untouched.
+            // A preview accent seed overrides the seed key together with its
+            // paired foreground and container roles, so the accent button and
+            // accent-container swatch keep the same contrast pairing as the
+            // fixed palette. Unspecified leaves the palette default untouched.
             val seeded = if (appearance.accentSeed == Color.Unspecified) palette
-                else palette.copy(accent = appearance.accentSeed)
+                else palette.copy(
+                    accent = appearance.accentSeed,
+                    onAccent = accentOnColor(palette.isDark),
+                    accentContainer = accentContainerColor(appearance.accentSeed, palette.isDark),
+                    onAccentContainer = accentOnColor(palette.isDark),
+                )
             return if (preferences.reduceTransparency) seeded.solid() else seeded
         }
     }
@@ -394,6 +430,23 @@ data class OpenLessTokens(
         }
     }
 }
+
+/**
+ * Resolve the effective UI language from a preview language tag. The product
+ * copy currently ships Chinese and English; an explicit Japanese preview tag
+ * falls back to the English branch rather than the Chinese branch, so selecting
+ * 日本語 no longer renders the Chinese strings while the row still shows the
+ * Japanese label. An unset tag defers to the system locale, matching the
+ * existing Chinese/English fallback.
+ */
+internal fun openlessEffectiveLanguage(languageTag: String?): String = when (languageTag) {
+    "zh" -> "zh"
+    "en", "ja" -> "en"
+    null -> if (java.util.Locale.getDefault().language.startsWith("zh")) "zh" else "en"
+    else -> if (languageTag.startsWith("zh", ignoreCase = true)) "zh" else "en"
+}
+
+internal fun openlessIsChinese(languageTag: String?): Boolean = openlessEffectiveLanguage(languageTag) == "zh"
 
 /** Stable product-facing seam for a replaceable visual implementation. */
 interface OpenLessVisualAdapter {
@@ -825,6 +878,7 @@ fun OpenLessSeedSwatch(
     semanticsModifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val tokens = OpenLessTheme.tokens
     PinnedOpenLessSeedSwatch(
         seed = seed,
         selected = selected,
@@ -833,6 +887,8 @@ fun OpenLessSeedSwatch(
         modifier = modifier,
         semanticsModifier = semanticsModifier,
         enabled = enabled,
+        container = tokens.colors.accentContainer,
+        onContainer = tokens.colors.onAccentContainer,
     )
 }
 
