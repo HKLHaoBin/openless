@@ -191,6 +191,10 @@ class StyleRouteContractTest {
         assertEquals("native detail", styleRouteReasonCopy("native detail", false))
         assertEquals("风格响应无效。", styleRouteReasonCopy("", true))
         assertEquals("Invalid style response", styleRouteReasonCopy("", false))
+        assertEquals("本地列表数据无效。", styleRouteReasonCopy("Invalid native list", true))
+        assertEquals("The local list data is invalid.", styleRouteReasonCopy("Invalid native list", false))
+        assertEquals("本地设置快照无效。", styleRouteReasonCopy("Invalid settings snapshot", true))
+        assertEquals("The local settings snapshot is invalid.", styleRouteReasonCopy("Invalid settings snapshot", false))
     }
 
     private fun item(id: String, removable: Boolean = true) = StyleRouteItem(

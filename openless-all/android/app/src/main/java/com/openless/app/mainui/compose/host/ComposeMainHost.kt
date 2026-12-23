@@ -669,6 +669,14 @@ class ComposeMainHost(
     }
 
     private fun activateRegisteredRoute(route: String) {
+        // Bridge-ready bootstrap: read the persisted settings snapshot, including the
+        // global theme, through the existing RetryLoad -> Load effect chain even when
+        // the restored cold-start route is not the settings page. The guard below only
+        // refreshes while the route has no verified snapshot yet; a retained Ready
+        // snapshot and a preserved pending-save fence are left untouched. A late
+        // result on a stale generation is rejected by the reducer generation fence,
+        // so it cannot overwrite a newer draft edit.
+        dispatchSettingsRouteIfLoading()
         when (ComposeHostRouteRegistry.registrationFor(route)?.id) {
             com.openless.app.mainui.compose.navigation.PrimaryRouteId.STYLES ->
                 dispatch(ComposeHostIntent.Style(StyleRouteIntent.Refresh))
@@ -680,12 +688,12 @@ class ComposeMainHost(
 
     private fun dispatchSettingsRouteIfLoading() {
         // The settings route starts in Loading on a cold start with no restored
-        // snapshot. Once the bridge is READY the registered-route activation
-        // refreshes it through the existing RetryLoad -> Load effect chain, so
-        // the persisted theme is read back before the shell can follow the
-        // system theme on the first frame. A retained authoritative snapshot
-        // (Ready) and a preserved pending-save fence are left untouched; the
-        // retry only re-reads while the route has no verified snapshot yet.
+        // snapshot. Once the bridge is READY the registered-route activation refreshes
+        // it through the existing RetryLoad -> Load effect chain, so the persisted
+        // theme is read back before the shell can follow the system theme on the first
+        // frame. A retained authoritative snapshot (Ready) and a preserved pending-save
+        // fence are left untouched; the retry only re-reads while the route has no
+        // verified snapshot yet.
         if (state.settings.load is SettingsRouteLoad.Loading ||
             state.settings.load is SettingsRouteLoad.Error
         ) {

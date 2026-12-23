@@ -18,6 +18,32 @@ class VocabularyRouteContractTest {
         NativeVocabulary("manual", "world", "user note", enabled = false),
     )
 
+    @Test
+    fun vocabularyErrorLocalizesKnownBridgeFailuresWithSafeFallback() {
+        assertEquals("词典服务暂不可用。", vocabularyError(Issue14UiError.NativeUnavailable, true))
+        assertEquals(
+            "The required vocabulary commands are unavailable.",
+            vocabularyError(Issue14UiError.ContractViolation("Required vocabulary commands are unavailable"), false),
+        )
+        assertEquals(
+            "本地列表数据无效。",
+            vocabularyError(Issue14UiError.ContractViolation("Invalid native list"), true),
+        )
+        assertEquals(
+            "本地结果未能送达，请重试。",
+            vocabularyError(Issue14UiError.ExecutorRejected("Native UI result was not delivered"), true),
+        )
+        assertEquals(
+            "A local operation failed. Please try again.",
+            vocabularyError(Issue14UiError.OperationFailed("boom"), false),
+        )
+        // Unknown internal detail still reaches the user verbatim as a safe fallback.
+        assertEquals(
+            "raw internal detail",
+            vocabularyError(Issue14UiError.ContractViolation("raw internal detail"), false),
+        )
+    }
+
     @Test fun segmentedFiltersUseTypedVocabularyPresentationFields() {
         assertEquals(listOf("automatic"), filterVocabularyRows(rows, VocabularyFilter.AUTOMATIC).map { it.id })
         assertEquals(listOf("manual"), filterVocabularyRows(rows, VocabularyFilter.MANUAL).map { it.id })

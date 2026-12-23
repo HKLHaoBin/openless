@@ -803,13 +803,13 @@ class SettingsRouteContractTest {
         source.requireParts(
             "if (enabled) {",
             "MochiSeedSwatch(",
-            "background(seed, CircleShape)",
+            "background(seed.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)",
             "clearAndSetSemantics {}",
             ".size(SwatchTouchTarget)",
             "CircleShape",
         )
-        // The disabled draw layer keeps the circular fill and selected ring, but
-        // stays non-interactive: no gated click wrapper that lets library
+        // The disabled draw layer keeps the per-seed tinted fill and selected ring,
+        // but stays non-interactive: no gated click wrapper that lets library
         // selection feedback fire while saving or unresolved.
         assertFalse(source.contains("onClick = { if (enabled) onClick() }"))
     }
@@ -942,6 +942,71 @@ class SettingsRouteContractTest {
         assertEquals(snapshot, dismissed.baseline)
         assertEquals(pending, dismissed.pendingSave)
         assertEquals(saving.state.saveGeneration, dismissed.saveGeneration)
+    }
+
+    @Test
+    fun nonFenceRecreationRestoreDoesNotPromoteStaleSnapshotToEditableReady() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.DARK, 30, false, 9L)
+        val edited = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+
+        // A conflict followed by a failed reload persists an old revision snapshot
+        // with no pending write and no Uncertain outcome. The recreation restore must
+        // not promote that unverified document to Ready/Idle: the route stays Loading
+        // until the bridge-ready authoritative read-back, and the old revision cannot
+        // be submitted again.
+        val restored = reduceSettingsRoute(
+            edited,
+            SettingsRouteIntent.Restore(
+                query = edited.query,
+                draft = edited.draft,
+                snapshot = snapshot,
+                pendingSave = null,
+                uncertain = false,
+            ),
+        ).state
+        assertEquals(SettingsRouteLoad.Loading, restored.load)
+        assertEquals(null, restored.baseline)
+        assertFalse(restored.canEdit)
+        // Retained uncommitted draft fields survive the wait for the read-back.
+        assertEquals("60", restored.draft?.retentionDaysText)
+        assertEquals(SettingsRouteTheme.DARK, restored.draft?.theme)
+        // No save effect can issue against the unverified old revision.
+        assertEquals(null, reduceSettingsRoute(restored, SettingsRouteIntent.Save).effect)
+    }
+
+    @Test
+    fun feedbackOnlyRestoreKeepsUncertainInsteadOfRevivingSaving() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val saving = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
+        ).state
+        val generation = saving.pendingSave?.generation
+        require(generation != null)
+
+        val uncertain = reduceSettingsRoute(
+            saving,
+            SettingsRouteIntent.SaveFailed(generation, SettingsRouteSaveFailure.Uncertain("unknown outcome")),
+        ).state
+        assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), uncertain.feedback)
+
+        // A late stale Saved/clear callback arrives after the Uncertain outcome. The
+        // real Uncertain state must be preserved instead of being revived to an
+        // in-flight Saving state; the unresolved fence stays behind the feedback.
+        val dismissed = reduceSettingsRoute(
+            uncertain,
+            SettingsRouteIntent.Restore(
+                query = uncertain.query,
+                draft = uncertain.draft,
+                feedbackOnly = true,
+            ),
+        ).state
+        assertEquals(SettingsRouteFeedback.Uncertain("unknown outcome"), dismissed.feedback)
+        assertEquals(uncertain.pendingSave, dismissed.pendingSave)
+        assertFalse(dismissed.canEdit)
     }
 
     @Test
@@ -1148,6 +1213,10 @@ class SettingsRouteContractTest {
         // localized bodies instead of falling through to raw English text.
         assertTrue(route.contains("normalized.contains(\"invalid settings revision\")"))
         assertTrue(route.contains("normalized.contains(\"operation not performed\")"))
+        // A Japanese selection keeps its own tag; missing Japanese copy is marked
+        // unavailable in the row trailing label instead of being shown as active.
+        assertTrue(route.contains("openlessLanguageAvailable(preview.languageTag)"))
+        assertTrue(route.contains("languageUnavailableSuffix"))
     }
 
     private fun locateSettingsRouteSource(): String {

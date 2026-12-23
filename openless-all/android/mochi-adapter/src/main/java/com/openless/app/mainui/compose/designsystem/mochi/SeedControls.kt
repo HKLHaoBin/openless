@@ -28,6 +28,10 @@ private val SwatchDrawSize = 32.dp
 private val SwatchTouchTarget = 48.dp
 private val SwatchRingWidth = 2.dp
 private val SwatchRingGap = 2.dp
+// Disabled (saving / unresolved / restored) swatches keep their own seed hue at a
+// reduced alpha so all five options stay distinguishable instead of collapsing to
+// the same theme container fill; the row remains non-interactive behind the fence.
+private const val SwatchDisabledSeedAlpha = 0.38f
 
 /**
  * OpenLess-owned boundary around the pinned fork's accent seed swatch.
@@ -76,14 +80,15 @@ fun OpenLessSeedSwatch(
                     .clearAndSetSemantics {},
             )
         } else {
-            // The disabled/non-interactive preview draws the same accent
-            // container and foreground the applied palette uses, instead of a
-            // flat seed circle, so the saved-or-saving swatch matches the enabled
-            // selection rather than showing an unrelated solid color.
+            // The disabled/non-interactive preview draws its own seed hue at a reduced
+            // alpha so every option stays distinguishable and matches the applied
+            // seed, instead of a flat shared theme container. The selected ring still
+            // marks the current choice; neither the outer click action nor the inner
+            // library selection feedback fires while disabled.
             Box(
                 Modifier
                     .size(SwatchDrawSize)
-                    .background(container, CircleShape)
+                    .background(seed.copy(alpha = SwatchDisabledSeedAlpha), CircleShape)
                     .then(if (selected) {
                         Modifier.border(SwatchRingWidth, onContainer.copy(alpha = 0.55f), CircleShape)
                     } else Modifier)

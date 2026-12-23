@@ -445,13 +445,29 @@ private fun VocabularyTopButton(
     )
 }
 
-private fun vocabularyError(error: Issue14UiError?, chinese: Boolean): String = when (error) {
+internal fun vocabularyError(error: Issue14UiError?, chinese: Boolean): String = when (error) {
     Issue14UiError.NativeUnavailable -> if (chinese) "词典服务暂不可用。" else "Vocabulary service is unavailable."
-    is Issue14UiError.ContractViolation -> error.detail
-    is Issue14UiError.ExecutorRejected -> error.detail
-    is Issue14UiError.OperationFailed -> error.detail
+    // Known bridge failure types get a localized body; the raw detail is kept only as
+    // a safe fallback for an unreleased diagnostic instead of leaking internal English.
+    is Issue14UiError.ContractViolation -> vocabularyContractCopy(error.detail, chinese)
+    is Issue14UiError.ExecutorRejected -> if (chinese) "本地结果未能送达，请重试。" else "The local result was not delivered. Please try again."
+    is Issue14UiError.OperationFailed -> if (chinese) "本地操作失败，请重试。" else "A local operation failed. Please try again."
     Issue14UiError.MutationUncertain -> if (chinese) "请先刷新词典，再重试操作。" else "Refresh vocabulary before trying again."
     null -> if (chinese) "词典加载失败。" else "Vocabulary could not be loaded."
+}
+
+private fun vocabularyContractCopy(detail: String, chinese: Boolean): String {
+    val normalized = detail.trim().lowercase()
+    val known = when {
+        normalized.contains("required vocabulary commands") ->
+            if (chinese) "缺少所需的词典命令。" else "The required vocabulary commands are unavailable."
+        normalized.contains("invalid native list") ->
+            if (chinese) "本地列表数据无效。" else "The local list data is invalid."
+        normalized.contains("invalid settings snapshot") ->
+            if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
+        else -> null
+    }
+    return known ?: detail
 }
 
 internal fun filterVocabularyRows(

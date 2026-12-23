@@ -32,6 +32,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
+import com.openless.app.mainui.compose.designsystem.openlessLanguageAvailable
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -490,7 +491,10 @@ private fun SettingsAppearanceSection(
                 enabled = state.canEdit,
                 trailing = {
                     BasicText(
-                        text = language?.label ?: copy.languageDefault,
+                        text = language?.let { row ->
+                            if (openlessLanguageAvailable(preview.languageTag)) row.label
+                            else "${row.label} (${copy.languageUnavailableSuffix})"
+                        } ?: copy.languageDefault,
                         style = tokens.typography.body.copy(color = tokens.colors.contentSecondary),
                     )
                 },
@@ -525,6 +529,7 @@ private data class SettingsRouteCopy(
     val canvasDefault: String,
     val interfaceLanguage: String,
     val languageDefault: String,
+    val languageUnavailableSuffix: String,
     val inputVoice: String,
     val helpAbout: String,
     val noMatches: String,
@@ -549,6 +554,8 @@ private data class SettingsRouteCopy(
     val saveFailedPrefix: String,
     val blankErrorMessage: String,
     val invalidResponseMessage: String,
+    val invalidNativeListMessage: String,
+    val invalidSettingsSnapshotMessage: String,
     val transportUnavailableMessage: String,
     val timeoutMessage: String,
     val unconfirmedOutcomeMessage: String,
@@ -580,6 +587,7 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     canvasDefault = "默认",
     interfaceLanguage = "界面语言",
     languageDefault = "跟随系统",
+    languageUnavailableSuffix = "未提供",
     inputVoice = "输入与语音",
     helpAbout = "帮助与关于",
     noMatches = "没有匹配的设置。",
@@ -604,6 +612,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     saveFailedPrefix = "保存失败：",
     blankErrorMessage = "保存结果未知。",
     invalidResponseMessage = "设置响应无效。",
+    invalidNativeListMessage = "本地列表数据无效。",
+    invalidSettingsSnapshotMessage = "本地设置快照无效。",
     transportUnavailableMessage = "本地传输不可用。",
     timeoutMessage = "请求超时。",
     unconfirmedOutcomeMessage = "保存结果尚未确认。",
@@ -633,6 +643,7 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     canvasDefault = "Default",
     interfaceLanguage = "Interface language",
     languageDefault = "System",
+    languageUnavailableSuffix = "not available",
     inputVoice = "Input & voice",
     helpAbout = "Help & about",
     noMatches = "No settings match this search.",
@@ -657,6 +668,8 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     saveFailedPrefix = "Save failed: ",
     blankErrorMessage = "Save outcome is unknown.",
     invalidResponseMessage = "Settings response was invalid.",
+    invalidNativeListMessage = "The local list data is invalid.",
+    invalidSettingsSnapshotMessage = "The local settings snapshot is invalid.",
     transportUnavailableMessage = "Local transport is unavailable.",
     timeoutMessage = "The request timed out.",
     unconfirmedOutcomeMessage = "The save outcome is not confirmed.",
@@ -694,6 +707,8 @@ private fun settingsErrorBodyCopy(message: String, copy: SettingsRouteCopy): Str
     val mapped = when {
         message.isBlank() -> copy.blankErrorMessage
         normalized == "invalid settings response" -> copy.invalidResponseMessage
+        normalized.contains("invalid native list") -> copy.invalidNativeListMessage
+        normalized.contains("invalid settings snapshot") -> copy.invalidSettingsSnapshotMessage
         normalized.contains("transport unavailable") || normalized.contains("transport offline") ->
             copy.transportUnavailableMessage
         normalized.contains("timed out") || normalized.contains("timeout") -> copy.timeoutMessage

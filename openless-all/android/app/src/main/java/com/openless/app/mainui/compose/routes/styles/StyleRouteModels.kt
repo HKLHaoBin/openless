@@ -54,6 +54,10 @@ internal fun styleRouteReasonCopy(message: String, chinese: Boolean): String {
         message.isBlank() -> if (chinese) "风格响应无效。" else "Invalid style response"
         normalized.contains("invalid style response") ->
             if (chinese) "风格响应无效。" else "Invalid style response"
+        normalized.contains("invalid native list") ->
+            if (chinese) "本地列表数据无效。" else "The local list data is invalid."
+        normalized.contains("invalid settings snapshot") ->
+            if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
         else -> null
     }
     return mapped ?: message

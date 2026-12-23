@@ -237,13 +237,6 @@ data class OpenLessColors(
         )
 
         /**
-         * Foreground on the accent fill. The fixed light palette pairs the
-         * accent with white and the dark palette with black; a seeded accent
-         * keeps that pairing instead of inheriting the old onAccent role, which
-         * on a light emerald seed left white text at a low contrast ratio.
-         */
-        private fun accentOnColor(isDark: Boolean): Color = if (isDark) Color.Black else Color.White
-
         /** Lighten/darken a seed toward a tinted container surface without a
          * third-party color library: light mode lifts the seed toward white,
          * dark mode presses it toward black. The resulting container stays
@@ -251,6 +244,23 @@ data class OpenLessColors(
         private fun accentContainerColor(seed: Color, isDark: Boolean): Color {
             val target = if (isDark) Color.Black else Color.White
             return lerpColor(seed, target, if (isDark) 0.62f else 0.82f)
+        }
+
+        /**
+         * Choose the readable foreground from the actual fill instead of a fixed
+         * white/black pairing. A seeded accent such as light emerald (#10B981)
+         * leaves fixed white text at a low contrast ratio, and a container mixed
+         * toward white (light) or black (dark) needs the opposite foreground. The
+         * sRGB relative-luminance threshold keeps the result stable across the five
+         * accent seeds in both themes.
+         */
+        private fun readableForeground(fill: Color): Color {
+            fun linear(channel: Float): Float =
+                if (channel <= 0.03928f) channel / 12.92f
+                else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+            val luminance = 0.2126f * linear(fill.red) +
+                0.7152f * linear(fill.green) + 0.0722f * linear(fill.blue)
+            return if (luminance > 0.45f) Color.Black else Color.White
         }
 
         private fun lerpColor(from: Color, to: Color, fraction: Float): Color {
@@ -278,14 +288,19 @@ data class OpenLessColors(
             // A preview accent seed overrides the seed key together with its
             // paired foreground and container roles, so the accent button and
             // accent-container swatch keep the same contrast pairing as the
-            // fixed palette. Unspecified leaves the palette default untouched.
+            // fixed palette. The foreground for each role is derived from the
+            // actual fill it sits on, instead of a fixed white/black pairing.
+            // Unspecified leaves the palette default untouched.
             val seeded = if (appearance.accentSeed == Color.Unspecified) palette
-                else palette.copy(
-                    accent = appearance.accentSeed,
-                    onAccent = accentOnColor(palette.isDark),
-                    accentContainer = accentContainerColor(appearance.accentSeed, palette.isDark),
-                    onAccentContainer = accentOnColor(palette.isDark),
-                )
+                else {
+                    val seededContainer = accentContainerColor(appearance.accentSeed, palette.isDark)
+                    palette.copy(
+                        accent = appearance.accentSeed,
+                        onAccent = readableForeground(appearance.accentSeed),
+                        accentContainer = seededContainer,
+                        onAccentContainer = readableForeground(seededContainer),
+                    )
+                }
             return if (preferences.reduceTransparency) seeded.solid() else seeded
         }
     }
@@ -433,18 +448,25 @@ data class OpenLessTokens(
 
 /**
  * Resolve the effective UI language from a preview language tag. The product
- * copy currently ships Chinese and English; an explicit Japanese preview tag
- * falls back to the English branch rather than the Chinese branch, so selecting
- * 日本語 no longer renders the Chinese strings while the row still shows the
- * Japanese label. An unset tag defers to the system locale, matching the
- * existing Chinese/English fallback.
+ * copy currently ships Chinese and English; Japanese keeps its own tag instead of
+ * being remapped to English, and an unset tag defers to the system locale, matching
+ * the existing Chinese/English fallback.
  */
 internal fun openlessEffectiveLanguage(languageTag: String?): String = when (languageTag) {
     "zh" -> "zh"
-    "en", "ja" -> "en"
+    "en" -> "en"
+    "ja" -> "ja"
     null -> if (java.util.Locale.getDefault().language.startsWith("zh")) "zh" else "en"
     else -> if (languageTag.startsWith("zh", ignoreCase = true)) "zh" else "en"
 }
+
+/**
+ * True when shipped copy exists for the selected tag. Japanese resources are not
+ * bundled yet, so a Japanese choice must be marked unavailable instead of being
+ * shown as an active translated interface.
+ */
+internal fun openlessLanguageAvailable(languageTag: String?): Boolean =
+    languageTag == null || languageTag != "ja"
 
 internal fun openlessIsChinese(languageTag: String?): Boolean = openlessEffectiveLanguage(languageTag) == "zh"
 

@@ -144,4 +144,42 @@ class OpenLessDesignSystemTest {
         assertTrue(entries.all { it.label.isNotBlank() })
         assertEquals(5, entries.map { it.seed }.distinct().size)
     }
+
+    @Test
+    fun japaneseTagKeepsOwnLanguageAndIsMarkedUnavailable() {
+        assertEquals("ja", openlessEffectiveLanguage("ja"))
+        assertFalse(openlessLanguageAvailable("ja"))
+        assertTrue(openlessLanguageAvailable("en"))
+        assertTrue(openlessLanguageAvailable("zh"))
+        assertFalse(openlessIsChinese("ja"))
+    }
+
+    @Test
+    fun seededAccentForegroundIsDerivedFromTheActualFill() {
+        val source = locateDesignSystemSource()
+        source.requireParts(
+            "private fun readableForeground(fill: Color): Color",
+            "onAccent = readableForeground(appearance.accentSeed)",
+            "onAccentContainer = readableForeground(seededContainer)",
+        )
+        // All five pinned seeds feed the same fill-derived foreground pairing.
+        val seeds = OpenLessAccentOption.entries.map { it.seed }
+        assertEquals(
+            listOf(Color(0xFF2B5EED), Color(0xFF0A84FF), Color(0xFF0EA5E9), Color(0xFF5856D6), Color(0xFF10B981)),
+            seeds,
+        )
+    }
+
+    private fun String.requireParts(vararg parts: String) {
+        parts.forEach { assertTrue("Missing: $it", contains(it)) }
+    }
+
+    private fun locateDesignSystemSource(): String {
+        val cwd = java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/designsystem/OpenLessDesignSystem.kt") }
+            .firstOrNull { java.nio.file.Files.isRegularFile(it) }
+            ?.readText()
+            ?: error("Cannot locate OpenLessDesignSystem.kt")
+    }
 }

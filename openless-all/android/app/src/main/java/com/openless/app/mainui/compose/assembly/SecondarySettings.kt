@@ -182,7 +182,10 @@ internal fun SecondarySettings(
             popsPage = !overlay && !clearQuery,
             actions = {
                 if (developer && !overlay) {
-                    OpenLessSemanticButton("Debug renderer", onClick = { renderer = true })
+                    OpenLessSemanticButton(
+                        label = if (chinese) "调试渲染器" else "Debug renderer",
+                        onClick = { renderer = true },
+                    )
                 }
             },
         ) {
@@ -197,7 +200,10 @@ internal fun SecondarySettings(
         }
     }) {
         ChildPage(onBack = { renderer = false }, popsPage = true) {
-            OpenLessSemanticButton("Return to Views", onClick = returnToViews)
+            OpenLessSemanticButton(
+                label = if (chinese) "返回视图" else "Return to Views",
+                onClick = returnToViews,
+            )
         }
     }
 }

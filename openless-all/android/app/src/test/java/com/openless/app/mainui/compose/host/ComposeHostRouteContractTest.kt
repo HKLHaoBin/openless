@@ -335,6 +335,21 @@ class ComposeHostRouteContractTest {
     }
 
     @Test
+    fun bridgeReadyActivationBootstrapsSettingsThemeReadRegardlessOfRestoredRoute() {
+        val host = locateComposeRoot().resolve("host/ComposeMainHost.kt").readText()
+        val activation = host.substringAfter("private fun activateRegisteredRoute(").substringBefore("private fun dispatchSettingsRouteIfLoading(")
+        // The bridge-ready activation refreshes the settings route through the existing
+        // RetryLoad -> Load chain before the registered route branch, so a cold start
+        // on a non-settings page still reads the persisted theme.
+        assertTrue(activation.contains("dispatchSettingsRouteIfLoading()"))
+        assertTrue(activation.contains("PrimaryRouteId.SETTINGS"))
+        val retry = host.substringAfter("private fun dispatchSettingsRouteIfLoading(").substringBefore("private fun ")
+        assertTrue(retry.contains("SettingsRouteIntent.RetryLoad"))
+        assertTrue(retry.contains("SettingsRouteLoad.Loading"))
+        assertTrue(retry.contains("SettingsRouteLoad.Error"))
+    }
+
+    @Test
     fun restoredFeatureRoutesWaitForBridgeReadinessBeforeActivation() {
         val connecting = Issue14UiState(
             lifecycle = LifecycleState.STARTED,

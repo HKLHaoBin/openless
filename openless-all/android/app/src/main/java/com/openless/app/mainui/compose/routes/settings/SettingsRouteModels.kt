@@ -495,8 +495,11 @@ fun reduceSettingsRoute(
             // callback, risking a duplicate write. The draft, verified baseline
             // snapshot, query and save generation stay untouched.
             val retainedFeedback: SettingsRouteFeedback = when {
-                state.pendingSave != null -> SettingsRouteFeedback.Saving
+                // The real outcome wins over a late stale clear callback: an Uncertain
+                // outcome stays Uncertain instead of being revived to an in-flight Saving
+                // state. Only a genuine pending write still Saving maps back to Saving.
                 state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
+                state.pendingSave != null -> SettingsRouteFeedback.Saving
                 else -> SettingsRouteFeedback.Idle
             }
             SettingsRouteReduction(
@@ -512,19 +515,35 @@ fun reduceSettingsRoute(
             // back to the authoritative snapshot by the failed Save handler must not
             // be resurrected. An Uncertain handoff keeps the retained draft behind the
             // unresolved fence instead of rebuilding anything from the snapshot.
+            //
+            // The verified snapshot (state baseline) and the draft baseline
+            // (draft.baseRevision) are kept separate: a persisted document that no
+            // unresolved write still references has not been reconciled by an
+            // authoritative read on this host, so it must not be promoted to
+            // Ready/Idle. That would otherwise re-open submission on the old
+            // revision after a conflict reload. The route stays Loading until the
+            // bridge-ready RetryLoad chain performs the authoritative read-back;
+            // retained uncommitted draft fields survive that read behind the fence.
+            val unresolvedFence = intent.pendingSave != null || intent.uncertain
+            val restoredLoad = when {
+                intent.snapshot == null -> state.load
+                unresolvedFence -> SettingsRouteLoad.Ready(intent.snapshot)
+                else -> SettingsRouteLoad.Loading
+            }
+            val restoredFeedback = when {
+                intent.uncertain -> SettingsRouteFeedback.Uncertain(
+                    "The last settings save is unconfirmed. Reload before editing.",
+                )
+                intent.pendingSave != null -> SettingsRouteFeedback.Saving
+                else -> SettingsRouteFeedback.Idle
+            }
             SettingsRouteReduction(
                 state.copy(
-                    load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
-                    baseline = intent.snapshot ?: state.baseline,
+                    load = restoredLoad,
+                    baseline = if (unresolvedFence) intent.snapshot ?: state.baseline else null,
                     query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
                     draft = intent.draft,
-                    feedback = when {
-                        intent.pendingSave != null -> SettingsRouteFeedback.Saving
-                        intent.uncertain -> SettingsRouteFeedback.Uncertain(
-                            "The last settings save is unconfirmed. Reload before editing.",
-                        )
-                        else -> SettingsRouteFeedback.Idle
-                    },
+                    feedback = restoredFeedback,
                     saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
                     pendingSave = intent.pendingSave,
                 ),

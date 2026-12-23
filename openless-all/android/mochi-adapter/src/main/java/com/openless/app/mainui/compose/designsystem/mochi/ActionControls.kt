@@ -4,10 +4,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusable
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -184,6 +192,45 @@ fun MochiProgress(value: Float?, modifier: Modifier, size: Dp, color: Color, red
     }
 }
 
+/**
+ * App-level focus and keyboard action for the pinned fork's segmented control and
+ * list row. The fork widgets expose pointer and semantics actions but no focus or key
+ * handling, so Tab and arrow/Enter/Space selection does not mirror the theme buttons.
+ * This adapter layer adds focusable + key handling only; it does not install a second
+ * touch/pointer handler. A matching key-up fires the activation once; focus loss,
+ * canceled key-up, or a disabled row do not trigger it.
+ */
+@Composable
+private fun OpenLessKeyboardFocusAction(
+    enabled: Boolean,
+    onActivate: () -> Unit,
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    var armedKey by remember(enabled) { mutableStateOf<Key?>(null) }
+    return Modifier
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) armedKey = null
+        }
+        .onKeyEvent { event ->
+            if (!enabled || !focused) return@onKeyEvent false
+            when (event.key) {
+                Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        armedKey = event.key
+                    }
+                    if (event.type == KeyEventType.KeyUp && armedKey == event.key) {
+                        armedKey = null
+                        if (!event.nativeKeyEvent.isCanceled) onActivate()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable(enabled = enabled)
+}
+
 /** OpenLess-owned boundary for the pinned fork's real segmented control. */
 @Composable
 fun OpenLessSegmentedControl(
@@ -198,7 +245,9 @@ fun OpenLessSegmentedControl(
         selectedIndex = selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)),
         onSelect = onSelect,
         items = labels.toImmutableList(),
-        modifier = modifier.then(semanticsModifier),
+        modifier = modifier
+            .then(OpenLessKeyboardFocusAction(enabled) { onSelect(selectedIndex) })
+            .then(semanticsModifier),
         enabled = enabled,
         colors = MochiSegmentedDefaults.colors(),
         behavior = MochiSegmentedDefaults.behavior(),
@@ -219,7 +268,9 @@ fun OpenLessListRow(
 ) {
     MochiListRow(
         title = title,
-        modifier = modifier.then(semanticsModifier),
+        modifier = modifier
+            .then(OpenLessKeyboardFocusAction(enabled && onClick != null) { onClick?.invoke() })
+            .then(semanticsModifier),
         subtitle = subtitle,
         trailing = trailing,
         enabled = enabled,

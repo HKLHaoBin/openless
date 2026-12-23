@@ -121,6 +121,34 @@ class MochiSourceAdapterContractTest {
     }
 
     @Test
+    fun segmentedControlAndListRowExposeAdapterLayerFocusAndKeyHandlingWithoutSecondTouchHandler() {
+        actionsSource.requireParts(
+            "fun OpenLessKeyboardFocusAction(",
+            ".onFocusChanged {",
+            ".onKeyEvent { event ->",
+            "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
+            "event.nativeKeyEvent.repeatCount == 0",
+            "KeyEventType.KeyUp && armedKey == event.key",
+            "if (!event.nativeKeyEvent.isCanceled) onActivate()",
+            "if (!focused) armedKey = null",
+            ".focusable(enabled = enabled)",
+        )
+        val segmented = actionsSource.substringAfter("fun OpenLessSegmentedControl(").substringBefore("fun OpenLessListRow(")
+        segmented.requireParts(
+            "OpenLessKeyboardFocusAction(enabled) { onSelect(selectedIndex) }",
+            "MochiSegmentedControl(",
+        )
+        val row = actionsSource.substringAfter("fun OpenLessListRow(").substringBefore("fun OpenLessSwitch(")
+        row.requireParts(
+            "OpenLessKeyboardFocusAction(enabled && onClick != null) { onClick?.invoke() }",
+            "MochiListRow(",
+        )
+        // The adapter adds focus/key handling only; the pinned fork keeps its own
+        // pointer action, and no second clickable or pointer handler is installed.
+        assertFalse(actionsSource.contains(".clickable(") || actionsSource.contains(".pointerInput("))
+    }
+
+    @Test
     fun persistentSceneRecordsOnlyTheBackgroundAndPageBeforeFloatingChrome() {
         val shell = compose.resolve("host/ComposeMochiShell.kt").readText()
         val rootCall = shell.substringAfter("fun ComposeMochiShell(").substringBefore("fun ComposeHostFallbackNotice(")
