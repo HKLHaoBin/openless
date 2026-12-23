@@ -343,6 +343,23 @@ class AboutSettingsContractTest {
         // subtree and its scroll holder stay alive across the detail open and return.
         assertTrue(secondary.contains("fun openLicense(target: LicenseDetail) {\n        selectedLicense = target\n    }"))
         assertTrue(secondary.contains("fun onDetailBack() {\n        selectedLicense = null\n        licenseLoad = LicenseDetailLoad.Loading\n    }"))
+        // Review 6477740900 item 2: a late retry result must match both the pending target and the
+        // generation. Returning to the list invalidates the generation and clears the pending
+        // target, so a stale body cannot populate the next detail's shared load before its own
+        // effect resumes; the detail title keeps the newly opened target name.
+        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result"))
+        assertTrue(secondary.contains("licenseGeneration++"))
+        assertTrue(secondary.contains("pendingLicenseTarget = null"))
+        // Review 6477740900 item 3: packaged reads are bound to the host lifecycle rather than to
+        // composition alone. In-flight IO jobs are cancelled and their generations invalidated on
+        // ON_STOP/ON_DESTROY; ON_START re-reads only the currently selected target.
+        assertTrue(secondary.contains("val lifecycle = LocalView.current.findViewTreeOnBackPressedDispatcherOwner()?.lifecycle"))
+        assertTrue(secondary.contains("DisposableEffect(lifecycle)"))
+        assertTrue(secondary.contains("Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {"))
+        assertTrue(secondary.contains("licenseJob?.cancel()"))
+        assertTrue(secondary.contains("privacyJob?.cancel()"))
+        assertTrue(secondary.contains("selectedLicense?.let { startLicenseRead(it) }"))
+        assertTrue(secondary.contains("if (aboutEntry == AboutSettingsEntry.Privacy) startPrivacyRead()"))
         // The detail destination lives on its own ShellLevel layer above the retained list source:
         // the edge-swipe preview and the commit both return to that list, detail back clears one
         // level only, and the source-layer ChildPage closes the secondary page on a second back.

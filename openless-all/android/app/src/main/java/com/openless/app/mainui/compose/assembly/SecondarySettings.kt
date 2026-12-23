@@ -1,5 +1,6 @@
 package com.openless.app.mainui.compose.assembly
 
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -7,6 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.openless.app.OpenLessAppContext
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -22,6 +26,7 @@ import com.openless.app.mainui.compose.routes.about.PrivacySettingsScreen
 import com.openless.app.mainui.compose.routes.about.ReleaseNotesSettingsScreen
 import com.openless.app.mainui.compose.secondary.settings.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -146,13 +151,19 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     // scroll state.
     val listScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalView.current.findViewTreeOnBackPressedDispatcherOwner()?.lifecycle
     var selectedLicense by rememberSaveable(stateSaver = LicenseDetailSaver) { mutableStateOf<LicenseDetail?>(null) }
     var licenseLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
     // Monotonic generation per in-flight read: a result arriving after the detail was closed, the
     // entry switched or a newer retry started is discarded, so a late body cannot overwrite the
-    // page currently shown. The LaunchedEffect coroutine also cancels when its key changes.
+    // page currently shown. The pending target identity is matched alongside the generation: a
+    // late result for a previously opened attribution must not populate the next detail's shared
+    // load state before its own effect resumes.
     var licenseGeneration by remember { mutableStateOf(0) }
     var privacyGeneration by remember { mutableStateOf(0) }
+    var licenseJob by remember { mutableStateOf<Job?>(null) }
+    var privacyJob by remember { mutableStateOf<Job?>(null) }
+    var pendingLicenseTarget by remember { mutableStateOf<LicenseDetail?>(null) }
 
     val licenseReader = remember(attributions) {
         LicenseDetailLoad.LicenseTextReader { target ->
@@ -178,28 +189,47 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
 
     // Packaged resource/asset reads run on the IO dispatcher instead of the composition thread:
     // a slow read must not block drawing, back navigation or the return gesture. The resolved
-    // state is written back on the composition thread and only for the current generation.
-    LaunchedEffect(privacyReader) {
-        val generation = ++privacyGeneration
-        val result = withContext(Dispatchers.IO) {
-            LicenseDetailLoad.resolvePrivacy(privacyReader)
+    // state is written back on the composition thread and only for the current generation and
+    // pending target.
+    fun startLicenseRead(target: LicenseDetail) {
+        val generation = ++licenseGeneration
+        pendingLicenseTarget = target
+        licenseLoad = LicenseDetailLoad.Loading
+        licenseJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+            }
+            if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result
         }
-        if (generation == privacyGeneration) privacyLoad = result
+    }
+
+    fun startPrivacyRead() {
+        val generation = ++privacyGeneration
+        privacyLoad = LicenseDetailLoad.Loading
+        privacyJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LicenseDetailLoad.resolvePrivacy(privacyReader)
+            }
+            if (generation == privacyGeneration) privacyLoad = result
+        }
+    }
+
+    LaunchedEffect(privacyReader) {
+        startPrivacyRead()
     }
 
     // Restore a previously selected license across recreation and re-read its body through the
     // same reader; the saved identity alone does not retain the packaged detail text.
     LaunchedEffect(selectedLicense) {
         val target = selectedLicense ?: run {
+            // Leaving the detail invalidates the in-flight read: bump the generation and clear the
+            // pending target so a late retry result cannot write back into the shared load state.
+            licenseGeneration++
+            pendingLicenseTarget = null
             licenseLoad = LicenseDetailLoad.Loading
             return@LaunchedEffect
         }
-        val generation = ++licenseGeneration
-        licenseLoad = LicenseDetailLoad.Loading
-        val result = withContext(Dispatchers.IO) {
-            LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
-        }
-        if (generation == licenseGeneration) licenseLoad = result
+        startLicenseRead(target)
     }
 
     fun openLicense(target: LicenseDetail) {
@@ -207,24 +237,37 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     }
     fun retryLicense() {
         val target = selectedLicense ?: return
-        scope.launch {
-            val generation = ++licenseGeneration
-            licenseLoad = LicenseDetailLoad.Loading
-            val result = withContext(Dispatchers.IO) {
-                LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
-            }
-            if (generation == licenseGeneration) licenseLoad = result
-        }
+        startLicenseRead(target)
     }
     fun retryPrivacy() {
-        scope.launch {
-            val generation = ++privacyGeneration
-            privacyLoad = LicenseDetailLoad.Loading
-            val result = withContext(Dispatchers.IO) {
-                LicenseDetailLoad.resolvePrivacy(privacyReader)
+        startPrivacyRead()
+    }
+
+    // Packaged reads are screen-bound work: the retained composition survives a host stop, so the
+    // in-flight IO jobs are cancelled and their generations invalidated on ON_STOP/ON_DESTROY; a
+    // late resumed result then fails the generation/target guard and cannot publish. On ON_START
+    // only the currently selected target is re-read, never a stale earlier body.
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
+                    licenseJob?.cancel()
+                    licenseJob = null
+                    privacyJob?.cancel()
+                    privacyJob = null
+                    licenseGeneration++
+                    privacyGeneration++
+                    pendingLicenseTarget = null
+                }
+                Lifecycle.Event.ON_START -> {
+                    selectedLicense?.let { startLicenseRead(it) }
+                    if (aboutEntry == AboutSettingsEntry.Privacy) startPrivacyRead()
+                }
+                else -> Unit
             }
-            if (generation == privacyGeneration) privacyLoad = result
         }
+        if (lifecycle != null) lifecycle.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
     }
     // Two-level back: the detail destination sits on its own ShellLevel layer above the retained
     // list source, so the edge-swipe preview and the commit both return to the original license

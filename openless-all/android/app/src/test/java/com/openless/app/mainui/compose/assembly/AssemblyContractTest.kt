@@ -437,10 +437,18 @@ class AssemblyContractTest {
         // finishes with commit = false and never pops the retained source; a commit finishes
         // through the edge-back decision. The retained source child stays placed whenever the open
         // layer has any visible fraction (or while closed), so its list subtree survives the cover.
-        val cancel = stage.substringAfter("finally {").substringBefore("/**")
+        // The substring is limited to the edgeReturn modifier so the gesture finally is inspected
+        // on its own: the dispatcher delegate finally and the controller.end() tracking call live
+        // outside this modifier and must not appear in the cancel-branch exclusion (review
+        // 6477740900 item 1).
+        val edge = stage.substringAfter("private fun Modifier.edgeReturn(")
+        val cancel = edge.substringAfter("finally {").substringBefore("/**")
         assertTrue(cancel.contains("owner.finish(page, commit = false)"))
         assertFalse(cancel.contains("controller.end(") || cancel.contains("dispatcher.onBackPressed()"))
-        assertTrue(stage.contains("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)"))
+        // The commit branch reaches finish exactly once through the edge-back decision; the cancel
+        // branch above finishes with commit = false.
+        assertEquals(1, edge.split("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)").size - 1)
+        assertTrue(edge.contains("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)"))
         assertTrue(stage.contains("if (!open || (slide?.fraction ?: 0f) > 0f) child.place(0, 0)"))
 
         // The ChildPage toolbar reserves its touch-target height as a spacer while covered, so the
