@@ -327,7 +327,15 @@ private fun PrimaryContent(
                         SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
                     },
                 )
-                if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
+                // Keep the recovery chrome row's layout slot mounted while a notice exists, even
+                // when the Help/About detail covers the source: the weight(1f) settings body then
+                // keeps the same viewport height and its scroll range does not shrink and clamp the
+                // retained offset. The covered chrome stays non-operable instead of exiting the
+                // layout; the destination hit surface and LocalFront exclusion already shield it
+                // from pointer, focus and keyboard activation.
+                if (state.connectionNotice != null || state.migrationNotice != null) {
+                    ComposeHostChrome(state = state, onIntent = onIntent, operable = showRecovery)
+                }
             }
         } else {
             Column(
@@ -503,6 +511,7 @@ private fun ComposeHostChrome(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
+    operable: Boolean = true,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
@@ -515,10 +524,10 @@ private fun ComposeHostChrome(
             .padding(horizontal = tokens.spacing.page, vertical = if (secondary) tokens.spacing.page else 0.dp),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        HostRecovery(state, onIntent)
+        HostRecovery(state, onIntent, enabled = operable)
         OpenLessSemanticButton(
             label = MainUiCopy().text("返回原界面", "Return to original interface"),
-            state = OpenLessComponentState(),
+            state = OpenLessComponentState(enabled = operable),
             modifier = if (secondary) Modifier else Modifier.fillMaxWidth(),
             onClick = { onIntent(ComposeHostIntent.ReturnToViews) },
         )

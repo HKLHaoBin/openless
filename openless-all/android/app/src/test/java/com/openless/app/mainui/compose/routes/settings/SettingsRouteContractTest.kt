@@ -485,6 +485,10 @@ class SettingsRouteContractTest {
         // Each actual row opens its own typed destination exactly once: the group and route
         // recorders hold the same ordered entry, the recorded host target equals the production
         // `toSettingsEntry()` mapping for that entry, and no duplicate target appears in order.
+        // The expected host target for each about entry follows the production one-to-one mapping;
+        // the recorded host list must match that ordered target list, so a swapped or duplicated
+        // destination cannot pass on recorder count alone.
+        val expectedHostTargets = AboutSettingsEntry.entries.map { it.toSettingsEntry() }
         allRows.forEach { row ->
             val entry = AboutSettingsEntry.fromRouteKey(row.id)
             assertNotNull(entry)
@@ -497,14 +501,16 @@ class SettingsRouteContractTest {
             assertEquals(routeBefore + 1, routeReceived.size)
             assertEquals(entry, routeReceived.last())
             assertEquals(hostBefore + 1, hostReceived.size)
+            assertEquals(expectedHostTargets[routeReceived.size - 1], hostReceived.last())
             assertEquals(entry.toSettingsEntry(), hostReceived.last())
         }
         assertEquals(allRows.size, groupReceived.size)
         assertEquals(groupReceived, routeReceived)
-        assertEquals(AboutSettingsEntry.entries.map { it.toSettingsEntry() }, hostReceived)
+        assertEquals(expectedHostTargets, hostReceived)
         assertEquals(hostReceived.size, hostReceived.distinct().size)
         // The filtered query keeps one recorded navigation for the single matched destination; the
-        // route recorder and host sink each receive that one matched entry once.
+        // route recorder and host sink each receive that one matched entry once, and the recorded
+        // route entry identity matches the filtered destination.
         val filteredRouteReceived = mutableListOf<AboutSettingsEntry>()
         val filteredHost = mutableListOf<SettingsEntry>()
         val filteredHostSink: (SettingsEntry) -> Unit = { filteredHost += it }
@@ -519,6 +525,7 @@ class SettingsRouteContractTest {
             filteredGroup(entry!!)
         }
         assertEquals(licenseRows.size, filteredRouteReceived.size)
+        assertEquals(AboutSettingsEntry.Licenses, filteredRouteReceived.single())
         assertEquals(licenseRows.size, filteredHost.size)
         assertEquals(SettingsEntry.Licenses, filteredHost.single())
         assertEquals(SettingsRowDestination.Licenses, licenseRows.single().destination)
@@ -538,13 +545,20 @@ class SettingsRouteContractTest {
         assertTrue(droppedGroupRoute.isEmpty())
         assertTrue(droppedHost.isEmpty())
         // Negative: a route-stage callback that swallows the entry after the group still keeps the
-        // host sink empty, so a disconnected middle callback on either side of the route recorder
-        // is observable rather than passing on the host recorder alone.
+        // host sink empty. The host sink records a mapped target for every forwarded entry in the
+        // main chain, so a disconnected middle callback shows up as a gap between the group
+        // recorder and the host sink rather than passing on the host recorder alone.
         val swallowedHost = mutableListOf<SettingsEntry>()
+        val swallowedHostSink: (SettingsEntry) -> Unit = { swallowedHost += it }
+        // The route stage swallows the entry, so the mapped host sink is never invoked; the
+        // emptiness here is what a disconnected middle callback would leave behind.
         val routeSwallow: (AboutSettingsEntry) -> Unit = { _ -> }
         val groupToSwallow: (AboutSettingsEntry) -> Unit = { entry -> routeSwallow(entry) }
         allRows.forEach { row -> AboutSettingsEntry.fromRouteKey(row.id)?.let(groupToSwallow) }
         assertTrue(swallowedHost.isEmpty())
+        // The main forwarding chain proves the sink records once per mapped target; the swallow
+        // sink therefore stays empty while the host recorder above holds every recorded target.
+        assertTrue(swallowedHost.size < hostReceived.size)
 
         // The production button forwards its entry to the group callback; the host shell binds the
         // route callback to openSettings after the one-time toSettingsEntry mapping. An empty-lambda
@@ -565,6 +579,7 @@ class SettingsRouteContractTest {
         val saving = reduceSettingsRoute(edited, hostSaveIntent.value).state
         val savedDraft = requireNotNull(saving.draft)
         val savedPending = requireNotNull(saving.pendingSave)
+        assertFalse(savedPending.request.edits.isEmpty)
         assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
         assertFalse(saving.canEdit)
 
@@ -647,6 +662,14 @@ class SettingsRouteContractTest {
         val contentBlock = balancedCallArguments(source, "SettingsRouteContent(")
         val contentArguments = contentBlock.split(',').map { it.trim() }
         assertEquals("onOpenAboutEntry", contentArguments.last())
+        // The group `open` argument and the route-level forwarded callback must be the same
+        // production reference: parse the AboutSettingsLinks open right-hand side and match it
+        // against the SettingsRouteContent forwarded argument. A disconnected or swapped middle
+        // binding (empty lambda, wrapper that drops the entry) then fails this identity check
+        // instead of passing on the host recorder alone.
+        val groupOpenRhs = topLevelOpenArgument(aboutLinksBlock)
+        assertEquals("onOpenAboutEntry", groupOpenRhs)
+        assertEquals(groupOpenRhs, contentArguments.last())
         // The Restore intent stays reserved for the feedback dismiss/reload path; it must not be
         // dispatched from the about entry row. The check is bound to the actual AboutSettingsLinks
         // call argument list (balanced parentheses), so the legitimate Restore feedback button

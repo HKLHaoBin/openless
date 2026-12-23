@@ -398,17 +398,31 @@ class AssemblyContractTest {
 
         // The retained source keeps its SettingsRoute body and list state composed; the recovery
         // chrome mounts only while the source is foreground (showRecovery = primary && !fabMenuOpen),
-        // so a covered source never renders an operable background notice.
+        // so a covered source never renders an operable background notice. The style and history
+        // branches keep their foreground-only chrome mount; the settings branch reserves the
+        // chrome row slot behind the open Help/About detail.
         assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
         assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
-        // The settings root body occupies a weight(1f) row inside the retained Column; the recovery
-        // chrome mounts only while showRecovery is true. Covered-source scroll-offset restoration,
-        // last-row visibility and a non-zero retained offset are runtime layout and scroll-state
-        // properties: the app-layer scroll save/restore seam and a vendor list ScrollState held
-        // outside this editable module do not exist yet, and runtime viewport measurement and real
-        // button dispatch are not exercised in this JVM contract suite. They remain residual
-        // blockers and are not asserted as measured, visible or restored here (review 6471505605
-        // item 1).
+        val settingsBranch = shell.substringAfter("PrimaryRouteId.SETTINGS) {")
+        assertTrue(settingsBranch.contains("if (state.connectionNotice != null || state.migrationNotice != null)"))
+        assertTrue(settingsBranch.contains("ComposeHostChrome(state = state, onIntent = onIntent, operable = showRecovery)"))
+        // The covered chrome stays mounted so the weight(1f) settings body keeps the same viewport
+        // height; its actions are disabled through the component state rather than removed from
+        // the layout. HostRecovery forwards the enabled flag to its retry and dismiss buttons.
+        val recovery = source("host/HostRecovery")
+        val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
+        assertTrue(chrome.contains("operable: Boolean = true"))
+        assertTrue(chrome.contains("HostRecovery(state, onIntent, enabled = operable)"))
+        assertTrue(chrome.contains("OpenLessComponentState(enabled = operable)"))
+        assertTrue(recovery.contains("enabled: Boolean = true"))
+        assertTrue(recovery.contains("OpenLessComponentState(enabled = enabled)"))
+        // The settings root body occupies a weight(1f) row inside the retained Column. Last-row
+        // reachability, a retained non-zero offset, viewport-height measurement and covered-source
+        // scroll-offset restoration are runtime layout and scroll-state properties: the app-layer
+        // hoisted saveable ScrollState seam and a vendor list ScrollState held outside this editable
+        // module do not exist yet, and runtime viewport measurement and real button dispatch are not
+        // exercised in this JVM contract suite. They remain residual blockers and are not asserted as
+        // measured, visible or restored here (review 6471505605 item 1).
         assertTrue(shell.contains("modifier = Modifier.weight(1f),"))
 
         // Half-swipe cancellation and full commit are the two ShellLevel return branches. A cancel
