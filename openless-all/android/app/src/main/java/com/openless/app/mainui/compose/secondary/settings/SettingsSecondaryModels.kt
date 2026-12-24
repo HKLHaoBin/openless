@@ -129,6 +129,17 @@ internal fun DictusSnapLevel.localizedLabel(chinese: Boolean): String = if (chin
     DictusSnapLevel.HIGH -> "最高"
 } else label
 
+internal fun PipelineMode.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    PipelineMode.TRADITIONAL -> "传统流程"
+    PipelineMode.MULTIMODAL -> "多模态"
+} else label
+
+internal fun ProviderKind.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    ProviderKind.ASR -> "语音识别"
+    ProviderKind.LLM -> "语言模型"
+    ProviderKind.OMNI -> "多模态"
+} else label
+
 @Immutable
 data class ProviderUi(
     val id: String,

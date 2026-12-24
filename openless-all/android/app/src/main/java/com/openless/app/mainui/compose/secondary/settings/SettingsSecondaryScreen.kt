@@ -150,7 +150,7 @@ fun SettingsSecondaryScreen(
                 if (voiceMatches) VoiceSettingsSection(state, onIntent, chinese)
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent, chinese)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
-                    DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
+                    DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent, chinese)
                 }
             }
             Spacer(Modifier.height(tokens.spacing.dockClearance))
@@ -166,11 +166,12 @@ fun SettingsSecondaryScreen(
         when (val overlay = state.overlay) {
             SettingsSecondaryOverlay.None -> Unit
             SettingsSecondaryOverlay.CaptureMethodPortal -> CaptureMethodPortal(state.voice.captureMethod, onIntent, chinese)
-            is SettingsSecondaryOverlay.ProviderPickerPortal -> ProviderPickerPortal(overlay.draft, onIntent)
+            is SettingsSecondaryOverlay.ProviderPickerPortal -> ProviderPickerPortal(overlay.draft, onIntent, chinese)
             is SettingsSecondaryOverlay.ProviderConfiguration -> ProviderConfigurationSheet(
                 draft = overlay.draft,
                 validationPending = state.pendingCredentialValidation != null,
                 onIntent = onIntent,
+                chinese = chinese,
             )
         }
     }
@@ -425,21 +426,26 @@ private fun <T> SnapControl(
 private fun DeveloperSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Developer", SettingsSecondarySemantics.DEVELOPER_SECTION) {
+    SettingsSecondarySection(if (chinese) "开发者" else "Developer", SettingsSecondarySemantics.DEVELOPER_SECTION) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
             PipelineMode.entries.forEach { mode ->
                 OpenLessSemanticButton(
-                    label = mode.label,
-                    state = OpenLessComponentState(enabled = !state.isOverlayOpen, selected = state.pipeline == mode, contentDescription = "Pipeline: ${mode.label}"),
+                    label = mode.localizedLabel(chinese),
+                    state = OpenLessComponentState(
+                        enabled = !state.isOverlayOpen,
+                        selected = state.pipeline == mode,
+                        contentDescription = if (chinese) "流程：${mode.localizedLabel(chinese)}" else "Pipeline: ${mode.label}",
+                    ),
                     modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.PIPELINE}.${mode.stableId}"),
                     onClick = { onIntent(SettingsSecondaryIntent.SelectPipeline(mode)) },
                 )
             }
         }
         if (state.pipeline == PipelineMode.MULTIMODAL) {
-            BasicText("Multimodal providers", style = tokens.typography.subhead)
+            BasicText(if (chinese) "多模态提供商" else "Multimodal providers", style = tokens.typography.subhead)
         }
         Column(
             modifier = Modifier
@@ -449,12 +455,15 @@ private fun DeveloperSettingsSection(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             state.providers.forEach { provider ->
-                ProviderRow(provider, !state.isOverlayOpen, onIntent)
+                ProviderRow(provider, !state.isOverlayOpen, onIntent, chinese)
             }
         }
         OpenLessSemanticButton(
-            label = "+ Add provider",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Add provider"),
+            label = if (chinese) "+ 添加提供商" else "+ Add provider",
+            state = OpenLessComponentState(
+                enabled = !state.isOverlayOpen,
+                contentDescription = if (chinese) "添加提供商" else "Add provider",
+            ),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_CONFIG),
             onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(null)) },
         )
@@ -462,7 +471,7 @@ private fun DeveloperSettingsSection(
 }
 
 @Composable
-private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (SettingsSecondaryIntent) -> Unit) {
+private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (SettingsSecondaryIntent) -> Unit, chinese: Boolean) {
     val tokens = OpenLessTheme.tokens
     OpenLessGlassSurface(modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id))) {
         Row(
@@ -472,23 +481,37 @@ private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (Setti
         ) {
             Column(Modifier.weight(1f)) {
                 BasicText(provider.name, style = tokens.typography.body)
-                BasicText(if (provider.configured) "Configured" else "Not configured", style = tokens.typography.footnote)
+                BasicText(
+                    if (provider.configured) if (chinese) "已配置" else "Configured"
+                    else if (chinese) "未配置" else "Not configured",
+                    style = tokens.typography.footnote,
+                )
             }
             OpenLessSemanticButton(
-                label = if (provider.enabled) "On" else "Off",
-                state = OpenLessComponentState(enabled = enabled, selected = provider.enabled, contentDescription = "Toggle ${provider.name}"),
+                label = if (provider.enabled) if (chinese) "开启" else "On" else if (chinese) "关闭" else "Off",
+                state = OpenLessComponentState(
+                    enabled = enabled,
+                    selected = provider.enabled,
+                    contentDescription = if (chinese) "切换 ${provider.name}" else "Toggle ${provider.name}",
+                ),
                 modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)),
                 onClick = { onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id)) },
             )
             OpenLessSemanticButton(
-                label = "Configure",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Configure ${provider.name}"),
+                label = if (chinese) "配置" else "Configure",
+                state = OpenLessComponentState(
+                    enabled = enabled,
+                    contentDescription = if (chinese) "配置 ${provider.name}" else "Configure ${provider.name}",
+                ),
                 modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
                 onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
             )
             OpenLessSemanticButton(
-                label = "Delete",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Delete ${provider.name}"),
+                label = if (chinese) "删除" else "Delete",
+                state = OpenLessComponentState(
+                    enabled = enabled,
+                    contentDescription = if (chinese) "删除 ${provider.name}" else "Delete ${provider.name}",
+                ),
                 modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
                 onClick = { onIntent(SettingsSecondaryIntent.DeleteProvider(provider.id)) },
             )
@@ -528,7 +551,7 @@ private fun BoxScope.CaptureMethodPortal(
                 onClick = { onIntent(SettingsSecondaryIntent.SelectCaptureMethod(method)) },
             )
         }
-        CloseOverlayButton(onIntent)
+        CloseOverlayButton(onIntent, chinese)
     }
 }
 
@@ -536,18 +559,23 @@ private fun BoxScope.CaptureMethodPortal(
 private fun BoxScope.ProviderPickerPortal(
     draft: ProviderDraft,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER) {
-        BasicText("Choose provider", style = OpenLessTheme.tokens.typography.title)
+        BasicText(if (chinese) "选择提供商" else "Choose provider", style = OpenLessTheme.tokens.typography.title)
         ProviderKind.entries.forEach { kind ->
             OpenLessSemanticButton(
-                label = kind.label,
-                state = OpenLessComponentState(selected = draft.kind == kind, contentDescription = kind.label),
+                label = kind.localizedLabel(chinese),
+                state = OpenLessComponentState(selected = draft.kind == kind, contentDescription = kind.localizedLabel(chinese)),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onIntent(SettingsSecondaryIntent.SelectProviderKind(kind)) },
             )
         }
-        OpenLessSemanticButton("Cancel", modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CANCEL_PROVIDER_PICKER), onClick = { onIntent(SettingsSecondaryIntent.CancelProviderPicker) })
+        OpenLessSemanticButton(
+            if (chinese) "取消" else "Cancel",
+            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CANCEL_PROVIDER_PICKER),
+            onClick = { onIntent(SettingsSecondaryIntent.CancelProviderPicker) },
+        )
     }
 }
 
@@ -564,12 +592,13 @@ private fun BoxScope.ProviderConfigurationSheet(
     draft: ProviderDraft,
     validationPending: Boolean,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     var field by remember(draft.existingProviderId, draft.kind) { mutableStateOf<ProviderInput?>(null) }
     SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true) {
-        BasicText("Configure provider", style = OpenLessTheme.tokens.typography.title)
-        BasicText("Provider name", style = tokens.typography.footnote)
+        BasicText(if (chinese) "配置提供商" else "Configure provider", style = OpenLessTheme.tokens.typography.title)
+        BasicText(if (chinese) "提供商名称" else "Provider name", style = tokens.typography.footnote)
         BasicTextField(
             value = draft.name,
             onValueChange = { onIntent(SettingsSecondaryIntent.SetProviderName(it)) },
@@ -577,7 +606,7 @@ private fun BoxScope.ProviderConfigurationSheet(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Provider name" }.testTag(SettingsSecondarySemantics.PROVIDER_NAME).border(1.dp, OpenLessTheme.tokens.colors.outline, OpenLessTheme.tokens.shapes.control).padding(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
         )
-        BasicText("API key", style = tokens.typography.footnote)
+        BasicText(if (chinese) "API 密钥" else "API key", style = tokens.typography.footnote)
         BasicTextField(
             value = field?.text.orEmpty(),
             onValueChange = { input ->
@@ -594,8 +623,8 @@ private fun BoxScope.ProviderConfigurationSheet(
             visualTransformation = PasswordVisualTransformation(),
         )
         OpenLessSemanticButton(
-            label = "Provider type: ${draft.kind.label}",
-            state = OpenLessComponentState(contentDescription = "Choose provider type"),
+            label = if (chinese) "提供商类型：${draft.kind.localizedLabel(chinese)}" else "Provider type: ${draft.kind.label}",
+            state = OpenLessComponentState(contentDescription = if (chinese) "选择提供商类型" else "Choose provider type"),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_PICKER),
             onClick = { onIntent(SettingsSecondaryIntent.OpenProviderPicker) },
         )
@@ -609,13 +638,18 @@ private fun BoxScope.ProviderConfigurationSheet(
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OpenLessSemanticButton("Cancel", modifier = Modifier.weight(1f), onClick = { onIntent(SettingsSecondaryIntent.CloseOverlay) })
             OpenLessSemanticButton(
-                label = if (validationPending) "Validating…" else "Validate",
+                if (chinese) "取消" else "Cancel",
+                modifier = Modifier.weight(1f),
+                onClick = { onIntent(SettingsSecondaryIntent.CloseOverlay) },
+            )
+            OpenLessSemanticButton(
+                label = if (validationPending) if (chinese) "正在验证…" else "Validating…"
+                else if (chinese) "验证" else "Validate",
                 state = OpenLessComponentState(
                     enabled = !validationPending && draft.hasCurrentEdit(field?.edit),
                     busy = validationPending,
-                    contentDescription = "Validate provider credentials",
+                    contentDescription = if (chinese) "验证提供商凭据" else "Validate provider credentials",
                 ),
                 modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.PROVIDER_VALIDATE),
                 onClick = {
@@ -715,6 +749,10 @@ private fun BoxScope.SettingsToast(
 }
 
 @Composable
-private fun CloseOverlayButton(onIntent: (SettingsSecondaryIntent) -> Unit) {
-    OpenLessSemanticButton("Cancel", modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CLOSE_OVERLAY), onClick = { onIntent(SettingsSecondaryIntent.CloseOverlay) })
+private fun CloseOverlayButton(onIntent: (SettingsSecondaryIntent) -> Unit, chinese: Boolean) {
+    OpenLessSemanticButton(
+        if (chinese) "取消" else "Cancel",
+        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CLOSE_OVERLAY),
+        onClick = { onIntent(SettingsSecondaryIntent.CloseOverlay) },
+    )
 }
