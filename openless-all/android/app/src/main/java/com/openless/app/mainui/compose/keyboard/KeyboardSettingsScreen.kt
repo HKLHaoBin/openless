@@ -96,7 +96,9 @@ internal fun KeyboardSettingsScreen(
                     liveRegion = LiveRegionMode.Polite
                     error(accessibleError)
                 },
-                onClick = failedAction?.let { action -> { onIntent(action) } },
+                onClick = failedAction?.let { action ->
+                    { onIntent(KeyboardSettingsIntent.RetryFailedLaunch(action, failureEvent)) }
+                },
             )
         }
         // The global anti-repeat lock (`enabled = !busy`) stays on every row and this button

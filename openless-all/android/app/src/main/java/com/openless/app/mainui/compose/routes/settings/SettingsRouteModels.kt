@@ -133,7 +133,11 @@ fun settingsRouteSearchSections(
                     // the typing row data are unchanged.
                     // Review 6485727644 item 2: the manuscript adjacent phrase "keyboard 启用" is
                     // kept as a contiguous pair on this row; only this row's keyword data changes.
-                    keywords = "install enable keyboard 添加键盘 安装 启用 install keyboard 安装 keyboard keyboard 启用",
+                    // Review 6489390805 item 2: the full manuscript installation key
+                    // `添加键盘 安装 keyboard 启用` is retained as one contiguous substring so
+                    // the whole-phrase query reaches this row; English aliases and the shared
+                    // matching algorithm are unchanged.
+                    keywords = "install enable keyboard 添加键盘 安装 keyboard 启用 install keyboard 安装 keyboard keyboard 启用",
                     destination = SettingsRowDestination.Installation,
                 ),
                 SettingsRouteSearchRow(
@@ -158,7 +162,11 @@ fun settingsRouteSearchSections(
                     // Review 6485727644 item 2: the manuscript adjacent phrase "typing 默认布局" is
                     // kept as a contiguous pair on this row; other English and Chinese typing
                     // keywords and the installation row data are unchanged.
-                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 默认布局 全拼 英文 翻译输出 自动学习 词库同步 typing 默认布局",
+                    // Review 6489390805 item 2: the full manuscript typing key
+                    // `打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步` is kept
+                    // contiguous so the whole-phrase query reaches this row; English aliases and
+                    // the shared matching algorithm are unchanged.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
                     destination = SettingsRowDestination.Typing,
                 ),
             ),

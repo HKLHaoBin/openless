@@ -275,6 +275,26 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun currencySymbolIdentifierStartClassNameParsesAsForeignComponentWithoutMatching() {
+        // Review 6489390805 item 3: a currency symbol such as `€` (U+20AC) is a legal Java
+        // identifier start character. The foreign record `com.other.ime/.€Keyboard` must parse
+        // to Component (not Invalid) and reach the explicit Unavailable bucket, while the
+        // registered component still matches and a bad record stays Invalid.
+        val currencyStart = "com.other.ime/.€Keyboard"
+        val currencyParsed = parseRegisteredImeComponent(currencyStart)
+        assertTrue(currencyParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(currencyStart))
+
+        val current = "com.openless.app/.OpenLessImeService"
+        assertTrue(parseRegisteredImeComponent(current) is ImeComponentParseResult.Component)
+        assertTrue(matchesRegisteredImeComponent(current))
+
+        val badValue = "com.openless.app/"
+        assertTrue(parseRegisteredImeComponent(badValue) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(badValue))
+    }
+
+    @Test
     fun combiningMarkInClassNameParsesAsForeignComponentWhileCurrentAndBadValueKeepStatesSeparate() {
         // Review item 8: a combining mark such as U+0301 after `e` in `CaféService` is a valid
         // Java identifier continuation character although it is neither \p{L} nor \p{N}. The

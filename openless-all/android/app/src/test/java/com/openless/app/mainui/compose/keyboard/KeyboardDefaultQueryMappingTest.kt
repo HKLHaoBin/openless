@@ -346,6 +346,28 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun currencySymbolStartForeignImeReportsUnavailableAfterCancelRefresh() {
+        // Review 6489390805 item 3: a currency-symbol identifier start (`€`, U+20AC) in a
+        // foreign class name parses cleanly through the production queryDefault seam and reports
+        // Unavailable after the cancel/return refresh; the app record stays Available and the
+        // bad record stays Unknown.
+        val currencyStart = "com.other.ime/.€Keyboard"
+        setSecureDefault(currencyStart)
+        val beforeRefresh = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, beforeRefresh.keyboard.default)
+        assertEquals(AvailabilityState.Unknown, beforeRefresh.keyboard.enabled)
+
+        val refreshed = mappedDefaultState(port().queryDefault())
+        assertEquals(beforeRefresh.keyboard.default, refreshed.keyboard.default)
+        assertEquals(beforeRefresh.keyboard.enabled, refreshed.keyboard.enabled)
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+        setSecureDefault("com.openless.app/")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
     fun secureSettingsSecurityExceptionKeepsDefaultUnknownAndEnabledIndependent() {
         // Review item 4: the injected SecurityException goes through the production queryDefault
         // seam instead of a hand-built null record. The default slot maps to Unknown; the

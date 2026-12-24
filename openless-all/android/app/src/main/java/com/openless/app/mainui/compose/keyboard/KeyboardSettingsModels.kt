@@ -143,6 +143,17 @@ sealed interface KeyboardSettingsIntent {
 
     /** Clear the retained launch error after the user retries the portal. */
     data object ClearLaunchError : KeyboardSettingsIntent
+
+    /**
+     * Replay the retained failed entry. The retry row carries the original failed action
+     * together with the failure event it was bound to; the reducer only replays when that
+     * pair still matches the retained failure, so a stale press left over after the failure
+     * row was replaced by a newer failure neither changes state nor dispatches a command.
+     */
+    data class RetryFailedLaunch(
+        val failedAction: KeyboardSettingsIntent,
+        val failureEvent: Long,
+    ) : KeyboardSettingsIntent
 }
 
 /**
@@ -274,6 +285,22 @@ fun reduceKeyboardSettings(
                 pendingAction = intent,
             )
             KeyboardSettingsReduction(state.copy(keyboard = nextKeyboard), LAUNCH_EFFECTS[intent])
+        }
+    }
+
+    is KeyboardSettingsIntent.RetryFailedLaunch -> {
+        // Review 6489390805 item 1: the retry row replays the retained failure only when its
+        // action and failure event still match the latest retained failure. A stale press
+        // after the failure row was replaced by a newer failure leaves state untouched and
+        // emits no effect; a matching retry falls through to the retained action's normal
+        // guarded launch branch, so an ordinary fresh launch keeps its existing behavior.
+        val retained = state.keyboard
+        val matches = retained.failedAction == intent.failedAction &&
+            retained.failureEvent == intent.failureEvent
+        if (!matches) {
+            KeyboardSettingsReduction(state, null)
+        } else {
+            reduceKeyboardSettings(state, intent.failedAction)
         }
     }
 

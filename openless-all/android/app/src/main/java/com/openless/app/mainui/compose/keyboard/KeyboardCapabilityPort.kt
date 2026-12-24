@@ -205,7 +205,12 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
     // accepted as an identifier continuation character rather than split into an empty nesting
     // level. The `/` separator splits package from class; the `$` character inside a class
     // segment never acts as that separator.
-    val identifier = Regex("[\\p{L}\\p{N}_$][\\p{L}\\p{N}_\\p{M}$]*")
+    // Review 6489390805 item 3: the segment audit follows Java identifier start/part
+    // semantics, so a currency-symbol identifier start such as the `€` in `com.other.ime/.€Keyboard`
+    // is accepted instead of being rejected as a non-letter. `$` (nested/anonymous class
+    // separator), Unicode letters, digits, underscores and combining marks stay valid;
+    // empty segments, whitespace and illegal punctuation remain Invalid. The `/` separator
+    // splits package from class; the `$` character inside a class segment never acts as it.
     return body.split('.').all { dotSegment ->
         // Review 6485727644 item 1: a `$`-only class fragment (the framework-expanded short
         // class such as `com.other.ime/.$`) names a legal nested/anonymous inner class piece
@@ -213,8 +218,21 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
         // bucket. Empty segments, whitespace, punctuation, doubled dots and trailing dots
         // still fail the identifier match and stay Invalid; the package audit rejects `$`
         // separately.
-        dotSegment.isNotEmpty() && identifier.matches(dotSegment)
+        dotSegment.isNotEmpty() && validClassIdentifierSegment(dotSegment)
     }
+}
+
+/**
+ * Single class-name segment audit against Java identifier rules: the first character must
+ * be a Java identifier start (letter, underscore, `$`, or a currency symbol such as `€`),
+ * and every following character must be a Java identifier part. Empty segments and illegal
+ * punctuation/whitespace are rejected by the caller before this check; the package audit
+ * keeps `$` out of package segments.
+ */
+private fun validClassIdentifierSegment(segment: String): Boolean {
+    if (segment.isEmpty()) return false
+    if (!segment[0].isJavaIdentifierStart()) return false
+    return segment.substring(1).all { it.isJavaIdentifierPart() }
 }
 
 /**

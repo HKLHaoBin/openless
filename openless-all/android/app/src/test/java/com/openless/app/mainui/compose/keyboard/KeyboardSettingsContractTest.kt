@@ -148,6 +148,60 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun retryReplaysMatchingFailureOnlyAndIgnoresStalePressAfterReplacement() {
+        // Review 6489390805 item 1: the retry row carries the failed action and failure event.
+        // A matching retry replays the retained entry; a stale press left after the failure row
+        // was replaced by a newer failure changes no state and emits no effect.
+        val idle = keyboardState()
+        val failed = reduceKeyboardSettings(
+            idle,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "launch failed",
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, failed.state.keyboard.failedAction)
+        assertEquals(1L, failed.state.keyboard.failureEvent)
+
+        // Matching retry: the retained entry launches through its normal guarded branch.
+        val matchingRetry = reduceKeyboardSettings(
+            failed.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.OpenSystemSettings, 1L),
+        )
+        assertTrue(matchingRetry.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsIntent.OpenSystemSettings, matchingRetry.state.keyboard.pendingAction)
+        assertNull(matchingRetry.state.keyboard.launchError)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, matchingRetry.effect)
+
+        // Replace the retained failure with a newer, different-action failure (event 2).
+        val replaced = reduceKeyboardSettings(
+            matchingRetry.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "picker failed",
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, replaced.state.keyboard.failedAction)
+        assertEquals(2L, replaced.state.keyboard.failureEvent)
+
+        // Stale retry bound to the older action/event: no state change, no command effect.
+        val staleRetry = reduceKeyboardSettings(
+            replaced.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.OpenSystemSettings, 1L),
+        )
+        assertEquals(replaced.state.keyboard, staleRetry.state.keyboard)
+        assertNull(staleRetry.effect)
+
+        // A mismatched event for the same action is likewise ignored.
+        val wrongEvent = reduceKeyboardSettings(
+            replaced.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.ChooseDefaultKeyboard, 1L),
+        )
+        assertEquals(replaced.state.keyboard, wrongEvent.state.keyboard)
+        assertNull(wrongEvent.effect)
+    }
+
+    @Test
     fun repeatedConsecutiveFailuresAdvanceFailureEventDespiteIdenticalMessageAndAction() {
         // Same entry failing twice settles to the same message and failed action; the event
         // number must still advance each time so the destination scroll/announce effect
