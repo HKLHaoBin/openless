@@ -338,6 +338,11 @@ class ComposeMainHost(
 
     fun onStop() {
         if (!started) return
+        // The focus-handled marker belongs to a single launch/return cycle. Once the Activity
+        // actually stops it must be cleared: a later independent foreground wake after
+        // onStop/onStart reaches onResume as a plain refresh instead of reusing the stale
+        // marker from the previous focus-only return.
+        portalReturnFocusHandled = false
         val restorationFailure = captureTrustedActiveRestoration()
         started = false
         try {

@@ -378,6 +378,48 @@ class ComposeMainHostKeyboardReturnTest {
     }
 
     @Test
+    fun focusOnlyReturnMarkerIsClearedOnStopSoNextIndependentResumeRefreshesOnce() {
+        // Review 6498022835: after a focus-only return arms [ComposeMainHost.portalReturnFocusHandled],
+        // the marker must not survive a real Activity stop. Simulate focus settling the portal
+        // return, then onStop/onStart, then the next onResume: that independent wake must dispatch a
+        // plain Refresh and query enabled/default/preference exactly once each, instead of reusing
+        // the stale marker and skipping the refresh.
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.OpenSystemSettings to true)
+            enabledState = AvailabilityState.Available
+            defaultState = AvailabilityState.Unavailable
+        }
+        val host = newHost(port)
+        try {
+            host.onStart()
+            launch(host, KeyboardSettingsIntent.OpenSystemSettings)
+            assertTrue(host.state.keyboard.keyboard.openingSystemSettings)
+
+            host.onWindowFocusReturned()
+            assertFalse(host.state.keyboard.keyboard.openingSystemSettings)
+
+            // The Activity backgrounds and comes back independently: stop clears the per-cycle marker,
+            // and start opens a fresh lifecycle cycle.
+            host.onStop()
+            host.onStart()
+
+            val enabledBeforeWake = port.enabledQueryCount
+            val defaultBeforeWake = port.defaultQueryCount
+            val preferenceBeforeWake = port.preferenceQueryCount
+            host.onReturnToForeground()
+
+            val woken = host.state.keyboard.keyboard
+            assertFalse(woken.openingSystemSettings)
+            assertNull(woken.pendingAction)
+            assertEquals("stop/start clears stale focus marker; resume refreshes enabled once", 1, port.enabledQueryCount - enabledBeforeWake)
+            assertEquals("stop/start clears stale focus marker; resume refreshes default once", 1, port.defaultQueryCount - defaultBeforeWake)
+            assertEquals("stop/start clears stale focus marker; resume refreshes preferences once", 1, port.preferenceQueryCount - preferenceBeforeWake)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
     fun failedLaunchClearsBusyImmediatelyAndKeepsTheFailureRecord() {
         val port = FakeKeyboardPort().apply {
             openedByIntent = mapOf(KeyboardSettingsIntent.ChooseDefaultKeyboard to false)
