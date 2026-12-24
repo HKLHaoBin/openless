@@ -204,6 +204,7 @@ internal fun SecondarySettings(
                 query = query,
                 onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
                 onIntent = ::send,
+                chinese = chinese,
                 modifier = Modifier.weight(1f),
             )
         }

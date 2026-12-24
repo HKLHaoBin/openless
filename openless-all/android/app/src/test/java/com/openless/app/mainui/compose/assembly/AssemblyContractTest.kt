@@ -422,6 +422,7 @@ class AssemblyContractTest {
         assertFalse(linksCall.contains("languageTag = null"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))
+        assertTrue(settings.contains("chinese = chinese,"))
         assertTrue(settings.contains("SettingsSecondaryIntent.CredentialValidationCompleted("))
         assertTrue(settings.contains("request.requestId, request.draft"))
         assertTrue(settings.contains("SettingsSecondaryCredentialOutcome.Rejected("))

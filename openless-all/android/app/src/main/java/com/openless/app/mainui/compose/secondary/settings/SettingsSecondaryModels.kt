@@ -103,6 +103,32 @@ enum class ProviderKind(val stableId: String, val label: String) {
     OMNI("omni", "Multimodal"),
 }
 
+// Display-only localized labels. The stable English `label` stays the search-match
+// keyword source; localization never touches matcher input or section identity.
+internal fun VoiceEngine.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    VoiceEngine.SYSTEM -> "系统语音"
+    VoiceEngine.DICTUS -> "DictusEngine"
+    VoiceEngine.WHISPER -> "Whisper"
+} else label
+
+internal fun CaptureMethod.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    CaptureMethod.HOLD_TO_SPEAK -> "按住说话"
+    CaptureMethod.TAP_TO_TOGGLE -> "点按切换"
+    CaptureMethod.AUTOMATIC -> "自动"
+} else label
+
+internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    DictusVoiceButtonPosition.LEFT -> "左"
+    DictusVoiceButtonPosition.RIGHT -> "右"
+} else label
+
+internal fun DictusSnapLevel.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    DictusSnapLevel.LOW -> "低"
+    DictusSnapLevel.MEDIUM_LOW -> "中"
+    DictusSnapLevel.MEDIUM_HIGH -> "高"
+    DictusSnapLevel.HIGH -> "最高"
+} else label
+
 @Immutable
 data class ProviderUi(
     val id: String,

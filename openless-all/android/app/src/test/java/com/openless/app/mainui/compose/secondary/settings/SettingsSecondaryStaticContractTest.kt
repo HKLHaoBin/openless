@@ -263,7 +263,7 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val keyboard = screen.substringAfter("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
             .substringBefore("val developerMatches")
-        assertTrue(screen.contains("BasicText(VOICE_BUTTON_POSITION_LABEL,"))
+        assertTrue(screen.contains("val title = if (chinese) \"语音按钮位置\" else VOICE_BUTTON_POSITION_LABEL"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
         assertTrue(keyboard.contains("DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
@@ -391,6 +391,52 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(prefix.contains("repeat(maxCodePoints)"))
         assertTrue(models.contains("value?.takeCodePoints(SETTINGS_SECONDARY_MAX_VALIDATION_MESSAGE_CODE_POINTS)?.takeUnless { it.isBlank() }"))
         assertTrue(models.contains("return boundedCompletedModelCheckMessage(value) ?: fallback"))
+    }
+
+    @Test
+    fun secondaryScreenReceivesEffectiveLanguageAndLocalizesVoiceKeyboardCopy() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+        val assembly = root.resolve("../assembly/SecondarySettings.kt").readText()
+
+        // The resolved preview language reaches the actual screen, not only the
+        // unavailable outer destination.
+        assertTrue(assembly.contains("chinese = chinese,"))
+        assertTrue(screen.contains("chinese: Boolean,"))
+
+        // Screen title and search placeholder / accessibility description bilingual.
+        assertTrue(screen.contains("if (chinese) \"设置\" else \"Settings\""))
+        assertTrue(screen.contains("if (chinese) \"搜索设置\" else \"Search settings\""))
+
+        // Voice section: section title, engine, model, microphone and capture labels
+        // together with their accessibility descriptions.
+        listOf(
+            "语音", "语音引擎",
+            "正在检查模型…", "重试模型检查", "模型就绪", "模型不可用", "检查模型",
+            "检查语音模型", "麦克风权限", "请求麦克风权限", "采集：", "采集方式",
+        ).forEach { assertTrue("Voice copy missing: $it", screen.contains(it)) }
+
+        // Keyboard section: title, height, button position, vibration, volume and reset.
+        listOf(
+            "键盘", "键盘高度", "语音按钮位置", "震动", "音量", "重置键盘", "重置键盘设置",
+        ).forEach { assertTrue("Keyboard copy missing: $it", screen.contains(it)) }
+
+        // Display-only localized enum labels live in the models helpers; the stable
+        // English label stays the search match keyword source, so section filtering and
+        // provider matching are untouched.
+        listOf(
+            "系统语音", "按住说话", "点按切换", "自动", "左", "右", "低", "中", "高", "最高",
+        ).forEach { assertTrue("Localized enum label missing: $it", models.contains(it)) }
+        assertTrue(models.contains("internal fun VoiceEngine.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun CaptureMethod.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun DictusSnapLevel.localizedLabel(chinese: Boolean)"))
+        assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
+        assertEquals(
+            listOf("left", "right"),
+            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
+        )
     }
 
     private fun locateSettingsRoot(): Path {

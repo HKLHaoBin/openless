@@ -59,6 +59,7 @@ fun SettingsSecondaryScreen(
     query: String = "",
     onQueryChange: (String) -> Unit = {},
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -129,14 +130,14 @@ fun SettingsSecondaryScreen(
                     if (state.isOverlayOpen) invisibleToUser()
                 },
         ) {
-            BasicText("Settings", style = tokens.typography.largeTitle)
+            BasicText(if (chinese) "设置" else "Settings", style = tokens.typography.largeTitle)
             OpenLessSearchField(
                 query = boundedQuery,
                 onQueryChange = {
                     if (!state.isOverlayOpen) onQueryChange(it.takeCodePoints(SETTINGS_SECONDARY_MAX_QUERY_CODE_POINTS))
                 },
-                placeholder = "Search settings",
-                contentDescription = "Search settings",
+                placeholder = if (chinese) "搜索设置" else "Search settings",
+                contentDescription = if (chinese) "搜索设置" else "Search settings",
                 modifier = Modifier.padding(vertical = tokens.spacing.card),
                 enabled = !state.isOverlayOpen,
             )
@@ -146,8 +147,8 @@ fun SettingsSecondaryScreen(
                     .verticalScroll(rememberScrollState(), enabled = !state.isOverlayOpen),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
             ) {
-                if (voiceMatches) VoiceSettingsSection(state, onIntent)
-                if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
+                if (voiceMatches) VoiceSettingsSection(state, onIntent, chinese)
+                if (keyboardMatches) KeyboardSettingsSection(state, onIntent, chinese)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
                     DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
                 }
@@ -164,7 +165,7 @@ fun SettingsSecondaryScreen(
         }
         when (val overlay = state.overlay) {
             SettingsSecondaryOverlay.None -> Unit
-            SettingsSecondaryOverlay.CaptureMethodPortal -> CaptureMethodPortal(state.voice.captureMethod, onIntent)
+            SettingsSecondaryOverlay.CaptureMethodPortal -> CaptureMethodPortal(state.voice.captureMethod, onIntent, chinese)
             is SettingsSecondaryOverlay.ProviderPickerPortal -> ProviderPickerPortal(overlay.draft, onIntent)
             is SettingsSecondaryOverlay.ProviderConfiguration -> ProviderConfigurationSheet(
                 draft = overlay.draft,
@@ -179,18 +180,23 @@ fun SettingsSecondaryScreen(
 private fun VoiceSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Voice", SettingsSecondarySemantics.VOICE_SECTION) {
-        BasicText("Voice engine", style = tokens.typography.subhead)
+    SettingsSecondarySection(if (chinese) "语音" else "Voice", SettingsSecondarySemantics.VOICE_SECTION) {
+        BasicText(if (chinese) "语音引擎" else "Voice engine", style = tokens.typography.subhead)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
             VoiceEngine.entries.forEach { engine ->
                 OpenLessSemanticButton(
-                    label = engine.label,
+                    label = engine.localizedLabel(chinese),
                     state = OpenLessComponentState(
                         enabled = !state.isOverlayOpen,
                         selected = state.voice.engine == engine,
-                        contentDescription = "Voice engine: ${engine.label}",
+                        contentDescription = if (chinese) {
+                            "语音引擎：${engine.localizedLabel(chinese)}"
+                        } else {
+                            "Voice engine: ${engine.label}"
+                        },
                     ),
                     modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.ENGINE}.${engine.stableId}"),
                     onClick = { onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine)) },
@@ -203,31 +209,45 @@ private fun VoiceSettingsSection(
         ) {
             OpenLessSemanticButton(
                 label = when {
-                    state.voice.model.checking -> "Checking model…"
-                    state.voice.model.retryableFailure -> "Retry model check"
-                    state.voice.model.available -> "Model ready"
-                    state.voice.model.checked -> "Model unavailable"
-                    else -> "Check model"
+                    state.voice.model.checking -> if (chinese) "正在检查模型…" else "Checking model…"
+                    state.voice.model.retryableFailure -> if (chinese) "重试模型检查" else "Retry model check"
+                    state.voice.model.available -> if (chinese) "模型就绪" else "Model ready"
+                    state.voice.model.checked -> if (chinese) "模型不可用" else "Model unavailable"
+                    else -> if (chinese) "检查模型" else "Check model"
                 },
                 state = OpenLessComponentState(
                     enabled = !state.isOverlayOpen,
                     busy = state.voice.model.checking,
-                    contentDescription = if (state.voice.model.retryableFailure) "Retry model check" else "Check voice model",
+                    contentDescription = if (state.voice.model.retryableFailure) {
+                        if (chinese) "重试模型检查" else "Retry model check"
+                    } else {
+                        if (chinese) "检查语音模型" else "Check voice model"
+                    },
                     stateDescription = state.voice.model.message,
                 ),
                 modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK),
                 onClick = { onIntent(SettingsSecondaryIntent.CheckVoiceModel) },
             )
             OpenLessSemanticButton(
-                label = "Microphone permission",
-                state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Request microphone permission"),
+                label = if (chinese) "麦克风权限" else "Microphone permission",
+                state = OpenLessComponentState(
+                    enabled = !state.isOverlayOpen,
+                    contentDescription = if (chinese) "请求麦克风权限" else "Request microphone permission",
+                ),
                 modifier = Modifier.testTag(SettingsSecondarySemantics.MICROPHONE_PERMISSION),
                 onClick = { onIntent(SettingsSecondaryIntent.RequestMicrophonePermission) },
             )
         }
         OpenLessSemanticButton(
-            label = "Capture: ${state.voice.captureMethod.label}",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Capture method"),
+            label = if (chinese) {
+                "采集：${state.voice.captureMethod.localizedLabel(chinese)}"
+            } else {
+                "Capture: ${state.voice.captureMethod.label}"
+            },
+            state = OpenLessComponentState(
+                enabled = !state.isOverlayOpen,
+                contentDescription = if (chinese) "采集方式" else "Capture method",
+            ),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CAPTURE_METHOD),
             onClick = { onIntent(SettingsSecondaryIntent.OpenCaptureMethodPortal) },
         )
@@ -238,25 +258,51 @@ private fun VoiceSettingsSection(
 private fun KeyboardSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Keyboard", SettingsSecondarySemantics.KEYBOARD_SECTION) {
-        DictusKeyboardPreview(state.keyboard, Modifier.testTag(SettingsSecondarySemantics.DICTUS_PREVIEW))
-        SnapControl("Keyboard height", state.keyboard.height, SettingsSecondarySemantics.KEYBOARD_HEIGHT, enabled = !state.isOverlayOpen) {
+    SettingsSecondarySection(if (chinese) "键盘" else "Keyboard", SettingsSecondarySemantics.KEYBOARD_SECTION) {
+        DictusKeyboardPreview(state.keyboard, Modifier.testTag(SettingsSecondarySemantics.DICTUS_PREVIEW), chinese)
+        SnapControl(
+            if (chinese) "键盘高度" else "Keyboard height",
+            state.keyboard.height,
+            SettingsSecondarySemantics.KEYBOARD_HEIGHT,
+            enabled = !state.isOverlayOpen,
+            chinese = chinese,
+        ) {
             onIntent(SettingsSecondaryIntent.SetKeyboardHeight(it))
         }
-        VoiceButtonPositionControl(state.keyboard.voiceButtonPosition, enabled = !state.isOverlayOpen) {
+        VoiceButtonPositionControl(
+            state.keyboard.voiceButtonPosition,
+            enabled = !state.isOverlayOpen,
+            chinese = chinese,
+        ) {
             onIntent(SettingsSecondaryIntent.SetVoiceButtonPosition(it))
         }
-        SnapControl("Vibration", state.keyboard.vibration, SettingsSecondarySemantics.VIBRATION, enabled = !state.isOverlayOpen) {
+        SnapControl(
+            if (chinese) "震动" else "Vibration",
+            state.keyboard.vibration,
+            SettingsSecondarySemantics.VIBRATION,
+            enabled = !state.isOverlayOpen,
+            chinese = chinese,
+        ) {
             onIntent(SettingsSecondaryIntent.SetVibration(it))
         }
-        SnapControl("Volume", state.keyboard.volume, SettingsSecondarySemantics.VOLUME, enabled = !state.isOverlayOpen) {
+        SnapControl(
+            if (chinese) "音量" else "Volume",
+            state.keyboard.volume,
+            SettingsSecondarySemantics.VOLUME,
+            enabled = !state.isOverlayOpen,
+            chinese = chinese,
+        ) {
             onIntent(SettingsSecondaryIntent.SetVolume(it))
         }
         OpenLessSemanticButton(
-            label = "Reset keyboard",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Reset keyboard settings"),
+            label = if (chinese) "重置键盘" else "Reset keyboard",
+            state = OpenLessComponentState(
+                enabled = !state.isOverlayOpen,
+                contentDescription = if (chinese) "重置键盘设置" else "Reset keyboard settings",
+            ),
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.KEYBOARD_RESET),
             onClick = { onIntent(SettingsSecondaryIntent.ResetKeyboard) },
         )
@@ -264,12 +310,16 @@ private fun KeyboardSettingsSection(
 }
 
 @Composable
-private fun DictusKeyboardPreview(state: KeyboardSettingsState, modifier: Modifier = Modifier) {
+private fun DictusKeyboardPreview(
+    state: KeyboardSettingsState,
+    modifier: Modifier = Modifier,
+    chinese: Boolean,
+) {
     val tokens = OpenLessTheme.tokens
     val height = state.height.previewHeightDp.dp
     OpenLessGlassSurface(
         modifier = modifier.fillMaxWidth().height(height),
-        contentDescription = "DictusEngine keyboard preview",
+        contentDescription = if (chinese) "DictusEngine 键盘预览" else "DictusEngine keyboard preview",
     ) {
         Column(Modifier.fillMaxSize().padding(tokens.spacing.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -303,22 +353,28 @@ private fun DictusMicrophoneIcon() {
 private fun VoiceButtonPositionControl(
     value: DictusVoiceButtonPosition,
     enabled: Boolean,
+    chinese: Boolean,
     onSelected: (DictusVoiceButtonPosition) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
+    val title = if (chinese) "语音按钮位置" else VOICE_BUTTON_POSITION_LABEL
     Column(
         Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_BUTTON_POSITION),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BasicText(VOICE_BUTTON_POSITION_LABEL, style = tokens.typography.body)
+        BasicText(title, style = tokens.typography.body)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DictusVoiceButtonPosition.entries.forEach { position ->
                 OpenLessSemanticButton(
-                    label = position.label,
+                    label = position.localizedLabel(chinese),
                     state = OpenLessComponentState(
                         enabled = enabled,
                         selected = value == position,
-                        contentDescription = "$VOICE_BUTTON_POSITION_LABEL: ${position.label}",
+                        contentDescription = if (chinese) {
+                            "$title: ${position.localizedLabel(chinese)}"
+                        } else {
+                            "$VOICE_BUTTON_POSITION_LABEL: ${position.label}"
+                        },
                     ),
                     modifier = Modifier.weight(1f),
                     onClick = { onSelected(position) },
@@ -334,6 +390,7 @@ private fun <T> SnapControl(
     value: T,
     tag: String,
     enabled: Boolean,
+    chinese: Boolean,
     onSelected: (DictusSnapLevel) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -345,13 +402,17 @@ private fun <T> SnapControl(
     Column(Modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             BasicText(label, style = tokens.typography.body)
-            BasicText(selected.label, style = tokens.typography.footnote)
+            BasicText(selected.localizedLabel(chinese), style = tokens.typography.footnote)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DictusSnapLevel.entries.forEach { level ->
                 OpenLessSemanticButton(
-                    label = level.label,
-                    state = OpenLessComponentState(enabled = enabled, selected = selected == level, contentDescription = "$label: ${level.label}"),
+                    label = level.localizedLabel(chinese),
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        selected = selected == level,
+                        contentDescription = if (chinese) "$label: ${level.localizedLabel(chinese)}" else "$label: ${level.label}",
+                    ),
                     modifier = Modifier.weight(1f),
                     onClick = { onSelected(level) },
                 )
@@ -449,13 +510,20 @@ private fun SettingsSecondarySection(title: String, tag: String, content: @Compo
 }
 
 @Composable
-private fun BoxScope.CaptureMethodPortal(current: CaptureMethod, onIntent: (SettingsSecondaryIntent) -> Unit) {
+private fun BoxScope.CaptureMethodPortal(
+    current: CaptureMethod,
+    onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
+) {
     SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL) {
-        BasicText("Capture method", style = OpenLessTheme.tokens.typography.title)
+        BasicText(if (chinese) "采集方式" else "Capture method", style = OpenLessTheme.tokens.typography.title)
         CaptureMethod.entries.forEach { method ->
             OpenLessSemanticButton(
-                label = method.label,
-                state = OpenLessComponentState(selected = method == current, contentDescription = method.label),
+                label = method.localizedLabel(chinese),
+                state = OpenLessComponentState(
+                    selected = method == current,
+                    contentDescription = method.localizedLabel(chinese),
+                ),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onIntent(SettingsSecondaryIntent.SelectCaptureMethod(method)) },
             )
