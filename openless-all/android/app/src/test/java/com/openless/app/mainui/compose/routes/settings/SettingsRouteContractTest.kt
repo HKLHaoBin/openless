@@ -1029,7 +1029,9 @@ class SettingsRouteContractTest {
         // visible release version comes from the packaged BuildConfig in the About entry list.
         assertFalse(source.contains("SettingsRouteSemantics.VERSION"))
         assertFalse(source.contains(".testTag(SettingsRouteSemantics.VERSION)"))
+    }
 
+    @Test
     fun settingsRowLabelsAreLocalizedAndAccessibleNameDoesNotLeakEnumIdentity() {
         // Review item 3: the visible row title follows the UI locale while the internal row id
         // and destination stay unchanged. The accessible name must name the stable destination
