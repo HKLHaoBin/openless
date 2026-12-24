@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
@@ -119,7 +120,16 @@ internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String
 }
 
 @Composable
-internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
+internal fun SettingsLinks(
+    open: (SettingsEntry) -> Unit,
+    history: () -> Unit,
+    languageTag: String? = null,
+) {
+    // The selected preview language owns the link labels; an unset preview defers
+    // to the system locale instead of pinning English. The upstream entry title and
+    // history title helpers already resolve the bilingual row labels; the tag here
+    // threads the preview locale through to the assembly call site.
+    val chinese = openlessIsChinese(languageTag)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->

@@ -293,7 +293,13 @@ class AssemblyContractTest {
         val switch = shell.substringAfter("private fun ComposeMochiShellContent(").substringBefore("private fun PrimaryContent(")
         assertTrue(switch.substringBefore("when {").contains("val wordList = rememberSaveableStateHolder()"))
         assertTrue(switch.contains("VocabularyPage(state, entry, refresh) { words = null; refresh() }"))
-        assertTrue(switch.substringAfter("PrimaryBack(state, onIntent)").contains("{ preferences = it }, wordList)"))
+        // PrimaryContent receives the openSettings callback as its own named argument;
+        // the wordList holder follows it, then the appearance preview and its change
+        // callback. Parse the real call arguments instead of a stale collapsed form.
+        val primaryCall = switch.substringAfter("PrimaryBack(state, onIntent)").substringAfter("PrimaryContent(")
+        assertTrue(primaryCall.contains("{ preferences = it },"))
+        assertTrue(primaryCall.contains("wordList,"))
+        assertTrue(primaryCall.contains("appearancePreview.value,"))
         val words = shell.substringAfter("PrimaryRouteId.VOCABULARY -> key(").substringBefore("GlobalDockAndFab(")
         assertTrue(words.contains("val placeholder = state.bridge.vocabularyLoading"))
         assertTrue(words.contains("initialScrollPosition = initial"))
@@ -316,7 +322,7 @@ class AssemblyContractTest {
         assertTrue(frame.contains("if (first != start || last != end) historyList.removeState(\"history\")"))
         assertTrue(frame.substringAfter("ShellLevel(open = editing && idle, push = true, source = {").substringAfter("key(start, end) {")
             .contains("historyList.SaveableStateProvider(\"history\") { content(records, send) }"))
-        val secondary = switch.substringAfter("ComposeHostFallbackNotice(state, onIntent, Modifier.fillMaxSize()) {", "")
+        val secondary = switch.substringAfter("ComposeHostFallbackNotice(", "")
             .substringBefore("return@Box", "")
         assertTrue(secondary.contains("HistoryFrame("))
         assertTrue(secondary.substringAfter("HistoryFrame(").contains("HistorySecondaryScreen("))
@@ -352,8 +358,27 @@ class AssemblyContractTest {
         val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
         val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
         assertTrue(guard in 0 until chrome.indexOf("Column("))
-        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
-        assertTrue(shell.contains("if (!covered) ComposeHostChrome(state, onIntent, secondary = true)"))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, languageTag = languageTag, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
+        assertTrue(chrome.contains("languageTag = languageTag"))
+        // The fallback notice only mounts the recovery chrome while it is not covered
+        // by the open history sheet; the occlusion guard is checked on this call site
+        // itself, not via a whole-file language string that would match other callers.
+        val fallback = shell.substringAfter("private fun ComposeHostFallbackNotice(", "")
+            .substringBefore("private fun ComposeMochiShellContent(", "")
+        assertTrue(fallback.contains("if (!covered) ComposeHostChrome("))
+        val fallbackChromeCall = fallback.substringAfter("if (!covered) ComposeHostChrome(", "")
+        assertTrue(fallbackChromeCall.contains("languageTag = languageTag"))
+        assertFalse(fallbackChromeCall.contains("languageTag = null"))
+        // The fallback notice threads the preview language tag through to its chrome,
+        // so a history secondary page recovery prompt follows the preview language.
+        // Check the actual ComposeMochiShellContent call site instead of a whole-file
+        // match: another caller's `languageTag` argument must not satisfy this guard.
+        val shellContent = shell.substringAfter("private fun ComposeMochiShellContent(")
+            .substringBefore("private fun PrimaryContent(")
+        val fallbackNoticeCall = shellContent.substringAfter("ComposeHostFallbackNotice(", "")
+            .substringBefore(") {", "")
+        assertTrue(fallbackNoticeCall.contains("languageTag = appearancePreview.value.languageTag,"))
+        assertFalse(fallbackNoticeCall.contains("languageTag = null"))
         // Review 6461745257 item 3 / review 6466396432 item 2: a retained source layer keeps
         // composition and list state, but its recovery notice chrome stays gated on the foreground
         // `primary` flag; the covered source must not render an interactive notice. The source
@@ -506,7 +531,10 @@ class AssemblyContractTest {
         assertTrue(primary.contains("modifier.focusRequester(targets[index])"))
         assertTrue(primary.contains(".focusProperties { fabTraversal(targets, index) }"))
         val routeFab = portal.substringAfter("FabAction(").substringBefore(") {")
-        assertTrue(routeFab.contains("label = label,"))
+        // The FAB label is localized per route before the call; the named argument
+        // passes `localizedLabel`, not the raw `label` parameter. Verify the real
+        // named argument while keeping the targets/index wiring assertions.
+        assertTrue(routeFab.contains("label = localizedLabel,"))
         assertTrue(routeFab.contains("targets = targets,"))
         assertTrue(routeFab.contains("index = index,"))
         assertTrue(portal.contains("FabAction(accessibilityLabels.closeFab, targets, targets.lastIndex)"))
@@ -539,9 +567,26 @@ class AssemblyContractTest {
         assertTrue(shell.contains("openEntry = { entry -> openSettings(entry) }"))
         assertTrue(shell.contains("onShortcut = { destination -> openSettings(settingsEntryForShortcut(destination)) }"))
 
+        // SecondarySettings and SettingsLinks pass the return/close callbacks and the
+        // preview language tag by name; parse the balanced call argument block instead
+        // of a newline-paren cut that can run past an indented closing paren and match
+        // the following ComposeHostChrome call.
+        val settingsSectionCall = callArguments(shell, "SecondarySettings(")
+        assertTrue(settingsSectionCall.contains("section,"))
+        assertTrue(settingsSectionCall.contains("{ onIntent(ComposeHostIntent.ReturnToViews) }"))
+        assertTrue(settingsSectionCall.contains("close = { preferences = null }"))
+        assertTrue(settingsSectionCall.contains("languageTag = appearancePreview.value.languageTag,"))
+        assertFalse(settingsSectionCall.contains("languageTag = null"))
+        val linksCall = callArguments(shell, "SettingsLinks(")
+        assertTrue(linksCall.contains("openSettings,"))
+        assertTrue(linksCall.contains("{ onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }"))
+        assertTrue(linksCall.contains("languageTag = appearancePreview.languageTag,"))
+        assertFalse(linksCall.contains("languageTag = null"))
+
         assertTrue(source("assembly/SettingsLinks").contains("settingsEntryForRowDestination"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))
+        assertTrue(settings.contains("chinese = chinese,"))
         assertTrue(settings.contains("SettingsSecondaryIntent.CredentialValidationCompleted("))
         assertTrue(settings.contains("request.requestId, request.draft"))
         assertTrue(settings.contains("SettingsSecondaryCredentialOutcome.Rejected("))
@@ -629,5 +674,22 @@ class AssemblyContractTest {
         } finally {
             Locale.setDefault(previousDefault)
         }
+    }
+
+    private fun callArguments(source: String, marker: String): String {
+        val markerStart = source.indexOf(marker)
+        require(markerStart >= 0) { "Missing call marker: $marker" }
+        val paren = source.indexOf('(', markerStart)
+        var depth = 0
+        for (index in paren until source.length) {
+            when (source[index]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return source.substring(paren + 1, index)
+                }
+            }
+        }
+        return source.substring(paren + 1)
     }
 }

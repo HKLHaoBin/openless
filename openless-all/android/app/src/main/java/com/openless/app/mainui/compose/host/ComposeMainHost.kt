@@ -55,6 +55,9 @@ import com.openless.app.mainui.core.NativeUiGateway
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 
+/** Marker stored in [ComposeHostState.migrationNotice]; the bilingual body is resolved at render time. */
+internal const val MIGRATION_NOTICE_FLAG = "migration-notice:voice-edit"
+
 sealed interface ComposeHostIntent {
     data object Retry : ComposeHostIntent
     data object ReturnToViews : ComposeHostIntent
@@ -259,6 +262,12 @@ class ComposeMainHost(
      */
     private var portalReturnFocusHandled = false
     private var historyRouteInstance = initialHistoryRestoration.routeInstance
+    // Generation of the settings read whose native queue scope was cancelled when
+    // the host stopped. A still-Loading request on this generation owns no live
+    // callback: on the next start the host re-dispatches a single replacement read;
+    // older callbacks are already dropped by the reducer generation fence, and the
+    // replacement path never re-sends an outstanding save.
+    private var settingsLoadCancelledGeneration: Long = -1L
 
     val state: ComposeHostState get() = stateHolder.value
 
@@ -351,6 +360,13 @@ class ComposeMainHost(
             val savedPrimaryNavigation = state.primaryNavigation
             val savedHistorySecondaryState = state.historySecondary
             historyHolder.dispatch(HistoryIntent.Stop)
+            // Record a read still in flight when its queue scope closes: the stopped
+            // host will never receive that callback, so the restart path must treat the
+            // generation as cancelled instead of waiting for it. Only a read is marked;
+            // an in-flight save keeps its Uncertain reconciliation path below.
+            if (state.settings.load is SettingsRouteLoad.Loading) {
+                settingsLoadCancelledGeneration = state.settings.requestGeneration
+            }
             adapter.onStop()
             restorationLedger.captureHost(
                 composeHostRestorationForStop(
@@ -645,9 +661,11 @@ class ComposeMainHost(
     }
 
     fun showMigrationNotice() {
-        if (!closed) stateHolder.value = stateHolder.value.copy(
-            migrationNotice = "Voice edit is being migrated. No external text will be read, replaced, or written.",
-        )
+        // The flag only records that the migration notice should be shown; its
+        // bilingual body is rendered by HostRecovery from the current preview
+        // language, so a late-arriving notice follows the active UI language
+        // instead of staying pinned to a fixed English string.
+        if (!closed) stateHolder.value = stateHolder.value.copy(migrationNotice = MIGRATION_NOTICE_FLAG)
     }
 
     /** External NativeEntryPoints replace the route without creating navigation history. */
@@ -756,7 +774,8 @@ class ComposeMainHost(
             styleEditMode = state.style.editMode,
             activeStyleId = state.style.activeStyleId,
             settingsQuery = state.settings.query,
-            settingsSnapshot = (state.settings.load as? SettingsRouteLoad.Ready)?.snapshot,
+            settingsSnapshot = state.settings.baseline
+                ?: (state.settings.load as? SettingsRouteLoad.Ready)?.snapshot,
             settingsDraft = state.settings.draft,
             settingsPendingSave = state.settings.pendingSave,
         )
@@ -861,18 +880,54 @@ class ComposeMainHost(
     }
 
     private fun activateRegisteredRoute(route: String) {
+        // Bridge-ready bootstrap: read the persisted settings snapshot, including the
+        // global theme, through the existing RetryLoad -> Load effect chain even when
+        // the restored cold-start route is not the settings page. The guard below only
+        // refreshes while the route has no verified snapshot yet; a retained Ready
+        // snapshot and a preserved pending-save fence are left untouched. A late
+        // result on a stale generation is rejected by the reducer generation fence,
+        // so it cannot overwrite a newer draft edit.
+        // The single bootstrap dispatch above covers both the overview and the
+        // settings cold start. The SETTINGS branch must not issue a second RetryLoad:
+        // while the first request is still Loading, a second call advances the
+        // generation and the first successful read-back would be dropped by the
+        // reducer generation fence.
+        dispatchSettingsRouteIfLoading()
         when (ComposeHostRouteRegistry.registrationFor(route)?.id) {
             com.openless.app.mainui.compose.navigation.PrimaryRouteId.STYLES ->
                 dispatch(ComposeHostIntent.Style(StyleRouteIntent.Refresh))
-            com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS ->
-                dispatchSettingsRouteIfLoading()
+            com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS -> Unit
             else -> Unit
         }
     }
 
     private fun dispatchSettingsRouteIfLoading() {
-        if (state.settings.load is SettingsRouteLoad.Loading) {
-            dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
+        // The settings route starts in Loading on a cold start with no restored
+        // snapshot. Once the bridge is READY the registered-route activation refreshes
+        // it through the existing RetryLoad -> Load effect chain, so the persisted
+        // theme is read back before the shell can follow the system theme on the first
+        // frame. A retained authoritative snapshot (Ready) and a preserved pending-save
+        // fence are left untouched.
+        //
+        // requestGeneration == 0 distinguishes "the first read has never been
+        // dispatched" from "a read was already dispatched". A read whose queue scope was
+        // cancelled on stop carries no live callback, so its recorded generation is
+        // eligible for one replacement read on restart; other in-flight generations
+        // must not dispatch a duplicate that advances the reducer generation and drops
+        // the first successful read-back. Stale callbacks are rejected by the reducer
+        // generation fence, and this path emits a Load effect only, never a re-sent
+        // save. Only a failed read (Error) may be retried on a later activation.
+        when (state.settings.load) {
+            is SettingsRouteLoad.Error -> dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
+            SettingsRouteLoad.Loading -> {
+                val generation = state.settings.requestGeneration
+                val cancelledRestart = generation == settingsLoadCancelledGeneration
+                if (generation == 0L || cancelledRestart) {
+                    settingsLoadCancelledGeneration = -1L
+                    dispatch(ComposeHostIntent.Settings(SettingsRouteIntent.RetryLoad))
+                }
+            }
+            else -> Unit
         }
     }
 

@@ -162,6 +162,43 @@ class StyleRouteContractTest {
         assertTrue(rejected.state.content !is StyleRouteContent.Error)
     }
 
+    @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
+        assertEquals(
+            "当前原生切片无法切换活动风格；未做任何更改。",
+            styleRouteNoticeCopy(STYLE_ROUTE_SELECTION_UNAVAILABLE, true),
+        )
+        assertEquals(
+            STYLE_ROUTE_SELECTION_UNAVAILABLE,
+            styleRouteNoticeCopy(STYLE_ROUTE_SELECTION_UNAVAILABLE, false),
+        )
+        assertEquals(
+            "当前原生切片无法移除风格；未做任何更改。",
+            styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, true),
+        )
+        assertEquals(
+            STYLE_ROUTE_REMOVAL_UNAVAILABLE,
+            styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, false),
+        )
+        assertNull(styleRouteNoticeCopy(null, true))
+        // Unknown notices and reasons keep their verbatim diagnostic text.
+        assertEquals("unknown slice detail", styleRouteNoticeCopy("unknown slice detail", true))
+
+        assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response", true))
+        assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response", false))
+        assertEquals("Invalid style response", styleRouteReasonCopy("Invalid style response.", false))
+        assertEquals("风格响应无效。", styleRouteReasonCopy("Invalid style response.", true))
+        // An unrecognized engineering diagnostic falls back to a generic localized
+        // failure body instead of leaking the raw native detail into the notice.
+        assertEquals("本地操作失败。", styleRouteReasonCopy("native detail", true))
+        assertEquals("A local operation failed.", styleRouteReasonCopy("native detail", false))
+        assertEquals("风格响应无效。", styleRouteReasonCopy("", true))
+        assertEquals("Invalid style response", styleRouteReasonCopy("", false))
+        assertEquals("本地列表数据无效。", styleRouteReasonCopy("Invalid native list", true))
+        assertEquals("The local list data is invalid.", styleRouteReasonCopy("Invalid native list", false))
+        assertEquals("本地设置快照无效。", styleRouteReasonCopy("Invalid settings snapshot", true))
+        assertEquals("The local settings snapshot is invalid.", styleRouteReasonCopy("Invalid settings snapshot", false))
+    }
+
     private fun item(id: String, removable: Boolean = true) = StyleRouteItem(
         id = id,
         name = id,

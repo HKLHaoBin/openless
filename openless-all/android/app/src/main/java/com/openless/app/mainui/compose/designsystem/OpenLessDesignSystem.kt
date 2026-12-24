@@ -65,6 +65,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow as PinnedOpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
@@ -87,6 +88,8 @@ data class OpenLessAppearance(
     val dark: Boolean = false,
     val accessibility: OpenLessAccessibilityPreferences = OpenLessAccessibilityPreferences(),
     val lightCanvas: OpenLessLightCanvas = OpenLessLightCanvas.SKY,
+    val accentSeed: Color = Color.Unspecified,
+    val languageTag: String? = null,
 )
 
 @Immutable
@@ -238,6 +241,49 @@ data class OpenLessColors(
             dockSelection = Color(0xFF173A7A),
         )
 
+        /** Lighten/darken a seed toward a tinted container surface without a
+         * third-party color library: light mode lifts the seed toward white,
+         * dark mode presses it toward black. The resulting container stays
+         * visibly tied to the seed instead of the fixed palette's container. */
+        private fun accentContainerColor(seed: Color, isDark: Boolean): Color {
+            val target = if (isDark) Color.Black else Color.White
+            return lerpColor(seed, target, if (isDark) 0.62f else 0.82f)
+        }
+
+        /**
+         * Choose the readable foreground from the actual fill by comparing the real
+         * black/white contrast ratios, instead of a fixed luminance threshold. A
+         * seeded accent such as light emerald (#10B981) leaves fixed white text at a
+         * low contrast ratio; the container mixed toward white (light) or black
+         * (dark) likewise needs the opposite foreground.
+         */
+        private fun readableForeground(fill: Color): Color {
+            fun linear(channel: Float): Float =
+                if (channel <= 0.03928f) channel / 12.92f
+                else Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+            fun luminance(c: Color): Float =
+                0.2126f * linear(c.red) + 0.7152f * linear(c.green) + 0.0722f * linear(c.blue)
+            fun contrast(ink: Color): Double {
+                val lighter = maxOf(luminance(fill), luminance(ink)).toDouble()
+                val darker = minOf(luminance(fill), luminance(ink)).toDouble()
+                return (lighter + 0.05) / (darker + 0.05)
+            }
+            return if (contrast(Color.Black) >= contrast(Color.White)) Color.Black else Color.White
+        }
+
+        private fun lerpColor(from: Color, to: Color, fraction: Float): Color {
+            val f = fraction.coerceIn(0f, 1f)
+            return Color(
+                red = lerpChannel(from.red, to.red, f),
+                green = lerpChannel(from.green, to.green, f),
+                blue = lerpChannel(from.blue, to.blue, f),
+                alpha = lerpChannel(from.alpha, to.alpha, f),
+            )
+        }
+
+        private fun lerpChannel(from: Float, to: Float, fraction: Float): Float =
+            from + (to - from) * fraction
+
         fun forAppearance(appearance: OpenLessAppearance): OpenLessColors {
             val preferences = appearance.accessibility
             val dark = appearance.dark || preferences.flatDark
@@ -247,7 +293,23 @@ data class OpenLessColors(
                 appearance.lightCanvas == OpenLessLightCanvas.PLAIN -> Plain
                 else -> Sky
             }
-            return if (preferences.reduceTransparency) palette.solid() else palette
+            // A preview accent seed overrides the seed key together with its
+            // paired foreground and container roles, so the accent button and
+            // accent-container swatch keep the same contrast pairing as the
+            // fixed palette. The foreground for each role is derived from the
+            // actual fill it sits on, instead of a fixed white/black pairing.
+            // Unspecified leaves the palette default untouched.
+            val seeded = if (appearance.accentSeed == Color.Unspecified) palette
+                else {
+                    val seededContainer = accentContainerColor(appearance.accentSeed, palette.isDark)
+                    palette.copy(
+                        accent = appearance.accentSeed,
+                        onAccent = readableForeground(appearance.accentSeed),
+                        accentContainer = seededContainer,
+                        onAccentContainer = readableForeground(seededContainer),
+                    )
+                }
+            return if (preferences.reduceTransparency) seeded.solid() else seeded
         }
     }
 }
@@ -392,6 +454,38 @@ data class OpenLessTokens(
     }
 }
 
+/**
+ * Resolve the effective UI language from a preview language tag. The product
+ * copy currently ships Chinese and English; Japanese keeps its own tag instead of
+ * being remapped to English, and an unset tag defers to the system locale, matching
+ * the existing Chinese/English fallback.
+ */
+internal fun openlessEffectiveLanguage(languageTag: String?): String = when (languageTag) {
+    "zh" -> "zh"
+    "en" -> "en"
+    "ja" -> "ja"
+    null -> if (java.util.Locale.getDefault().language.startsWith("zh")) "zh" else "en"
+    else -> if (languageTag.startsWith("zh", ignoreCase = true)) "zh" else "en"
+}
+
+/**
+ * True when shipped copy exists for the selected tag. Japanese resources are not
+ * bundled yet, so a Japanese choice must be marked unavailable instead of being
+ * shown as an active translated interface.
+ */
+internal fun openlessLanguageAvailable(languageTag: String?): Boolean =
+    languageTag == null || languageTag != "ja"
+
+internal fun openlessIsChinese(languageTag: String?): Boolean {
+    // A tag whose resources are not bundled yet (Japanese) must not flip shipped
+    // Chinese copy to English: it defers to the system/last valid language instead
+    // of resolving through the unavailable tag itself.
+    if (languageTag != null && !openlessLanguageAvailable(languageTag)) {
+        return java.util.Locale.getDefault().language.startsWith("zh")
+    }
+    return openlessEffectiveLanguage(languageTag) == "zh"
+}
+
 /** Stable product-facing seam for a replaceable visual implementation. */
 interface OpenLessVisualAdapter {
     fun tokens(appearance: OpenLessAppearance = OpenLessAppearance()): OpenLessTokens
@@ -466,8 +560,7 @@ private val OpenLessComponentState.interactive: Boolean get() = enabled && !busy
 private fun OpenLessTokens.palette(state: OpenLessComponentState) = ActionPalette(
     fill = if (state.selected || state.accent) colors.accentContainer else colors.accent,
     ink = when {
-        state.selected -> colors.onAccentContainer
-        state.accent -> colors.accent
+        state.selected || state.accent -> colors.onAccentContainer
         else -> colors.onAccent
     },
     disabledFill = colors.disabledContainer,
@@ -763,6 +856,7 @@ fun OpenLessSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     semanticsModifier: Modifier = Modifier,
+    chinese: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     PinnedOpenLessSegmentedControl(
@@ -771,6 +865,7 @@ fun OpenLessSegmentedControl(
         modifier = modifier,
         enabled = enabled,
         semanticsModifier = semanticsModifier,
+        chinese = chinese,
         onSelect = onSelect,
     )
 }
@@ -783,6 +878,8 @@ fun OpenLessListRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    chevron: Boolean = false,
     semanticsModifier: Modifier = Modifier,
 ) {
     PinnedOpenLessListRow(
@@ -791,8 +888,92 @@ fun OpenLessListRow(
         subtitle = subtitle,
         enabled = enabled,
         trailing = trailing,
+        onClick = onClick,
+        chevron = chevron,
         semanticsModifier = semanticsModifier,
     )
+}
+
+/**
+ * Fixed accent seed options owned by the product design system. Feature code
+ * must not define raw accent colors; the list carries stable ids, accessible
+ * labels and the pinned seed value.
+ */
+@Immutable
+data class OpenLessAccentOption(
+    val id: String,
+    val label: String,
+    val seed: Color,
+) {
+    companion object {
+        val entries: List<OpenLessAccentOption> = listOf(
+            OpenLessAccentOption("blue", "OpenLess Blue", Color(0xFF2B5EED)),
+            OpenLessAccentOption("sky", "Sky Blue", Color(0xFF0A84FF)),
+            OpenLessAccentOption("teal", "Azure Teal", Color(0xFF0EA5E9)),
+            OpenLessAccentOption("indigo", "Indigo Violet", Color(0xFF5856D6)),
+            OpenLessAccentOption("emerald", "Emerald", Color(0xFF10B981)),
+        )
+    }
+}
+
+/** Public OpenLess facade over the pinned fork's accent seed swatch. */
+@Composable
+fun OpenLessSeedSwatch(
+    seed: Color,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    semanticsModifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val tokens = OpenLessTheme.tokens
+    PinnedOpenLessSeedSwatch(
+        seed = seed,
+        selected = selected,
+        label = label,
+        onClick = onClick,
+        modifier = modifier,
+        semanticsModifier = semanticsModifier,
+        enabled = enabled,
+        // The disabled preview draws each option's own seed hue (not the shared
+        // accentContainer) so all five swatches stay distinguishable while the row
+        // remains non-interactive behind the fence.
+        container = seed,
+        onContainer = tokens.colors.onAccentContainer,
+    )
+}
+
+/**
+ * Accent/canvas/language preview state owned by the settings appearance section
+ * and read back by the shell at its authorized consumption point. Until the
+ * native appearance persistence and read-back seam lands there is no persisted
+ * model: these indices are section-local previews for the current composition
+ * only and never ride a save intent or the frozen settings draft.
+ *
+ * [UNSET] distinguishes "the user has not chosen anything yet" from an explicit
+ * override. An unset accent/canvas/language resolves to `null` so the shell can
+ * fall back to the incoming appearance (palette default, system locale) instead
+ * of silently pinning the first list entry (English, SKY, first seed).
+ */
+@Immutable
+data class OpenLessAppearancePreview(
+    val accentIndex: Int = UNSET,
+    val canvasIndex: Int = UNSET,
+    val languageIndex: Int = UNSET,
+) {
+    val accent: OpenLessAccentOption?
+        get() = OpenLessAccentOption.entries.getOrNull(accentIndex)
+
+    val canvas: OpenLessLightCanvas?
+        get() = listOf(OpenLessLightCanvas.SKY, OpenLessLightCanvas.PLAIN).getOrNull(canvasIndex)
+
+    val languageTag: String?
+        get() = listOf("en", "zh", "ja").getOrNull(languageIndex)
+
+    companion object {
+        const val UNSET: Int = -1
+    }
 }
 
 /** Public OpenLess facade over the pinned fork's list section. */

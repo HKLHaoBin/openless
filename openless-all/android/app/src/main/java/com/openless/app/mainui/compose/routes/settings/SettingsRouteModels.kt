@@ -33,10 +33,12 @@ data class SettingsRouteSnapshot(
     }
 }
 
-enum class SettingsRouteTheme(val wireValue: String, val label: String) {
-    SYSTEM("system", "System"),
-    LIGHT("light", "Light"),
-    DARK("dark", "Dark");
+enum class SettingsRouteTheme(val wireValue: String, val label: String, val chineseLabel: String) {
+    SYSTEM("system", "System", "系统"),
+    LIGHT("light", "Light", "浅色"),
+    DARK("dark", "Dark", "深色");
+
+    fun displayLabel(chinese: Boolean): String = if (chinese) chineseLabel else label
 
     companion object {
         fun fromWire(value: String): SettingsRouteTheme? = values().firstOrNull { it.wireValue == value }
@@ -153,9 +155,11 @@ fun settingsRouteSearchSections(
     snapshot: SettingsRouteSnapshot,
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
+    chinese: Boolean = Locale.getDefault().language.startsWith("zh"),
 ): SettingsRouteSearchSections {
     fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
-    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+    val zh = chinese
+    val onOffValue = if (draft.debugAudio) (if (zh) "开" else "On") else (if (zh) "关" else "Off")
     return SettingsRouteSearchSections(
         input = matched(
             listOf(
@@ -210,10 +214,18 @@ fun settingsRouteSearchSections(
         appearance = matched(
             listOf(
                 SettingsRouteSearchRow(
-                    "appearance",
-                    "Language & appearance",
-                    value = draft.theme.label,
-                    keywords = "theme language accent",
+                    id = "appearance",
+                    title = "Language & appearance",
+                    localizedTitle = if (zh) "语言与外观" else "Language & appearance",
+                    value = draft.theme.displayLabel(zh),
+                    // Review 6491982321 item 4: the visible Chinese control names (accent color,
+                    // background canvas) must be searchable on this row; the English keywords
+                    // stay intact so an English query keeps matching the appearance entry.
+                    // Review 6494678643 item 5: the remaining visible Chinese row labels (theme,
+                    // light canvas, interface language, follow-system) and the theme option labels
+                    // (system/light/dark) are added as row-local keywords; the shared matcher and
+                    // other rows are unchanged.
+                    keywords = "theme language accent background wallpaper 强调色 底布 主题 浅色底布 界面语言 跟随系统 系统 浅色 深色",
                     destination = SettingsRowDestination.Appearance,
                 ),
             ),
@@ -221,16 +233,18 @@ fun settingsRouteSearchSections(
         retention = matched(
             listOf(
                 SettingsRouteSearchRow(
-                    "retention",
-                    "History retention days",
+                    id = "retention",
+                    title = "History retention days",
+                    localizedTitle = if (zh) "历史保留天数" else "History retention days",
                     value = draft.retentionDaysText,
                     keywords = "history retention records",
                     destination = SettingsRowDestination.Retention,
                 ),
                 SettingsRouteSearchRow(
-                    "debug-audio",
-                    "Retain debug audio",
-                    value = if (draft.debugAudio) "On" else "Off",
+                    id = "debug-audio",
+                    title = "Retain debug audio",
+                    localizedTitle = if (zh) "保留调试音频" else "Retain debug audio",
+                    value = onOffValue,
                     keywords = "debug recording audio",
                     destination = SettingsRowDestination.DebugAudio,
                 ),

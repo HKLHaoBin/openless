@@ -26,6 +26,18 @@ enum class CaptureMethod(val stableId: String, val label: String) {
     AUTOMATIC("automatic", "Automatic"),
 }
 
+/**
+ * Stable identity of the secondary settings section the host opened. The enum identity
+ * (not a localized label or a literal keyword match) decides which section stays visible;
+ * localized display names only appear on the entry button and never participate in filtering.
+ */
+enum class SettingsSecondarySectionGroup(val stableId: String) {
+    VOICE("voice"),
+    KEYBOARD("keyboard"),
+    DEVELOPER("developer"),
+    OTHER("other"),
+}
+
 @Immutable
 data class VoiceModelStatus(
     val checked: Boolean = false,
@@ -158,6 +170,43 @@ enum class ProviderKind(val stableId: String, val label: String) {
     LLM("llm", "Language model"),
     OMNI("omni", "Multimodal"),
 }
+
+// Display-only localized labels. The stable English `label` stays the search-match
+// keyword source; localization never touches matcher input or section identity.
+internal fun VoiceEngine.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    VoiceEngine.SYSTEM -> "系统语音"
+    VoiceEngine.DICTUS -> "DictusEngine"
+    VoiceEngine.WHISPER -> "Whisper"
+} else label
+
+internal fun CaptureMethod.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    CaptureMethod.HOLD_TO_SPEAK -> "按住说话"
+    CaptureMethod.TAP_TO_TOGGLE -> "点按切换"
+    CaptureMethod.AUTOMATIC -> "自动"
+} else label
+
+internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    DictusVoiceButtonPosition.LEFT -> "左"
+    DictusVoiceButtonPosition.RIGHT -> "右"
+} else label
+
+internal fun DictusSnapLevel.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    DictusSnapLevel.LOW -> "低"
+    DictusSnapLevel.MEDIUM_LOW -> "中"
+    DictusSnapLevel.MEDIUM_HIGH -> "高"
+    DictusSnapLevel.HIGH -> "最高"
+} else label
+
+internal fun PipelineMode.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    PipelineMode.TRADITIONAL -> "传统流程"
+    PipelineMode.MULTIMODAL -> "多模态"
+} else label
+
+internal fun ProviderKind.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
+    ProviderKind.ASR -> "语音识别"
+    ProviderKind.LLM -> "语言模型"
+    ProviderKind.OMNI -> "多模态"
+} else label
 
 @Immutable
 data class ProviderUi(

@@ -23,6 +23,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -44,6 +46,7 @@ import com.openless.app.mainui.compose.bridge.ConnectionState
 import com.openless.app.mainui.compose.components.dock.DockRootPage
 import com.openless.app.mainui.compose.components.dock.GlobalDockAndFab
 import com.openless.app.mainui.compose.designsystem.PrimaryDockLayout
+import com.openless.app.mainui.compose.designsystem.OpenLessAppearancePreview
 import com.openless.app.mainui.compose.designsystem.OpenLessCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
@@ -51,6 +54,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessLightCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessPageLayer
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.history.HistoryDetailPhase
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
@@ -69,7 +73,6 @@ import com.openless.app.mainui.compose.routes.vocab.VocabularyRoute
 import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryScreen
-import com.openless.app.mainui.screens.MainUiCopy
 
 internal object ComposeHostGlobalNavigationContract {
     val labels = DockLabels(
@@ -115,12 +118,27 @@ fun ComposeMochiShell(
     // HistoryDetailSheet is a real 82%-height sheet. The FAB flyout is not.
     val detail = !state.recoveryClosed && state.history.detail != HistoryDetailPhase.Closed && (state.historySecondary != null ||
         (primary && ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id == PrimaryRouteId.HISTORY))
+    // Session-scope preview holder. The indices survive a configuration-change
+    // recreation through the saved instance bundle. Within the running session
+    // the preview drives the shell canvas and navigation appearance, but it
+    // never rides the frozen settings draft, a save intent, or persisted storage;
+    // choices that were never saved do not reappear after a restart. Saved
+    // settings state lives independently in the settings reducer.
+    val appearancePreview = rememberSaveable(saver = AppearancePreviewStateSaver) {
+        mutableStateOf(OpenLessAppearancePreview())
+    }
     OpenLessCanvas(
-        appearance = shellAppearance(state.settings, lightCanvas),
+        appearance = shellAppearance(
+            settings = state.settings,
+            lightCanvas = lightCanvas,
+            preview = appearancePreview.value,
+            accentSeed = appearancePreview.value.accent?.seed ?: Color.Unspecified,
+            languageTag = appearancePreview.value.languageTag,
+        ),
         hardwareAccelerated = LocalView.current.isHardwareAccelerated,
         modifier = modifier,
         receded = detail,
-        floating = { if (primary) FloatingChrome(state, onIntent) },
+        floating = { if (primary) FloatingChrome(state, onIntent, appearancePreview.value) },
     ) {
         OpenLessPageLayer(transparent = !wordPage) {
             DockRootPage(state.primaryNavigation.selectedDockItem.takeIf { primary }) {
@@ -132,7 +150,10 @@ fun ComposeMochiShell(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                             )
                         } else safe
-                        ComposeMochiShellContent(state, onIntent, safe, source, words, preferences, primary, detail)
+                        ComposeMochiShellContent(
+                            state, onIntent, safe, source, words, preferences, primary, detail,
+                            appearancePreview,
+                        )
                     }
                 }
             }
@@ -161,6 +182,7 @@ private fun ComposeHostFallbackNotice(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     modifier: Modifier,
+    languageTag: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val history = state.historySecondary
@@ -169,7 +191,7 @@ private fun ComposeHostFallbackNotice(
         history?.liftedRecordId != null || history?.selection?.isSelecting == true
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth(), content = content)
-        if (!covered) ComposeHostChrome(state, onIntent, secondary = true)
+        if (!covered) ComposeHostChrome(state, onIntent, secondary = true, languageTag = languageTag)
     }
 }
 
@@ -183,11 +205,16 @@ private fun ComposeMochiShellContent(
     preferencesState: MutableState<SettingsEntry?>,
     primary: Boolean,
     detail: Boolean,
+    appearancePreview: MutableState<OpenLessAppearancePreview>,
 ) {
     // A terminal host only accepts ReturnToViews. A restored sheet or FAB must not trap focus.
     if (state.recoveryClosed) {
         Box(modifier.padding(vertical = OpenLessTheme.tokens.spacing.section)) {
-            ComposeHostChrome(state = state, onIntent = onIntent)
+            ComposeHostChrome(
+                state = state,
+                onIntent = onIntent,
+                languageTag = appearancePreview.value.languageTag,
+            )
         }
         return
     }
@@ -210,14 +237,23 @@ private fun ComposeMochiShellContent(
         if (primary || settings || (route.id == PrimaryRouteId.HOME && (section != null || fromFab))) {
             Box(sourceModifier) {
                 if (primary) PrimaryBack(state, onIntent)
-                PrimaryContent(state, onIntent, primary, detail, { words = it }, { preferences = it }, wordList)
+                PrimaryContent(
+                    state, onIntent, primary, detail,
+                    { words = it }, { preferences = it }, wordList,
+                    appearancePreview.value, { appearancePreview.value = it },
+                )
             }
         }
     }) {
         key(state.bridge.route, state.bridge.section, history, section, entry) {
             Box(modifier = modifier) {
                 if (state.historySecondary != null) {
-                    ComposeHostFallbackNotice(state, onIntent, Modifier.fillMaxSize()) {
+                    ComposeHostFallbackNotice(
+                        state,
+                        onIntent,
+                        Modifier.fillMaxSize(),
+                        languageTag = appearancePreview.value.languageTag,
+                    ) {
                         val tokens = OpenLessTheme.tokens
                         HistoryFrame(
                         state = state.historySecondary,
@@ -280,7 +316,9 @@ private fun ComposeMochiShellContent(
                             keyboardState = state.keyboard,
                             onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
                             returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
-                        ) { preferences = null }
+                            close = { preferences = null },
+                            languageTag = appearancePreview.value.languageTag,
+                        )
                     route.toFabRouteOrNull() == FabRoute.MARKET -> MarketPage()
                     route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage()
                     else -> Unit
@@ -299,6 +337,8 @@ private fun PrimaryContent(
     openWords: (WordEntry) -> Unit,
     openSettings: (SettingsEntry) -> Unit,
     wordList: SaveableStateHolder,
+    appearancePreview: OpenLessAppearancePreview,
+    onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val connectionCopy = when (state.bridge.connection) {
@@ -318,8 +358,11 @@ private fun PrimaryContent(
                     state = state.style,
                     onIntent = { value -> onIntent(ComposeHostIntent.Style(value)) },
                     modifier = Modifier.weight(1f),
+                    languageTag = appearancePreview.languageTag,
                 )
-                if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
+                if (showRecovery) ComposeHostChrome(
+                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
+                )
             }
         } else if (registeredRoute == com.openless.app.mainui.compose.navigation.PrimaryRouteId.SETTINGS) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -329,9 +372,15 @@ private fun PrimaryContent(
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     openEntry = { entry -> openSettings(entry) },
                     modifier = Modifier.weight(1f),
+                    appearancePreview = appearancePreview,
+                    onAppearancePreviewChange = onAppearancePreviewChange,
                     onOpenAboutEntry = { entry -> openSettings(entry.toSettingsEntry()) },
                     linksContent = {
-                        SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
+                        SettingsLinks(
+                            openSettings,
+                            { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
+                            languageTag = appearancePreview.languageTag,
+                        )
                     },
                 )
                 // Keep the recovery chrome row's layout slot mounted while a notice exists, even
@@ -349,6 +398,7 @@ private fun PrimaryContent(
                     ComposeHostChrome(
                         state = state,
                         onIntent = onIntent,
+                        languageTag = appearancePreview.languageTag,
                         operable = showRecovery,
                         modifier = Modifier.weight(0.35f, fill = false),
                     )
@@ -378,6 +428,7 @@ private fun PrimaryContent(
                                 onIntent(ComposeHostIntent.Bridge(scrollPositionRestoreIntent(state.bridge, position)))
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
+                            languageTag = appearancePreview.languageTag,
                         )
                     }
                     PrimaryRouteId.HISTORY -> key(state.bridge.route, state.bridge.section) {
@@ -415,6 +466,7 @@ private fun PrimaryContent(
                                     onIntent(ComposeHostIntent.Bridge(scrollPositionRestoreIntent(state.bridge, position)))
                                 },
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                                languageTag = appearancePreview.languageTag,
                             )
                         }
                         if (placeholder) {
@@ -462,15 +514,34 @@ private fun PrimaryContent(
                     }
                 }
                 // Only this branch mounts the primary HistoryScreen and its scrim.
-                if (showRecovery && !detail) ComposeHostChrome(state = state, onIntent = onIntent)
+                if (showRecovery && !detail) ComposeHostChrome(
+                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent) -> Unit) {
-    val chinese = LocalConfiguration.current.locales[0]?.language == "zh"
+private fun FloatingChrome(
+    state: ComposeHostState,
+    onIntent: (ComposeHostIntent) -> Unit,
+    appearancePreview: OpenLessAppearancePreview,
+) {
+    // An explicit preview language owns the chrome labels. When the preview has
+    // not chosen a language (null), defer to the system locale instead of
+    // pinning English; an explicit English choice still renders English. The
+    // platform locale list is an android.os.LocaleList, not a Kotlin List: its
+    // public count/empty APIs are size()/isEmpty() and its lookup is get(int),
+    // not Kotlin List properties; guard an empty list and a missing first entry
+    // instead of calling a missing firstOrNull() member.
+    val locales = LocalConfiguration.current.locales
+    val systemZh = if (locales.isEmpty()) {
+        false
+    } else {
+        locales[0]?.language?.startsWith("zh") ?: false
+    }
+    val chinese = openlessIsChinese(appearancePreview.languageTag)
     val labels = ComposeHostGlobalNavigationContract.labels
     val descriptions = ComposeHostGlobalNavigationContract.accessibilityLabels
     val fabFocusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
@@ -486,7 +557,7 @@ private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent
                 ),
                 labels = if (chinese) labels.copy(
                     overview = "概览", vocabulary = "词典", style = "风格", settings = "设置",
-                    currentPage = "当前页面",
+                    currentPage = "当前页面", marketplace = "市场", translation = "翻译", history = "历史",
                 ) else labels,
                 accessibilityLabels = if (chinese) descriptions.copy(
                     dock = "主导航", openFab = "打开更多菜单", closeFab = "关闭更多菜单",
@@ -506,13 +577,14 @@ private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent
             FabPortal(
                 labels = if (chinese) labels.copy(
                     overview = "概览", vocabulary = "词典", style = "风格", settings = "设置",
-                    currentPage = "当前页面",
+                    currentPage = "当前页面", marketplace = "市场", translation = "翻译", history = "历史",
                 ) else labels,
                 accessibilityLabels = if (chinese) descriptions.copy(
                     dock = "主导航", openFab = "打开更多菜单", closeFab = "关闭更多菜单",
                     fabMenu = "更多导航操作",
                 ) else descriptions,
                 enabled = state.primaryNavigation.enabled,
+                languageTag = appearancePreview.languageTag,
             ) { value ->
                 onIntent(ComposeHostIntent.PrimaryNavigation(value))
             }
@@ -523,17 +595,42 @@ private fun FloatingChrome(state: ComposeHostState, onIntent: (ComposeHostIntent
 // A restored LazyListState already owns the position. Never scrollBy bridge pixels again.
 private val InitialWordScroll = Saver<ScrollPositionPx, Int>(save = { 0 }, restore = { ScrollPositionPx(it) })
 
+/**
+ * Bundle-only restore for the appearance preview indices. Restoring across a
+ * configuration change does not make the choice a persisted setting; the preview
+ * still never leaves the session composition or rides a settings save intent.
+ */
+private val AppearancePreviewStateSaver = Saver<MutableState<OpenLessAppearancePreview>, Any>(
+    save = { state ->
+        listOf(state.value.accentIndex, state.value.canvasIndex, state.value.languageIndex)
+    },
+    restore = { saved ->
+        val fields = saved as? List<*>
+        mutableStateOf(
+            OpenLessAppearancePreview(
+                accentIndex = (fields?.getOrNull(0) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                canvasIndex = (fields?.getOrNull(1) as? Int) ?: OpenLessAppearancePreview.UNSET,
+                languageIndex = (fields?.getOrNull(2) as? Int) ?: OpenLessAppearancePreview.UNSET,
+            ),
+        )
+    },
+)
+
 @Composable
 private fun ComposeHostChrome(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
+    languageTag: String? = null,
     operable: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
     val tokens = OpenLessTheme.tokens
+    // The restore button follows the preview language instead of the system Locale:
+    // an English system with a Chinese preview must not render an English restore label.
+    val chinese = openlessIsChinese(languageTag)
     Column(
         modifier = modifier
             .testTag("host.recovery")
@@ -542,9 +639,9 @@ private fun ComposeHostChrome(
             .padding(horizontal = tokens.spacing.page, vertical = if (secondary) tokens.spacing.page else 0.dp),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        HostRecovery(state, onIntent, enabled = operable)
+        HostRecovery(state, onIntent, languageTag = languageTag, enabled = operable)
         OpenLessSemanticButton(
-            label = MainUiCopy().text("返回原界面", "Return to original interface"),
+            label = if (chinese) "返回原界面" else "Return to original interface",
             state = OpenLessComponentState(enabled = operable),
             modifier = if (secondary) Modifier else Modifier.fillMaxWidth(),
             onClick = { onIntent(ComposeHostIntent.ReturnToViews) },

@@ -22,6 +22,50 @@ const val STYLE_ROUTE_SELECTION_UNAVAILABLE =
 const val STYLE_ROUTE_REMOVAL_UNAVAILABLE =
     "Removing styles is unavailable in this native slice; nothing was changed."
 
+/**
+ * Presentation-layer translation for the two fail-closed slice notices. The reducer
+ * keeps the typed English constants so reducer equality and contract tests stay
+ * unchanged; only the rendered notice follows the effective interface language.
+ * Unknown notices pass through verbatim so an unreleased diagnostic is not swallowed.
+ */
+internal fun styleRouteNoticeCopy(notice: String?, chinese: Boolean): String? = when (notice) {
+    null -> null
+    STYLE_ROUTE_SELECTION_UNAVAILABLE -> if (chinese) {
+        "当前原生切片无法切换活动风格；未做任何更改。"
+    } else {
+        notice
+    }
+    STYLE_ROUTE_REMOVAL_UNAVAILABLE -> if (chinese) {
+        "当前原生切片无法移除风格；未做任何更改。"
+    } else {
+        notice
+    }
+    else -> notice
+}
+
+/**
+ * Maps known native load-failure and unavailable reason codes to localized display
+ * body text. The reducer keeps its English outcome message; only the rendered body is
+ * translated. An unrecognized engineering diagnostic falls back to a generic localized
+ * failure message instead of leaking the raw native detail into the Chinese/English
+ * notice.
+ */
+internal fun styleRouteReasonCopy(message: String, chinese: Boolean): String {
+    val normalized = message.trim().lowercase()
+    val mapped = when {
+        message.isBlank() -> if (chinese) "风格响应无效。" else "Invalid style response"
+        normalized.contains("invalid style response") ->
+            if (chinese) "风格响应无效。" else "Invalid style response"
+        normalized.contains("invalid native list") ->
+            if (chinese) "本地列表数据无效。" else "The local list data is invalid."
+        normalized.contains("invalid settings snapshot") ->
+            if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
+        else -> null
+    }
+    val generic = if (chinese) "本地操作失败。" else "A local operation failed."
+    return mapped ?: generic
+}
+
 private val BUILT_IN_STYLE_IDS = setOf(
     "builtin.raw",
     "builtin.light",
@@ -31,8 +75,8 @@ private val BUILT_IN_STYLE_IDS = setOf(
 )
 
 /** The root style-library route intentionally has no invented marketplace write port. */
-enum class StyleRootRoute(val title: String) {
-    LIBRARY("Styles"),
+enum class StyleRootRoute(val title: String, val chineseTitle: String) {
+    LIBRARY("Styles", "风格"),
 }
 
 @Immutable

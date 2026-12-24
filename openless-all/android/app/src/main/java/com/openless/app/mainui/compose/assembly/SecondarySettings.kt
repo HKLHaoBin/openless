@@ -14,6 +14,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.openless.app.OpenLessAppContext
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsScreen
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
@@ -110,6 +111,15 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
             }
         }.copy(toast = null)
     }
+}
+
+internal fun previewStatusMessage(status: PreviewStatus, chinese: Boolean): String = when (status) {
+    PreviewStatus.Preview -> if (chinese) "语音、键盘与流水线仅为预览，改动不会生效。" else "Voice, keyboard and pipeline previews only. Changes are not applied."
+    PreviewStatus.ModelUnavailable -> if (chinese) "模型校验暂不可用，预览未生效。" else "Model verification unavailable. Preview not applied."
+    PreviewStatus.ProviderUnavailable -> if (chinese) "提供方改动暂不可用，未保存任何内容。" else "Provider changes unavailable. Nothing was saved."
+    PreviewStatus.PermissionGranted -> if (chinese) "麦克风权限已授予，预览未生效。" else "Microphone permission granted. Preview not applied."
+    PreviewStatus.PermissionDenied -> if (chinese) "麦克风权限被拒绝，重试或检查系统设置。" else "Microphone permission denied. Retry or check system settings."
+    PreviewStatus.PermissionUnavailable -> if (chinese) "无法申请麦克风权限，请检查系统设置。" else "Cannot request microphone permission. Check system settings."
 }
 
 private fun unavailableDestinationTitle(entry: SettingsEntry): String = settingsEntryTitle(entry)
@@ -442,7 +452,18 @@ internal fun SecondarySettings(
     onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
     returnToViews: () -> Unit,
     close: () -> Unit,
+    languageTag: String? = null,
 ) {
+    // Resolve the preview language before the unavailable-page early return so the
+    // placeholder destination title and description follow the same locale as the
+    // editable secondary settings instead of bypassing the language choice.
+    val chinese = openlessIsChinese(languageTag)
+    val entryGroup = when (entry) {
+        SettingsEntry.Voice -> SettingsSecondarySectionGroup.VOICE
+        SettingsEntry.Keyboard -> SettingsSecondarySectionGroup.KEYBOARD
+        SettingsEntry.Developer -> SettingsSecondarySectionGroup.DEVELOPER
+        SettingsEntry.Typing, SettingsEntry.Installation -> SettingsSecondarySectionGroup.OTHER
+    }
     if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
         ChildPage(onBack = close, popsPage = true) {
             KeyboardSettingsScreen(
@@ -504,22 +525,30 @@ internal fun SecondarySettings(
             popsPage = !overlay && !clearQuery,
             actions = {
                 if (developer && !overlay) {
-                    OpenLessSemanticButton("Debug renderer", onClick = { renderer = true })
+                    OpenLessSemanticButton(
+                        label = if (chinese) "调试渲染器" else "Debug renderer",
+                        onClick = { renderer = true },
+                    )
                 }
             },
         ) {
-            Feedback(session.status.message)
+            Feedback(previewStatusMessage(session.status, chinese))
             SettingsSecondaryScreen(
                 state = session.state,
+                group = entryGroup,
                 query = query,
                 onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
                 onIntent = ::send,
+                chinese = chinese,
                 modifier = Modifier.weight(1f),
             )
         }
     }) {
         ChildPage(onBack = { renderer = false }, popsPage = true) {
-            OpenLessSemanticButton("Return to Views", onClick = returnToViews)
+            OpenLessSemanticButton(
+                label = if (chinese) "返回视图" else "Return to Views",
+                onClick = returnToViews,
+            )
         }
     }
 }

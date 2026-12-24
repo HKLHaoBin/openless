@@ -28,6 +28,7 @@ import com.openless.app.mainui.compose.routes.styles.StyleRouteIntent
 import com.openless.app.mainui.compose.routes.styles.StyleRouteState
 import com.openless.app.mainui.screens.NativeMainCapabilities
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,12 +117,12 @@ class ComposeHostRouteContractTest {
         assertTrue(source.contains("PrimaryRouteId.VOCABULARY"))
         val routeBlock = source.substringAfter(
             "when (ComposeHostRouteRegistry.registrationFor(state.bridge.route)?.id)",
-        ).substringBefore("ComposeHostChrome(state = state, onIntent = onIntent)")
+        ).substringBefore("ComposeHostChrome(")
         assertTrue(routeBlock.contains("PrimaryRouteId.HOME"))
         assertTrue(routeBlock.contains("PrimaryRouteId.VOCABULARY"))
         assertTrue(!routeBlock.contains("ComposeHostIntent.ReturnToViews"))
         assertTrue(!routeBlock.contains("ComposeHostIntent.DismissMigrationNotice"))
-        assertTrue(source.indexOf("ComposeHostChrome(state = state, onIntent = onIntent)") < source.indexOf("GlobalDockAndFab("))
+        assertTrue(source.indexOf("ComposeHostChrome(") < source.indexOf("GlobalDockAndFab("))
     }
 
     @Test
@@ -148,7 +149,7 @@ class ComposeHostRouteContractTest {
             assertTrue(body.contains("$route("))
             val branch = body.substringAfter("$route(")
             assertTrue(branch.substringBefore("state =").contains("reserveDockClearance = false"))
-            assertTrue(branch.contains("ComposeHostChrome(state = state, onIntent = onIntent)"))
+            assertTrue(branch.contains("ComposeHostChrome("))
             val standalone = root.resolve("routes/$folder/$route.kt").readText()
             assertTrue(standalone.contains("reserveDockClearance: Boolean = true"))
             assertTrue(standalone.indexOf("if (reserveDockClearance)") in 0 until standalone.indexOf("tokens.spacing.dockClearance"))
@@ -243,15 +244,24 @@ class ComposeHostRouteContractTest {
         val settings = SettingsRouteState.ready(
             SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L),
         )
-        val edited = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
+        // The theme selection starts its own theme-only Save effect; retain that
+        // effect instead of dropping it before the manual Save check.
+        val themed = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
             settings,
             SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK),
-        ).state
-        val settingsEffect = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
-            edited,
+        )
+        val first = themed.effect as SettingsRouteEffect.Save
+        assertEquals(4L, first.request.expectedRevision)
+        assertEquals(SettingsRouteTheme.DARK, first.request.edits.theme)
+        assertEquals(null, first.request.edits.retentionDays)
+        assertEquals(null, first.request.edits.debugAudio)
+        // The draft is now Saving behind the pending fence; a second manual Save
+        // issues no further write.
+        val second = com.openless.app.mainui.compose.routes.settings.reduceSettingsRoute(
+            themed.state,
             SettingsRouteIntent.Save,
-        ).effect
-        assertTrue(settingsEffect is SettingsRouteEffect.Save)
+        )
+        assertEquals(null, second.effect)
     }
 
     @Test
@@ -332,6 +342,40 @@ class ComposeHostRouteContractTest {
             host.indexOf("fun reconcileStoppedSettingsSave()") <
                 host.indexOf("fun hasUnresolvedSettingsSave(): Boolean"),
         )
+    }
+
+    @Test
+    fun bridgeReadyActivationBootstrapsSettingsThemeReadRegardlessOfRestoredRoute() {
+        val host = locateComposeRoot().resolve("host/ComposeMainHost.kt").readText()
+        val activation = host.substringAfter("private fun activateRegisteredRoute(").substringBefore("private fun dispatchSettingsRouteIfLoading(")
+        // The bridge-ready activation refreshes the settings route through the existing
+        // RetryLoad -> Load chain before the registered route branch, so a cold start
+        // on a non-settings page still reads the persisted theme. The bootstrap fires
+        // exactly once: the SETTINGS branch must not issue a second RetryLoad that would
+        // advance the generation and drop the first successful read-back.
+        assertEquals(1, activation.split("dispatchSettingsRouteIfLoading()").size - 1)
+        assertTrue(activation.contains("PrimaryRouteId.SETTINGS -> Unit"))
+        val retry = host.substringAfter("private fun dispatchSettingsRouteIfLoading(").substringBefore("private fun ")
+        assertTrue(retry.contains("SettingsRouteIntent.RetryLoad"))
+        assertTrue(retry.contains("SettingsRouteLoad.Error"))
+        // The helper distinguishes a pre-dispatch cold start (generation == 0,
+        // first read still pending) from an in-flight read (positive generation): the
+        // former dispatches the initial Load on the bridge-ready activation; the latter
+        // must not dispatch a duplicate that advances the generation and drops the first
+        // successful read-back. A read whose queue scope was cancelled on stop is the
+        // recorded cancelled generation and receives one replacement read on restart;
+        // the path emits a Load effect only and never re-sends an outstanding save.
+        // A failed read (Error) still retries on a later activation.
+        assertTrue(retry.contains("SettingsRouteLoad.Loading"))
+        assertTrue(retry.contains("val generation = state.settings.requestGeneration"))
+        assertTrue(retry.contains("generation == 0L"))
+        assertTrue(retry.contains("settingsLoadCancelledGeneration"))
+        assertTrue(retry.contains("generation == settingsLoadCancelledGeneration"))
+        assertFalse(retry.contains("state.settings.load is SettingsRouteLoad.Loading"))
+        // On stop the host records the generation of a read still Loading; that scope
+        // was cancelled, so no live callback belongs to it. The recorded marker drives
+        // the single replacement read above; stale callbacks stay fenced by generation.
+        assertTrue(host.contains("settingsLoadCancelledGeneration = state.settings.requestGeneration"))
     }
 
     @Test

@@ -45,8 +45,8 @@ class MochiSourceAdapterContractTest {
             "if (!enabled || !focused)", "KeyEventType.KeyUp && armed == event.key", "if (!focused) armed = null")
         assertFalse(target.contains(".clickable(") || target.contains(".pointerInput(") || target.contains(".mochiAction("))
         api.requireParts("OpenLessComponentState.interactive: Boolean get() = enabled && !busy",
-            "state.selected || state.accent", "state.selected -> colors.onAccentContainer",
-            "state.accent -> colors.accent", "disabledInk = colors.disabledContent")
+            "state.selected || state.accent", "state.selected || state.accent -> colors.onAccentContainer",
+            "disabledInk = colors.disabledContent")
         actionsSource.requireParts("MochiButton(", "MochiIconButton(", "MochiProgressRing(", "yieldToScroll = true")
         for (name in listOf("MochiTextAction", "MochiIconAction")) {
             val implementation = actionsSource.substringAfter("fun $name(").substringBefore("\n}")
@@ -62,8 +62,16 @@ class MochiSourceAdapterContractTest {
         observer.requireParts("PointerEventPass.Initial", "it.id == owner", "!yielded && change.changedToUp()",
             "PointerEventPass.Final", "if (!change.pressed) reset()", "change.previousPressed && change.isConsumed",
             "onCancelPointerInput() = reset()", "owner = null", "gate.allowed = true")
-        assertFalse(actionsSource.contains(".consume(") || actionsSource.contains(".semantics {") ||
+        assertFalse(actionsSource.contains(".consume(") ||
             actionsSource.contains("detectTapGestures") || observer.contains("onClick"))
+        // The segmented control's candidate helper may add its own semantics node; the
+        // plain button/icon action implementations must not add a second interaction
+        // takeover semantics node. Scope that check to those implementations instead of
+        // banning `.semantics {` from the whole adapter file.
+        listOf("MochiTextAction", "MochiIconAction").forEach { name ->
+            val implementation = actionsSource.substringAfter("fun $name(").substringBefore("\n}")
+            assertFalse(implementation.contains(".semantics {"))
+        }
         target.requireParts("remember(enabled)", "event.nativeKeyEvent.repeatCount == 0",
             "if (!event.nativeKeyEvent.isCanceled) onClick()")
         val release = target.substringAfter("KeyEventType.KeyUp && armed == event.key")
@@ -71,7 +79,7 @@ class MochiSourceAdapterContractTest {
         val label = controls.substringAfter("fun MochiButtonContent(").substringBefore("fun MochiSearchDecoration(")
         label.substringBefore("MochiMeasuredText(").requireParts("if (content != null)", "Row(content = content)", "return")
         label.requireParts("MochiMeasuredText(", "text = label", "tokens.colors.disabledContent",
-            "state.selected -> tokens.colors.onAccentContainer", "LocalDensity.current.fontScale <= 1f")
+            "state.selected || state.accent -> tokens.colors.onAccentContainer", "LocalDensity.current.fontScale <= 1f")
         val editor = api.substringAfter("fun OpenLessSearchField(").substringBefore("fun OpenLessFloatingActionButton(")
         editor.requireParts("BasicTextField(", "value = query", "enabled = enabled", "onValueChange = onQueryChange",
             "modifier = modifier", "tokens.spacing.searchBar", "this.contentDescription = contentDescription",
@@ -114,19 +122,74 @@ class MochiSourceAdapterContractTest {
         api.requireParts(
             "val accent: Boolean = false",
             "state.selected || state.accent",
-            "state.accent -> colors.accent",
+            "state.selected || state.accent -> colors.onAccentContainer",
             "selected = state.selected",
         )
-        controls.requireParts("state.selected -> tokens.colors.onAccentContainer", "state.accent -> tokens.colors.accent")
+        controls.requireParts(
+            "state.selected || state.accent -> tokens.colors.onAccentContainer",
+        )
+    }
+
+    @Test
+    fun segmentedControlAndListRowExposeAdapterLayerFocusAndKeyHandlingWithoutSecondTouchHandler() {
+        actionsSource.requireParts(
+            "fun OpenLessKeyboardFocusAction(",
+            ".onFocusChanged {",
+            ".onKeyEvent { event ->",
+            "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
+            "event.nativeKeyEvent.repeatCount == 0",
+            "KeyEventType.KeyUp && armedKey == event.key",
+            "if (!event.nativeKeyEvent.isCanceled) onActivate()",
+            "if (!focused) armedKey = null",
+            ".focusable(enabled = enabled)",
+        )
+        // The direction-key branches live in the standalone focus action, which is
+        // declared before the segmented control; extract it separately so the contract
+        // can still detect a removed left/right key or a fixed (non-RTL-aware) delta.
+        val focusAction = actionsSource.substringAfter("fun OpenLessSegmentedFocusAction(")
+            .substringBefore("fun OpenLessSegmentedControl(")
+        focusAction.requireParts(
+            "Key.DirectionLeft",
+            "Key.DirectionRight",
+            "LocalLayoutDirection.current",
+            "LayoutDirection.Rtl",
+            "val rtl =",
+            "val delta = if (rtl) -step else step",
+            "var armedTarget by remember(enabled, resetIndex)",
+            "armedTarget = candidate",
+            "armedKey = null",
+            "armedTarget = null",
+            "onActivate(target)",
+        )
+        val segmented = actionsSource.substringAfter("fun OpenLessSegmentedControl(").substringBefore("fun OpenLessListRow(")
+        segmented.requireParts(
+            "OpenLessSegmentedFocusAction(",
+            "var candidate by remember",
+            "candidateSemantics",
+            "val candidatePrefix =",
+            "contentDescription = \"\$candidatePrefix\$candidateLabel\"",
+            "onActivate = onSelect",
+            "MochiSegmentedControl(",
+        )
+        val row = actionsSource.substringAfter("fun OpenLessListRow(").substringBefore("fun OpenLessSwitch(")
+        row.requireParts(
+            "OpenLessKeyboardFocusAction(enabled && onClick != null) { onClick?.invoke() }",
+            "MochiListRow(",
+        )
+        // The adapter adds focus/key handling only; the pinned fork keeps its own
+        // pointer action, and no second clickable or pointer handler is installed.
+        assertFalse(actionsSource.contains(".clickable(") || actionsSource.contains(".pointerInput("))
     }
 
     @Test
     fun persistentSceneRecordsOnlyTheBackgroundAndPageBeforeFloatingChrome() {
         val shell = compose.resolve("host/ComposeMochiShell.kt").readText()
         val rootCall = shell.substringAfter("fun ComposeMochiShell(").substringBefore("fun ComposeHostFallbackNotice(")
-        rootCall.requireParts("OpenLessCanvas(", "shellAppearance(state.settings, lightCanvas)",
+        rootCall.requireParts("OpenLessCanvas(", "shellAppearance(", "settings = state.settings",
+            "lightCanvas = lightCanvas",
             "LocalView.current.isHardwareAccelerated", "receded = detail", "HistoryDetailPhase.Closed",
-            "floating = { if (primary) FloatingChrome(state, onIntent) }", "key(state.bridge.route", "safeDrawingPadding()")
+            "floating = { if (primary) FloatingChrome(state, onIntent, appearancePreview.value) }",
+            "key(state.bridge.route", "safeDrawingPadding()")
         assertTrue(rootCall.indexOf("OpenLessCanvas(") < rootCall.indexOf("key(state.bridge.route"))
         assertTrue(rootCall.indexOf("key(state.bridge.route") < rootCall.indexOf("safeDrawingPadding()"))
         assertFalse(rootCall.contains("fabMenuOpen") || rootCall.contains("graphicsLayer") || rootCall.contains("220.dp"))
@@ -146,7 +209,8 @@ class MochiSourceAdapterContractTest {
         shell.substringAfter("private fun FloatingChrome(").requireParts("start = PrimaryDockLayout.side",
             "end = PrimaryDockLayout.side", "bottom = PrimaryDockLayout.bottom")
         compose.resolve("assembly/PrimaryAssembly.kt").readText().requireParts("OpenLessGlassSurface(",
-            "OpenLessFloatingRole.MENU", "inherited.motion.reducedTransparency", "lightCanvas = lightCanvas")
+            "OpenLessFloatingRole.MENU", "inherited.motion.reducedTransparency",
+            "lightCanvas = previewCanvas ?: lightCanvas")
         val canvas = design.resolve("OpenLessCanvas.kt").readText()
         canvas.requireParts("OpenLessTheme(tokens)", "MochiBackdropLayers(", "CanvasBackground(tokens, receded || portal.recessed)",
             "val portal = remember { OpenLessPortalHost() }", "LocalOpenLessPortal provides portal",
@@ -334,6 +398,24 @@ class MochiSourceAdapterContractTest {
         )
         assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+    }
+
+    @Test
+    fun seedSwatchKeepsPerOptionSeedPreviewConsistentAcrossEnabledAndDisabledStates() {
+        val seedSource = adapter.resolve("SeedControls.kt").readText()
+        val enabledBranch = seedSource.substringAfter("if (enabled) {").substringBefore("} else {")
+        enabledBranch.requireParts("MochiSeedSwatch(", "seed = seed,", "selected = selected,", "onClick = onClick,")
+        // The disabled/non-interactive preview keeps the option's own seed container at a
+        // reduced alpha, the selected ring still marks the current choice, and the
+        // interactive library swatch is not mounted behind the fence.
+        val disabledBranch = seedSource.substringAfter("} else {")
+        disabledBranch.requireParts("container.copy(alpha = SwatchDisabledSeedAlpha)", "CircleShape",
+            "selected", "clearAndSetSemantics {}")
+        assertFalse(disabledBranch.contains("MochiSeedSwatch("))
+        // The public facade passes the actual option seed through as its own disabled
+        // container, so the preview and the applied color stay tied to the same option.
+        val facade = api.substringAfter("fun OpenLessSeedSwatch(")
+        facade.requireParts("PinnedOpenLessSeedSwatch(", "seed = seed,", "container = seed,")
     }
 
     @Test

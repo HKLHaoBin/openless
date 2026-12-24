@@ -29,6 +29,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessStatistic
 import com.openless.app.mainui.compose.designsystem.OpenLessStatisticsCard
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.navigation.ScrollPositionPx
 import com.openless.app.mainui.compose.overview.OverviewBackendState
 import com.openless.app.mainui.compose.overview.OverviewCapabilityState
@@ -68,8 +69,12 @@ fun HomeRoute(
     onScrollPositionChanged: (ScrollPositionPx) -> Unit = {},
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    // The preview language chosen in settings owns the empty-state copy; an unset
+    // preview defers to the system locale instead of pinning Chinese.
+    val chinese = openlessIsChinese(languageTag)
     val scroll = rememberScrollState(initialScrollPosition.value)
     val currentScrollPositionChanged by rememberUpdatedState(onScrollPositionChanged)
     LaunchedEffect(scroll) {
@@ -87,9 +92,9 @@ fun HomeRoute(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
         ) {
             HomePosters()
-            HomeAvailability(state, onIntent)
-            HomeStatistics(state, onIntent, onShortcut)
-            HomeShortcutGrid(onShortcut)
+            HomeAvailability(state, onIntent, chinese)
+            HomeStatistics(state, onIntent, onShortcut, chinese)
+            HomeShortcutGrid(onShortcut, chinese)
             if (reserveDockClearance) Spacer(modifier = Modifier.height(tokens.spacing.dockClearance))
         }
     }
@@ -102,7 +107,11 @@ internal fun homeStartupRetryIntent(backend: OverviewBackendState): OverviewInte
 
 /** Only actionable or degraded states belong here; the recording owner handles capture. */
 @Composable
-private fun HomeAvailability(state: OverviewUiState, onIntent: (OverviewIntent) -> Unit) {
+private fun HomeAvailability(
+    state: OverviewUiState,
+    onIntent: (OverviewIntent) -> Unit,
+    chinese: Boolean,
+) {
     val startup = state.backend as? OverviewBackendState.Error
     val voice = state.capability as? OverviewCapabilityState.Unavailable
     val limited = state.distribution is OverviewDistributionState.Warning
@@ -115,20 +124,32 @@ private fun HomeAvailability(state: OverviewUiState, onIntent: (OverviewIntent) 
     ) {
         val warning = tokens.typography.footnote.copy(color = tokens.colors.error)
         if (startup != null) {
-            val message = overviewErrorDisplay(startup.message, "请稍后再试。")
-            BasicText("暂时无法加载概览：$message", style = warning)
+            val fallback = if (chinese) "请稍后再试。" else "Please try again later."
+            val message = overviewErrorDisplay(startup.message, fallback)
+            BasicText(
+                if (chinese) "暂时无法加载概览：$message" else "Overview unavailable: $message",
+                style = warning,
+            )
             homeStartupRetryIntent(startup)?.let { retry ->
                 OpenLessSemanticButton(
-                    label = "重新加载概览",
+                    label = if (chinese) "重新加载概览" else "Reload overview",
                     modifier = Modifier.testTag(HomeRouteSemantics.RETRY_STARTUP),
                     onClick = { onIntent(retry) },
                 )
             }
         }
         if (voice != null) {
-            BasicText("语音输入不可用：${overviewErrorDisplay(voice.reason, "请检查语音设置。")}", style = warning)
+            val fallback = if (chinese) "请检查语音设置。" else "Check voice settings."
+            BasicText(
+                if (chinese) "语音输入不可用：${overviewErrorDisplay(voice.reason, fallback)}"
+                else "Voice input unavailable: ${overviewErrorDisplay(voice.reason, fallback)}",
+                style = warning,
+            )
         }
-        if (limited) BasicText("此版本尚未就绪，部分功能可能不可用。", style = warning)
+        if (limited) BasicText(
+            if (chinese) "此版本尚未就绪，部分功能可能不可用。" else "This build is not ready; some features may be unavailable.",
+            style = warning,
+        )
     }
 }
 
@@ -142,39 +163,60 @@ private fun HomeStatistics(
     state: OverviewUiState,
     onIntent: (OverviewIntent) -> Unit,
     onShortcut: (OverviewShortcutDestination) -> Unit,
+    chinese: Boolean,
 ) {
     when (val statistics = overviewStatisticsState(state)) {
         OverviewStatisticsState.Loading -> OpenLessStatisticsCard(
-            statistics = homeStatisticsColumns(null, loading = true),
+            statistics = homeStatisticsColumns(null, loading = true, chinese = chinese),
             onClick = { onIntent(OverviewIntent.OpenHistory) },
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_CARD),
         )
-        is OverviewStatisticsState.Error -> HomeStatisticsUnavailable(statistics, onIntent)
+        is OverviewStatisticsState.Error -> HomeStatisticsUnavailable(statistics, onIntent, chinese)
         OverviewStatisticsState.FirstUse -> OpenLessEmptyState(
-            title = "还没有输入数据",
+            title = if (chinese) "还没有输入数据" else "No input yet",
             iconName = "chart-column",
-            actionLabel = "开始使用",
+            actionLabel = if (chinese) "开始使用" else "Get started",
             onAction = { onShortcut(OverviewShortcutDestination.Installation) },
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_EMPTY),
         )
         is OverviewStatisticsState.Loaded -> OpenLessStatisticsCard(
-            statistics = homeStatisticsColumns(statistics.statistics.records),
+            statistics = homeStatisticsColumns(statistics.statistics.records, chinese = chinese),
             onClick = { onIntent(OverviewIntent.OpenHistory) },
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_CARD),
         )
     }
 }
 
-private fun homeStatisticsColumns(records: Long?, loading: Boolean = false): List<OpenLessStatistic> = listOf(
-    OpenLessStatistic(label = "输入总字数", value = null, unit = "字", loading = loading),
-    OpenLessStatistic(label = "累计记录", value = records, unit = "条", loading = loading),
-    OpenLessStatistic(label = "节省时间", value = null, unit = "分钟", loading = loading),
+private fun homeStatisticsColumns(
+    records: Long?,
+    loading: Boolean = false,
+    chinese: Boolean,
+): List<OpenLessStatistic> = listOf(
+    OpenLessStatistic(
+        label = if (chinese) "输入总字数" else "Characters typed",
+        value = null,
+        unit = if (chinese) "字" else "chars",
+        loading = loading,
+    ),
+    OpenLessStatistic(
+        label = if (chinese) "累计记录" else "Saved records",
+        value = records,
+        unit = if (chinese) "条" else "items",
+        loading = loading,
+    ),
+    OpenLessStatistic(
+        label = if (chinese) "节省时间" else "Time saved",
+        value = null,
+        unit = if (chinese) "分钟" else "min",
+        loading = loading,
+    ),
 )
 
 @Composable
 private fun HomeStatisticsUnavailable(
     state: OverviewStatisticsState.Error,
     onIntent: (OverviewIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -182,13 +224,18 @@ private fun HomeStatisticsUnavailable(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BasicText(
-            overviewErrorDisplay(state.message, "统计数据暂不可用。"),
+            overviewErrorDisplay(
+                state.message,
+                if (chinese) "统计数据暂不可用。" else "Statistics are unavailable.",
+            ),
             style = tokens.typography.footnote.copy(color = tokens.colors.error),
         )
         if (state.canRetry) {
             OpenLessSemanticButton(
-                label = "重新加载统计",
-                state = OpenLessComponentState(contentDescription = "重新加载统计"),
+                label = if (chinese) "重新加载统计" else "Reload statistics",
+                state = OpenLessComponentState(
+                    contentDescription = if (chinese) "重新加载统计" else "Reload statistics",
+                ),
                 modifier = Modifier.testTag(HomeRouteSemantics.RETRY_HISTORY),
                 onClick = { onIntent(OverviewIntent.RetryHistory) },
             )
@@ -198,14 +245,17 @@ private fun HomeStatisticsUnavailable(
 
 /** P01 settings group: four independent shortcut cards in a two-column grid. */
 @Composable
-private fun HomeShortcutGrid(onShortcut: (OverviewShortcutDestination) -> Unit) {
+private fun HomeShortcutGrid(
+    onShortcut: (OverviewShortcutDestination) -> Unit,
+    chinese: Boolean,
+) {
     val tokens = OpenLessTheme.tokens
     Column(
         Modifier.fillMaxWidth().testTag(HomeRouteSemantics.SHORTCUTS),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BasicText(
-            "设置",
+            if (chinese) "设置" else "Settings",
             style = tokens.typography.subhead.copy(
                 color = tokens.colors.contentSecondary,
                 fontWeight = FontWeight.Medium,
@@ -219,7 +269,7 @@ private fun HomeShortcutGrid(onShortcut: (OverviewShortcutDestination) -> Unit) 
             ) {
                 row.forEach { destination ->
                     OpenLessHomeShortcutCard(
-                        label = homeShortcutLabel(destination),
+                        label = homeShortcutLabelLocalized(destination, chinese),
                         icon = { tint -> OpenLessGlyph(homeShortcutIcon(destination), 24.dp, tint) },
                         onClick = { onShortcut(destination) },
                         modifier = Modifier.weight(1f).testTag(HomeRouteSemantics.shortcut(destination)),
@@ -238,6 +288,13 @@ internal fun homeShortcutLabel(destination: OverviewShortcutDestination): String
         OverviewShortcutDestination.TypingPrefs -> if (zh) "打字设置" else "Typing settings"
         OverviewShortcutDestination.Installation -> if (zh) "添加键盘" else "Add keyboard"
     }
+}
+
+internal fun homeShortcutLabelLocalized(destination: OverviewShortcutDestination, chinese: Boolean): String = when (destination) {
+    OverviewShortcutDestination.SpeechMethod -> if (chinese) "语音设置" else "Voice settings"
+    OverviewShortcutDestination.KeyboardPrefs -> if (chinese) "键盘设置" else "Keyboard settings"
+    OverviewShortcutDestination.TypingPrefs -> if (chinese) "打字设置" else "Typing settings"
+    OverviewShortcutDestination.Installation -> if (chinese) "添加键盘" else "Add keyboard"
 }
 
 /** Fork Lucide ids for the wireframe shortcut glyphs; keyboardPlus resolves to add-circle. */

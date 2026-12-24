@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.openless.app.mainui.compose.bridge.ConnectionState
 import com.openless.app.mainui.compose.bridge.Issue14UiError
@@ -48,6 +49,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTokens
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.navigation.ScrollPositionPx
 import com.openless.app.mainui.screens.NativeVocabulary
 import kotlinx.coroutines.flow.first
@@ -57,11 +59,14 @@ internal fun accumulateRestoredScrollPosition(currentPosition: Int, consumed: In
     (currentPosition + consumed).coerceAtLeast(0)
 
 @Immutable
-enum class VocabularyFilter(val label: String) {
-    ALL("All"),
-    AUTOMATIC("Automatic"),
-    MANUAL("Manual"),
+enum class VocabularyFilter(val english: String, val chinese: String) {
+    ALL("All", "全部"),
+    AUTOMATIC("Automatic", "自动"),
+    MANUAL("Manual", "手动"),
 }
+
+internal fun VocabularyFilter.displayLabel(chinese: Boolean): String =
+    if (chinese) this.chinese else english
 
 sealed interface VocabularyRouteIntent {
     data object Add : VocabularyRouteIntent
@@ -114,8 +119,12 @@ fun VocabularyRoute(
     onScrollPositionChanged: (ScrollPositionPx) -> Unit = {},
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    // The preview language chosen in settings owns the auxiliary action
+    // descriptions; an unset preview defers to the system locale instead of English.
+    val chinese = openlessIsChinese(languageTag)
     var activeFilter by remember(filter) { mutableStateOf(filter) }
     val selectFilter: (VocabularyFilter) -> Unit = { candidate ->
         applyVocabularyFilterSelection(candidate, { activeFilter = it }, onIntent)
@@ -193,7 +202,7 @@ fun VocabularyRoute(
         ) {
             VocabularyTopButton(
                 label = "+",
-                description = "Add new word",
+                description = if (chinese) "添加新词" else "Add new word",
                 tag = VocabularyRouteSemantics.ADD,
                 onClick = { onIntent(VocabularyRouteIntent.Add) },
                 accent = true,
@@ -201,7 +210,7 @@ fun VocabularyRoute(
             Spacer(modifier = Modifier.size(8.dp))
             VocabularyTopButton(
                 label = "···",
-                description = "Vocabulary menu",
+                description = if (chinese) "词典菜单" else "Vocabulary menu",
                 tag = VocabularyRouteSemantics.MENU,
                 onClick = { onIntent(VocabularyRouteIntent.Menu) },
             )
@@ -209,7 +218,7 @@ fun VocabularyRoute(
 
         if (compactTitle) {
             BasicText(
-                text = "Vocabulary",
+                text = if (chinese) "词典" else "Vocabulary",
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(tokens.colors.glassContainer)
@@ -233,7 +242,7 @@ fun VocabularyRoute(
         ) {
             item {
                 BasicText(
-                    text = "Vocabulary",
+                    text = if (chinese) "词典" else "Vocabulary",
                     modifier = Modifier
                         .testTag(VocabularyRouteSemantics.LARGE_TITLE)
                         .semantics { heading() },
@@ -244,6 +253,7 @@ fun VocabularyRoute(
                 VocabularyFilters(
                     activeFilter = activeFilter,
                     onFilterSelected = selectFilter,
+                    chinese = chinese,
                 )
             }
             vocabularyContentItems(
@@ -254,6 +264,7 @@ fun VocabularyRoute(
                 onIntent = onIntent,
                 onBridgeIntent = onBridgeIntent,
                 onFilterSelected = selectFilter,
+                chinese = chinese,
             )
         }
     }
@@ -267,13 +278,14 @@ private fun LazyListScope.vocabularyContentItems(
     onIntent: (VocabularyRouteIntent) -> Unit,
     onBridgeIntent: (Issue14UiIntent) -> Unit,
     onFilterSelected: (VocabularyFilter) -> Unit,
+    chinese: Boolean,
 ) {
     val recoveryIntent = vocabularyRecoveryIntent(state)
     when {
         state.connection == ConnectionState.CONNECTING || state.vocabularyLoading -> {
             item {
                 BasicText(
-                    text = "Loading vocabulary…",
+                    text = if (chinese) "正在加载词典…" else "Loading vocabulary…",
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(VocabularyRouteSemantics.LOADING),
@@ -290,20 +302,20 @@ private fun LazyListScope.vocabularyContentItems(
                     verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                 ) {
                     BasicText(
-                        text = vocabularyError(state.error),
+                        text = vocabularyError(state.error, chinese),
                         style = tokens.typography.body.copy(color = tokens.colors.error),
                     )
                     OpenLessSemanticButton(
-                        label = "Retry",
+                        label = if (chinese) "重试" else "Retry",
                         state = OpenLessComponentState(
-                            contentDescription = "Retry",
+                            contentDescription = if (chinese) "重试" else "Retry",
                         ),
                         modifier = Modifier.testTag(VocabularyRouteSemantics.RETRY),
                         onClick = { onBridgeIntent(recoveryIntent) },
                     )
                 }
             }
-            if (rows.isNotEmpty()) vocabularyRows(rows, state, onIntent)
+            if (rows.isNotEmpty()) vocabularyRows(rows, state, onIntent, chinese)
         }
         rows.isEmpty() -> {
             item {
@@ -314,12 +326,17 @@ private fun LazyListScope.vocabularyContentItems(
                     verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
                 ) {
                     BasicText(
-                        text = if (state.vocabulary.isEmpty()) "No vocabulary yet" else "No ${filter.label.lowercase()} words",
+                        text = if (state.vocabulary.isEmpty()) {
+                            if (chinese) "暂无词条" else "No vocabulary yet"
+                        } else {
+                            if (chinese) "没有匹配「${filter.displayLabel(true)}」的词条"
+                            else "No ${filter.displayLabel(false).lowercase()} words"
+                        },
                         style = tokens.typography.body,
                     )
                     if (state.vocabulary.isNotEmpty()) {
                         OpenLessSemanticButton(
-                            label = "Show all",
+                            label = if (chinese) "显示全部" else "Show all",
                             state = OpenLessComponentState(),
                             onClick = { onFilterSelected(VocabularyFilter.ALL) },
                         )
@@ -328,7 +345,7 @@ private fun LazyListScope.vocabularyContentItems(
             }
         }
         else -> {
-            vocabularyRows(rows, state, onIntent)
+            vocabularyRows(rows, state, onIntent, chinese)
         }
     }
 }
@@ -337,12 +354,14 @@ private fun LazyListScope.vocabularyRows(
     rows: List<NativeVocabulary>,
     state: Issue14UiState,
     onIntent: (VocabularyRouteIntent) -> Unit,
+    chinese: Boolean,
 ) {
     items(rows, key = { it.id }) { row ->
         VocabularyCard(
             row = row,
             busy = state.mutation == MutationState.IN_FLIGHT,
             onToggle = { onIntent(VocabularyRouteIntent.ToggleEnabled(row)) },
+            chinese = chinese,
         )
     }
 }
@@ -351,14 +370,18 @@ private fun LazyListScope.vocabularyRows(
 private fun VocabularyFilters(
     activeFilter: VocabularyFilter,
     onFilterSelected: (VocabularyFilter) -> Unit,
+    chinese: Boolean,
 ) {
     OpenLessSegmentedControl(
         selectedIndex = VocabularyFilter.entries.indexOf(activeFilter),
-        labels = VocabularyFilter.entries.map(VocabularyFilter::label),
+        labels = VocabularyFilter.entries.map { it.displayLabel(chinese) },
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.FILTERS),
-        semanticsModifier = Modifier.semantics { contentDescription = "Vocabulary filters" },
+        semanticsModifier = Modifier.semantics {
+            contentDescription = if (chinese) "词典筛选" else "Vocabulary filters"
+        },
+        chinese = chinese,
         onSelect = { index -> VocabularyFilter.entries.getOrNull(index)?.let(onFilterSelected) },
     )
 }
@@ -368,18 +391,19 @@ private fun VocabularyCard(
     row: NativeVocabulary,
     busy: Boolean,
     onToggle: () -> Unit,
+    chinese: Boolean,
 ) {
     OpenLessListRow(
         title = row.phrase,
         subtitle = listOfNotNull(
-            row.note.takeIf(String::isNotBlank)?.let { "Manual" },
-            if (row.enabled) null else "Disabled",
+            row.note.takeIf(String::isNotBlank)?.let { if (chinese) "手动" else "Manual" },
+            if (row.enabled) null else if (chinese) "已禁用" else "Disabled",
         ).joinToString(" · ").takeIf(String::isNotEmpty),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(VocabularyRouteSemantics.row(row.id)),
         semanticsModifier = Modifier.semantics {
-            contentDescription = "Vocabulary word ${row.phrase}"
+            contentDescription = if (chinese) "词条 ${row.phrase}" else "Vocabulary word ${row.phrase}"
         },
         enabled = !busy,
         trailing = {
@@ -390,11 +414,15 @@ private fun VocabularyCard(
                     .testTag(VocabularyRouteSemantics.toggle(row.id))
                     .semantics {
                         contentDescription = if (row.enabled) {
-                            "Disable ${row.phrase}"
+                            if (chinese) "禁用 ${row.phrase}" else "Disable ${row.phrase}"
                         } else {
-                            "Enable ${row.phrase}"
+                            if (chinese) "启用 ${row.phrase}" else "Enable ${row.phrase}"
                         }
-                        stateDescription = if (row.enabled) "Enabled" else "Disabled"
+                        stateDescription = if (row.enabled) {
+                            if (chinese) "已启用" else "Enabled"
+                        } else {
+                            if (chinese) "已禁用" else "Disabled"
+                        }
                     },
                 onCheckedChange = { next -> if (next != row.enabled) onToggle() },
             )
@@ -418,13 +446,34 @@ private fun VocabularyTopButton(
     )
 }
 
-private fun vocabularyError(error: Issue14UiError?): String = when (error) {
-    Issue14UiError.NativeUnavailable -> "Vocabulary service is unavailable."
-    is Issue14UiError.ContractViolation -> error.detail
-    is Issue14UiError.ExecutorRejected -> error.detail
-    is Issue14UiError.OperationFailed -> error.detail
-    Issue14UiError.MutationUncertain -> "Refresh vocabulary before trying again."
-    null -> "Vocabulary could not be loaded."
+internal fun vocabularyError(error: Issue14UiError?, chinese: Boolean): String = when (error) {
+    Issue14UiError.NativeUnavailable -> if (chinese) "词典服务暂不可用。" else "Vocabulary service is unavailable."
+    // Known bridge failure types get a localized body; the raw detail is kept only as
+    // a safe fallback for an unreleased diagnostic instead of leaking internal English.
+    is Issue14UiError.ContractViolation -> vocabularyContractCopy(error.detail, chinese)
+    is Issue14UiError.ExecutorRejected -> if (chinese) "本地结果未能送达，请重试。" else "The local result was not delivered. Please try again."
+    is Issue14UiError.OperationFailed -> if (chinese) "本地操作失败，请重试。" else "A local operation failed. Please try again."
+    Issue14UiError.MutationUncertain -> if (chinese) "请先刷新词典，再重试操作。" else "Refresh vocabulary before trying again."
+    null -> if (chinese) "词典加载失败。" else "Vocabulary could not be loaded."
+}
+
+private fun vocabularyContractCopy(detail: String, chinese: Boolean): String {
+    val normalized = detail.trim().lowercase()
+    val known = when {
+        normalized.contains("required vocabulary commands") ->
+            if (chinese) "缺少所需的词典命令。" else "The required vocabulary commands are unavailable."
+        normalized.contains("invalid native list") ->
+            if (chinese) "本地列表数据无效。" else "The local list data is invalid."
+        normalized.contains("invalid settings snapshot") ->
+            if (chinese) "本地设置快照无效。" else "The local settings snapshot is invalid."
+        normalized.contains("vocabulary identity is required") ->
+            if (chinese) "词条标识缺失，请刷新后重试。" else "Vocabulary identity is required. Refresh before retrying."
+        else -> null
+    }
+    // An unreleased diagnostic must never be echoed raw: fall back to a localized
+    // generic contract message instead of leaking internal English detail.
+    return known ?: if (chinese) "词典命令校验未通过，请刷新后重试。" else
+        "A vocabulary command check failed. Refresh before retrying."
 }
 
 internal fun filterVocabularyRows(

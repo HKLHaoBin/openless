@@ -65,8 +65,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(models.contains("internal fun settingsSecondarySectionMatches("))
         assertTrue(screen.contains("import androidx.compose.foundation.layout.BoxScope"))
         assertTrue(screen.contains("import androidx.compose.ui.semantics.password"))
-        assertTrue(screen.contains("contentDescription = \"Provider name\""))
-        assertTrue(screen.contains("contentDescription = \"Provider API key\""))
+        assertTrue(screen.contains("contentDescription = if (chinese) \"提供商名称\" else \"Provider name\""))
+        assertTrue(screen.contains("contentDescription = if (chinese) \"API 密钥\" else \"Provider API key\""))
         assertTrue(screen.contains("busy = validationPending"))
         assertTrue(screen.contains("val boundedQuery = settingsSecondaryBoundedQuery(query)"))
         assertTrue(screen.contains("query = boundedQuery"))
@@ -106,8 +106,8 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
 
         val voiceSource = screen
-            .substringAfter("val voiceMatches = settingsSecondarySectionMatches(", "")
-            .substringBefore("val keyboardMatches = settingsSecondarySectionMatches(", "")
+            .substringAfter("val voiceMatches = queryIsBlank && group == SettingsSecondarySectionGroup.VOICE ||", "")
+            .substringBefore("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
         val keywords = Regex("\"([^\"]+)\"").findAll(
             voiceSource.substringAfter("listOf(").substringBefore(")"),
         ).map { it.groupValues[1] }.toList()
@@ -322,6 +322,10 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(actions.contains("onClick = onUndo"))
         assertTrue(actions.contains("onClick = onDismiss"))
         assertFalse(actions.contains("BasicText("))
+        assertTrue(toast.contains("contentDescription = if (chinese) \"已保存通知\" else \"Saved notification\""))
+        assertTrue(actions.contains("if (chinese) \"撤销\" else \"Undo\""))
+        assertTrue(actions.contains("if (chinese) \"关闭\" else \"Dismiss\""))
+        assertTrue(screen.contains("private fun settingsSecondaryToastMessage(message: String, chinese: Boolean): String"))
     }
 
     @Test
@@ -344,7 +348,7 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val sheet = screen.substringAfter("private fun BoxScope.ProviderConfigurationSheet(", "")
             .substringBefore("private fun BoxScope.SettingsPortalSurface(")
-        assertTrue(sheet.contains("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true)"))
+        assertTrue(sheet.contains("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true, chinese = chinese)"))
         val feedback = sheet.substringAfter("SettingsSecondarySemantics.PROVIDER_VALIDATION", "").substringBefore("Row(")
         assertTrue(feedback.contains("maxLines = 3"))
         assertTrue(feedback.contains("overflow = TextOverflow.Ellipsis"))
@@ -365,6 +369,8 @@ class SettingsSecondaryStaticContractTest {
             .substringBefore("private fun BoxScope.SettingsToast(")
         assertTrue(portal.contains(".imePadding()"))
         assertFalse(portal.contains("if (high) Modifier.imePadding()"))
+        assertTrue(portal.contains("contentDescription = if (chinese) \"底层设置已隐藏\" else \"Underlying settings hidden\""))
+        assertTrue(portal.contains("if (high) \"提供商配置面板\" else \"设置门户菜单\""))
         assertTrue(portal.contains("val viewport = Modifier.verticalScroll(rememberScrollState())"))
         assertTrue(portal.substringAfter(".then(viewport)", "").contains("content()"))
     }
@@ -382,10 +388,13 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun tierAndPositionLabelsOnlyExtendKeyboardSearch() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val keyboard = screen.substringAfter("val keyboardMatches = settingsSecondarySectionMatches(", "")
+        val keyboard = screen.substringAfter("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
             .substringBefore("val developerMatches")
         assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL_ZH"))
         assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL"))
+        // The selected-position row renders the localized display label from the upstream row model;
+        // the stable English label stays the search match keyword source.
+        assertTrue(screen.contains("it.displayLabel(copy.chinese)"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL_ZH)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
@@ -519,9 +528,9 @@ class SettingsSecondaryStaticContractTest {
             .substringBefore("private fun BoxScope.ProviderPickerPortal(")
         val picker = screen.substringAfter("private fun BoxScope.ProviderPickerPortal(", "")
             .substringBefore("private fun BoxScope.ProviderConfigurationSheet(")
-        assertTrue(capture.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL)", "")
-            .contains("CloseOverlayButton(onIntent)"))
-        assertTrue(picker.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER)", "")
+        assertTrue(capture.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL, chinese = chinese)", "")
+            .contains("CloseOverlayButton(onIntent, chinese)"))
+        assertTrue(picker.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER, chinese = chinese)", "")
             .contains("SettingsSecondaryIntent.CancelProviderPicker"))
         val portal = screen.substringAfter("private fun BoxScope.SettingsPortalSurface(", "")
             .substringBefore("private fun BoxScope.SettingsToast(")
@@ -625,6 +634,49 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
+    fun secondaryScreenReceivesEffectiveLanguageAndLocalizesVoiceKeyboardCopy() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+        val assembly = root.resolve("../assembly/SecondarySettings.kt").readText()
+
+        // The resolved preview language reaches the actual screen, not only the
+        // unavailable outer destination.
+        assertTrue(assembly.contains("chinese = chinese,"))
+        assertTrue(screen.contains("chinese: Boolean,"))
+
+        // Screen title and search placeholder / accessibility description bilingual.
+        assertTrue(screen.contains("if (chinese) \"设置\" else \"Settings\""))
+        assertTrue(screen.contains("if (chinese) \"搜索设置\" else \"Search settings\""))
+
+        // Voice section: section title, engine, model, microphone and capture labels
+        // together with their accessibility descriptions.
+        listOf(
+            "语音", "语音引擎",
+            "正在检查模型…", "重试模型检查", "模型就绪", "模型不可用", "检查模型",
+            "检查语音模型", "麦克风权限", "请求麦克风权限", "采集：", "采集方式",
+        ).forEach { assertTrue("Voice copy missing: $it", screen.contains(it)) }
+
+        // Keyboard section: title, height, button position, vibration, volume and reset.
+        listOf(
+            "键盘", "键盘高度", "语音按钮位置", "震动", "音量", "重置键盘", "重置键盘设置",
+        ).forEach { assertTrue("Keyboard copy missing: $it", screen.contains(it)) }
+
+        // Display-only localized enum labels live in the models helpers; the stable
+        // English label stays the search match keyword source, so section filtering and
+        // provider matching are untouched.
+        listOf(
+            "系统语音", "按住说话", "点按切换", "自动", "左", "右", "低", "中", "高", "最高",
+        ).forEach { assertTrue("Localized enum label missing: $it", models.contains(it)) }
+        assertTrue(models.contains("internal fun VoiceEngine.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun CaptureMethod.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean)"))
+        assertTrue(models.contains("internal fun DictusSnapLevel.localizedLabel(chinese: Boolean)"))
+        assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
+        assertEquals(
+            listOf("left", "right"),
+            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
+        )
     fun secondaryReturnRestoresLocatorSeedForVoiceKeyboardDeveloperInBothLocales() {
         // Review item 7: the seed and the back-assignment live in the real SecondarySettings
         // Composable, not in a test-assembled keyword list. On back press, an active overlay is

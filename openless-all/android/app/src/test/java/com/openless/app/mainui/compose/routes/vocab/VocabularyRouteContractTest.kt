@@ -18,6 +18,37 @@ class VocabularyRouteContractTest {
         NativeVocabulary("manual", "world", "user note", enabled = false),
     )
 
+    @Test
+    fun vocabularyErrorLocalizesKnownBridgeFailuresWithSafeFallback() {
+        assertEquals("词典服务暂不可用。", vocabularyError(Issue14UiError.NativeUnavailable, true))
+        assertEquals(
+            "The required vocabulary commands are unavailable.",
+            vocabularyError(Issue14UiError.ContractViolation("Required vocabulary commands are unavailable"), false),
+        )
+        assertEquals(
+            "本地列表数据无效。",
+            vocabularyError(Issue14UiError.ContractViolation("Invalid native list"), true),
+        )
+        assertEquals(
+            "本地结果未能送达，请重试。",
+            vocabularyError(Issue14UiError.ExecutorRejected("Native UI result was not delivered"), true),
+        )
+        assertEquals(
+            "A local operation failed. Please try again.",
+            vocabularyError(Issue14UiError.OperationFailed("boom"), false),
+        )
+        // An unreleased diagnostic must never be echoed raw: it falls back to a
+        // localized generic contract message instead of leaking internal English detail.
+        assertEquals(
+            "A vocabulary command check failed. Refresh before retrying.",
+            vocabularyError(Issue14UiError.ContractViolation("raw internal detail"), false),
+        )
+        assertEquals(
+            "Vocabulary identity is required. Refresh before retrying.",
+            vocabularyError(Issue14UiError.ContractViolation("Vocabulary identity is required"), false),
+        )
+    }
+
     @Test fun segmentedFiltersUseTypedVocabularyPresentationFields() {
         assertEquals(listOf("automatic"), filterVocabularyRows(rows, VocabularyFilter.AUTOMATIC).map { it.id })
         assertEquals(listOf("manual"), filterVocabularyRows(rows, VocabularyFilter.MANUAL).map { it.id })
@@ -101,6 +132,20 @@ class VocabularyRouteContractTest {
         assertTrue(list.contains("contentPadding"))
         assertTrue(source.contains(".testTag(VocabularyRouteSemantics.ROOT)"))
         assertTrue(source.contains(".testTag(VocabularyRouteSemantics.LARGE_TITLE)"))
+    }
+
+    @Test fun vocabularyTitlesFollowEffectivePreviewLanguage() {
+        val source = locateComposeRoot().resolve("routes/vocab/VocabularyRoute.kt").readText()
+        // The compact (scroll-collapsed) title and the large list title are checked in
+        // their own blocks: a fixed English fallback in one must not be hidden by the
+        // shared localized string matching the other.
+        val compactBlock = source.substringAfter("if (compactTitle) {").substringBefore("LazyColumn(")
+        assertTrue(compactBlock.contains("testTag(VocabularyRouteSemantics.COMPACT_TITLE)"))
+        assertTrue(compactBlock.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
+        val largeTitleBlock = source.substringAfter("item {").substringBefore("item {")
+        assertTrue(largeTitleBlock.contains("testTag(VocabularyRouteSemantics.LARGE_TITLE)"))
+        assertTrue(largeTitleBlock.contains("text = if (chinese) \"词典\" else \"Vocabulary\""))
+        assertTrue(source.contains("openlessIsChinese(languageTag)"))
     }
 
     private fun locateComposeRoot(): Path {
