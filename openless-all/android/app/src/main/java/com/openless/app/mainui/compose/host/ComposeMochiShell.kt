@@ -59,6 +59,7 @@ import com.openless.app.mainui.compose.history.HistoryDetailPhase
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryScreen
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.GlobalNavigationAccessibilityLabels
 import com.openless.app.mainui.compose.navigation.PrimaryRouteId
@@ -312,7 +313,9 @@ private fun ComposeMochiShellContent(
                     section != null && (route.id == PrimaryRouteId.SETTINGS || route.id == PrimaryRouteId.HOME) ->
                         SecondarySettings(
                             section,
-                            { onIntent(ComposeHostIntent.ReturnToViews) },
+                            keyboardState = state.keyboard,
+                            onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
+                            returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
                             close = { preferences = null },
                             languageTag = appearancePreview.value.languageTag,
                         )
@@ -367,18 +370,39 @@ private fun PrimaryContent(
                     reserveDockClearance = false,
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
+                    openEntry = { entry -> openSettings(entry) },
                     modifier = Modifier.weight(1f),
                     appearancePreview = appearancePreview,
                     onAppearancePreviewChange = onAppearancePreviewChange,
+                    onOpenAboutEntry = { entry -> openSettings(entry.toSettingsEntry()) },
+                    linksContent = {
+                        SettingsLinks(
+                            openSettings,
+                            { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
+                            languageTag = appearancePreview.languageTag,
+                        )
+                    },
                 )
-                SettingsLinks(
-                    openSettings,
-                    { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) },
-                    languageTag = appearancePreview.languageTag,
-                )
-                if (showRecovery) ComposeHostChrome(
-                    state = state, onIntent = onIntent, languageTag = appearancePreview.languageTag,
-                )
+                // Keep the recovery chrome row's layout slot mounted while a notice exists, even
+                // when the Help/About detail covers the source: the weight(1f) settings body then
+                // keeps the same viewport height and its scroll range does not shrink and clamp the
+                // retained offset. The covered chrome stays non-operable instead of exiting the
+                // layout; the destination hit surface and LocalFront exclusion already shield it
+                // from pointer, focus and keyboard activation.
+                // The recovery row shares the Column as a bounded weight sibling rather than an
+                // unrestricted non-weight child: under compact heights or large fonts the notice
+                // cards and return button cannot measure away the whole body slot, so the Help/About
+                // entries and the Voice/Keyboard/Developer/History shortcuts stay reachable inside
+                // their own scrollable body region while the recovery region scrolls separately.
+                if (state.connectionNotice != null || state.migrationNotice != null) {
+                    ComposeHostChrome(
+                        state = state,
+                        onIntent = onIntent,
+                        languageTag = appearancePreview.languageTag,
+                        operable = showRecovery,
+                        modifier = Modifier.weight(0.35f, fill = false),
+                    )
+                }
             }
         } else {
             Column(
@@ -598,6 +622,8 @@ private fun ComposeHostChrome(
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
     languageTag: String? = null,
+    operable: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
@@ -606,17 +632,17 @@ private fun ComposeHostChrome(
     // an English system with a Chinese preview must not render an English restore label.
     val chinese = openlessIsChinese(languageTag)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .testTag("host.recovery")
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = tokens.spacing.page, vertical = if (secondary) tokens.spacing.page else 0.dp),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        HostRecovery(state, onIntent, languageTag = languageTag)
+        HostRecovery(state, onIntent, languageTag = languageTag, enabled = operable)
         OpenLessSemanticButton(
             label = if (chinese) "返回原界面" else "Return to original interface",
-            state = OpenLessComponentState(),
+            state = OpenLessComponentState(enabled = operable),
             modifier = if (secondary) Modifier else Modifier.fillMaxWidth(),
             onClick = { onIntent(ComposeHostIntent.ReturnToViews) },
         )

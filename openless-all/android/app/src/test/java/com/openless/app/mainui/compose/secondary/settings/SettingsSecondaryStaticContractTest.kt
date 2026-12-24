@@ -1,9 +1,13 @@
 package com.openless.app.mainui.compose.secondary.settings
 
+import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.settingsEntryLocator
 import com.openless.app.mainui.compose.designsystem.OpenLessMochiAdapter
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.readText
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,7 +19,8 @@ class SettingsSecondaryStaticContractTest {
         val contract = SettingsSecondaryStaticContract()
         assertEquals(68f, contract.portalZIndex, 0f)
         assertEquals(66f, contract.pickerZIndex, 0f)
-        assertEquals(4, contract.keyboardSnapCount)
+        assertEquals(4, contract.keyboardFeedbackStepCount)
+        assertEquals(7, contract.keyboardHeightStepCount)
         assertEquals(32, contract.sheetCornerRadiusDp)
         assertTrue(contract.sheetMasksUnderlyingPage)
         assertFalse(contract.toastBlocksPointerInput)
@@ -172,18 +177,134 @@ class SettingsSecondaryStaticContractTest {
             assertTrue(component.startsWith("enabled = !state.isOverlayOpen,") || component.startsWith("enabled = enabled,"))
         }
         assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent)"))
-        sections.lineSequence().filter { it.trimStart().startsWith("SnapControl(") ||
-            it.trimStart().startsWith("VoiceButtonPositionControl(")
-        }.forEach { assertTrue(it.contains("enabled = !state.isOverlayOpen")) }
+        assertTrue(sections.contains("val enabled = !state.isOverlayOpen"))
+        listOf(
+            "VoicePositionRow(",
+            "KeyboardHeightRow(",
+            "FeedbackTierRow(",
+            "KeySoundRow(",
+        ).forEach { row -> assertTrue(sections.contains(row)) }
         assertFalse(screen.substringAfter("private fun BoxScope.CaptureMethodPortal").contains("!state.isOverlayOpen"))
     }
 
     @Test
-    fun previewUsesTheSavedLevelWithoutClamping() {
+    fun previewRendersRealKeyboardLayoutAndMarksItselfNonInteractive() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val preview = screen.substringAfter("private fun DictusKeyboardPreview(").substringBefore("private val ColorBlue")
-        assertTrue(preview.contains("val height = state.height.previewHeightDp.dp"))
-        assertTrue(preview.contains("modifier.fillMaxWidth().height(height)"))
+        // The preview body ends before ModeCapsule; the KeyCap implementation is declared after
+        // ModeCapsule, so it must be sliced from the full screen rather than the preview-only span.
+        val preview = screen.substringAfter("private fun DictusKeyboardPreview(").substringBefore("private fun ModeCapsule(")
+        assertTrue(preview.contains("KeyboardHeight.previewRowHeightDp"))
+        assertTrue(preview.contains("voiceButtonPosition == DictusVoiceButtonPosition.TOP_BAR"))
+        assertTrue(preview.contains("qwertyuiop"))
+        assertTrue(preview.contains("asdfghjkl"))
+        assertTrue(preview.contains("zxcvbnm"))
+        assertTrue(preview.contains("non-interactive, not applied to the input method"))
+        assertFalse(preview.contains("clickable("))
+        // The microphone renders in the top bar or the bottom-right key area depending on the
+        // persisted position; both branches belong to the non-interactive preview only.
+        assertTrue(preview.contains("if (!micInTopBar) MicrophoneKeyCap("))
+        // Space and return weights follow the microphone placement per the wireframe: top-bar mic
+        // keeps 4.45 / 2.2; bottom-right mic switches to 3.5 / 1.95, with visible key names.
+        assertTrue(preview.contains("AuxiliaryCap(\"空格\", weight = if (micInTopBar) 4.45f else 3.5f"))
+        assertTrue(preview.contains("AuxiliaryCap(\"换行\", weight = if (micInTopBar) 2.2f else 1.95f"))
+        // Letter caps carry the same design-system surface and corner radius as auxiliary caps;
+        // row height still comes from the height percentage rather than a fixed dp.
+        val letterCap = screen.substringAfter("private fun RowScope.KeyCap(").substringBefore("private fun RowScope.AuxiliaryCap(")
+        assertTrue(letterCap.contains("tokens.colors.surfaceMuted, tokens.shapes.control"))
+        assertTrue(letterCap.contains(".height(rowHeight)"))
+        assertFalse(letterCap.contains(".height(24.dp)"))
+    }
+
+    @Test
+    fun previewTopBarRendersMicDoubleRingOrCollapseKeyAndDefaultModeLabel() {
+        val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        // Top-bar microphone double ring (blue bordered halo around the filled blue mic ring);
+        // the bottom-right placement shows the collapse key instead of an empty spacer.
+        assertTrue(screen.contains("private fun RoundMicrophoneHalo()"))
+        assertTrue(screen.contains("private fun HideCollapsePill()"))
+        assertTrue(screen.contains("if (micInTopBar) RoundMicrophoneHalo() else HideCollapsePill()"))
+        // Feature screens consume the glyph through the OpenLess design-system public facade;
+        // the `designsystem.mochi` adapter import stays confined to the designsystem directory.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"mic\""))
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"panel-bottom-close\""))
+        assertFalse(screen.contains("designsystem.mochi.PosterGlyph"))
+        // Mode capsule falls back to the wireframe default 口语精简 when no active style is bound.
+        assertTrue(screen.contains("private const val KEYBOARD_PREVIEW_MODE_LABEL = \"口语精简\""))
+        assertFalse(screen.contains("KEYBOARD_PREVIEW_MODE_LABEL = \"Voice style\""))
+        // Canonical English labels keep their fixed stable values; zhLabel backs the Chinese
+        // display and search copy, while stableId never translates.
+        assertEquals("Top bar", DictusVoiceButtonPosition.TOP_BAR.label)
+        assertEquals("Bottom right", DictusVoiceButtonPosition.BOTTOM_RIGHT.label)
+        assertEquals("顶栏", DictusVoiceButtonPosition.TOP_BAR.zhLabel)
+        assertEquals("右下角", DictusVoiceButtonPosition.BOTTOM_RIGHT.zhLabel)
+        assertEquals("top-bar", DictusVoiceButtonPosition.TOP_BAR.stableId)
+        assertEquals("bottom-right", DictusVoiceButtonPosition.BOTTOM_RIGHT.stableId)
+    }
+
+    @Test
+    fun previewUsesFullNonCompactSpecAndPositionGuardSuppressesCancelledRelease() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+
+        // Full (compact=false) wireframe top bar: a 56x39 halo around a 47x31 ring; the compact
+        // 38x25 / 31x19 boxes must not remain in the preview.
+        assertTrue(screen.contains(".size(56.dp, 39.dp)"))
+        assertTrue(screen.contains(".size(47.dp, 31.dp)"))
+        assertFalse(screen.contains(".size(38.dp, 25.dp)"))
+        assertFalse(screen.contains(".size(31.dp, 19.dp)"))
+        // Both microphone keys render the full-size 15 dp glyph; the compact 10 dp mic glyph is gone.
+        assertEquals(2, Regex("OpenLessFixedGlyph\\(\"mic\", 15\\.dp").findAll(screen).count())
+        assertFalse(screen.contains("OpenLessFixedGlyph(\"mic\", 10.dp"))
+        // Mode capsule carries the sparkles glyph and a chevron-down glyph instead of a text caret.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"sparkles\", 12.dp"))
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"chevron-down\", 10.dp"))
+        assertFalse(screen.contains("BasicText(\"▾\""))
+        // Language key uses the globe glyph; the ◎ text cap is removed.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"globe\", 15.dp"))
+        assertFalse(screen.contains("AuxiliaryCap(\"◎\""))
+        // Collapse pill uses the wireframe panel-close glyph at the full 14 dp size.
+        assertTrue(screen.contains("OpenLessFixedGlyph(\"panel-bottom-close\", 14.dp"))
+
+        // Position guard: commit only a segment differing from both the current selection and the
+        // last accepted index; the accepted index locks across the press/release cycle.
+        val row = screen.substringAfter("private fun VoicePositionRow(").substringBefore("private fun KeyboardHeightRow(")
+        assertTrue(row.contains("if (target == value || index == acceptedIndex.value) return@onSelect"))
+        assertTrue(row.contains("acceptedIndex.value = index"))
+        // No second pointer/gesture layer is introduced in the row; the pinned control library is untouched.
+        assertFalse(row.contains("pointerInput("))
+        assertFalse(row.contains("detectTapGestures("))
+
+        // Reducer seam: a release for the already-selected position leaves state unchanged with no
+        // AutoSave effect; the changeAndSave path runs only for a genuine different position.
+        val positionBranch = models.substringAfter("is SettingsSecondaryIntent.SetVoiceButtonPosition ->", "")
+            .substringBefore("is SettingsSecondaryIntent.SetVibration ->")
+        assertTrue(positionBranch.contains("if (intent.position == state.keyboard.voiceButtonPosition)"))
+        assertTrue(positionBranch.contains("SettingsSecondaryReduction(state)"))
+        assertFalse(positionBranch.trimStart().startsWith("state.changeAndSave("))
+    }
+
+    @Test
+    fun screenKeepsBothMutableStateImportsForProviderFieldAndPositionState() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        // Review 6486979911 item 1: the screen calls both mutableIntStateOf (acceptedIndex, the
+        // keyboard position state) and mutableStateOf (the provider edit field); both runtime
+        // imports must resolve, otherwise compilation fails at either call site.
+        assertTrue(screen.contains("import androidx.compose.runtime.mutableIntStateOf"))
+        assertTrue(screen.contains("import androidx.compose.runtime.mutableStateOf"))
+        assertTrue(screen.contains("remember(value) { mutableIntStateOf("))
+        assertTrue(screen.contains("mutableStateOf<ProviderInput?>(null)"))
+    }
+
+    @Test
+    fun previewRowHeightUsesHalfUpRoundingNotTruncation() {
+        val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
+        assertTrue(models.contains("(34f * ratio).roundToInt().coerceAtLeast(20)"))
+        assertFalse(models.contains("(34f * ratio).toInt()"))
+        // 90% and 120% must round to 31 and 41 dp rather than truncating to 30 and 40.
+        assertEquals(31, KeyboardHeight.previewRowHeightDp(90))
+        assertEquals(41, KeyboardHeight.previewRowHeightDp(120))
     }
 
     @Test
@@ -265,19 +386,33 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
-    fun snapAndPositionLabelsOnlyExtendKeyboardSearch() {
+    fun tierAndPositionLabelsOnlyExtendKeyboardSearch() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val keyboard = screen.substringAfter("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
             .substringBefore("val developerMatches")
-        assertTrue(screen.contains("val title = if (chinese) \"语音按钮位置\" else VOICE_BUTTON_POSITION_LABEL"))
+        assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL_ZH"))
+        assertTrue(screen.contains("VOICE_BUTTON_POSITION_LABEL"))
+        // The selected-position row renders the localized display label from the upstream row model;
+        // the stable English label stays the search match keyword source.
+        assertTrue(screen.contains("it.displayLabel(copy.chinese)"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
+        assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL_ZH)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
-        assertTrue(keyboard.contains("DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertEquals("语音按键位置", VOICE_BUTTON_POSITION_LABEL_ZH)
+        assertTrue(keyboard.contains("DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertTrue(keyboard.contains("DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
         assertTrue(keyboard.contains("DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }"))
+        assertTrue(keyboard.contains("DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
+        assertTrue(keyboard.contains("DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
+        assertTrue(keyboard.contains("DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }"))
         val positions = DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) }
-        assertEquals(listOf("left", "right"), positions)
-        val labels = DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } + positions
-        assertTrue(settingsSecondarySectionMatches("maxim", labels))
+        assertEquals(listOf("top bar", "bottom right"), positions)
+        val zhPositions = DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) }
+        assertEquals(listOf("顶栏", "右下角"), zhPositions)
+        val labels = DictusHapticLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+            positions
+        assertTrue(settingsSecondarySectionMatches("light", labels))
         labels.forEach { label ->
             assertTrue(settingsSecondarySectionMatches(label, labels))
             assertFalse(settingsSecondaryProviderMatches("Cloud", label))
@@ -285,6 +420,105 @@ class SettingsSecondaryStaticContractTest {
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+
+        // The stable entry locators seed the section match: Typing and Installation locators
+        // appear in the keyboard-section keyword list, while Voice and Developer keep their
+        // own sections. The provider match contract above is unchanged.
+        assertTrue(keyboard.contains("\"typing\""))
+        assertTrue(keyboard.contains("\"installation\""))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("typing"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("installation"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("voice"),
+            listOf("voice"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("developer"),
+            listOf("developer"),
+        ))
+
+        // Review item 7: the real entry seeds the query from the stable locale-independent
+        // locator rather than the localized title; Voice, Keyboard/Typing/Installation and
+        // Developer each keep their own section after the initial seed, after clearing the
+        // query and after typing then returning to the locator. Matching runs the shared
+        // production matcher on the entry locator tokens under both languages, so a rollback
+        // to the localized title would drop the target group under one locale.
+        listOf(
+            SettingsEntry.Voice to listOf("voice"),
+            SettingsEntry.Keyboard to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Typing to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Installation to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Developer to listOf("developer"),
+        ).forEach { (entry, keywords) ->
+            val locator = settingsEntryLocator(entry)
+            // Initial seed: the locator token matches its own section.
+            assertTrue(
+                settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords),
+            )
+            // Clearing to blank returns to the unfiltered section list.
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(""), keywords))
+            // Typing a short prefix and returning to the locator still matches the section.
+            assertTrue(
+                settingsSecondarySectionMatches(
+                    settingsSecondaryNormalizedQuery("$locator extra"),
+                    keywords,
+                ),
+            )
+            assertTrue(
+                settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords),
+            )
+            // The localized title must not be used as the seed query: it differs from the
+            // stable locator under zh and en, and a title-seeded match would depend on the
+            // translated label appearing in the stable keyword list.
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("zh", "CN")))
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("en", "US")))
+        }
+
+        // Canonical English tier labels remain pinned; display labels switch by interface language.
+        assertEquals(
+            DictusHapticLevel.entries.map { it.label },
+            DictusHapticLevel.entries.map { it.displayLabel(chinese = false) },
+        )
+        assertEquals(
+            DictusVolumeLevel.entries.map { it.label },
+            DictusVolumeLevel.entries.map { it.displayLabel(chinese = false) },
+        )
+        assertEquals(
+            DictusHapticLevel.entries.map { it.zhLabel },
+            DictusHapticLevel.entries.map { it.displayLabel(chinese = true) },
+        )
+        assertEquals(
+            DictusVolumeLevel.entries.map { it.zhLabel },
+            DictusVolumeLevel.entries.map { it.displayLabel(chinese = true) },
+        )
+        // Each feedback tier row exposes four clickable labelled controls; every tier carries its
+        // own read-screen name, and the preview mode capsule announces its explicit default mode.
+        assertTrue(screen.contains("tierLabels = DictusHapticLevel.entries.map { it.displayLabel(copy.chinese) }"))
+        assertTrue(screen.contains("tierLabels = DictusVolumeLevel.entries.map { it.displayLabel(copy.chinese) }"))
+        assertTrue(screen.contains("contentDescription = \"\$accessibilityPrefix: \$tierLabel\""))
+        assertTrue(screen.contains("contentDescription = \"\$modePrefix: \$modeLabel\""))
+        // The preview non-interactive notice and the mode capsule read out follow the active
+        // interface language; neither the English nor the Chinese copy is pinned to the other.
+        assertTrue(screen.contains("val previewCopy = SettingsSecondaryCopy(settingsSecondaryChinese())"))
+        assertTrue(screen.contains("contentDescription = previewCopy.previewDescription"))
+        assertTrue(screen.contains("ModeCapsule(KEYBOARD_PREVIEW_MODE_LABEL, previewCopy.chinese)"))
+        // Visible Chinese control titles are searchable from this section; English control names
+        // remain covered by the English keywords above.
+        val keyboardKeywords = listOf(
+            "键盘", "键盘高度", "震动", "按键音", "音量", "重置", "语音按键位置",
+        )
+        listOf("\"键盘\"", "\"键盘高度\"", "\"震动\"", "\"按键音\"", "\"音量\"", "\"重置\"", "\"语音按键位置\"")
+            .forEach { keyword -> assertTrue("Keyboard search must include $keyword", keyboard.contains(keyword)) }
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("键盘高度"), keyboardKeywords))
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("按键音"), keyboardKeywords))
+        assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("重置"), keyboardKeywords))
+        assertFalse(settingsSecondaryProviderMatches("Cloud", settingsSecondaryNormalizedQuery("震动")))
     }
 
     @Test
@@ -443,6 +677,36 @@ class SettingsSecondaryStaticContractTest {
             listOf("left", "right"),
             DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
         )
+    fun secondaryReturnRestoresLocatorSeedForVoiceKeyboardDeveloperInBothLocales() {
+        // Review item 7: the seed and the back-assignment live in the real SecondarySettings
+        // Composable, not in a test-assembled keyword list. On back press, an active overlay is
+        // closed first; otherwise a non-empty edited query resets to the stable entry locator,
+        // so the section list returns to the entry's own group after typing then returning.
+        val root = locateSettingsRoot()
+        val secondary = root.resolve("../../assembly/SecondarySettings.kt").readText()
+        assertTrue(secondary.contains("var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }"))
+        assertTrue(secondary.contains("val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()"))
+        assertTrue(secondary.contains("clearQuery -> query = settingsEntryLocator(entry)"))
+
+        listOf(
+            SettingsEntry.Voice to listOf("voice"),
+            SettingsEntry.Keyboard to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Developer to listOf("developer"),
+        ).forEach { (entry, keywords) ->
+            val locator = settingsEntryLocator(entry)
+            listOf(Locale("zh", "CN"), Locale("en", "US")).forEach { locale ->
+                // The localized title must not be used as the seed query: it differs from the
+                // stable locator under zh and en, and a title-seeded match would depend on the
+                // translated label appearing in the stable keyword list.
+                assertNotEquals(locator, SettingsEntry.titleFor(entry, locale))
+            }
+            // Initial seed, blank clear, typed prefix, and the return-restored locator all match
+            // the entry's own section through the shared production matcher.
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(""), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("$locator extra"), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+        }
     }
 
     private fun locateSettingsRoot(): Path {

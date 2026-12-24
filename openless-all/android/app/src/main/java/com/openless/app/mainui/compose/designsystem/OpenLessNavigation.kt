@@ -1,5 +1,6 @@
 package com.openless.app.mainui.compose.designsystem
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ internal fun OpenLessLargeTitlePage(
     title: String,
     modifier: Modifier = Modifier,
     navigationIcon: (@Composable () -> Unit)? = null,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -36,7 +38,7 @@ internal fun OpenLessLargeTitlePage(
     ScrollingTitle(
         title = title,
         modifier = modifier.semantics { paneTitle = title },
-        scroll = rememberScrollState(),
+        scroll = scroll,
         canvas = tokens.colors.canvas,
         spacing = tokens.spacing.card,
         allowBlur = LocalView.current.isHardwareAccelerated && !accessibility.reduceTransparency &&

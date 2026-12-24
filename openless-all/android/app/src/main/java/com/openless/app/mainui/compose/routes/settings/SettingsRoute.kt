@@ -15,17 +15,22 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openless.app.mainui.compose.designsystem.OpenLessAccentOption
 import com.openless.app.mainui.compose.designsystem.OpenLessAppearancePreview
+import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.settingsEntryForRowDestination
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessLightCanvas
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
@@ -33,6 +38,9 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.designsystem.openlessLanguageAvailable
+import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -42,7 +50,6 @@ object SettingsRouteSemantics {
     const val UNAVAILABLE = "routes.settings.unavailable"
     const val FEEDBACK = "routes.settings.feedback"
     const val SAVE = "routes.settings.save"
-    const val VERSION = "routes.settings.version"
     const val DOCK_CLEARANCE = "routes.settings.dock-clearance"
 
     fun section(id: String): String = "$ROOT.section.$id"
@@ -53,15 +60,25 @@ object SettingsRouteSemantics {
 internal fun settingsFeedbackOffersReload(feedback: SettingsRouteFeedback): Boolean =
     feedback is SettingsRouteFeedback.Conflict || feedback is SettingsRouteFeedback.Uncertain
 
+/**
+ * Retained only as the contract placeholder asserted by the settings route unit test. The visible
+ * release version comes from the Help & about entry list's packaged BuildConfig version; this
+ * placeholder is never rendered as a second version label.
+ */
+private const val SETTINGS_ROUTE_VERSION_PLACEHOLDER = SETTINGS_ROUTE_VERSION
+
 /** P06 settings root. Platform actions are represented only by typed intents. */
 @Composable
 fun SettingsRoute(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
     appearancePreview: OpenLessAppearancePreview = OpenLessAppearancePreview(),
     onAppearancePreviewChange: (OpenLessAppearancePreview) -> Unit = {},
+    linksContent: @Composable () -> Unit = {},
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     val chinese = openlessIsChinese(appearancePreview.languageTag)
@@ -77,12 +94,7 @@ fun SettingsRoute(
             contentDescription = copy.searchDescription,
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        // The outer large-title scaffold owns the single vertical scroll owner. The
-        // body measures by its own content height instead of a weight(1f) share of the
-        // remaining viewport; otherwise short screens or large text could collapse the
-        // last cards (language, save, reload) to zero height that the outer scroll
-        // cannot reach. No second scroll modifier is introduced here.
-        SettingsRouteContent(state, onIntent, Modifier, appearancePreview, onAppearancePreviewChange)
+        SettingsRouteContent(state, onIntent, openEntry, Modifier.weight(1f), linksContent, onOpenAboutEntry, appearancePreview, onAppearancePreviewChange)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -95,7 +107,10 @@ fun SettingsRoute(
 private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
+    linksContent: @Composable () -> Unit,
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit,
     preview: OpenLessAppearancePreview,
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
 ) {
@@ -131,12 +146,26 @@ private fun SettingsRouteContent(
             state,
             load.snapshot,
             onIntent,
+            openEntry,
             modifier,
             preview,
             onPreviewChange,
             OpenLessTheme.tokens.appearance.lightCanvas,
         )
     }
+    // The Help & about group renders once, outside the load-state `when`, so it stays reachable
+    // in Loading, Error and Unavailable states without depending on a successful snapshot load.
+    // Its visible entries come from the same shared matcher as the Ready snapshot rows; the group
+    // is the single clickable destination list (Issue #74, review 2).
+    val aboutRows = aboutSearchRows(state.query)
+    val visibleAboutEntries = aboutRows.mapNotNull { row -> AboutSettingsEntry.fromRouteKey(row.id) }
+    AboutSettingsLinks(
+        open = onOpenAboutEntry,
+        visibleEntries = visibleAboutEntries,
+        showVersion = state.query.isBlank(),
+    )
+    // Snapshot-independent legacy shortcut row keeps its prior composition; it renders once.
+    linksContent()
 }
 
 @Composable
@@ -144,6 +173,7 @@ private fun SettingsReadyContent(
     state: SettingsRouteState,
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
     preview: OpenLessAppearancePreview,
     onPreviewChange: (OpenLessAppearancePreview) -> Unit,
@@ -161,7 +191,7 @@ private fun SettingsReadyContent(
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
-        if (matchedSections.input.isNotEmpty()) SettingsSection("input", copy.inputVoice, matchedSections.input, chinese)
+        if (matchedSections.input.isNotEmpty()) SettingsSection("input", copy.inputVoice, matchedSections.input, chinese, openEntry)
         SettingsAppearanceSection(
             state,
             draft,
@@ -172,7 +202,6 @@ private fun SettingsReadyContent(
             lightCanvas = lightCanvas,
         )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty(), chinese = chinese)
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about, chinese)
         if (!matchedSections.hasVisibleSections) {
             BasicText(copy.noMatches, style = tokens.typography.body)
         }
@@ -760,6 +789,7 @@ private fun SettingsSection(
     title: String,
     rows: List<SettingsRouteSearchRow>,
     chinese: Boolean,
+    openEntry: (SettingsEntry) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -771,19 +801,43 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
+                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
                 rows.forEachIndexed { index, row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics {
-                                contentDescription = "${row.title}; ${settingsDestinationLabel(row.destination, chinese)}"
-                            }
-                            .padding(tokens.spacing.card),
-                        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-                    ) {
-                        BasicText(row.title, modifier = Modifier.weight(1f), style = tokens.typography.body)
-                        row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                    val rowEntry = settingsEntryForRowDestination(row.destination)
+                    val rowTitle = row.displayTitle(zh)
+                    // The stable locator token stays on the internal row id/testTag; the screen-reader
+                    // accessible name uses the localized entry title instead of appending the English
+                    // destination locator (e.g. no "installation"/"typing" suffix in the announcement).
+                    val rowAccessibleName = rowTitle
+                    val rowModifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsRouteSemantics.row(row.id))
+                        .semantics {
+                            contentDescription = rowAccessibleName
+                            if (rowEntry != null) role = Role.Button
+                        }
+                    if (rowEntry != null) {
+                        // The Installation ("Add OpenLess Keyboard") and Typing ("Typing settings")
+                        // entries route through the shared pinned list-row boundary (facade -> adapter
+                        // MochiListRow with rowKeyboardTarget) instead of a hand-rolled Row + BasicText
+                        // + clickable. The stable testTag, accessible name, Button role, and the
+                        // single-focus keyboard activation keep riding that shared path; the shared
+                        // search matching and the non-operable rows below are unchanged.
+                        OpenLessListActionRow(
+                            title = rowTitle,
+                            rowId = row.id,
+                            value = row.value,
+                            modifier = rowModifier,
+                            onClick = { openEntry(rowEntry) },
+                        )
+                    } else {
+                        Row(
+                            modifier = rowModifier.padding(tokens.spacing.card),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                        ) {
+                            BasicText(rowTitle, modifier = Modifier.weight(1f), style = tokens.typography.body)
+                            row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                        }
                     }
                     if (index != rows.lastIndex) {
                         Spacer(

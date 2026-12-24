@@ -319,6 +319,84 @@ class MochiSourceAdapterContractTest {
             "MochiSegmentedControl(", "MochiListRow(", "MochiSwitch(",
             "fun OpenLessSegmentedControl(", "fun OpenLessListRow(", "fun OpenLessSwitch(",
         )
+        // Review item 2: the adapter-boundary action row adds its own keyboard focus target and
+        // key-event activation on top of the pinned fork's pointer/accessibility tap; the
+        // operable condition matches the fork (onClick owner supplied and enabled), disabled
+        // rows stay non-focusable, and the arm clears on focus loss or a cancelled press.
+        val rowTarget = actionsSource.substringAfter("private fun rowKeyboardTarget(").substringBefore("@Composable\nfun OpenLessListActionRow(")
+        rowTarget.requireParts(
+            "val operable = enabled && onClick != null",
+            "var focused by remember(identity) { mutableStateOf(false) }",
+            "var armed by remember(identity, operable) { mutableStateOf<Key?>(null) }",
+            "Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter",
+            "event.nativeKeyEvent.repeatCount == 0",
+            "armed = event.key",
+            "armed == event.key",
+            "armed = null",
+            "if (!event.nativeKeyEvent.isCanceled) onClick!!()",
+            ".focusable(enabled = operable)",
+            "if (!focused) armed = null",
+        )
+        assertFalse(rowTarget.contains(".clickable(") || rowTarget.contains(".pointerInput(") ||
+            rowTarget.contains("detectTapGestures"))
+        // Review 6477740990 item 3: the wrapper keys the vendor row on its stable id so a list
+        // reorder disposes the previous row subtree (and its retained pointer gesture) before
+        // the slot binds to the replacement row; the key arm/focus state restart on identity
+        // change instead of firing on the replacement row's retained callback.
+        val actionRow = actionsSource.substringAfter("fun OpenLessListActionRow(").substringBefore("fun OpenLessSwitch(")
+        actionRow.requireParts(
+            "MochiListRow(",
+            "key(rowId) {",
+            ".then(rowKeyboardTarget(identity = rowId, enabled = enabled, onClick = onClick))",
+            "onClick = onClick,",
+            "enabled = enabled,",
+        )
+        // The arm clears before the retained onClick fires, so a matching key-up activates
+        // once; blur and a cancelled press already clear the arm in the rowTarget guard above.
+        assertTrue(rowTarget.indexOf("armed = null") <
+            rowTarget.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
+        // Review item 7: the clear belongs to the matching key-up branch only. The match test
+        // (`armed == event.key`) appears before the `armed = null` clear, and the non-matching
+        // key-up case, a cancelled press, blur and the disabled/non-operable guard each keep the
+        // arm behavior distinct; the retained onClick fires once on the matching, non-cancelled
+        // key-up, so a repeated release or a mismatched key cannot re-trigger the row.
+        val keyUpGuard = rowTarget.indexOf("event.type == KeyEventType.KeyUp && armed == event.key")
+        val clearIndex = rowTarget.indexOf("armed = null", rowTarget.indexOf("KeyUp"))
+        val onClickIndex = rowTarget.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()")
+        assertTrue(keyUpGuard in 0 until clearIndex && clearIndex < onClickIndex)
+        assertTrue(rowTarget.contains("if (!operable || !focused) return@onKeyEvent false"))
+        assertTrue(rowTarget.contains("if (!focused) armed = null"))
+        // Review 6475213595 item 4: the press-once boundary is asserted from the actual key
+        // branches rather than by counting `onClick!!()` occurrences in source text, which a
+        // `repeat(2) { onClick!!() }` wrapper would hide. The retained callback still has a
+        // single invocation site; the matching non-cancelled key-up fires it once, the
+        // repeatCount == 0 key-down guard blocks repeated key-downs, a mismatched key falls
+        // through to `else -> false`, a cancelled press skips the callback, blur clears the
+        // arm, and a disabled/non-operable row returns false before focus or key handling
+        // reaches the retained onClick.
+        val onClickSites = rowTarget.split("onClick!!()").size - 1
+        assertEquals(1, onClickSites)
+        val keyDownBranch = rowTarget.substringAfter("KeyEventType.KeyDown")
+        val keyUpBranch = rowTarget.substringAfter("KeyEventType.KeyUp")
+        // The repeated key-down (repeatCount > 0) never reaches the arm assignment; the arm
+        // assignment lives only inside the repeatCount == 0 guard.
+        assertTrue(keyDownBranch.indexOf("armed = event.key") > keyDownBranch.indexOf("repeatCount == 0"))
+        // The callback fires only on the matching, non-cancelled key-up branch; the mismatched
+        // and cancelled branches contain no second callback site.
+        assertTrue(keyUpBranch.indexOf("if (!event.nativeKeyEvent.isCanceled) onClick!!()") in
+            0 until keyUpBranch.indexOf("else -> false"))
+        assertTrue(rowTarget.contains("else -> false"))
+        assertTrue(rowTarget.contains("if (!event.nativeKeyEvent.isCanceled) onClick!!()"))
+        // Review 6475213595 item 3: the adapter layer draws its own focus outline on the row
+        // (border, focus color, rounded shape) without adding a second touch/pointer handler;
+        // the outline is suppressed on blur and on a disabled/non-operable row.
+        rowTarget.requireParts(
+            "val focusOutline = MochiTheme.colorScheme.primary",
+            ".border(",
+            "if (operable && focused) focusOutline else Color.Transparent",
+            "RoundedCornerShape(12.dp)",
+        )
+        assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
         assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 
@@ -338,5 +416,19 @@ class MochiSourceAdapterContractTest {
         // container, so the preview and the applied color stay tied to the same option.
         val facade = api.substringAfter("fun OpenLessSeedSwatch(")
         facade.requireParts("PinnedOpenLessSeedSwatch(", "seed = seed,", "container = seed,")
+    }
+
+    @Test
+    fun keyboardFeedbackControlsCrossTheOpenLessBoundaryIntoThePinnedFork() {
+        val screen = compose.resolve("secondary/settings/SettingsSecondaryScreen.kt").readText()
+        screen.requireParts(
+            "OpenLessSegmentedControl(", "OpenLessSwitch(", "OpenLessSlider(", "OpenLessStepSlider(",
+        )
+        api.requireParts("OpenLessSlider", "OpenLessStepSlider")
+        actionsSource.requireParts(
+            "MochiSlider(", "MochiStepSlider(",
+            "fun OpenLessSlider(", "fun OpenLessStepSlider(",
+        )
+        assertFalse(screen.contains("import ui.feice.mochi"))
     }
 }

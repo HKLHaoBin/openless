@@ -108,10 +108,21 @@ class HomeRouteContractTest {
             listOf("speechMethod", "keyboardPrefs", "typingPrefs", "installation"),
             OverviewShortcutDestination.entries.map { it.stableId },
         )
-        assertEquals(
-            listOf("语音设置", "键盘设置", "打字设置", "添加键盘"),
-            OverviewShortcutDestination.entries.map(::homeShortcutLabel),
-        )
+        val previousDefault = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("zh", "CN"))
+            assertEquals(
+                listOf("语音设置", "键盘设置", "打字设置", "添加键盘"),
+                OverviewShortcutDestination.entries.map(::homeShortcutLabel),
+            )
+            java.util.Locale.setDefault(java.util.Locale("en", "US"))
+            assertEquals(
+                listOf("Voice settings", "Keyboard settings", "Typing settings", "Add keyboard"),
+                OverviewShortcutDestination.entries.map(::homeShortcutLabel),
+            )
+        } finally {
+            java.util.Locale.setDefault(previousDefault)
+        }
         assertEquals(4, OverviewShortcutDestination.entries.map(::homeShortcutIcon).toSet().size)
         val destinations = OverviewShortcutDestination.entries.map(::settingsEntryForShortcut)
         assertEquals(4, destinations.toSet().size)
@@ -119,11 +130,14 @@ class HomeRouteContractTest {
             listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Typing, SettingsEntry.Installation),
             destinations,
         )
-        assertEquals(listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer), SettingsEntry.links)
-        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Voice, false))
-        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Keyboard, false))
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Typing, false) != null)
-        assertTrue(settingsDestinationUnavailableMessage(SettingsEntry.Installation, false) != null)
+        assertEquals(
+            listOf(SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Developer),
+            SettingsEntry.links,
+        )
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Voice))
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Keyboard))
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Typing))
+        assertNull(settingsDestinationUnavailableMessage(SettingsEntry.Installation))
     }
 
     @Test fun productionShortcutLocalizedLabelsCoverBothLanguagesAndStableDestinations() {

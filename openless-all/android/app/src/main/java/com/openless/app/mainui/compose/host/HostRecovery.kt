@@ -15,6 +15,7 @@ import com.openless.app.mainui.compose.bridge.Issue14UiError
 import com.openless.app.mainui.compose.bridge.LifecycleState
 import com.openless.app.mainui.compose.bridge.MutationState
 import com.openless.app.mainui.compose.designsystem.OpenLessActivityStatus
+import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
@@ -47,6 +48,7 @@ internal fun HostRecovery(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     languageTag: String? = null,
+    enabled: Boolean = true,
 ) {
     val tokens = OpenLessTheme.tokens
     // Recovery notice and its retry/acknowledge buttons follow the preview language,
@@ -70,6 +72,7 @@ internal fun HostRecovery(
                 if (state.canRetryConnection) {
                     OpenLessSemanticButton(
                         label = copy("重试连接", "Retry connection"),
+                        state = OpenLessComponentState(enabled = enabled),
                         onClick = { onIntent(ComposeHostIntent.Retry) },
                     )
                 }
@@ -90,6 +93,7 @@ internal fun HostRecovery(
                 if (!state.recoveryClosed) {
                     OpenLessSemanticButton(
                         label = copy("知道了", "OK"),
+                        state = OpenLessComponentState(enabled = enabled),
                         onClick = { onIntent(ComposeHostIntent.DismissMigrationNotice) },
                     )
                 }

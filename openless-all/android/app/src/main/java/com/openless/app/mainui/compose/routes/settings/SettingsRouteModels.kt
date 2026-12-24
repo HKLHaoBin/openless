@@ -1,7 +1,9 @@
 package com.openless.app.mainui.compose.routes.settings
 
 import androidx.compose.runtime.Immutable
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.screens.NativeSettingsSnapshot
+import java.util.Locale
 
 const val SETTINGS_ROUTE_MAX_QUERY_LENGTH = 120
 const val SETTINGS_ROUTE_MAX_ERROR_LENGTH = 240
@@ -50,18 +52,93 @@ data class SettingsRouteSearchRow(
     val value: String? = null,
     val keywords: String = "",
     val destination: SettingsRowDestination = SettingsRowDestination.Appearance,
+    /** Locale-specific title shown on sighted rows; the internal [id] and [destination] stay unchanged. */
+    val localizedTitle: String? = null,
 ) {
+    /**
+     * Visible row label for the requested UI language. The row keeps the English base title
+     * plus an optional localized override: a Chinese request reads the localized override,
+     * an English request reads the English base title, and the override falls back to the
+     * base title when absent.
+     */
+    fun displayTitle(zh: Boolean): String {
+        val localized = localizedTitle?.takeIf { it.isNotEmpty() } ?: return title
+        return if (zh) localized else title
+    }
+
+    /**
+     * Shared substring match for non-about snapshot rows: the trimmed query hits the English
+     * base title, keywords or value as a continuous substring, or the localized override title.
+     */
     fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
-        return normalizedQuery.isBlank() ||
-            "$title $keywords ${value.orEmpty()}".contains(normalizedQuery, ignoreCase = true)
+        if (normalizedQuery.isBlank()) return true
+        // The English base title, keywords and value stay one contiguous haystack so a
+        // continuous English manuscript phrase (for example "keyboard install" inside
+        // "Add OpenLess Keyboard install enable keyboard") still reaches the row; inserting
+        // the localized title between English tokens would break that substring. The localized
+        // display title participates as a separate alternate target, so a Chinese query such
+        // as "打字设置" or "添加 OpenLess 键盘" reaches the same destination row.
+        val baseMatchable = listOfNotNull(title, keywords, value).joinToString(" ")
+        val localized = localizedTitle?.takeIf { it.isNotEmpty() }
+        return baseMatchable.contains(normalizedQuery, ignoreCase = true) ||
+            (localized != null && localized.contains(normalizedQuery, ignoreCase = true))
+    }
+
+    /**
+     * About-only tokenized match: every whitespace-separated token must hit title, keywords or the
+     * displayed value, so a multi-word query such as "licenses license" matches across fields. The
+     * baseline substring behavior above stays confined to the non-about rows; this match does not
+     * apply to appearance, voice, keyboard, typing or retention rows.
+     */
+    fun matchesAbout(query: String): Boolean {
+        val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return true
+        val corpus = "$title $keywords ${value.orEmpty()}".lowercase()
+        return tokens.all { token -> corpus.contains(token.lowercase()) }
     }
 }
 
 enum class SettingsRowDestination {
-    Keyboard, Voice, Typing, Appearance, Retention, DebugAudio,
+    Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,
     Help, ReleaseNotes, Privacy, Licenses,
 }
+
+/**
+ * Shared search keywords for an about destination, reused by the ready snapshot rows and the
+ * load-state fallback group. English terms keep English-language search working; the Chinese
+ * terms keep localized queries (帮助中心 / 协议 / 安全) matching the same destination. Legacy
+ * English row aliases ("Help center", "Privacy & data", "Release notes") and the continuous
+ * Chinese release-notes wording stay in the corpus so the original direct queries still hit.
+ */
+internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
+    AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助中心 文档 键盘"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 发布日志 更新日志 更新 日志 版本说明"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security privacy and data 隐私 权限 协议 安全 数据 隐私与数据"
+    AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
+}
+
+/**
+ * Accessible-name suffix bound to the typed row destination. The raw enum `name`
+ * leaks an internal identifier into the screen-reader announcement; this helper
+ * exposes only the stable destination locator token already shared with the
+ * secondary settings search, so the visible title and accessible name follow the
+ * UI locale while the internal row identity stays unchanged.
+ */
+internal fun settingsRouteRowDestinationSuffix(destination: SettingsRowDestination): String =
+    when (destination) {
+        SettingsRowDestination.Keyboard -> "keyboard"
+        SettingsRowDestination.Installation -> "installation"
+        SettingsRowDestination.Voice -> "voice"
+        SettingsRowDestination.Typing -> "typing"
+        SettingsRowDestination.Appearance -> "appearance"
+        SettingsRowDestination.Retention -> "retention"
+        SettingsRowDestination.DebugAudio -> "debug-audio"
+        SettingsRowDestination.Help -> "help"
+        SettingsRowDestination.ReleaseNotes -> "release-notes"
+        SettingsRowDestination.Privacy -> "privacy"
+        SettingsRowDestination.Licenses -> "licenses"
+    }
 
 @Immutable
 data class SettingsRouteSearchSections(
@@ -78,46 +155,68 @@ fun settingsRouteSearchSections(
     snapshot: SettingsRouteSnapshot,
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
-    chinese: Boolean = java.util.Locale.getDefault().language.startsWith("zh"),
 ): SettingsRouteSearchSections {
-    fun row(
-        id: String,
-        englishTitle: String,
-        chineseTitle: String,
-        value: String? = null,
-        keywords: String,
-        destination: SettingsRowDestination,
-    ) = SettingsRouteSearchRow(
-        id = id,
-        title = if (chinese) chineseTitle else englishTitle,
-        value = value,
-        keywords = keywords,
-        destination = destination,
-    )
-
     fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
-
-    val onOffValue = if (draft.debugAudio) {
-        if (chinese) "开" else "On"
-    } else {
-        if (chinese) "关" else "Off"
-    }
-
+    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+    val onOffValue = if (draft.debugAudio) (if (zh) "开" else "On") else (if (zh) "关" else "Off")
     return SettingsRouteSearchSections(
         input = matched(
             listOf(
-                row("keyboard", "Add OpenLess Keyboard", "添加 OpenLess 键盘", keywords = "install enable keyboard", destination = SettingsRowDestination.Keyboard),
-                row("voice", "Voice settings", "语音设置", keywords = "voice microphone speech", destination = SettingsRowDestination.Voice),
-                row("typing", "Typing settings", "打字设置", keywords = "typing dictionary layout", destination = SettingsRowDestination.Typing),
+                SettingsRouteSearchRow(
+                    id = "keyboard",
+                    title = "Add OpenLess Keyboard",
+                    localizedTitle = if (zh) "添加 OpenLess 键盘" else "Add OpenLess Keyboard",
+                    // Review 6482422247 item 3: the manuscript continuous phrases "install keyboard"
+                    // and "安装 keyboard" are retained as adjacent keyword pairs so the whole-phrase
+                    // substring match reaches this row; the shared section matching algorithm and
+                    // the typing row data are unchanged.
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "keyboard 启用" is
+                    // kept as a contiguous pair on this row; only this row's keyword data changes.
+                    // Review 6489390805 item 2: the full manuscript installation key
+                    // `添加键盘 安装 keyboard 启用` is retained as one contiguous substring so
+                    // the whole-phrase query reaches this row; English aliases and the shared
+                    // matching algorithm are unchanged.
+                    keywords = "install enable keyboard 添加键盘 安装 keyboard 启用 install keyboard 安装 keyboard keyboard 启用",
+                    destination = SettingsRowDestination.Installation,
+                ),
+                SettingsRouteSearchRow(
+                    id = "voice",
+                    title = "Voice settings",
+                    localizedTitle = if (zh) "语音设置" else "Voice settings",
+                    keywords = "voice microphone speech",
+                    destination = SettingsRowDestination.Voice,
+                ),
+                SettingsRouteSearchRow(
+                    id = "typing",
+                    title = "Typing settings",
+                    localizedTitle = if (zh) "打字设置" else "Typing settings",
+                    // Review 6470236728 item 2: the original typing manuscript keywords (default
+                    // layout, full pinyin, English, translation output, auto-learning, dictionary
+                    // sync) live only on this row; the shared section-matching algorithm and the
+                    // installation row data are unchanged.
+                    // Review 6482422247 item 3: the manuscript continuous phrase "typing default
+                    // layout" is retained as an adjacent keyword pair so the whole-phrase substring
+                    // match reaches this row; only this row's keyword data changes, not the shared
+                    // search matching.
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "typing 默认布局" is
+                    // kept as a contiguous pair on this row; other English and Chinese typing
+                    // keywords and the installation row data are unchanged.
+                    // Review 6489390805 item 2: the full manuscript typing key
+                    // `打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步` is kept
+                    // contiguous so the whole-phrase query reaches this row; English aliases and
+                    // the shared matching algorithm are unchanged.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
+                    destination = SettingsRowDestination.Typing,
+                ),
             ),
         ),
         appearance = matched(
             listOf(
-                row(
-                    "appearance",
-                    "Language & appearance",
-                    "语言与外观",
-                    value = draft.theme.displayLabel(chinese),
+                SettingsRouteSearchRow(
+                    id = "appearance",
+                    title = "Language & appearance",
+                    localizedTitle = if (zh) "语言与外观" else "Language & appearance",
+                    value = draft.theme.displayLabel(zh),
                     // Review 6491982321 item 4: the visible Chinese control names (accent color,
                     // background canvas) must be searchable on this row; the English keywords
                     // stay intact so an English query keeps matching the appearance entry.
@@ -132,34 +231,56 @@ fun settingsRouteSearchSections(
         ),
         retention = matched(
             listOf(
-                row(
-                    "retention",
-                    "History retention days",
-                    "历史保留天数",
+                SettingsRouteSearchRow(
+                    id = "retention",
+                    title = "History retention days",
+                    localizedTitle = if (zh) "历史保留天数" else "History retention days",
                     value = draft.retentionDaysText,
                     keywords = "history retention records",
                     destination = SettingsRowDestination.Retention,
                 ),
-                row(
-                    "debug-audio",
-                    "Retain debug audio",
-                    "保留调试音频",
+                SettingsRouteSearchRow(
+                    id = "debug-audio",
+                    title = "Retain debug audio",
+                    localizedTitle = if (zh) "保留调试音频" else "Retain debug audio",
                     value = onOffValue,
                     keywords = "debug recording audio",
                     destination = SettingsRowDestination.DebugAudio,
                 ),
             ),
         ),
-        about = matched(
-            listOf(
-                row("help", "Help center", "帮助中心", keywords = "help documentation", destination = SettingsRowDestination.Help),
-                row("release-notes", "Release notes", "版本更新", keywords = "release updates", destination = SettingsRowDestination.ReleaseNotes),
-                row("privacy", "Privacy & data", "隐私与数据", keywords = "privacy security", destination = SettingsRowDestination.Privacy),
-                row("license", "Open source licenses", "开源许可", keywords = "license", destination = SettingsRowDestination.Licenses),
-            ),
-        ),
+        // Help & about destinations appear in the same shared search as the snapshot rows, so the
+        // about list visibility and the empty "no match" state stay consistent (Issue #74, review 3).
+        about = aboutSearchRows(query),
     )
 }
+
+/**
+ * Static about destination rows, independent of the loaded snapshot. Shared by the Ready snapshot
+ * content and the load-state fallback group so the clickable entry list and the filtered rows use
+ * the same matching result instead of two separate filters. Only about rows use the tokenized
+ * [SettingsRouteSearchRow.matchesAbout] matcher; non-about rows keep their baseline substring match.
+ */
+internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
+    AboutSettingsEntry.entries.map { entry ->
+        SettingsRouteSearchRow(
+            id = entry.routeKey,
+            title = entry.title,
+            // Both localized full titles enter the search corpus alongside the English identity
+            // retained for English-language queries, so a continuous full-title phrase such as
+            // "开源许可" matches even when the UI resolves the row title to English, and the
+            // English full title matches under a Chinese UI. The split keyword tokens stay as
+            // additional aliases (review 6444747813 item 1).
+            keywords = "${entry.titleZh} ${entry.titleEn} ${entry.englishTitle} " +
+                aboutEntrySearchKeywords(entry),
+            destination = when (entry) {
+                AboutSettingsEntry.Help -> SettingsRowDestination.Help
+                AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes
+                AboutSettingsEntry.Privacy -> SettingsRowDestination.Privacy
+                AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
+            },
+        )
+    }.filter { it.matchesAbout(query) }
 
 @Immutable
 data class SettingsRouteDraft(
@@ -175,15 +296,13 @@ data class SettingsRouteDraft(
     val retentionDays: Int? get() = retentionDaysText.toIntOrNull()?.takeIf { it >= 0 }
     val validationMessage: String?
         get() = when {
-            retentionDaysText.isBlank() -> RETENTION_REQUIRED_MESSAGE
-            retentionDays == null -> RETENTION_INVALID_MESSAGE
+            retentionDaysText.isBlank() -> "Retention days are required."
+            retentionDays == null -> "Retention days must be a non-negative integer."
             else -> null
         }
 
     companion object {
         const val MAX_RETENTION_INPUT_LENGTH = 10
-        const val RETENTION_REQUIRED_MESSAGE = "Retention days are required."
-        const val RETENTION_INVALID_MESSAGE = "Retention days must be a non-negative integer."
 
         fun from(snapshot: SettingsRouteSnapshot): SettingsRouteDraft = SettingsRouteDraft(
             baseRevision = snapshot.revision,
@@ -268,8 +387,8 @@ sealed interface SettingsRouteLoad {
 sealed interface SettingsRouteFeedback {
     data object Idle : SettingsRouteFeedback
     data object Saving : SettingsRouteFeedback
-    data class Saved(val revision: Long, val themeOnly: Boolean = false) : SettingsRouteFeedback
-    data class Error(val message: String, val generation: Long = -1L) : SettingsRouteFeedback
+    data class Saved(val revision: Long) : SettingsRouteFeedback
+    data class Error(val message: String) : SettingsRouteFeedback
     data class Conflict(val expectedRevision: Long, val actualRevision: Long?) : SettingsRouteFeedback
     data class Validation(val message: String) : SettingsRouteFeedback
     data object NoChanges : SettingsRouteFeedback
@@ -285,11 +404,6 @@ data class SettingsRouteState(
     val requestGeneration: Long = 0L,
     val saveGeneration: Long = 0L,
     val pendingSave: SettingsRoutePendingSave? = null,
-    // The authoritative snapshot the current draft derives from. Retained across a
-    // reload (Loading and LoadFailed) so a reload can still tell a genuine uncommitted
-    // edit apart from a field the user never touched; the latter follows the read-back
-    // instead of being pinned to a stale draft value.
-    val baseline: SettingsRouteSnapshot? = null,
 ) {
     init {
         require(query.length <= SETTINGS_ROUTE_MAX_QUERY_LENGTH) { "Settings query is too long" }
@@ -298,10 +412,8 @@ data class SettingsRouteState(
         require(pendingSave == null || pendingSave.generation == saveGeneration) {
             "Pending save must match the save generation"
         }
-        require(pendingSave == null || feedback is SettingsRouteFeedback.Saving ||
-            feedback is SettingsRouteFeedback.Uncertain
-        ) {
-            "Pending save requires saving or unresolved uncertain feedback"
+        require(pendingSave == null || feedback is SettingsRouteFeedback.Saving) {
+            "Pending save requires saving feedback"
         }
     }
 
@@ -326,7 +438,6 @@ data class SettingsRouteState(
         fun ready(snapshot: SettingsRouteSnapshot): SettingsRouteState = SettingsRouteState(
             load = SettingsRouteLoad.Ready(snapshot),
             draft = SettingsRouteDraft.from(snapshot),
-            baseline = snapshot,
         )
     }
 }
@@ -348,19 +459,6 @@ sealed interface SettingsRouteIntent {
         val snapshot: SettingsRouteSnapshot? = null,
         val pendingSave: SettingsRoutePendingSave? = null,
         val uncertain: Boolean = false,
-        // True when this Restore only clears a stale Saved/Idle feedback message and
-        // must leave the current draft, baseline snapshot and pending save fence
-        // untouched. Recreation restores pass false so persisted state is rebuilt.
-        val feedbackOnly: Boolean = false,
-        // Marks this dismissal as the current feedback's own close action. A late
-        // stale Saved-dismiss callback omits this flag, so the reducer can tell the
-        // definitive Error being closed now apart from an older clear callback that
-        // must not erase a newer failure.
-        val clearError: Boolean = false,
-        // Save generation of the failure this dismissal targets. A close callback for
-        // an older failure carries its own generation; it must not clear a newer Error
-        // that shares the same message text. -1L means no error identity was supplied.
-        val errorGeneration: Long = -1L,
     ) : SettingsRouteIntent
 }
 
@@ -388,64 +486,34 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SearchChanged -> SettingsRouteReduction(
         state.copy(query = intent.value.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH)),
     )
-    is SettingsRouteIntent.SetTheme -> setThemeWithAutoSave(state, intent.theme)
+    is SettingsRouteIntent.SetTheme -> editSettingsRoute(state) { copy(theme = intent.theme) }
     is SettingsRouteIntent.SetRetentionDaysText -> editSettingsRoute(state) {
         copy(retentionDaysText = intent.value.take(SettingsRouteDraft.MAX_RETENTION_INPUT_LENGTH))
     }
     is SettingsRouteIntent.SetDebugAudio -> editSettingsRoute(state) { copy(debugAudio = intent.enabled) }
     SettingsRouteIntent.Save -> beginSettingsRouteSave(state)
     SettingsRouteIntent.RetryLoad -> {
-        // A reload issued while a write is still in flight (Saving) is a stale
-        // operation: accepting it would advance the read generation, and an early
-        // read-back would otherwise clear the pending save and drop the later write
-        // completion. The Uncertain fence keeps its explicit reconciliation reload
-        // entry; only the in-flight Saving fence rejects the old reload.
-        val savingInFlight = state.pendingSave != null &&
-            state.feedback is SettingsRouteFeedback.Saving
-        if (savingInFlight) {
-            SettingsRouteReduction(state)
-        } else {
-            val generation = state.requestGeneration + 1L
-            val preserveSaveFence = state.hasUnresolvedSaveFence
-            SettingsRouteReduction(
-                state.copy(
-                    load = SettingsRouteLoad.Loading,
-                    feedback = if (preserveSaveFence) state.feedback else SettingsRouteFeedback.Idle,
-                    requestGeneration = generation,
-                    pendingSave = if (preserveSaveFence) state.pendingSave else null,
-                ),
-                SettingsRouteEffect.Load(generation),
-            )
-        }
+        val generation = state.requestGeneration + 1L
+        val preserveSaveFence = state.hasUnresolvedSaveFence
+        SettingsRouteReduction(
+            state.copy(
+                load = SettingsRouteLoad.Loading,
+                feedback = if (preserveSaveFence) state.feedback else SettingsRouteFeedback.Idle,
+                requestGeneration = generation,
+                pendingSave = if (preserveSaveFence) state.pendingSave else null,
+            ),
+            SettingsRouteEffect.Load(generation),
+        )
     }
     is SettingsRouteIntent.LoadSucceeded -> if (intent.generation != state.requestGeneration) {
         SettingsRouteReduction(state)
     } else {
-        // An authoritative read that reconciles an unresolved pending save keeps the
-        // retained non-submitted draft edits at the new revision instead of replacing
-        // the whole draft with the read-back. A definitive-conflict reload carries no
-        // pending request but still keeps the draft's genuine uncommitted edits against
-        // the retained baseline; fields the user never touched follow the read-back.
-        val pending = state.pendingSave
-        val submitted = pending?.request?.edits ?: SettingsRouteEdits()
-        val mergedDraft = retainUncommittedEdits(
-            state.baseline,
-            state.draft,
-            submitted,
-            intent.snapshot,
-        )
-        // While a write is still Saving, an early authoritative read reconciles the
-        // draft/baseline but must not consume the pending save: clearing it here would
-        // leave the later SaveSucceeded/SaveFailed completion unmatched. The Uncertain
-        // fence is the case an authoritative read resolves, so its pending save clears.
-        val writeInFlight = pending != null && state.feedback is SettingsRouteFeedback.Saving
         SettingsRouteReduction(
             state.copy(
                 load = SettingsRouteLoad.Ready(intent.snapshot),
-                draft = mergedDraft,
-                feedback = if (writeInFlight) state.feedback else SettingsRouteFeedback.Idle,
-                pendingSave = if (writeInFlight) pending else null,
-                baseline = intent.snapshot,
+                draft = SettingsRouteDraft.from(intent.snapshot),
+                feedback = SettingsRouteFeedback.Idle,
+                pendingSave = null,
             ),
         )
     }
@@ -466,25 +534,12 @@ fun reduceSettingsRoute(
         if (pending == null || !pending.request.acceptsCompletion(intent.snapshot)) {
             SettingsRouteReduction(state)
         } else {
-            // The completion snapshot must reflect the committed request on a newer
-            // revision. A stale same-generation read-back that still carries the old
-            // theme/revision is rejected above; the retained draft keeps the requested
-            // choice instead of being overwritten by the rejected snapshot.
-            val completionSnapshot = intent.snapshot
-            val themeOnly = pending.request.edits.retentionDays == null &&
-                pending.request.edits.debugAudio == null
             SettingsRouteReduction(
                 state.copy(
-                    load = SettingsRouteLoad.Ready(completionSnapshot),
-                    draft = retainUncommittedEdits(
-                        state.baseline,
-                        state.draft,
-                        pending.request.edits,
-                        completionSnapshot,
-                    ),
-                    feedback = SettingsRouteFeedback.Saved(completionSnapshot.revision, themeOnly),
+                    load = SettingsRouteLoad.Ready(intent.snapshot),
+                    draft = SettingsRouteDraft.from(intent.snapshot),
+                    feedback = SettingsRouteFeedback.Saved(intent.snapshot.revision),
                     pendingSave = null,
-                    baseline = completionSnapshot,
                 ),
             )
         }
@@ -492,155 +547,26 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SaveFailed -> if (state.pendingSaveFor(intent.generation) == null) {
         SettingsRouteReduction(state)
     } else {
-        // A definitive Error/Conflict was not written: roll back every field this
-        // request actually submitted to the authoritative snapshot, so the control
-        // and the shell appearance agree on the last read value. A theme-only
-        // auto-save request submitted only the theme and rolls back only that field;
-        // a manual full-page Save submitted theme, retention days and debug audio and
-        // rolls all three back. Fields the request never submitted keep their pending
-        // draft edit for a later retry. An Uncertain outcome keeps the pending save
-        // and the mixed draft behind the unresolved fence: it waits for an
-        // authoritative read instead of clearing the request, reloading over the
-        // draft, or allowing a blind duplicate write.
-        val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
-        val pending = state.pendingSaveFor(intent.generation)
-        val definitiveFailure = intent.failure is SettingsRouteSaveFailure.Error ||
-            intent.failure is SettingsRouteSaveFailure.Conflict
-        val keepPending = intent.failure is SettingsRouteSaveFailure.Uncertain
-        val draft = state.draft
-        val rolledBackDraft = if (snapshot != null && draft != null && definitiveFailure && pending != null) {
-            val submitted = pending.request.edits
-            draft.copy(
-                theme = submitted.theme?.let { snapshot.theme } ?: draft.theme,
-                retentionDaysText = submitted.retentionDays?.let { snapshot.retentionDays.toString() }
-                    ?: draft.retentionDaysText,
-                debugAudio = submitted.debugAudio?.let { snapshot.debugAudio } ?: draft.debugAudio,
-            )
-        } else {
-            draft
-        }
         SettingsRouteReduction(
-            state.copy(
-                draft = rolledBackDraft,
-                feedback = intent.failure.toFeedback(intent.generation),
-                pendingSave = if (keepPending) state.pendingSave else null,
-            ),
+            state.copy(feedback = intent.failure.toFeedback(), pendingSave = null),
         )
     }
-    is SettingsRouteIntent.Restore -> {
-        // A feedback-only dismissal (clearing a stale Saved message after a preview
-        // change) rewrites nothing else: the draft, verified baseline snapshot and
-        // pending save fence stay as they are. This prevents a late pre-recomposition
-        // Restore callback from overwriting a newly edited draft or dropping the
-        // pending save, which would otherwise discard the new write and allow a
-        // duplicate submission. Recreation restores keep the full rebuild path.
-        // The current definitive Error is a real failure rather than a stale Saved
-        // message: its own "close" action clears the feedback only, while a late
-        // old Saved-dismiss callback must leave the newer Error untouched.
-        val dismissingCurrentError = intent.clearError &&
-            state.feedback is SettingsRouteFeedback.Error &&
-            (state.feedback as SettingsRouteFeedback.Error).generation == intent.errorGeneration
-        if (intent.feedbackOnly) {
-            // A feedback-only dismissal clears a stale Saved/Idle message but must
-            // not rewrite a save fence: while a pending save or an Uncertain
-            // outcome is outstanding, the write remains Saving/Uncertain. Forcing
-            // Idle here would break the pending-save constructor constraint and
-            // let the host re-open submission on a stale pre-recomposition
-            // callback, risking a duplicate write. The draft, verified baseline
-            // snapshot, query and save generation stay untouched. The dismissal
-            // carries the query captured before recomposition; it must not be
-            // written back, so a newer query typed after the stale callback was
-            // scheduled survives the late arrival.
-            val retainedFeedback: SettingsRouteFeedback = when {
-                // A definitive Conflict is a real outcome, not a stale Saved message:
-                // it stays Conflict instead of being downgraded to Idle, otherwise the
-                // reload entry would disappear while the revision still conflicts.
-                state.feedback is SettingsRouteFeedback.Conflict -> state.feedback
-                // The real outcome wins over a late stale clear callback: an Uncertain
-                // outcome stays Uncertain instead of being revived to an in-flight Saving
-                // state. Only a genuine pending write still Saving maps back to Saving.
-                state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
-                // A definitive Error is a real outcome, not a stale Saved message: a
-                // late old Saved-dismiss callback must not clear a newer failure. The
-                // current error's own explicit close clears it; that dismissal also
-                // keeps the retained draft and pending fence intact.
-                state.feedback is SettingsRouteFeedback.Error ->
-                    if (dismissingCurrentError) SettingsRouteFeedback.Idle else state.feedback
-                state.pendingSave != null -> SettingsRouteFeedback.Saving
-                else -> SettingsRouteFeedback.Idle
-            }
-            SettingsRouteReduction(
-                state.copy(
-                    feedback = retainedFeedback,
-                ),
-            )
-        } else {
-            // Dismissing feedback clears the feedback only. The current draft stays
-            // intact: retention-day and debug-audio edits made before a definitive
-            // failure are retained for a later retry, and the theme already rolled
-            // back to the authoritative snapshot by the failed Save handler must not
-            // be resurrected. An Uncertain handoff keeps the retained draft behind the
-            // unresolved fence instead of rebuilding anything from the snapshot.
-            //
-            // The verified snapshot (state baseline) and the draft baseline
-            // (draft.baseRevision) are kept separate: a persisted document that no
-            // unresolved write still references has not been reconciled by an
-            // authoritative read on this host, so it must not be promoted to
-            // Ready/Idle. That would otherwise re-open submission on the old
-            // revision after a conflict reload. The route stays Loading until the
-            // bridge-ready RetryLoad chain performs the authoritative read-back;
-            // retained uncommitted draft fields survive that read behind the fence.
-            val unresolvedFence = intent.pendingSave != null || intent.uncertain
-            // A late pre-recomposition Restore must not replace an in-flight write or
-            // an unresolved/conflict outcome already recorded in the current state.
-            // The pending write generation and its matching draft stay owned by the
-            // current reducer state; an old snapshot carried by the stale callback
-            // cannot clear pendingSave (which would leave the later write result
-            // unmatched) or revive an older draft over the newer edits.
-            val currentFence = state.pendingSave != null ||
-                state.feedback is SettingsRouteFeedback.Uncertain ||
-                state.feedback is SettingsRouteFeedback.Conflict ||
-                state.feedback is SettingsRouteFeedback.Saving
-            val restoredLoad = when {
-                intent.snapshot == null -> state.load
-                unresolvedFence -> SettingsRouteLoad.Ready(intent.snapshot)
-                else -> SettingsRouteLoad.Loading
-            }
-            val restoredFeedback = when {
-                // A definitive Conflict or Uncertain outcome wins over the stale
-                // recreation payload; the reload entry and unresolved fence stay put.
-                state.feedback is SettingsRouteFeedback.Conflict -> state.feedback
-                state.feedback is SettingsRouteFeedback.Uncertain -> state.feedback
-                // A write still in flight keeps its Saving feedback, pending request
-                // and save generation across a recreation Restore; downgrading to
-                // Idle here would break the pending-save constructor constraint and
-                // make the later completion unreachable.
-                state.feedback is SettingsRouteFeedback.Saving -> state.feedback
+    is SettingsRouteIntent.Restore -> SettingsRouteReduction(
+        state.copy(
+            load = intent.snapshot?.let(SettingsRouteLoad::Ready) ?: state.load,
+            query = intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
+            draft = intent.draft,
+            feedback = when {
+                intent.pendingSave != null -> SettingsRouteFeedback.Saving
                 intent.uncertain -> SettingsRouteFeedback.Uncertain(
                     "The last settings save is unconfirmed. Reload before editing.",
                 )
-                intent.pendingSave != null -> SettingsRouteFeedback.Saving
                 else -> SettingsRouteFeedback.Idle
-            }
-            SettingsRouteReduction(
-                state.copy(
-                    load = restoredLoad,
-                    // Keep the retained snapshot as a read-only merge basis so an
-                    // unedited field is not mistaken for a draft edit after a
-                    // conflict-recreation reload. The route still stays Loading and
-                    // non-editable until the authoritative read-back; retaining this
-                    // reference does not restore write permission on the old revision.
-                    baseline = intent.snapshot ?: state.baseline,
-                    query = if (currentFence) state.query else
-                        intent.query.take(SETTINGS_ROUTE_MAX_QUERY_LENGTH),
-                    draft = if (currentFence) state.draft else intent.draft,
-                    feedback = restoredFeedback,
-                    saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
-                    pendingSave = if (currentFence) state.pendingSave else intent.pendingSave,
-                ),
-            )
-        }
-    }
+            },
+            saveGeneration = intent.pendingSave?.generation ?: state.saveGeneration,
+            pendingSave = intent.pendingSave,
+        ),
+    )
 }
 
 /**
@@ -662,86 +588,6 @@ private fun editSettingsRoute(
     if (!state.canEdit) return SettingsRouteReduction(state)
     val draft = state.draft ?: return SettingsRouteReduction(state)
     return SettingsRouteReduction(state.copy(draft = draft.update(), feedback = SettingsRouteFeedback.Idle))
-}
-
-/**
- * Theme selection starts the existing Save effect for the theme field alone. The
- * request carries only the selected theme: retention-day and debug-audio edits
- * already sitting in the draft stay unconfirmed and must not be submitted by this
- * write. An unchanged theme issues no write at all. On a definitive Error/Conflict
- * failure the SaveFailed handler rolls the draft theme back to the authoritative
- * snapshot; an Uncertain outcome keeps the draft behind the unresolved fence
- * until an authoritative read arrives.
- */
-private fun setThemeWithAutoSave(
-    state: SettingsRouteState,
-    theme: SettingsRouteTheme,
-): SettingsRouteReduction {
-    if (!state.canEdit) return SettingsRouteReduction(state)
-    val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot ?: return SettingsRouteReduction(state)
-    val draft = state.draft ?: return SettingsRouteReduction(state)
-    if (draft.theme == theme) return SettingsRouteReduction(state)
-    val edits = SettingsRouteEdits(theme = theme)
-    val request = SettingsRouteSaveRequest(snapshot.revision, edits)
-    val generation = state.saveGeneration + 1L
-    // The selected theme enters the draft immediately so the control and the shell
-    // appearance show the choice before the write completes; retention-day and
-    // debug-audio edits already sitting in the draft stay untouched and unconfirmed.
-    return SettingsRouteReduction(
-        state.copy(
-            draft = draft.copy(theme = theme),
-            feedback = SettingsRouteFeedback.Saving,
-            saveGeneration = generation,
-            pendingSave = SettingsRoutePendingSave(generation, request),
-        ),
-        SettingsRouteEffect.Save(request, generation),
-    )
-}
-
-/**
- * After an accepted commit the authoritative read-back owns every submitted field.
- * A field the request did not submit keeps a pending user edit only when that edit
- * still differs from the retained [baseline] authoritative document; a field already
- * matching the baseline follows the read-back instead of pinning a stale draft value.
- * The baseline survives a reload (Loading / LoadFailed), so an unedited field does not
- * get mistaken for an edit once the old snapshot has left [SettingsRouteState.load].
- * The draft revision advances to the new snapshot revision. An Uncertain outcome never
- * reaches this merge: its draft stays behind the unresolved fence untouched.
- */
-private fun retainUncommittedEdits(
-    baseline: SettingsRouteSnapshot?,
-    draft: SettingsRouteDraft?,
-    submitted: SettingsRouteEdits,
-    snapshot: SettingsRouteSnapshot,
-): SettingsRouteDraft {
-    if (draft == null) return SettingsRouteDraft.from(snapshot)
-    val authoritative = SettingsRouteDraft.from(snapshot)
-    val retainedDaysText = if (submitted.retentionDays == null &&
-        (baseline == null || draft.retentionDays != baseline.retentionDays)
-    ) {
-        draft.retentionDaysText
-    } else {
-        authoritative.retentionDaysText
-    }
-    val retainedAudio = if (submitted.debugAudio == null &&
-        (baseline == null || draft.debugAudio != baseline.debugAudio)
-    ) {
-        draft.debugAudio
-    } else {
-        authoritative.debugAudio
-    }
-    val retainedTheme = if (submitted.theme == null &&
-        (baseline == null || draft.theme != baseline.theme)
-    ) {
-        draft.theme
-    } else {
-        authoritative.theme
-    }
-    return authoritative.copy(
-        theme = retainedTheme,
-        retentionDaysText = retainedDaysText,
-        debugAudio = retainedAudio,
-    )
 }
 
 private fun beginSettingsRouteSave(state: SettingsRouteState): SettingsRouteReduction {
@@ -766,8 +612,8 @@ private fun beginSettingsRouteSave(state: SettingsRouteState): SettingsRouteRedu
     )
 }
 
-private fun SettingsRouteSaveFailure.toFeedback(generation: Long): SettingsRouteFeedback = when (this) {
-    is SettingsRouteSaveFailure.Error -> SettingsRouteFeedback.Error(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH), generation)
+private fun SettingsRouteSaveFailure.toFeedback(): SettingsRouteFeedback = when (this) {
+    is SettingsRouteSaveFailure.Error -> SettingsRouteFeedback.Error(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH))
     is SettingsRouteSaveFailure.Conflict -> SettingsRouteFeedback.Conflict(expectedRevision, actualRevision)
     is SettingsRouteSaveFailure.Uncertain -> SettingsRouteFeedback.Uncertain(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH))
 }

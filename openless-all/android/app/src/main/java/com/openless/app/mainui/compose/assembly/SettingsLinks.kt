@@ -9,19 +9,67 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
+import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
+import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
+import java.util.Locale
 
-internal enum class SettingsEntry(val stableId: String, val english: String, val chinese: String) {
-    Voice("voice", "Voice", "语音"),
-    Keyboard("keyboard", "Keyboard", "键盘"),
-    Developer("developer", "Developer", "开发者"),
-    Typing("typing", "Typing", "打字"),
-    Installation("installation", "Installation", "安装");
+enum class SettingsEntry(
+    val zhTitle: String,
+    val enTitle: String,
+    /** Stable locale-independent locator token used only for initial/restored query matching. */
+    val locator: String,
+) {
+    Voice("语音设置", "Voice settings", "voice"),
+    Keyboard("键盘设置", "Keyboard settings", "keyboard"),
+    Developer("开发者", "Developer", "developer"),
+    Typing("打字设置", "Typing settings", "typing"),
+    Installation("添加键盘", "Add keyboard", "installation"),
+    Help("帮助中心", "Help center", "help"),
+    ReleaseNotes("发布日志", "Release notes", "release-notes"),
+    Privacy("权限与数据", "Privacy & data", "privacy"),
+    Licenses("开源许可", "Open source licenses", "licenses");
 
     companion object {
-        /** Existing settings-root link row. P01 shortcuts own the additional destinations. */
-        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Developer)
+        /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
+        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
+
+        /** Help & about group destinations owned by Issue #74. */
+        val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
+
+        /**
+         * Resolve the row label for the given UI locale. The enum identity (and therefore the
+         * shortcut-to-destination binding) is unchanged; only the displayed and screen-reader
+         * label follows the current language.
+         */
+        internal fun titleFor(entry: SettingsEntry, locale: Locale): String =
+            if (isChinese(locale)) entry.zhTitle else entry.enTitle
+
+        /**
+         * Stable query locator for the given entry. Unlike the localized title this token never
+         * changes with the UI language, so the initial and restored search query keeps its
+         * grouping match under both zh and en. The shared section-matching contract is unchanged;
+         * only the seed query value is split from the displayed title.
+         */
+        internal fun locatorFor(entry: SettingsEntry): String = entry.locator
+
+        private fun isChinese(locale: Locale): Boolean =
+            locale.language.equals("zh", ignoreCase = true)
     }
 }
+
+/** Current-locale label for a settings entry; the enum identity keeps the destination binding. */
+internal fun settingsEntryTitle(entry: SettingsEntry): String =
+    SettingsEntry.titleFor(entry, Locale.getDefault())
+
+/** Stable locale-independent locator token used as the initial/restored section-matching query. */
+internal fun settingsEntryLocator(entry: SettingsEntry): String =
+    SettingsEntry.locatorFor(entry)
+
+/** History row label resolved by the current UI language; the history destination is unchanged. */
+internal fun settingsHistoryTitle(): String =
+    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) "历史记录" else "History"
 
 /** One-to-one typed binding from a P01 shortcut to its own settings destination. */
 internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination): SettingsEntry =
@@ -33,14 +81,42 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
     }
 
 /**
- * Destinations whose settings pages are owned by later settings issues. They keep an
- * explicit truthful unavailable page instead of an empty filtered screen or fake success.
- * The message follows the resolved preview language instead of staying fixed in Chinese.
+ * Bind a settings-root list row destination to its secondary settings entry.
+ * The typing row reaches the shared #72 keyboard destination; the installation
+ * ("Add OpenLess Keyboard") row reaches the Installation destination, which is the
+ * only secondary destination that opens the real setup flow for a newly added
+ * keyboard. Help & about destinations reach their own #74 secondary pages through
+ * the AboutSettingsLinks group instead of this shortcut mapping. The keyboard
+ * preview shortcut keeps its own Keyboard destination and is not remapped here.
  */
-internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry, chinese: Boolean): String? = when (entry) {
+internal fun settingsEntryForRowDestination(destination: SettingsRowDestination): SettingsEntry? =
+    when (destination) {
+        // The keyboard preview shortcut keeps its own Keyboard destination; the installation
+        // row reaches the Installation entry instead, so the "add keyboard" row opens the
+        // Installation setup destination rather than the keyboard preview page.
+        SettingsRowDestination.Keyboard -> SettingsEntry.Keyboard
+        SettingsRowDestination.Installation -> SettingsEntry.Installation
+        SettingsRowDestination.Typing -> SettingsEntry.Typing
+        SettingsRowDestination.Voice,
+        SettingsRowDestination.Appearance,
+        SettingsRowDestination.Retention,
+        SettingsRowDestination.DebugAudio,
+        SettingsRowDestination.Help,
+        SettingsRowDestination.ReleaseNotes,
+        SettingsRowDestination.Privacy,
+        SettingsRowDestination.Licenses -> null
+    }
+
+/**
+ * Destinations whose settings pages are owned by later settings issues. The
+ * Typing and Installation entries resolve to the shared #72 keyboard destination;
+ * Help & about pages are rendered by the #74 secondary screen, so no unavailable
+ * fallback is supplied for them here.
+ */
+internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String? = when (entry) {
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
-    SettingsEntry.Typing -> if (chinese) "当前版本尚未提供打字设置。" else "Typing settings are not available in this version."
-    SettingsEntry.Installation -> if (chinese) "当前版本尚未提供添加键盘步骤。" else "Keyboard setup steps are not available in this version."
+    SettingsEntry.Typing, SettingsEntry.Installation -> null
+    SettingsEntry.Help, SettingsEntry.ReleaseNotes, SettingsEntry.Privacy, SettingsEntry.Licenses -> null
 }
 
 @Composable
@@ -50,13 +126,44 @@ internal fun SettingsLinks(
     languageTag: String? = null,
 ) {
     // The selected preview language owns the link labels; an unset preview defers
-    // to the system locale instead of pinning English.
+    // to the system locale instead of pinning English. The upstream entry title and
+    // history title helpers already resolve the bilingual row labels; the tag here
+    // threads the preview locale through to the assembly call site.
     val chinese = openlessIsChinese(languageTag)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->
-            OpenLessSemanticButton(if (chinese) entry.chinese else entry.english, onClick = { open(entry) })
+            OpenLessSemanticButton(settingsEntryTitle(entry), onClick = { open(entry) })
         }
-        OpenLessSemanticButton(if (chinese) "历史记录" else "History", onClick = history)
+        OpenLessSemanticButton(settingsHistoryTitle(), onClick = history)
     }
+}
+
+/**
+ * Help & about entry group rendered below the settings root content (Issue #74).
+ * The existing horizontal shortcut row keeps its prior composition; this group adds
+ * the four typed secondary destinations without changing Voice/Keyboard/Developer.
+ * The open callback receives the [AboutSettingsEntry] directly; the one-time mapping
+ * to a [SettingsEntry] lives at the host shell boundary, not inside this group.
+ */
+@Composable
+internal fun AboutSettingsLinks(
+    open: (AboutSettingsEntry) -> Unit,
+    visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
+    showVersion: Boolean = true,
+) {
+    AboutSettingsEntryList(
+        open = open,
+        version = AboutVersionInfo.fromBuildConfig(),
+        visibleEntries = visibleEntries,
+        showVersion = showVersion,
+    )
+}
+
+/** Host-boundary mapping from an about destination to its legacy shortcut enum entry. */
+internal fun AboutSettingsEntry.toSettingsEntry(): SettingsEntry = when (this) {
+    AboutSettingsEntry.Help -> SettingsEntry.Help
+    AboutSettingsEntry.ReleaseNotes -> SettingsEntry.ReleaseNotes
+    AboutSettingsEntry.Privacy -> SettingsEntry.Privacy
+    AboutSettingsEntry.Licenses -> SettingsEntry.Licenses
 }

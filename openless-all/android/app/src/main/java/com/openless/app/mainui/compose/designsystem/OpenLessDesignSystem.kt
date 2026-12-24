@@ -59,14 +59,19 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiFabGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFloatingMaterial
 import com.openless.app.mainui.compose.designsystem.mochi.MochiIconAction
 import com.openless.app.mainui.compose.designsystem.mochi.MochiProgress
+import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
 import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow as PinnedOpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSlider as PinnedOpenLessSlider
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessStepSlider as PinnedOpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch as PinnedOpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessTextField as PinnedOpenLessTextField
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
@@ -710,6 +715,16 @@ fun OpenLessFabIcon(expanded: Boolean, enabled: Boolean) {
     MochiFabGlyph(expanded, enabled, OpenLessTheme.tokens.colors.disabledContent)
 }
 
+/**
+ * Pinned-fork Lucide glyph exposed through the OpenLess design boundary. Feature screens must use
+ * this public facade instead of importing the `designsystem.mochi` adapter directly; the caller
+ * owns the accessible name and the stable test tag.
+ */
+@Composable
+fun OpenLessFixedGlyph(name: String, size: Dp, tint: Color) {
+    PosterGlyph(name, size, tint)
+}
+
 @Composable
 fun OpenLessFloatingActionButton(
     contentDescription: String,
@@ -961,6 +976,50 @@ data class OpenLessAppearancePreview(
     }
 }
 
+/** Public OpenLess facade over the pinned fork's list section. */
+@Composable
+fun OpenLessListSection(
+    header: String?,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    content: @Composable () -> Unit,
+) {
+    PinnedOpenLessListSection(
+        header = header,
+        modifier = modifier,
+        footer = footer,
+        content = content,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's list action row. */
+@Composable
+fun OpenLessListActionRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    value: String? = null,
+    chevron: Boolean = false,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    semanticsModifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    PinnedOpenLessListActionRow(
+        title = title,
+        rowId = rowId,
+        modifier = modifier,
+        subtitle = subtitle,
+        value = value,
+        chevron = chevron,
+        enabled = enabled,
+        trailing = trailing,
+        semanticsModifier = semanticsModifier,
+        onClick = onClick,
+    )
+}
+
 /** Public OpenLess facade over the pinned fork's switch. */
 @Composable
 fun OpenLessSwitch(
@@ -974,6 +1033,46 @@ fun OpenLessSwitch(
         enabled = enabled,
         modifier = modifier,
         onCheckedChange = onCheckedChange,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's continuous slider. */
+@Composable
+fun OpenLessSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    PinnedOpenLessSlider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's discrete step slider. */
+@Composable
+fun OpenLessStepSlider(
+    value: Int,
+    count: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    PinnedOpenLessStepSlider(
+        value = value,
+        count = count,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
     )
 }
 
