@@ -60,8 +60,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(models.contains("internal fun settingsSecondarySectionMatches("))
         assertTrue(screen.contains("import androidx.compose.foundation.layout.BoxScope"))
         assertTrue(screen.contains("import androidx.compose.ui.semantics.password"))
-        assertTrue(screen.contains("contentDescription = \"Provider name\""))
-        assertTrue(screen.contains("contentDescription = \"Provider API key\""))
+        assertTrue(screen.contains("contentDescription = if (chinese) \"提供商名称\" else \"Provider name\""))
+        assertTrue(screen.contains("contentDescription = if (chinese) \"API 密钥\" else \"Provider API key\""))
         assertTrue(screen.contains("busy = validationPending"))
         assertTrue(screen.contains("val boundedQuery = settingsSecondaryBoundedQuery(query)"))
         assertTrue(screen.contains("query = boundedQuery"))
@@ -201,6 +201,10 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(actions.contains("onClick = onUndo"))
         assertTrue(actions.contains("onClick = onDismiss"))
         assertFalse(actions.contains("BasicText("))
+        assertTrue(toast.contains("contentDescription = if (chinese) \"已保存通知\" else \"Saved notification\""))
+        assertTrue(actions.contains("if (chinese) \"撤销\" else \"Undo\""))
+        assertTrue(actions.contains("if (chinese) \"关闭\" else \"Dismiss\""))
+        assertTrue(screen.contains("private fun settingsSecondaryToastMessage(message: String, chinese: Boolean): String"))
     }
 
     @Test
@@ -223,7 +227,7 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val sheet = screen.substringAfter("private fun BoxScope.ProviderConfigurationSheet(", "")
             .substringBefore("private fun BoxScope.SettingsPortalSurface(")
-        assertTrue(sheet.contains("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true)"))
+        assertTrue(sheet.contains("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true, chinese = chinese)"))
         val feedback = sheet.substringAfter("SettingsSecondarySemantics.PROVIDER_VALIDATION", "").substringBefore("Row(")
         assertTrue(feedback.contains("maxLines = 3"))
         assertTrue(feedback.contains("overflow = TextOverflow.Ellipsis"))
@@ -244,6 +248,8 @@ class SettingsSecondaryStaticContractTest {
             .substringBefore("private fun BoxScope.SettingsToast(")
         assertTrue(portal.contains(".imePadding()"))
         assertFalse(portal.contains("if (high) Modifier.imePadding()"))
+        assertTrue(portal.contains("contentDescription = if (chinese) \"底层设置已隐藏\" else \"Underlying settings hidden\""))
+        assertTrue(portal.contains("if (high) \"提供商配置面板\" else \"设置门户菜单\""))
         assertTrue(portal.contains("val viewport = Modifier.verticalScroll(rememberScrollState())"))
         assertTrue(portal.substringAfter(".then(viewport)", "").contains("content()"))
     }

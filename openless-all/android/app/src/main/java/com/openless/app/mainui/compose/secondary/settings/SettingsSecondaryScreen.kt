@@ -157,7 +157,8 @@ fun SettingsSecondaryScreen(
         }
         state.toast?.let { message ->
             SettingsToast(
-                message = message,
+                message = settingsSecondaryToastMessage(message, chinese),
+                chinese = chinese,
                 canUndo = state.lastDeletedProvider != null,
                 onDismiss = { onIntent(SettingsSecondaryIntent.DismissToast) },
                 onUndo = { onIntent(SettingsSecondaryIntent.UndoDeleteProvider) },
@@ -538,7 +539,7 @@ private fun BoxScope.CaptureMethodPortal(
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
 ) {
-    SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL) {
+    SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL, chinese = chinese) {
         BasicText(if (chinese) "采集方式" else "Capture method", style = OpenLessTheme.tokens.typography.title)
         CaptureMethod.entries.forEach { method ->
             OpenLessSemanticButton(
@@ -561,7 +562,7 @@ private fun BoxScope.ProviderPickerPortal(
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
 ) {
-    SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER) {
+    SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER, chinese = chinese) {
         BasicText(if (chinese) "选择提供商" else "Choose provider", style = OpenLessTheme.tokens.typography.title)
         ProviderKind.entries.forEach { kind ->
             OpenLessSemanticButton(
@@ -596,14 +597,14 @@ private fun BoxScope.ProviderConfigurationSheet(
 ) {
     val tokens = OpenLessTheme.tokens
     var field by remember(draft.existingProviderId, draft.kind) { mutableStateOf<ProviderInput?>(null) }
-    SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true) {
+    SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_CONFIG, high = true, chinese = chinese) {
         BasicText(if (chinese) "配置提供商" else "Configure provider", style = OpenLessTheme.tokens.typography.title)
         BasicText(if (chinese) "提供商名称" else "Provider name", style = tokens.typography.footnote)
         BasicTextField(
             value = draft.name,
             onValueChange = { onIntent(SettingsSecondaryIntent.SetProviderName(it)) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Provider name" }.testTag(SettingsSecondarySemantics.PROVIDER_NAME).border(1.dp, OpenLessTheme.tokens.colors.outline, OpenLessTheme.tokens.shapes.control).padding(12.dp),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (chinese) "提供商名称" else "Provider name" }.testTag(SettingsSecondarySemantics.PROVIDER_NAME).border(1.dp, OpenLessTheme.tokens.colors.outline, OpenLessTheme.tokens.shapes.control).padding(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
         )
         BasicText(if (chinese) "API 密钥" else "API key", style = tokens.typography.footnote)
@@ -616,7 +617,7 @@ private fun BoxScope.ProviderConfigurationSheet(
             },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().semantics {
-                contentDescription = "Provider API key"
+                contentDescription = if (chinese) "API 密钥" else "Provider API key"
                 password()
             }.testTag(SettingsSecondarySemantics.PROVIDER_API_KEY).border(1.dp, OpenLessTheme.tokens.colors.outline, OpenLessTheme.tokens.shapes.control).padding(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -663,7 +664,7 @@ private fun BoxScope.ProviderConfigurationSheet(
 }
 
 @Composable
-private fun BoxScope.SettingsPortalSurface(tag: String, high: Boolean = false, content: @Composable () -> Unit) {
+private fun BoxScope.SettingsPortalSurface(tag: String, high: Boolean = false, chinese: Boolean, content: @Composable () -> Unit) {
     val tokens = OpenLessTheme.tokens
     Box(
         Modifier.fillMaxSize().zIndex(if (high) SETTINGS_SECONDARY_PORTAL_Z_INDEX else SETTINGS_SECONDARY_PICKER_Z_INDEX),
@@ -675,7 +676,9 @@ private fun BoxScope.SettingsPortalSurface(tag: String, high: Boolean = false, c
                 .background(tokens.colors.canvas.copy(alpha = 0.72f))
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 .testTag("$tag.mask")
-                .semantics(mergeDescendants = true) { contentDescription = "Underlying settings hidden" },
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (chinese) "底层设置已隐藏" else "Underlying settings hidden"
+                },
         )
         OpenLessGlassSurface(
             modifier = Modifier
@@ -692,7 +695,11 @@ private fun BoxScope.SettingsPortalSurface(tag: String, high: Boolean = false, c
                     }
                 }
                 .animateContentSize(animationSpec = tween(tokens.motion.panelMillis)),
-            contentDescription = if (high) "Provider configuration sheet" else "Settings portal menu",
+            contentDescription = if (chinese) {
+                if (high) "提供商配置面板" else "设置门户菜单"
+            } else {
+                if (high) "Provider configuration sheet" else "Settings portal menu"
+            },
         ) {
             // The picker may replace the editor before the IME finishes closing.
             val viewport = Modifier.verticalScroll(rememberScrollState())
@@ -709,6 +716,7 @@ private fun BoxScope.SettingsPortalSurface(tag: String, high: Boolean = false, c
 @Composable
 private fun BoxScope.SettingsToast(
     message: String,
+    chinese: Boolean,
     canUndo: Boolean,
     onDismiss: () -> Unit,
     onUndo: () -> Unit,
@@ -719,7 +727,9 @@ private fun BoxScope.SettingsToast(
         contentAlignment = Alignment.TopCenter,
     ) {
         OpenLessGlassSurface(
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Saved notification" }.testTag(SettingsSecondarySemantics.TOAST),
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = if (chinese) "已保存通知" else "Saved notification"
+            }.testTag(SettingsSecondarySemantics.TOAST),
         ) {
             Column(Modifier.fillMaxWidth().padding(tokens.spacing.card)) {
                 BasicText(
@@ -732,13 +742,13 @@ private fun BoxScope.SettingsToast(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
                     if (canUndo) {
                         OpenLessSemanticButton(
-                            "Undo",
+                            if (chinese) "撤销" else "Undo",
                             modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.UNDO_DELETE),
                             onClick = onUndo,
                         )
                     }
                     OpenLessSemanticButton(
-                        "Dismiss",
+                        if (chinese) "关闭" else "Dismiss",
                         modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.DISMISS_TOAST),
                         onClick = onDismiss,
                     )
@@ -746,6 +756,13 @@ private fun BoxScope.SettingsToast(
             }
         }
     }
+}
+
+private fun settingsSecondaryToastMessage(message: String, chinese: Boolean): String = when (message) {
+    SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST -> if (chinese) "提供商已删除" else message
+    "Provider restored" -> if (chinese) "提供商已恢复" else message
+    "Provider saved" -> if (chinese) "提供商已保存" else message
+    else -> message
 }
 
 @Composable
