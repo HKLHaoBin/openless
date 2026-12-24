@@ -988,12 +988,13 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun cancelledPositionReleaseKeepsPreviewUnchangedAndEmitsNoAutoSave() {
+    fun repeatedSamePositionDoesNotResaveAfterDistinctPositionCommits() {
         val initial = SettingsSecondaryUiState()
-        // Cancel type A: press another segment then a scroll/consumed cancel; cancel type B: drag
-        // across the split then an already-consumed synthetic up. Both arrive as a release for the
-        // current selection, which the reducer seam rejects as a non-actionable no-op: the preview
-        // state stays unchanged and no AutoSave effect is emitted.
+        // This seam covers same-position callback dedup only: a release for the already-selected
+        // TOP_BAR leaves state unchanged and emits no AutoSave. A genuine different position
+        // commits once; a repeated callback for that committed position then does not save again.
+        // Cancel-signal coverage for cross-segment presses, drags past the split, and releasing the
+        // first tier after cancellation is deferred until the component cancel contract is reliable.
         val spuriousSameSegment = reduceSettingsSecondary(
             initial,
             SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.TOP_BAR),
@@ -1009,7 +1010,7 @@ class SettingsSecondaryModelsTest {
         assertEquals(DictusVoiceButtonPosition.BOTTOM_RIGHT, committed.state.keyboard.voiceButtonPosition)
         assertTrue(committed.effect is SettingsSecondaryEffect.AutoSave)
 
-        // A repeated release for the already committed segment after the real commit must not
+        // A repeated callback for the already committed segment after the real commit must not
         // change the preview or save a second time; the next normal operation then still commits.
         val repeated = reduceSettingsSecondary(
             committed.state,

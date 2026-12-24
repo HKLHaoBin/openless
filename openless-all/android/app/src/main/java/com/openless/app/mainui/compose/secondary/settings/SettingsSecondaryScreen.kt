@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.secondary.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,12 +10,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -30,12 +34,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
@@ -512,13 +526,20 @@ private fun VoicePositionRow(
     onSelected: (DictusVoiceButtonPosition) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    // Page-level boundary guard for the pinned segmented control. The pinned fork treats a change
-    // without a press as a release and does not distinguish an already-consumed synthetic up; a
-    // cancel after pressing another segment or dragging past the split can therefore surface a
-    // spurious release. This page-level gate accepts only an index that differs from the current
-    // selection, so a cancelled/duplicate release leaves the preview untouched and emits no
-    // save. It adds no second gesture layer and does not modify the pinned component library.
+    // Page-level dedup guard for the pinned segmented control. The guard rejects a callback for
+    // the already-selected position and locks the accepted index across the press/release cycle,
+    // so a repeated same-position callback does not change the preview or save again. It does not
+    // establish a reliable cancel contract: cross-segment press, drag past the split, and
+    // cancelled synthetic-release signals remain deferred until the pinned control exposes one.
+    // This row adds no second gesture layer and does not modify the pinned component library.
     val acceptedIndex = remember(value) { mutableIntStateOf(DictusVoiceButtonPosition.entries.indexOf(value)) }
+    val labels = DictusVoiceButtonPosition.entries.map { it.displayLabel(copy.chinese) }
+    val commitPosition: (Int) -> Unit = keyboardSelect@{ index ->
+        val target = DictusVoiceButtonPosition.entries.getOrNull(index) ?: return@keyboardSelect
+        if (target == value || index == acceptedIndex.value) return@keyboardSelect
+        acceptedIndex.value = index
+        onSelected(target)
+    }
     Column(
         Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_BUTTON_POSITION),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -527,25 +548,80 @@ private fun VoicePositionRow(
             if (copy.chinese) VOICE_BUTTON_POSITION_LABEL_ZH else VOICE_BUTTON_POSITION_LABEL,
             style = tokens.typography.body,
         )
-        OpenLessSegmentedControl(
-            selectedIndex = acceptedIndex.value,
-            labels = DictusVoiceButtonPosition.entries.map { it.displayLabel(copy.chinese) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-            onSelect = onSelect@{ index ->
-                val target = DictusVoiceButtonPosition.entries.getOrNull(index) ?: return@onSelect
-                // A cancelled/consumed gesture can surface a spurious release: the pinned control
-                // treats a change without a press as a release and does not distinguish an
-                // already-consumed synthetic up. Commit only a segment that differs from both the
-                // current selection and the last accepted index; the accepted index locks across the
-                // press/release cycle so a repeated or cancel-era callback for the committed segment
-                // cannot re-emit. No second pointer/gesture layer is added and the pinned component
-                // library is untouched.
-                if (target == value || index == acceptedIndex.value) return@onSelect
-                acceptedIndex.value = index
-                onSelected(target)
-            },
-        )
+        Box(Modifier.fillMaxWidth()) {
+            OpenLessSegmentedControl(
+                selectedIndex = acceptedIndex.value,
+                labels = labels,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                onSelect = onSelect@{ index ->
+                    val target = DictusVoiceButtonPosition.entries.getOrNull(index) ?: return@onSelect
+                    // Dedup only: commit a segment that differs from both the current selection and the
+                    // last accepted index, and lock the accepted index across the cycle so a repeated
+                    // callback for the committed segment does not re-emit. Reliable cancellation of
+                    // cross-segment presses, split-crossing drags, or cancelled synthetic releases is
+                    // deferred to the component cancel contract; this guard does not claim to reject
+                    // those signals. No second pointer/gesture layer is added and the pinned component
+                    // library is untouched.
+                    if (target == value || index == acceptedIndex.value) return@onSelect
+                    acceptedIndex.value = index
+                    onSelected(target)
+                },
+            )
+            Row(Modifier.matchParentSize().selectableGroup()) {
+                DictusVoiceButtonPosition.entries.forEachIndexed { index, entry ->
+                    var focused by remember { mutableStateOf(false) }
+                    var armed by remember(enabled) { mutableStateOf<Key?>(null) }
+                    val outline = if (focused) tokens.colors.focusIndicator else Color.Transparent
+                    Spacer(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .border(2.dp, outline, tokens.shapes.control)
+                            .semantics {
+                                role = Role.Tab
+                                contentDescription = entry.displayLabel(copy.chinese)
+                                selected = index == acceptedIndex.value
+                                if (!enabled) disabled()
+                                onClick {
+                                    if (enabled) commitPosition(index)
+                                    true
+                                }
+                            }
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (!focused) armed = null
+                            }
+                            .onKeyEvent { event ->
+                                if (!enabled || !focused) return@onKeyEvent false
+                                when (event.key) {
+                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                            armed = event.key
+                                        }
+                                        if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                            armed = null
+                                            if (!event.nativeKeyEvent.isCanceled) commitPosition(index)
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionLeft, Key.DirectionRight -> {
+                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                            val neighbor = if (event.key == Key.DirectionRight) {
+                                                (index + 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
+                                            } else {
+                                                (index - 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
+                                            }
+                                            commitPosition(neighbor)
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .focusable(enabled = enabled),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -575,14 +651,46 @@ private fun KeyboardHeightRow(
                 }
             }
         }
-        OpenLessSlider(
-            value = percent.toFloat(),
-            onValueChange = { raw -> onPercent(KeyboardHeight.fromPercent(raw.roundToInt())) },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = copy.heightSliderDescription },
-            enabled = enabled,
-            valueRange = KeyboardHeight.MIN_PERCENT.toFloat()..KeyboardHeight.MAX_PERCENT.toFloat(),
-            steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
-        )
+        Box(Modifier.fillMaxWidth()) {
+            OpenLessSlider(
+                value = percent.toFloat(),
+                onValueChange = { raw -> onPercent(KeyboardHeight.fromPercent(raw.roundToInt())) },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = copy.heightSliderDescription },
+                enabled = enabled,
+                valueRange = KeyboardHeight.MIN_PERCENT.toFloat()..KeyboardHeight.MAX_PERCENT.toFloat(),
+                steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
+            )
+            var focused by remember { mutableStateOf(false) }
+            val outline = if (focused) tokens.colors.focusIndicator else Color.Transparent
+            Box(
+                Modifier.matchParentSize()
+                    .border(2.dp, outline, tokens.shapes.control)
+                    .semantics {
+                        contentDescription = copy.heightSliderDescription
+                        if (!enabled) disabled()
+                    }
+                    .onFocusChanged { focused = it.isFocused }
+                    .onKeyEvent { event ->
+                        if (!enabled || !focused) return@onKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft, Key.DirectionDown -> {
+                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                    onPercent(KeyboardHeight.clamp(percent - KeyboardHeight.STEP_PERCENT))
+                                }
+                                true
+                            }
+                            Key.DirectionRight, Key.DirectionUp -> {
+                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                    onPercent(KeyboardHeight.clamp(percent + KeyboardHeight.STEP_PERCENT))
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusable(enabled = enabled),
+            )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             BasicText("${KeyboardHeight.MIN_PERCENT}%", style = tokens.typography.footnote)
             BasicText("${KeyboardHeight.DEFAULT_PERCENT}%", style = tokens.typography.footnote)
