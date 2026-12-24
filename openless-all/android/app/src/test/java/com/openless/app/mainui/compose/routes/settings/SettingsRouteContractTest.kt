@@ -616,34 +616,55 @@ class SettingsRouteContractTest {
         assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
         assertFalse(saving.canEdit)
 
-        // Review 6487096840 regression gap: check the draft, pending-save generation and request
-        // identity separately for each actual about destination's entry/return round trip instead
-        // of comparing one shared `saving` snapshot around the whole group open loop. The host
-        // return dispatches no SettingsRouteIntent to this reducer, so after each destination the
-        // draft reference, pending save reference, generation and request must still match the Save
-        // issued before that destination opened.
+        // Review 6491116551 regression gap: for each actual about destination, run its own entry
+        // navigation chain (group callback -> route callback -> host openSettings after the
+        // toSettingsEntry mapping) and then inspect the reducer draft, pending-save generation and
+        // request across the entry/return round trip, instead of comparing one shared `saving`
+        // snapshot against the shared recorders. The host return dispatches no SettingsRouteIntent
+        // to this reducer, so after each destination the draft reference, pending save reference,
+        // generation and request must still match the Save issued before that destination opened.
         AboutSettingsEntry.entries.forEach { entry ->
-            val perEntryDraft = saving.draft
-            val perEntryPending = saving.pendingSave
-            assertNotNull(perEntryDraft)
-            assertNotNull(perEntryPending)
-            groupReceived.clear()
-            routeReceived.clear()
-            hostReceived.clear()
-            groupOpen(entry)
-            assertEquals(1, groupReceived.size)
-            assertEquals(1, routeReceived.size)
-            assertEquals(1, hostReceived.size)
-            assertEquals(entry, routeReceived.last())
-            assertEquals(entry.toSettingsEntry(), hostReceived.last())
-            // Reducer state is untouched by the navigation round trip: the draft and pending fence
-            // keep reference identity, and the pending generation/request remain the issued Save's.
-            assertSame(perEntryDraft, saving.draft)
-            assertSame(perEntryPending, saving.pendingSave)
-            assertEquals(perEntryPending!!.generation, saving.pendingSave!!.generation)
-            assertEquals(perEntryPending.request, saving.pendingSave!!.request)
-            assertEquals(perEntryPending.request.expectedRevision, saving.pendingSave!!.request.expectedRevision)
-            assertEquals(perEntryPending.request.edits, saving.pendingSave!!.request.edits)
+            // Fresh per-entry recorders and callbacks mirroring the production stage order; a
+            // dropped group, swallowed route callback or empty middle binding leaves a gap between
+            // these per-entry lists rather than hiding behind a shared recorder.
+            val entryGroup = mutableListOf<AboutSettingsEntry>()
+            val entryRoute = mutableListOf<AboutSettingsEntry>()
+            val entryHost = mutableListOf<SettingsEntry>()
+            val entryHostOpen: (SettingsEntry) -> Unit = { entryHost += it }
+            val entryRouteOpen: (AboutSettingsEntry) -> Unit = { e ->
+                entryRoute += e
+                entryHostOpen(e.toSettingsEntry())
+            }
+            val entryGroupOpen: (AboutSettingsEntry) -> Unit = { e ->
+                entryGroup += e
+                entryRouteOpen(e)
+            }
+
+            val preDraft = saving.draft
+            val prePending = saving.pendingSave
+            assertNotNull(preDraft)
+            assertNotNull(prePending)
+            val preGeneration = prePending!!.generation
+            val preRequest = prePending.request
+            val preExpectedRevision = preRequest.expectedRevision
+            val preEdits = preRequest.edits
+
+            entryGroupOpen(entry)
+            assertEquals(1, entryGroup.size)
+            assertEquals(1, entryRoute.size)
+            assertEquals(1, entryHost.size)
+            assertEquals(entry, entryRoute.last())
+            assertEquals(entry.toSettingsEntry(), entryHost.last())
+
+            // The host return navigation dispatches no SettingsRouteIntent to this reducer: after
+            // the round trip the draft and pending fence keep reference identity, and the pending
+            // generation, request, expected revision and edits remain the issued Save's.
+            assertSame(preDraft, saving.draft)
+            assertSame(prePending, saving.pendingSave)
+            assertEquals(preGeneration, saving.pendingSave!!.generation)
+            assertSame(preRequest, saving.pendingSave!!.request)
+            assertEquals(preExpectedRevision, saving.pendingSave!!.request.expectedRevision)
+            assertEquals(preEdits, saving.pendingSave!!.request.edits)
             assertEquals(SettingsRouteTheme.DARK, saving.draft!!.theme)
             assertEquals(SettingsRouteFeedback.Saving, saving.feedback)
             assertFalse(saving.canEdit)

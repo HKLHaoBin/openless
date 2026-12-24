@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.openless.app.mainui.screens.MainUiCopy
@@ -269,7 +270,10 @@ class AboutSettingsContractTest {
         assertTrue(models.contains("fun unavailableLabel(): String"))
         assertTrue(models.contains("MainUiCopy().text(\"版本不可用\", \"Version unavailable\")"))
         assertTrue(models.contains("internal fun fromRawVersionName(raw: String?): AboutVersionInfo"))
-        assertTrue(models.contains("return if (raw.isNullOrBlank()) unresolved() else AboutVersionInfo("))
+        // The seam is an expression-body function: the blank/real-release branch follows `= if (…)`
+        // rather than a block-body `return if (…)`; the test verifies the delegation and parsing
+        // behavior instead of matching a source shape the production code does not use.
+        assertTrue(models.contains("if (raw.isNullOrBlank()) unresolved() else AboutVersionInfo("))
         assertTrue(screen.contains("version.versionLabel"))
 
         val expectedLabel = MainUiCopy().text("版本不可用", "Version unavailable")
@@ -300,12 +304,20 @@ class AboutSettingsContractTest {
         // normalization branch against the unresolved fallback and the non-blank factory rule.
         val models = locateAboutRoot().resolve("AboutSettingsModels.kt").readText()
 
-        // Normalization branch present before the AboutVersionInfo construction in the factory.
+        // The BuildConfig factory only delegates to the shared normalization seam; the
+        // `raw.isNullOrBlank()` branch lives in `fromRawVersionName`, not in the factory entry
+        // point, so the factory block is checked for delegation and the seam block for the branch.
         val factoryStart = models.indexOf("fun fromBuildConfig(): AboutVersionInfo")
         assertTrue(factoryStart >= 0)
         val factoryBlock = models.substring(factoryStart, models.indexOf("}", factoryStart) + 1)
-        assertTrue(factoryBlock.contains("raw.isNullOrBlank()"))
         assertTrue(factoryBlock.contains("fromRawVersionName(com.openless.app.BuildConfig.VERSION_NAME)"))
+
+        val seamStart = models.indexOf("internal fun fromRawVersionName(raw: String?): AboutVersionInfo")
+        assertTrue(seamStart >= 0)
+        val seamEnd = models.indexOf("fun fromBuildConfig", seamStart)
+        assertTrue(seamEnd > seamStart)
+        val seamBlock = models.substring(seamStart, seamEnd)
+        assertTrue(seamBlock.contains("if (raw.isNullOrBlank()) unresolved() else AboutVersionInfo("))
 
         // The unresolved fallback remains a valid, non-blank, localized label; a real non-blank
         // release string constructs a populated label instead of replacing it with the fallback.
@@ -617,64 +629,72 @@ class AboutSettingsContractTest {
 
     @Test
     fun chunkedReadReleasesStreamAfterCancelStopsNextChunkAndLateResultCannotOverwriteCurrentTarget() {
-        // JVM-level model of the production chunk-loop cancellation contract (review 6490169077
-        // item 1): cancellation between chunks stops the next read, the closeable stream closes on
-        // exit, a late prior-generation result cannot overwrite the current target, and a restored
-        // target publishes its result once. The packaged OpenLessAppContext and real coroutine Job
-        // run only in the Compose runtime, which this JVM contract suite does not execute.
-        val chunks = listOf("first chunk", "second chunk", "third chunk")
+        // JVM-level model of the production chunk-loop cancellation contract (review 6491116551
+        // follow-up to 6490169077 item 1): cancellation between chunks stops the next read, the
+        // closeable stream closes on exit, a late prior-generation result cannot overwrite the
+        // current target, and a restored target publishes its own body once. Per-target chunk
+        // bodies differ so a successful B publication can be told apart from a stale A body; each
+        // read captures its own generation instead of publishing against a fixed generation. The
+        // packaged OpenLessAppContext and real coroutine Job run only in the Compose runtime, which
+        // this JVM contract suite does not execute.
+        val aChunks = listOf("A-first", "A-second", "A-third")
+        val bChunks = listOf("B-first", "B-second", "B-third")
         var streamClosed = false
-        var cancelled = false
-        var chunkReads = 0
+        var cancelAfterChunks = Int.MAX_VALUE
+        var aChunkReads = 0
+        var bChunkReads = 0
         val stream = object : java.io.Closeable {
             override fun close() { streamClosed = true }
         }
-        var generation = 1
+        var currentGeneration = 1
         var pendingTarget = "A"
         var published: String? = null
+        var publishCount = 0
 
-        fun read(target: String) {
+        fun read(target: String, targetChunks: List<String>) {
+            val readGeneration = currentGeneration
             stream.use {
                 val text = buildString {
-                    chunks.forEach { chunk ->
-                        if (cancelled) throw CancellationException("cancelled")
-                        chunkReads++
+                    targetChunks.forEachIndexed { index, chunk ->
+                        if (index >= cancelAfterChunks) throw CancellationException("cancelled")
+                        if (target == "A") aChunkReads++ else bChunkReads++
                         append(chunk)
                     }
                 }
                 // Launch-level generation/target guard: a late result for a prior target or an
                 // older generation is discarded instead of overwriting the current detail.
-                if (generation == 1 && pendingTarget === target) published = text
+                if (readGeneration == currentGeneration && pendingTarget === target) {
+                    published = text
+                    publishCount++
+                }
             }
         }
 
-        // Initial read for target A completes and publishes once.
-        read("A")
-        assertEquals(chunks.size, chunkReads)
-        assertEquals(chunks.joinToString(""), published)
-
-        // Retry switches to target B; cancel the in-flight A read after its first chunk. The next
-        // chunk must not be read, the stream still closes, and the stale A body cannot overwrite B.
-        cancelled = true
-        generation = 2
+        // Switch to target B and bump the generation, then cancel A's stale read while its first
+        // chunk is in flight: the second chunk must never be read, the stream still closes, and the
+        // partial A body never publishes.
+        currentGeneration = 2
         pendingTarget = "B"
-        var lateReadThrew = false
+        cancelAfterChunks = 1
+        var staleReadThrew = false
         try {
-            read("A")
+            read("A", aChunks)
         } catch (_: CancellationException) {
-            lateReadThrew = true
+            staleReadThrew = true
         }
-        assertTrue(lateReadThrew)
+        assertTrue(staleReadThrew)
         assertTrue(streamClosed)
-        assertEquals(chunks.size, chunkReads)
-        // The cancelled A result never publishes; B's retained published value stays the initial A
-        // body until B's own successful read restores and publishes once.
-        assertEquals(chunks.joinToString(""), published)
+        assertEquals(1, aChunkReads)
+        assertEquals(0, bChunkReads)
+        assertNull(published)
+        assertEquals(0, publishCount)
 
-        cancelled = false
-        read("B")
-        assertEquals(chunks.size * 2, chunkReads)
-        assertEquals(chunks.joinToString(""), published)
+        // B reads its own distinct body to completion and publishes exactly once; the discarded
+        // stale A body cannot overwrite it.
+        read("B", bChunks)
+        assertEquals(bChunks.size, bChunkReads)
+        assertEquals(bChunks.joinToString(""), published)
+        assertEquals(1, publishCount)
     }
 
     private fun locateRouteRoot(): Path {
