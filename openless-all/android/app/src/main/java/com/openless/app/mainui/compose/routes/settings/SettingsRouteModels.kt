@@ -492,21 +492,32 @@ fun reduceSettingsRoute(
     is SettingsRouteIntent.SaveFailed -> if (state.pendingSaveFor(intent.generation) == null) {
         SettingsRouteReduction(state)
     } else {
-        // A definitive Error/Conflict was not written: roll the draft theme back
-        // to the authoritative snapshot so the selected control and the shell
-        // appearance agree on the last read value; the retained other draft
-        // fields still allow a later retry. An Uncertain outcome keeps the pending
-        // save and the mixed draft behind the unresolved fence: it waits for an
+        // A definitive Error/Conflict was not written: roll back every field this
+        // request actually submitted to the authoritative snapshot, so the control
+        // and the shell appearance agree on the last read value. A theme-only
+        // auto-save request submitted only the theme and rolls back only that field;
+        // a manual full-page Save submitted theme, retention days and debug audio and
+        // rolls all three back. Fields the request never submitted keep their pending
+        // draft edit for a later retry. An Uncertain outcome keeps the pending save
+        // and the mixed draft behind the unresolved fence: it waits for an
         // authoritative read instead of clearing the request, reloading over the
         // draft, or allowing a blind duplicate write.
         val snapshot = (state.load as? SettingsRouteLoad.Ready)?.snapshot
+        val pending = state.pendingSaveFor(intent.generation)
         val definitiveFailure = intent.failure is SettingsRouteSaveFailure.Error ||
             intent.failure is SettingsRouteSaveFailure.Conflict
         val keepPending = intent.failure is SettingsRouteSaveFailure.Uncertain
-        val rolledBackDraft = if (snapshot != null && definitiveFailure) {
-            state.draft?.copy(theme = snapshot.theme)
+        val draft = state.draft
+        val rolledBackDraft = if (snapshot != null && draft != null && definitiveFailure && pending != null) {
+            val submitted = pending.request.edits
+            draft.copy(
+                theme = submitted.theme?.let { snapshot.theme } ?: draft.theme,
+                retentionDaysText = submitted.retentionDays?.let { snapshot.retentionDays.toString() }
+                    ?: draft.retentionDaysText,
+                debugAudio = submitted.debugAudio?.let { snapshot.debugAudio } ?: draft.debugAudio,
+            )
         } else {
-            state.draft
+            draft
         }
         SettingsRouteReduction(
             state.copy(

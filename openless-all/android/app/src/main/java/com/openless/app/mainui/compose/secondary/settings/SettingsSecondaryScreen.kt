@@ -64,9 +64,15 @@ fun SettingsSecondaryScreen(
     val tokens = OpenLessTheme.tokens
     val boundedQuery = settingsSecondaryBoundedQuery(query)
     val normalizedQuery = settingsSecondaryNormalizedQuery(query)
-    // The opened section is admitted by its stable group identity, never by a localized
-    // label or a literal keyword match; the query still narrows the remaining sections.
-    val voiceMatches = group == SettingsSecondarySectionGroup.VOICE ||
+    // The stable group identity anchors the opened section only while the query is
+    // empty (initial entry, after clearing the query, or after back restores the
+    // anchor). Once a query is present every section converges on an actual keyword
+    // match: the opened group is no longer force-admitted by its identity, so an
+    // unrelated query cannot keep a non-matching section on screen. Clearing the
+    // query drops back to the empty-query anchor; the host's back handler already
+    // restores the anchor when the query is cleared.
+    val queryIsBlank = normalizedQuery.isBlank()
+    val voiceMatches = queryIsBlank && group == SettingsSecondarySectionGroup.VOICE ||
         settingsSecondarySectionMatches(
             normalizedQuery,
             listOf(
@@ -92,7 +98,7 @@ fun SettingsSecondaryScreen(
                 "whisper",
             ),
         )
-    val keyboardMatches = group == SettingsSecondarySectionGroup.KEYBOARD ||
+    val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||
         settingsSecondarySectionMatches(
             normalizedQuery,
             listOf("keyboard", "height", "position", "vibration", "volume", "dictus", "reset") +
@@ -100,7 +106,7 @@ fun SettingsSecondaryScreen(
                 DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
                 DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
         )
-    val developerMatches = group == SettingsSecondarySectionGroup.DEVELOPER ||
+    val developerMatches = queryIsBlank && group == SettingsSecondarySectionGroup.DEVELOPER ||
         settingsSecondarySectionMatches(
             normalizedQuery,
             listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),

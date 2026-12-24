@@ -473,6 +473,7 @@ private fun SettingsAppearanceSection(
                     selectedIndex = canvasSelectedIndex,
                     labels = canvasLabels,
                     enabled = state.canEdit,
+                    chinese = chinese,
                     onSelect = {
                         if (state.canEdit) {
                             onPreviewChange(preview.copy(canvasIndex = it))

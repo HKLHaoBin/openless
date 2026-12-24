@@ -381,6 +381,7 @@ private fun VocabularyFilters(
         semanticsModifier = Modifier.semantics {
             contentDescription = if (chinese) "词典筛选" else "Vocabulary filters"
         },
+        chinese = chinese,
         onSelect = { index -> VocabularyFilter.entries.getOrNull(index)?.let(onFilterSelected) },
     )
 }

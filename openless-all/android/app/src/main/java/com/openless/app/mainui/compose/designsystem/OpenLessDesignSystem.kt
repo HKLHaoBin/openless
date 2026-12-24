@@ -841,6 +841,7 @@ fun OpenLessSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     semanticsModifier: Modifier = Modifier,
+    chinese: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     PinnedOpenLessSegmentedControl(
@@ -849,6 +850,7 @@ fun OpenLessSegmentedControl(
         modifier = modifier,
         enabled = enabled,
         semanticsModifier = semanticsModifier,
+        chinese = chinese,
         onSelect = onSelect,
     )
 }

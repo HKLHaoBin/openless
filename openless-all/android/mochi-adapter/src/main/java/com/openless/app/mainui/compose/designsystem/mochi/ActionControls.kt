@@ -318,6 +318,7 @@ fun OpenLessSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     semanticsModifier: Modifier = Modifier,
+    chinese: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     val lastIndex = (labels.size - 1).coerceAtLeast(0)
@@ -327,9 +328,11 @@ fun OpenLessSegmentedControl(
     // the host exposes its label separately for assistive technology without
     // marking the segment selected, and the fork keeps the selected styling honest.
     // The preview label and its localized hint never replace the committed selection
-    // until activation confirms the candidate.
+    // until activation confirms the candidate. The prefix follows the host-provided
+    // effective app language instead of the system Locale, which can differ after an
+    // in-session language switch; the host already resolves this flag from the preview.
     val candidateLabel = labels.getOrNull(candidate)
-    val candidatePrefix = if (java.util.Locale.getDefault().language.startsWith("zh")) "候选：" else "Candidate: "
+    val candidatePrefix = if (chinese) "候选：" else "Candidate: "
     val candidateSemantics = if (candidate != clampedSelected && candidateLabel != null) {
         Modifier.semantics { contentDescription = "$candidatePrefix$candidateLabel" }
     } else {

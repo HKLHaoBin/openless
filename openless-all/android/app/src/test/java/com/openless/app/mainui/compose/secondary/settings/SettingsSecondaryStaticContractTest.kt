@@ -101,8 +101,8 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
 
         val voiceSource = screen
-            .substringAfter("val voiceMatches = group == SettingsSecondarySectionGroup.VOICE ||", "")
-            .substringBefore("val keyboardMatches = group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
+            .substringAfter("val voiceMatches = queryIsBlank && group == SettingsSecondarySectionGroup.VOICE ||", "")
+            .substringBefore("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
         val keywords = Regex("\"([^\"]+)\"").findAll(
             voiceSource.substringAfter("listOf(").substringBefore(")"),
         ).map { it.groupValues[1] }.toList()
@@ -261,7 +261,7 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun snapAndPositionLabelsOnlyExtendKeyboardSearch() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val keyboard = screen.substringAfter("val keyboardMatches = group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
+        val keyboard = screen.substringAfter("val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||", "")
             .substringBefore("val developerMatches")
         assertTrue(screen.contains("BasicText(VOICE_BUTTON_POSITION_LABEL,"))
         assertTrue(keyboard.contains("settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL)"))
