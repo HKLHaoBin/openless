@@ -1,13 +1,25 @@
 package com.openless.app.mainui.compose.designsystem.mochi
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -36,6 +48,7 @@ import ui.feice.mochi.haptic.MochiHapticSpec
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
 import kotlinx.collections.immutable.toImmutableList
@@ -226,6 +239,120 @@ fun OpenLessListRow(
         colors = MochiListDefaults.colors(),
         leadingStyle = MochiListLeadingStyle.Symbol,
     )
+}
+
+/** OpenLess-owned boundary for the pinned fork's real list section. */
+@Composable
+fun OpenLessListSection(
+    header: String?,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    content: @Composable () -> Unit,
+) {
+    MochiListSection(
+        modifier = modifier,
+        header = header,
+        footer = footer,
+        content = content,
+    )
+}
+
+/**
+ * Keyboard focus and activation wiring for an operable list row. The pinned fork's row only
+ * forwards pointer and accessibility taps; this OpenLess-owned adapter boundary adds a focus
+ * target and key-event activation without touching `vendor/mochi-src`. The clickable condition
+ * matches the fork: a row is operable only when an [onClick] owner is supplied and the row is
+ * [enabled]. A focused operable row activates once on Enter, NumPadEnter, Spacebar or
+ * DirectionCenter: the key-down arms the key, and a non-cancelled matching key-up fires the
+ * retained touch handler; focus loss or a cancelled press clears the arm so the action cannot
+ * trigger twice. Disabled rows stay non-focusable and never activate through the keyboard.
+ */
+@Composable
+private fun rowKeyboardTarget(
+    identity: String,
+    enabled: Boolean,
+    onClick: (() -> Unit)?,
+): Modifier {
+    val operable = enabled && onClick != null
+    // Review 6477740990 item 3: focus and the key arm are keyed on the stable row identity.
+    // When the list reorders under a filter and this composable slot binds to a different
+    // row, the state restarts on identity change: the previous row's focus and key arm are
+    // cleared instead of lingering on the retained callback. The vendor row's own pointer
+    // gesture is isolated separately by the keyed wrapper in OpenLessListActionRow below.
+    var focused by remember(identity) { mutableStateOf(false) }
+    var armed by remember(identity, operable) { mutableStateOf<Key?>(null) }
+    // Review 6475213595 item 3: the pinned fork's row highlight is driven only by the touch
+    // press value, so a Tab-traversed row showed no visible focus. This adapter layer draws
+    // the focus outline itself; it adds no second touch/pointer handler (the fork keeps the
+    // single tap gesture), and the outline disappears on blur or when the row is disabled.
+    val focusOutline = MochiTheme.colorScheme.primary
+    val rowShape = RoundedCornerShape(12.dp)
+    return Modifier
+        .border(
+            width = if (operable && focused) 2.dp else 1.dp,
+            color = if (operable && focused) focusOutline else Color.Transparent,
+            shape = rowShape,
+        )
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) armed = null
+        }
+        .onKeyEvent { event ->
+            if (!operable || !focused) return@onKeyEvent false
+            when (event.key) {
+                Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        armed = event.key
+                    }
+                    // The arm clears only on a matching key-up: the blur guard above already
+                    // clears on focus loss, and a non-matching or cancelled key-up must not
+                    // clear the arm, otherwise a repeated release could re-trigger the row.
+                    if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                        armed = null
+                        if (!event.nativeKeyEvent.isCanceled) onClick!!()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable(enabled = operable)
+}
+
+/** OpenLess-owned boundary for the pinned fork's real list row with an explicit click owner. */
+@Composable
+fun OpenLessListActionRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    value: String? = null,
+    chevron: Boolean = false,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    semanticsModifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    // Review 6477740990 item 3: key the vendor row on its stable id so a list reorder under
+    // the search filter disposes the previous row subtree (and cancels its retained pointer
+    // gesture) before the slot binds to the replacement row. An empty rowId keeps the legacy
+    // fixed-row behavior for callers that do not expose a stable identity.
+    key(rowId) {
+        MochiListRow(
+            title = title,
+            modifier = modifier
+                .then(semanticsModifier)
+                .then(rowKeyboardTarget(identity = rowId, enabled = enabled, onClick = onClick)),
+            onClick = onClick,
+            subtitle = subtitle,
+            value = value,
+            chevron = chevron,
+            trailing = trailing,
+            enabled = enabled,
+            colors = MochiListDefaults.colors(),
+            leadingStyle = MochiListLeadingStyle.Symbol,
+        )
+    }
 }
 
 /** OpenLess-owned boundary for the pinned fork's real switch. */

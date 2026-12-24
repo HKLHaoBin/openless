@@ -3,6 +3,7 @@ package com.openless.app.mainui.compose.routes.settings
 import androidx.compose.runtime.Immutable
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.screens.NativeSettingsSnapshot
+import java.util.Locale
 
 const val SETTINGS_ROUTE_MAX_QUERY_LENGTH = 120
 const val SETTINGS_ROUTE_MAX_ERROR_LENGTH = 240
@@ -49,16 +50,37 @@ data class SettingsRouteSearchRow(
     val value: String? = null,
     val keywords: String = "",
     val destination: SettingsRowDestination = SettingsRowDestination.Appearance,
+    /** Locale-specific title shown on sighted rows; the internal [id] and [destination] stay unchanged. */
+    val localizedTitle: String? = null,
 ) {
     /**
-     * Baseline substring match used by the non-about snapshot rows: the whole trimmed query hits
-     * title, keywords or the displayed value as a continuous substring, preserving the original
-     * appearance/retention/input behavior.
+     * Visible row label for the requested UI language. The row keeps the English base title
+     * plus an optional localized override: a Chinese request reads the localized override,
+     * an English request reads the English base title, and the override falls back to the
+     * base title when absent.
      */
-    fun matchesBaseline(query: String): Boolean {
+    fun displayTitle(zh: Boolean): String {
+        val localized = localizedTitle?.takeIf { it.isNotEmpty() } ?: return title
+        return if (zh) localized else title
+    }
+
+    /**
+     * Shared substring match for non-about snapshot rows: the trimmed query hits the English
+     * base title, keywords or value as a continuous substring, or the localized override title.
+     */
+    fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
-        return normalizedQuery.isBlank() ||
-            "$title $keywords ${value.orEmpty()}".contains(normalizedQuery, ignoreCase = true)
+        if (normalizedQuery.isBlank()) return true
+        // The English base title, keywords and value stay one contiguous haystack so a
+        // continuous English manuscript phrase (for example "keyboard install" inside
+        // "Add OpenLess Keyboard install enable keyboard") still reaches the row; inserting
+        // the localized title between English tokens would break that substring. The localized
+        // display title participates as a separate alternate target, so a Chinese query such
+        // as "打字设置" or "添加 OpenLess 键盘" reaches the same destination row.
+        val baseMatchable = listOfNotNull(title, keywords, value).joinToString(" ")
+        val localized = localizedTitle?.takeIf { it.isNotEmpty() }
+        return baseMatchable.contains(normalizedQuery, ignoreCase = true) ||
+            (localized != null && localized.contains(normalizedQuery, ignoreCase = true))
     }
 
     /**
@@ -76,7 +98,7 @@ data class SettingsRouteSearchRow(
 }
 
 enum class SettingsRowDestination {
-    Keyboard, Voice, Typing, Appearance, Retention, DebugAudio,
+    Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,
     Help, ReleaseNotes, Privacy, Licenses,
 }
 
@@ -94,6 +116,28 @@ internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when 
     AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
 }
 
+/**
+ * Accessible-name suffix bound to the typed row destination. The raw enum `name`
+ * leaks an internal identifier into the screen-reader announcement; this helper
+ * exposes only the stable destination locator token already shared with the
+ * secondary settings search, so the visible title and accessible name follow the
+ * UI locale while the internal row identity stays unchanged.
+ */
+internal fun settingsRouteRowDestinationSuffix(destination: SettingsRowDestination): String =
+    when (destination) {
+        SettingsRowDestination.Keyboard -> "keyboard"
+        SettingsRowDestination.Installation -> "installation"
+        SettingsRowDestination.Voice -> "voice"
+        SettingsRowDestination.Typing -> "typing"
+        SettingsRowDestination.Appearance -> "appearance"
+        SettingsRowDestination.Retention -> "retention"
+        SettingsRowDestination.DebugAudio -> "debug-audio"
+        SettingsRowDestination.Help -> "help"
+        SettingsRowDestination.ReleaseNotes -> "release-notes"
+        SettingsRowDestination.Privacy -> "privacy"
+        SettingsRowDestination.Licenses -> "licenses"
+    }
+
 @Immutable
 data class SettingsRouteSearchSections(
     val input: List<SettingsRouteSearchRow>,
@@ -110,15 +154,57 @@ fun settingsRouteSearchSections(
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
 ): SettingsRouteSearchSections {
-    fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> =
-        rows.filter { it.matchesBaseline(query) }
-
+    fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
+    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
     return SettingsRouteSearchSections(
         input = matched(
             listOf(
-                SettingsRouteSearchRow("keyboard", "Add OpenLess Keyboard", keywords = "install enable keyboard", destination = SettingsRowDestination.Keyboard),
-                SettingsRouteSearchRow("voice", "Voice settings", keywords = "voice microphone speech", destination = SettingsRowDestination.Voice),
-                SettingsRouteSearchRow("typing", "Typing settings", keywords = "typing dictionary layout", destination = SettingsRowDestination.Typing),
+                SettingsRouteSearchRow(
+                    id = "keyboard",
+                    title = "Add OpenLess Keyboard",
+                    localizedTitle = if (zh) "添加 OpenLess 键盘" else "Add OpenLess Keyboard",
+                    // Review 6482422247 item 3: the manuscript continuous phrases "install keyboard"
+                    // and "安装 keyboard" are retained as adjacent keyword pairs so the whole-phrase
+                    // substring match reaches this row; the shared section matching algorithm and
+                    // the typing row data are unchanged.
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "keyboard 启用" is
+                    // kept as a contiguous pair on this row; only this row's keyword data changes.
+                    // Review 6489390805 item 2: the full manuscript installation key
+                    // `添加键盘 安装 keyboard 启用` is retained as one contiguous substring so
+                    // the whole-phrase query reaches this row; English aliases and the shared
+                    // matching algorithm are unchanged.
+                    keywords = "install enable keyboard 添加键盘 安装 keyboard 启用 install keyboard 安装 keyboard keyboard 启用",
+                    destination = SettingsRowDestination.Installation,
+                ),
+                SettingsRouteSearchRow(
+                    id = "voice",
+                    title = "Voice settings",
+                    localizedTitle = if (zh) "语音设置" else "Voice settings",
+                    keywords = "voice microphone speech",
+                    destination = SettingsRowDestination.Voice,
+                ),
+                SettingsRouteSearchRow(
+                    id = "typing",
+                    title = "Typing settings",
+                    localizedTitle = if (zh) "打字设置" else "Typing settings",
+                    // Review 6470236728 item 2: the original typing manuscript keywords (default
+                    // layout, full pinyin, English, translation output, auto-learning, dictionary
+                    // sync) live only on this row; the shared section-matching algorithm and the
+                    // installation row data are unchanged.
+                    // Review 6482422247 item 3: the manuscript continuous phrase "typing default
+                    // layout" is retained as an adjacent keyword pair so the whole-phrase substring
+                    // match reaches this row; only this row's keyword data changes, not the shared
+                    // search matching.
+                    // Review 6485727644 item 2: the manuscript adjacent phrase "typing 默认布局" is
+                    // kept as a contiguous pair on this row; other English and Chinese typing
+                    // keywords and the installation row data are unchanged.
+                    // Review 6489390805 item 2: the full manuscript typing key
+                    // `打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步` is kept
+                    // contiguous so the whole-phrase query reaches this row; English aliases and
+                    // the shared matching algorithm are unchanged.
+                    keywords = "typing dictionary layout full pinyin english translation output auto-learning dictionary sync typing default layout 打字设置 typing 默认布局 全拼 英文 翻译输出 自动学习 词库同步",
+                    destination = SettingsRowDestination.Typing,
+                ),
             ),
         ),
         appearance = matched(

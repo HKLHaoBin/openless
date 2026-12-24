@@ -117,6 +117,10 @@ fun SettingsSecondaryScreen(
         listOf(
             "keyboard", "height", "position", "vibration", "haptic", "volume", "sound",
             "key sound", "dictus", "reset", "top bar", "bottom right",
+            // Stable entry locators for Typing and Installation join the existing English
+            // keywords: the seed query is locale-independent, so the shared section stays visible
+            // under both zh and en without changing the provider search contract.
+            "typing", "installation",
             // Visible Chinese control names for this section, matching the localized row titles;
             // the English control names above cover the English search side.
             "键盘", "键盘高度", "震动", "按键音", "音量", "重置", "语音按键位置",

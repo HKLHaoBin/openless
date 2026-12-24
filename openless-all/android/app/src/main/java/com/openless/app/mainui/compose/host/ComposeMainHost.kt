@@ -3,6 +3,7 @@ package com.openless.app.mainui.compose.host
 import android.content.Context
 import com.openless.app.mainui.compose.bridge.GatewayIssue14NativePort
 import com.openless.app.mainui.compose.bridge.Issue14LifecycleAdapter
+import com.openless.app.mainui.compose.bridge.Issue14NativePort
 import com.openless.app.mainui.compose.bridge.Issue14Restoration
 import com.openless.app.mainui.compose.bridge.Issue14UiIntent
 import com.openless.app.mainui.compose.bridge.Issue14UiState
@@ -13,10 +14,19 @@ import com.openless.app.mainui.compose.history.GatewayHistoryPort
 import com.openless.app.mainui.compose.history.HistoryEffect
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
+import com.openless.app.mainui.compose.history.HistoryPort
 import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
 import com.openless.app.mainui.compose.history.HistoryUiState
+import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
+import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
+import com.openless.app.mainui.compose.keyboard.applyCapability
+import com.openless.app.mainui.compose.keyboard.applyTypingPreferences
+import com.openless.app.mainui.compose.keyboard.reduceKeyboardSettings
 import com.openless.app.mainui.compose.secondary.history.QUERY_CODE_POINT_LIMIT
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationIntent
@@ -59,6 +69,7 @@ sealed interface ComposeHostIntent {
     data class HistoryQueryChanged(val value: String) : ComposeHostIntent
     data class HistoryRecordOpened(val recordId: String) : ComposeHostIntent
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
+    data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -102,6 +113,26 @@ private fun historyCopyText(ids: Set<String>, records: List<HistoryRecordUi>): S
         records.firstOrNull { it.id == id }?.displayText?.takeIf(String::isNotEmpty)
     }.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
+/**
+ * Retryable launch failure announcement for one keyboard entry. The visible message and its
+ * screen-reader copy follow the current UI language; the failed action identity stays typed in
+ * [KeyboardSettingsIntent.SystemSettingsUnavailable] and the reducer, so retry still replays the
+ * original entry regardless of the message text.
+ */
+private fun keyboardLaunchFailureMessage(action: KeyboardSettingsIntent): String {
+    val zh = java.util.Locale.getDefault().language.equals("zh", ignoreCase = true)
+    val (zhText, enText) = when (action) {
+        KeyboardSettingsIntent.OpenSystemSettings ->
+            "系统设置页面暂时无法打开，请重试" to "System settings could not be opened; please retry"
+        KeyboardSettingsIntent.ChooseDefaultKeyboard ->
+            "输入法选择器暂时无法打开，请重试" to "Input method picker could not be opened; please retry"
+        KeyboardSettingsIntent.OpenKeyboardSettings ->
+            "键盘设置页面暂时无法打开，请重试" to "Keyboard settings page could not be opened; please retry"
+        else -> "页面暂时无法打开，请重试" to "Page could not be opened; please retry"
+    }
+    return if (zh) zhText else enText
+}
+
 data class ComposeHostState(
     val bridge: Issue14UiState = Issue14UiState(),
     val primaryNavigation: com.openless.app.mainui.compose.navigation.PrimaryNavigationState =
@@ -113,6 +144,7 @@ data class ComposeHostState(
         com.openless.app.mainui.compose.routes.vocab.VocabularyFilter.ALL,
     val style: StyleRouteState = StyleRouteState.initial(),
     val settings: SettingsRouteState = SettingsRouteState.initial(),
+    val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -141,6 +173,12 @@ class ComposeMainHost(
     private val onStyleEffect: (StyleRouteEffect) -> Unit = {},
     private val onSettingsEffect: (SettingsRouteEffect) -> Unit = {},
     private val onHistoryEffect: (ComposeHostHistoryEffect) -> Unit = {},
+    private val keyboardPortOverride: KeyboardCapabilityPort? = null,
+    // Internal test seams: the production wiring still constructs the gateway-backed bridge and
+    // history ports; these optional overrides let a host-level exercise drive the keyboard
+    // launch/return state boundary without touching native queue, JNI, or the started lifecycle.
+    internal val bridgePortOverride: Issue14NativePort? = null,
+    internal val historyPortOverride: HistoryPort? = null,
 ) : AutoCloseable {
     private val normalizedActivityRestoration = composeRestorationForInitialFrame(
         initialRestoration,
@@ -169,7 +207,7 @@ class ComposeMainHost(
     )
     private val adapter = Issue14LifecycleAdapter(
         context = context.applicationContext,
-        port = GatewayIssue14NativePort(gateway),
+        port = bridgePortOverride ?: GatewayIssue14NativePort(gateway),
         stateSink = { next ->
             val previousBridge = stateHolder.value.bridge
             stateHolder.value = stateHolder.value.copy(
@@ -183,7 +221,7 @@ class ComposeMainHost(
         },
     )
     private val historyHolder = HistoryStateHolder(
-        port = GatewayHistoryPort(gateway),
+        port = historyPortOverride ?: GatewayHistoryPort(gateway),
         stateSink = { next ->
             val currentSecondary = stateHolder.value.historySecondary
             val reconciledSecondary = reconcileHistorySecondaryForHistoryState(currentSecondary, next)
@@ -194,6 +232,7 @@ class ComposeMainHost(
         },
         effectSink = { effect -> onHistoryEffect(ComposeHostHistoryEffect.History(effect)) },
     )
+    private val keyboardPort: KeyboardCapabilityPort = keyboardPortOverride ?: AndroidKeyboardCapabilityPort(context.applicationContext)
     private val restorationLedger = ComposeHostRestorationLedger(
         initial = normalizedInitialRestoration,
         initialHistory = initialHistoryRestoration,
@@ -205,6 +244,20 @@ class ComposeMainHost(
     )
     private var started = false
     private var closed = false
+    /**
+     * True while a portal/picker/native-settings launch has an unresolved return. The system
+     * picker can dismiss without an Activity result: either `onResume` fires again, or only
+     * the window regains focus. Both callbacks consume this flag once, so the busy flag is
+     * cleared and capability is re-queried exactly once per launch instead of repeating.
+     */
+    private var pendingPortalReturn = false
+    /**
+     * True when the pending portal return for the current launch cycle has already been
+     * settled by the focus-only callback. The same cycle's later `onResume` callback then
+     * stays idle instead of dispatching a second plain [KeyboardSettingsIntent.Refresh]; the
+     * next independent foreground wake starts a fresh cycle and refreshes once as usual.
+     */
+    private var portalReturnFocusHandled = false
     private var historyRouteInstance = initialHistoryRestoration.routeInstance
 
     val state: ComposeHostState get() = stateHolder.value
@@ -235,8 +288,61 @@ class ComposeMainHost(
         }
     }
 
+    /**
+     * Re-query IME capability after the app returns to the foreground. Two cases are kept
+     * separate:
+     *
+     * - An initiated portal/picker/native-settings return: [pendingPortalReturn] is true. The
+     *   flag is consumed once and [KeyboardSettingsIntent.SystemSettingsReturned] clears the
+     *   busy flag and re-queries the capability record. The system picker can dismiss without
+     *   an Activity result (cancel, or a close that only restores focus); the focus-only
+     *   counterpart [onWindowFocusReturned] consumes the same flag so the return path runs
+     *   exactly once.
+     * - A plain re-foreground with no initiated portal: the guidance page stayed composed, so
+     *   the first-entry `LaunchedEffect(Unit)` does not run again after the user enabled or
+     *   switched the IME from system settings themselves. A plain
+     *   [KeyboardSettingsIntent.Refresh] refreshes enabled/default and mirrored preferences in
+     *   that case. The focus-only callback does not repeat this requery, so the resume + focus
+     *   pair does not dispatch a duplicate.
+     *
+     * The previous record stays visible until the seam supplies a fresh result.
+     */
+    fun onReturnToForeground() {
+        if (closed) return
+        if (pendingPortalReturn) {
+            pendingPortalReturn = false
+            portalReturnFocusHandled = false
+            dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+        } else if (portalReturnFocusHandled) {
+            // The current launch cycle was already settled by the focus callback; this resume
+            // callback is the second half of the same return and must not run a plain refresh.
+            portalReturnFocusHandled = false
+        } else {
+            dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))
+        }
+    }
+
+    /**
+     * Focus-only counterpart to [onReturnToForeground]. A system window that returns focus
+     * without pausing the Activity does not fire `onResume`; regaining window focus still
+     * means the unresolved portal/picker launch settled, so the same single-shot return and
+     * requery path runs here. With no pending portal return this callback stays idle: a
+     * focus-only wake must not repeat the resume-time requery.
+     */
+    fun onWindowFocusReturned() {
+        if (closed || !pendingPortalReturn) return
+        pendingPortalReturn = false
+        portalReturnFocusHandled = true
+        dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+    }
+
     fun onStop() {
         if (!started) return
+        // The focus-handled marker belongs to a single launch/return cycle. Once the Activity
+        // actually stops it must be cleared: a later independent foreground wake after
+        // onStop/onStart reaches onResume as a plain refresh instead of reusing the stale
+        // marker from the previous focus-only return.
+        portalReturnFocusHandled = false
         val restorationFailure = captureTrustedActiveRestoration()
         started = false
         try {
@@ -386,6 +492,93 @@ class ComposeMainHost(
                 )
                 stateHolder.value = stateHolder.value.copy(settings = reduction.state)
                 reduction.effect?.let(onSettingsEffect)
+            }
+            is ComposeHostIntent.Keyboard -> {
+                val reduction = reduceKeyboardSettings(state.keyboard, intent.value)
+                stateHolder.value = stateHolder.value.copy(keyboard = reduction.state)
+                when (reduction.effect) {
+                    KeyboardSettingsEffect.QueryState -> {
+                        val enabled = keyboardPort.queryEnabled()
+                        val default = keyboardPort.queryDefault()
+                        val preferences = keyboardPort.queryTypingPreferences()
+                        // Both the capability record and the mirrored preferences are applied to
+                        // the same immutable [KeyboardSettingsState] snapshot: the preference
+                        // extension receives the typed settings state (not the host state holder),
+                        // and the merged result is written back once so enabled/default and the
+                        // four mirrored preferences survive a single query.
+                        val capabilityApplied = stateHolder.value.keyboard.applyCapability(enabled, default)
+                        val merged = capabilityApplied.applyTypingPreferences(
+                            hapticEnabled = preferences.hapticEnabled,
+                            cloudPinyinEnabled = preferences.cloudPinyinEnabled,
+                            publicDictionaryUpdates = preferences.publicDictionaryUpdates,
+                            englishSuggestionsEnabled = preferences.englishSuggestionsEnabled,
+                            available = preferences.readable,
+                            hapticReadability = preferences.hapticReadability,
+                            cloudPinyinReadability = preferences.cloudPinyinReadability,
+                            publicDictionaryReadability = preferences.publicDictionaryReadability,
+                            englishSuggestionsReadability = preferences.englishSuggestionsReadability,
+                        )
+                        stateHolder.value = stateHolder.value.copy(keyboard = merged)
+                    }
+                    KeyboardSettingsEffect.OpenSystemSettings -> {
+                        val opened = keyboardPort.openSystemSettings()
+                        if (opened) {
+                            pendingPortalReturn = true
+                            portalReturnFocusHandled = false
+                        } else {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.OpenSystemSettings,
+                                        ),
+                                        failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+                                    ),
+                                ).state,
+                            )
+                        }
+                    }
+                    KeyboardSettingsEffect.ChooseDefaultKeyboard -> {
+                        val opened = keyboardPort.openDefaultKeyboardPicker()
+                        if (opened) {
+                            pendingPortalReturn = true
+                            portalReturnFocusHandled = false
+                        } else {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                                        ),
+                                        failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+                                    ),
+                                ).state,
+                            )
+                        }
+                    }
+                    KeyboardSettingsEffect.OpenKeyboardSettings -> {
+                        val opened = keyboardPort.openKeyboardSettingsActivity()
+                        if (opened) {
+                            pendingPortalReturn = true
+                            portalReturnFocusHandled = false
+                        } else {
+                            stateHolder.value = stateHolder.value.copy(
+                                keyboard = reduceKeyboardSettings(
+                                    stateHolder.value.keyboard,
+                                    KeyboardSettingsIntent.SystemSettingsUnavailable(
+                                        message = keyboardLaunchFailureMessage(
+                                            KeyboardSettingsIntent.OpenKeyboardSettings,
+                                        ),
+                                        failedAction = KeyboardSettingsIntent.OpenKeyboardSettings,
+                                    ),
+                                ).state,
+                            )
+                        }
+                    }
+                    null -> Unit
+                }
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(

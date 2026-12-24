@@ -63,7 +63,9 @@ import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
 import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow as PinnedOpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
@@ -790,6 +792,50 @@ fun OpenLessListRow(
         enabled = enabled,
         trailing = trailing,
         semanticsModifier = semanticsModifier,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's list section. */
+@Composable
+fun OpenLessListSection(
+    header: String?,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    content: @Composable () -> Unit,
+) {
+    PinnedOpenLessListSection(
+        header = header,
+        modifier = modifier,
+        footer = footer,
+        content = content,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's list action row. */
+@Composable
+fun OpenLessListActionRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    value: String? = null,
+    chevron: Boolean = false,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    semanticsModifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    PinnedOpenLessListActionRow(
+        title = title,
+        rowId = rowId,
+        modifier = modifier,
+        subtitle = subtitle,
+        value = value,
+        chevron = chevron,
+        enabled = enabled,
+        trailing = trailing,
+        semanticsModifier = semanticsModifier,
+        onClick = onClick,
     )
 }
 

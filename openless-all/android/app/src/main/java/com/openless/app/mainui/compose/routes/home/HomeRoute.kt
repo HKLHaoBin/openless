@@ -230,11 +230,14 @@ private fun HomeShortcutGrid(onShortcut: (OverviewShortcutDestination) -> Unit) 
     }
 }
 
-internal fun homeShortcutLabel(destination: OverviewShortcutDestination): String = when (destination) {
-    OverviewShortcutDestination.SpeechMethod -> "语音设置"
-    OverviewShortcutDestination.KeyboardPrefs -> "键盘设置"
-    OverviewShortcutDestination.TypingPrefs -> "打字设置"
-    OverviewShortcutDestination.Installation -> "添加键盘"
+internal fun homeShortcutLabel(destination: OverviewShortcutDestination): String {
+    val zh = java.util.Locale.getDefault().language.equals("zh", ignoreCase = true)
+    return when (destination) {
+        OverviewShortcutDestination.SpeechMethod -> if (zh) "语音设置" else "Voice settings"
+        OverviewShortcutDestination.KeyboardPrefs -> if (zh) "键盘设置" else "Keyboard settings"
+        OverviewShortcutDestination.TypingPrefs -> if (zh) "打字设置" else "Typing settings"
+        OverviewShortcutDestination.Installation -> if (zh) "添加键盘" else "Add keyboard"
+    }
 }
 
 /** Fork Lucide ids for the wireframe shortcut glyphs; keyboardPlus resolves to add-circle. */

@@ -15,18 +15,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.settingsEntryForRowDestination
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
+import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -58,6 +64,7 @@ private const val SETTINGS_ROUTE_VERSION_PLACEHOLDER = SETTINGS_ROUTE_VERSION
 fun SettingsRoute(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
     linksContent: @Composable () -> Unit = {},
@@ -75,7 +82,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, Modifier.fillMaxWidth(), linksContent, onOpenAboutEntry)
+        SettingsRouteContent(state, onIntent, openEntry, Modifier.weight(1f), linksContent, onOpenAboutEntry)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -88,6 +95,7 @@ fun SettingsRoute(
 private fun SettingsRouteContent(
     state: SettingsRouteState,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
     linksContent: @Composable () -> Unit,
     onOpenAboutEntry: (AboutSettingsEntry) -> Unit,
@@ -115,7 +123,7 @@ private fun SettingsRouteContent(
             modifier = modifier.testTag(SettingsRouteSemantics.UNAVAILABLE),
             style = tokens.typography.footnote,
         )
-        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, modifier)
+        is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, openEntry, modifier)
     }
     // The Help & about group renders once, outside the load-state `when`, so it stays reachable
     // in Loading, Error and Unavailable states without depending on a successful snapshot load.
@@ -137,6 +145,7 @@ private fun SettingsReadyContent(
     state: SettingsRouteState,
     snapshot: SettingsRouteSnapshot,
     onIntent: (SettingsRouteIntent) -> Unit,
+    openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -149,7 +158,7 @@ private fun SettingsReadyContent(
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
     ) {
-        if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input)
+        if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input, openEntry)
         SettingsAppearanceSection(state, draft, onIntent, visible = matchedSections.appearance.isNotEmpty())
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
         // About destinations render only through the single clickable AboutSettingsLinks group
@@ -277,6 +286,7 @@ private fun SettingsSection(
     id: String,
     title: String,
     rows: List<SettingsRouteSearchRow>,
+    openEntry: (SettingsEntry) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -288,17 +298,43 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
+                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
                 rows.forEachIndexed { index, row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsRouteSemantics.row(row.id))
-                            .semantics { contentDescription = "${row.title}; ${row.destination.name}" }
-                            .padding(tokens.spacing.card),
-                        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-                    ) {
-                        BasicText(row.title, modifier = Modifier.weight(1f), style = tokens.typography.body)
-                        row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                    val rowEntry = settingsEntryForRowDestination(row.destination)
+                    val rowTitle = row.displayTitle(zh)
+                    // The stable locator token stays on the internal row id/testTag; the screen-reader
+                    // accessible name uses the localized entry title instead of appending the English
+                    // destination locator (e.g. no "installation"/"typing" suffix in the announcement).
+                    val rowAccessibleName = rowTitle
+                    val rowModifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsRouteSemantics.row(row.id))
+                        .semantics {
+                            contentDescription = rowAccessibleName
+                            if (rowEntry != null) role = Role.Button
+                        }
+                    if (rowEntry != null) {
+                        // The Installation ("Add OpenLess Keyboard") and Typing ("Typing settings")
+                        // entries route through the shared pinned list-row boundary (facade -> adapter
+                        // MochiListRow with rowKeyboardTarget) instead of a hand-rolled Row + BasicText
+                        // + clickable. The stable testTag, accessible name, Button role, and the
+                        // single-focus keyboard activation keep riding that shared path; the shared
+                        // search matching and the non-operable rows below are unchanged.
+                        OpenLessListActionRow(
+                            title = rowTitle,
+                            rowId = row.id,
+                            value = row.value,
+                            modifier = rowModifier,
+                            onClick = { openEntry(rowEntry) },
+                        )
+                    } else {
+                        Row(
+                            modifier = rowModifier.padding(tokens.spacing.card),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                        ) {
+                            BasicText(rowTitle, modifier = Modifier.weight(1f), style = tokens.typography.body)
+                            row.value?.let { BasicText(it, style = tokens.typography.footnote) }
+                        }
                     }
                     if (index != rows.lastIndex) {
                         Spacer(
