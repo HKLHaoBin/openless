@@ -640,7 +640,8 @@ class AboutSettingsContractTest {
         val aChunks = listOf("A-first", "A-second", "A-third")
         val bChunks = listOf("B-first", "B-second", "B-third")
         var streamClosed = false
-        var cancelAfterChunks = Int.MAX_VALUE
+        var aCancelAfterChunks = 1
+        var bCancelAfterChunks = Int.MAX_VALUE
         var aChunkReads = 0
         var bChunkReads = 0
         val stream = object : java.io.Closeable {
@@ -656,7 +657,8 @@ class AboutSettingsContractTest {
             stream.use {
                 val text = buildString {
                     targetChunks.forEachIndexed { index, chunk ->
-                        if (index >= cancelAfterChunks) throw CancellationException("cancelled")
+                        val cancelAfter = if (target == "A") aCancelAfterChunks else bCancelAfterChunks
+                        if (index >= cancelAfter) throw CancellationException("cancelled")
                         if (target == "A") aChunkReads++ else bChunkReads++
                         append(chunk)
                     }
@@ -670,12 +672,9 @@ class AboutSettingsContractTest {
             }
         }
 
-        // Switch to target B and bump the generation, then cancel A's stale read while its first
-        // chunk is in flight: the second chunk must never be read, the stream still closes, and the
-        // partial A body never publishes.
-        currentGeneration = 2
-        pendingTarget = "B"
-        cancelAfterChunks = 1
+        // A captures the original generation (1) before the switch; its read cancels after the
+        // first chunk, with the cancellation scoped to A only. The second chunk is never read, the
+        // stream still closes on exit, and the partial A body never publishes.
         var staleReadThrew = false
         try {
             read("A", aChunks)
@@ -689,10 +688,23 @@ class AboutSettingsContractTest {
         assertNull(published)
         assertEquals(0, publishCount)
 
-        // B reads its own distinct body to completion and publishes exactly once; the discarded
-        // stale A body cannot overwrite it.
+        // Switch to target B and bump the generation; B reads its own distinct body to completion
+        // and publishes exactly once, unaffected by A's cancellation threshold.
+        currentGeneration = 2
+        pendingTarget = "B"
         read("B", bChunks)
         assertEquals(bChunks.size, bChunkReads)
+        assertEquals(bChunks.joinToString(""), published)
+        assertEquals(1, publishCount)
+
+        // A's late stale result reaches the publish guard after B under its captured original
+        // generation 1; the generation/target fence discards it and must not overwrite B's body.
+        val staleAGeneration = 1
+        val staleABody = aChunks.joinToString("")
+        if (staleAGeneration == currentGeneration && pendingTarget === "A") {
+            published = staleABody
+            publishCount++
+        }
         assertEquals(bChunks.joinToString(""), published)
         assertEquals(1, publishCount)
     }
