@@ -435,7 +435,7 @@ class AboutSettingsContractTest {
         // generation. Returning to the list invalidates the generation and clears the pending
         // target, so a stale body cannot populate the next detail's shared load before its own
         // effect resumes; the detail title keeps the newly opened target name.
-        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result"))
+        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget == target) licenseLoad = result"))
         assertTrue(secondary.contains("licenseGeneration++"))
         assertTrue(secondary.contains("pendingLicenseTarget = null"))
         // Review 6477740900 item 3: packaged reads are bound to the host lifecycle rather than to
@@ -562,7 +562,7 @@ class AboutSettingsContractTest {
         val licenseReadBlock = secondary.substring(licenseReadStart, secondary.indexOf("fun startPrivacyRead()"))
         assertTrue(licenseReadBlock.contains("val prior = licenseJob"))
         assertTrue(licenseReadBlock.contains(
-            "if (prior != null && prior.isActive && pendingLicenseTarget === target) return",
+            "if (prior != null && prior.isActive && pendingLicenseTarget == target) return",
         ))
         assertTrue(licenseReadBlock.contains("prior?.cancel()"))
         assertTrue(licenseReadBlock.contains("licenseJob = null"))
@@ -631,7 +631,7 @@ class AboutSettingsContractTest {
         val privacyLaunchBlock = secondary.substring(privacyLaunchStart, secondary.indexOf("LaunchedEffect(privacyReader)"))
         assertTrue(privacyLaunchBlock.contains("val readJob = requireNotNull(coroutineContext[Job])"))
         // The same launch-level generation and pending-target guard continues to fence late results.
-        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result"))
+        assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget == target) licenseLoad = result"))
     }
 
     @Test

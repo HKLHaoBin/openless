@@ -225,11 +225,13 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         // STOP/START. Resetting it to Loading collapses the detail content height, so the retained
         // reading offset cannot be restored; keep the retained Ready text and its scroll identity,
         // and relaunch only for a target still missing a confirmed body (Loading or Failed).
-        if (licenseLoad is LicenseDetailLoad.Ready && loadedLicenseTarget === target) return
+        // Review 6498510174: match by stable identity (name + license), not object reference: a
+        // restored LicenseDetail is a new instance, so reference equality would miss the same entry.
+        if (licenseLoad is LicenseDetailLoad.Ready && loadedLicenseTarget == target) return
         val prior = licenseJob
         // A second restore for the same already-loaded target must not relaunch; otherwise the
         // ON_START observer and the selectedLicense effect would each start a read on resume.
-        if (prior != null && prior.isActive && pendingLicenseTarget === target) return
+        if (prior != null && prior.isActive && pendingLicenseTarget == target) return
         // Switching entry, retrying or opening the next attribution cancels the previous in-flight
         // read before the new job launches, so the retained job reference belongs to the active
         // read and ON_STOP cancels the job still running rather than only the latest overwrite.
@@ -245,8 +247,8 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
             val result = withContext(Dispatchers.IO) {
                 LicenseDetailLoad.resolve(target, attributions, { readLicenseBody(it, readJob) }, ::hasPackagedLicenseSource)
             }
-            if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result
-            if (generation == licenseGeneration && pendingLicenseTarget === target) loadedLicenseTarget = target
+            if (generation == licenseGeneration && pendingLicenseTarget == target) licenseLoad = result
+            if (generation == licenseGeneration && pendingLicenseTarget == target) loadedLicenseTarget = target
         }
     }
 
