@@ -1532,7 +1532,11 @@ class SettingsRouteContractTest {
 
         // Review 6491982321 item 4: the visible Chinese accent/canvas names resolve to the
         // appearance row, while the English accent keyword still matches the same entry.
-        listOf("强调色", "底布").forEach { zhQuery ->
+        // Review 6494678643 item 5: the remaining visible row labels (theme, light canvas,
+        // interface language, follow-system) and theme option labels resolve to the same row.
+        listOf(
+            "强调色", "底布", "主题", "浅色底布", "界面语言", "跟随系统", "系统", "浅色", "深色",
+        ).forEach { zhQuery ->
             val zhAppearance = settingsRouteSearchSections(snapshot, zhQuery, chinese = true)
             assertEquals(1, zhAppearance.appearance.size)
             assertEquals(SettingsRowDestination.Appearance, zhAppearance.appearance.first().destination)

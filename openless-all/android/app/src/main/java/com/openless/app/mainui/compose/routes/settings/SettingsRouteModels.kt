@@ -121,7 +121,11 @@ fun settingsRouteSearchSections(
                     // Review 6491982321 item 4: the visible Chinese control names (accent color,
                     // background canvas) must be searchable on this row; the English keywords
                     // stay intact so an English query keeps matching the appearance entry.
-                    keywords = "theme language accent background wallpaper 强调色 底布",
+                    // Review 6494678643 item 5: the remaining visible Chinese row labels (theme,
+                    // light canvas, interface language, follow-system) and the theme option labels
+                    // (system/light/dark) are added as row-local keywords; the shared matcher and
+                    // other rows are unchanged.
+                    keywords = "theme language accent background wallpaper 强调色 底布 主题 浅色底布 界面语言 跟随系统 系统 浅色 深色",
                     destination = SettingsRowDestination.Appearance,
                 ),
             ),
