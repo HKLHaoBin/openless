@@ -67,8 +67,8 @@ class AssemblyContractTest {
     @Test fun previewDoesNotBecomeSavedAndRestoredEditorIsEmpty() {
         val session = SettingsSession(0, 0, SettingsSurface.Sections)
         fun send(intent: SettingsSecondaryIntent) = session.dispatch(intent) { fail("Unexpected permission request") }
-        send(SettingsSecondaryIntent.SetKeyboardHeight(DictusSnapLevel.HIGH))
-        assertEquals(DictusSnapLevel.HIGH, session.state.keyboard.height)
+        send(SettingsSecondaryIntent.SetKeyboardHeight(120))
+        assertEquals(120, session.state.keyboard.heightPercent)
         assertNull(session.state.toast)
         send(SettingsSecondaryIntent.ResetKeyboard)
         assertEquals(KeyboardSettingsState.DEFAULT, session.state.keyboard)
