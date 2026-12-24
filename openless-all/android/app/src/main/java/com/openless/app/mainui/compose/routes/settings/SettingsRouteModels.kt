@@ -155,9 +155,10 @@ fun settingsRouteSearchSections(
     snapshot: SettingsRouteSnapshot,
     query: String,
     draft: SettingsRouteDraft = SettingsRouteDraft.from(snapshot),
+    chinese: Boolean = Locale.getDefault().language.startsWith("zh"),
 ): SettingsRouteSearchSections {
     fun matched(rows: List<SettingsRouteSearchRow>): List<SettingsRouteSearchRow> = rows.filter { it.matches(query) }
-    val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+    val zh = chinese
     val onOffValue = if (draft.debugAudio) (if (zh) "开" else "On") else (if (zh) "关" else "Off")
     return SettingsRouteSearchSections(
         input = matched(
