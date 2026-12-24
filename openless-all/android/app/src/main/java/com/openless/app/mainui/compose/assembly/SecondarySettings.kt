@@ -173,38 +173,33 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
     }
 
-    val licenseReader = remember(attributions) {
-        LicenseDetailLoad.LicenseTextReader { target ->
-            val context = OpenLessAppContext.context ?: return@LicenseTextReader null
-            val source = licenseSource(target) ?: return@LicenseTextReader null
-            runCatching {
-                val stream = when (source) {
-                    is LicenseSource.Resource -> context.classLoader.getResourceAsStream(source.path)
-                    is LicenseSource.Asset -> context.assets.open(source.path)
-                } ?: return@LicenseTextReader null
-                // Read in a cancellable loop instead of one blocking `readText()`: a cancelled
-                // job (exit, switch, retry or host stop) can interrupt between chunks and close the
-                // stream on the `use` exit, instead of letting the synchronous read run to finish
-                // before the cancellation guard takes effect. The generation/target guard in the
-                // launch block still discards any late result; this loop only stops the in-flight
-                // read and releases its resource promptly.
-                stream.bufferedReader().use { reader ->
-                    buildString {
-                        val buffer = CharArray(4096)
-                        while (true) {
-                            // Check composition-scope liveness between chunks; the reader seam itself
-                            // remains a non-suspend function, so per-read Job cancellation is still
-                            // fenced by the generation/target guard (see blocker seam in the review
-                            // follow-up). The `use` block closes the stream when this read exits.
-                            scope.ensureActive()
-                            val read = reader.read(buffer)
-                            if (read < 0) break
-                            append(buffer, 0, read)
-                        }
+    // The chunk loop checkpoints the in-flight IO Job captured for this read, not the page's
+    // rememberCoroutineScope: cancelling the sub-task (exit, switch, retry or host stop) must
+    // interrupt between chunks even though the parent composition scope stays alive. The `use`
+    // block still closes the stream on exit, and the generation/target guard in the launch block
+    // discards any late body that escapes cancellation.
+    fun readLicenseBody(target: LicenseDetail, readJob: Job): String? {
+        val context = OpenLessAppContext.context ?: return null
+        val source = licenseSource(target) ?: return null
+        return runCatching {
+            val stream = when (source) {
+                is LicenseSource.Resource -> context.classLoader.getResourceAsStream(source.path)
+                is LicenseSource.Asset -> context.assets.open(source.path)
+            } ?: return@runCatching null
+            stream.bufferedReader().use { reader ->
+                buildString {
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        // Check this read's own Job between chunks; the page scope outlives the
+                        // cancelled sub-task and cannot serve as the cancellation checkpoint.
+                        readJob.ensureActive()
+                        val read = reader.read(buffer)
+                        if (read < 0) break
+                        append(buffer, 0, read)
                     }
                 }
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-        }
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
     var privacyLoad by remember { mutableStateOf<LicenseDetailLoad>(LicenseDetailLoad.Loading) }
 
@@ -235,8 +230,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         pendingLicenseTarget = target
         licenseLoad = LicenseDetailLoad.Loading
         licenseJob = scope.launch {
+            // Capture this sub-task's own Job: the chunk loop checkpoints it instead of the page
+            // composition scope, so cancelling the license read stops the in-flight chunk loop.
+            val readJob = requireNotNull(coroutineContext[Job])
             val result = withContext(Dispatchers.IO) {
-                LicenseDetailLoad.resolve(target, attributions, licenseReader, ::hasPackagedLicenseSource)
+                LicenseDetailLoad.resolve(target, attributions, { readLicenseBody(it, readJob) }, ::hasPackagedLicenseSource)
             }
             if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result
         }
@@ -249,8 +247,12 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
         val generation = ++privacyGeneration
         privacyLoad = LicenseDetailLoad.Loading
         privacyJob = scope.launch {
+            val readJob = requireNotNull(coroutineContext[Job])
             val result = withContext(Dispatchers.IO) {
-                LicenseDetailLoad.resolvePrivacy(privacyReader)
+                LicenseDetailLoad.resolvePrivacy {
+                    readJob.ensureActive()
+                    null
+                }
             }
             if (generation == privacyGeneration) privacyLoad = result
         }

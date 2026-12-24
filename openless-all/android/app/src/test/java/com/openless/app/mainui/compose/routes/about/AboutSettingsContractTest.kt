@@ -14,6 +14,7 @@ import com.openless.app.mainui.compose.assembly.SettingsEntry
 import com.openless.app.mainui.compose.assembly.LicenseSource
 import com.openless.app.mainui.compose.assembly.hasPackagedLicenseSource
 import com.openless.app.mainui.compose.assembly.licenseSource
+import kotlinx.coroutines.CancellationException
 
 /**
  * Static contract for the Issue #74 Help & about destinations: typed entry keys,
@@ -249,38 +250,71 @@ class AboutSettingsContractTest {
 
     @Test
     fun unresolvedVersionDistinguishesMissingVersionFromARealReleaseString() {
-        val version = AboutVersionInfo.unresolved
-        assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, version.versionLabel)
+        val version = AboutVersionInfo.unresolved()
+        val expectedLabel = MainUiCopy().text("版本不可用", "Version unavailable")
+        assertEquals(expectedLabel, version.versionLabel)
         assertTrue(version.source.isNotBlank())
         assertNotNull(version.source)
         assertFalse(version.versionLabel.isBlank())
     }
 
     @Test
+    fun blankVersionFallsBackToLocalizedLabelWhileRealReleaseKeptRawOnRootAndReleaseNotes() {
+        // The blank-version fallback resolves through MainUiCopy for the active locale instead of a
+        // fixed English string; the root entry list and the release notes page share the same
+        // versionLabel field, so the localized notice appears on both destinations. A real release
+        // string keeps its raw value verbatim, including internal spaces.
+        val models = locateAboutRoot().resolve("AboutSettingsModels.kt").readText()
+        val screen = locateAboutRoot().resolve("AboutSettingsScreen.kt").readText()
+        assertTrue(models.contains("fun unavailableLabel(): String"))
+        assertTrue(models.contains("MainUiCopy().text(\"版本不可用\", \"Version unavailable\")"))
+        assertTrue(models.contains("internal fun fromRawVersionName(raw: String?): AboutVersionInfo"))
+        assertTrue(models.contains("return if (raw.isNullOrBlank()) unresolved() else AboutVersionInfo("))
+        assertTrue(screen.contains("version.versionLabel"))
+
+        val expectedLabel = MainUiCopy().text("版本不可用", "Version unavailable")
+        val unresolved = AboutVersionInfo.unresolved()
+        assertEquals(expectedLabel, unresolved.versionLabel)
+        assertEquals(AboutVersionInfo.VERSION_SOURCE_GRADLE_VERSION_NAME, unresolved.source)
+
+        // Null, empty and whitespace-only packaged versionName normalize to the localized fallback;
+        // a normal release label is retained unchanged rather than trimmed or replaced.
+        listOf(null, "", "   ").forEach { raw ->
+            val info = AboutVersionInfo.fromRawVersionName(raw)
+            assertEquals(expectedLabel, info.versionLabel)
+            assertEquals(AboutVersionInfo.VERSION_SOURCE_GRADLE_VERSION_NAME, info.source)
+        }
+        val realRelease = AboutVersionInfo.fromRawVersionName("2.0.3-Beta.4")
+        assertEquals("2.0.3-Beta.4", realRelease.versionLabel)
+        assertNotEquals(expectedLabel, realRelease.versionLabel)
+        val spacedRelease = AboutVersionInfo.fromRawVersionName("2.0.3 Beta.4")
+        assertEquals("2.0.3 Beta.4", spacedRelease.versionLabel)
+    }
+
+    @Test
     fun fromBuildConfigNormalizesEmptyWhitespaceVersionNameToUnresolvedAndKeepsRealRelease() {
         // The factory owns the blank-version normalization: an empty or whitespace-only packaged
-        // versionName must resolve to the existing unresolved sentinel rather than throwing the
+        // versionName must resolve to the localized unresolved fallback rather than throwing the
         // non-blank `require` at assembly time, while a real release string keeps its label. The
         // BuildConfig value itself is generated at build time, so this contract checks the factory's
-        // normalization branch against the unresolved sentinel and the non-blank factory rule.
+        // normalization branch against the unresolved fallback and the non-blank factory rule.
         val models = locateAboutRoot().resolve("AboutSettingsModels.kt").readText()
 
         // Normalization branch present before the AboutVersionInfo construction in the factory.
-        val factoryStart = models.indexOf("fun fromBuildConfig(): AboutVersionInfo {")
+        val factoryStart = models.indexOf("fun fromBuildConfig(): AboutVersionInfo")
         assertTrue(factoryStart >= 0)
         val factoryBlock = models.substring(factoryStart, models.indexOf("}", factoryStart) + 1)
         assertTrue(factoryBlock.contains("raw.isNullOrBlank()"))
-        assertTrue(factoryBlock.contains("return if (raw.isNullOrBlank()) unresolved else AboutVersionInfo("))
-        assertTrue(factoryBlock.contains("val raw = com.openless.app.BuildConfig.VERSION_NAME"))
+        assertTrue(factoryBlock.contains("fromRawVersionName(com.openless.app.BuildConfig.VERSION_NAME)"))
 
-        // The unresolved sentinel remains a valid, non-blank fallback; a real non-blank release
-        // string constructs a populated label instead of replacing it with the sentinel.
-        val fallback = AboutVersionInfo.unresolved
-        assertEquals(AboutVersionInfo.UNRESOLVED_VERSION, fallback.versionLabel)
+        // The unresolved fallback remains a valid, non-blank, localized label; a real non-blank
+        // release string constructs a populated label instead of replacing it with the fallback.
+        val fallback = AboutVersionInfo.unresolved()
+        assertEquals(MainUiCopy().text("版本不可用", "Version unavailable"), fallback.versionLabel)
         assertEquals(AboutVersionInfo.VERSION_SOURCE_GRADLE_VERSION_NAME, fallback.source)
         val realRelease = AboutVersionInfo(versionLabel = "2.0.3-Beta.4", source = fallback.source)
         assertEquals("2.0.3-Beta.4", realRelease.versionLabel)
-        assertNotEquals(AboutVersionInfo.UNRESOLVED_VERSION, realRelease.versionLabel)
+        assertNotEquals(fallback.versionLabel, realRelease.versionLabel)
 
         // The root entry list (SettingsLinks) and the secondary Help/About page (SecondarySettings)
         // both bind the same factory, so the blank-version fallback applies consistently to root and
@@ -548,22 +582,99 @@ class AboutSettingsContractTest {
         // is what distinguishes this from the overwrite-only pattern.
         assertTrue(secondary.contains("licenseJob = scope.launch {"))
 
-        // Review 6487096840 item 3: the read itself must respond to cancellation, not just the
-        // late-result guard. The reader seam reads in a chunked cancellable loop with an
-        // `ensureActive()` checkpoint between chunks, so a cancelled job interrupts between reads
-        // and the `use` block closes the stream; the prior blocking `readText()` call (which cannot
-        // observe cancellation mid-read) must not remain. The generation/target guard in the launch
-        // block still discards any late body, so a cancelled read cannot overwrite the current detail.
-        val readerStart = secondary.indexOf("val licenseReader = remember(attributions) {")
+        // Review 6487096840 item 3 / review 6490169077 item 1: the read itself must respond to
+        // cancellation, not just the late-result guard. The chunk loop checkpoints this read's own
+        // captured IO Job (`readJob`), not the page rememberCoroutineScope: the parent scope stays
+        // alive after the sub-task is cancelled, so checking it would let the next chunk read
+        // continue. The `use` block still closes the stream on exit; the prior blocking `readText()`
+        // call (which cannot observe cancellation mid-read) must not remain. The generation/target
+        // guard in the launch block still discards any late body, so a cancelled read cannot
+        // overwrite the current detail.
+        val readerStart = secondary.indexOf("fun readLicenseBody(target: LicenseDetail, readJob: Job)")
         assertTrue(readerStart >= 0)
         val readerBlock = secondary.substring(readerStart, secondary.indexOf("var privacyLoad by remember"))
-        assertTrue(readerBlock.contains("ensureActive()"))
+        assertTrue(readerBlock.contains("readJob.ensureActive()"))
+        assertFalse(readerBlock.contains("scope.ensureActive()"))
         assertTrue(readerBlock.contains("reader.read(buffer)"))
         assertTrue(readerBlock.contains("append(buffer, 0, read)"))
         assertTrue(readerBlock.contains("stream.bufferedReader().use { reader ->"))
         assertFalse(readerBlock.contains("it.readText()"))
+
+        // Each launch captures its own sub-task Job from coroutineContext; the license reader closure
+        // receives that Job as the checkpoint argument, and the privacy read does the same.
+        val licenseLaunchStart = secondary.indexOf("licenseJob = scope.launch {")
+        assertTrue(licenseLaunchStart >= 0)
+        val licenseLaunchBlock = secondary.substring(licenseLaunchStart, secondary.indexOf("fun startPrivacyRead()"))
+        assertTrue(licenseLaunchBlock.contains("val readJob = requireNotNull(coroutineContext[Job])"))
+        assertTrue(licenseLaunchBlock.contains("{ readLicenseBody(it, readJob) }"))
+        val privacyLaunchStart = secondary.indexOf("privacyJob = scope.launch {")
+        assertTrue(privacyLaunchStart >= 0)
+        val privacyLaunchBlock = secondary.substring(privacyLaunchStart, secondary.indexOf("LaunchedEffect(privacyReader)"))
+        assertTrue(privacyLaunchBlock.contains("val readJob = requireNotNull(coroutineContext[Job])"))
         // The same launch-level generation and pending-target guard continues to fence late results.
         assertTrue(secondary.contains("if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result"))
+    }
+
+    @Test
+    fun chunkedReadReleasesStreamAfterCancelStopsNextChunkAndLateResultCannotOverwriteCurrentTarget() {
+        // JVM-level model of the production chunk-loop cancellation contract (review 6490169077
+        // item 1): cancellation between chunks stops the next read, the closeable stream closes on
+        // exit, a late prior-generation result cannot overwrite the current target, and a restored
+        // target publishes its result once. The packaged OpenLessAppContext and real coroutine Job
+        // run only in the Compose runtime, which this JVM contract suite does not execute.
+        val chunks = listOf("first chunk", "second chunk", "third chunk")
+        var streamClosed = false
+        var cancelled = false
+        var chunkReads = 0
+        val stream = object : java.io.Closeable {
+            override fun close() { streamClosed = true }
+        }
+        var generation = 1
+        var pendingTarget = "A"
+        var published: String? = null
+
+        fun read(target: String) {
+            stream.use {
+                val text = buildString {
+                    chunks.forEach { chunk ->
+                        if (cancelled) throw CancellationException("cancelled")
+                        chunkReads++
+                        append(chunk)
+                    }
+                }
+                // Launch-level generation/target guard: a late result for a prior target or an
+                // older generation is discarded instead of overwriting the current detail.
+                if (generation == 1 && pendingTarget === target) published = text
+            }
+        }
+
+        // Initial read for target A completes and publishes once.
+        read("A")
+        assertEquals(chunks.size, chunkReads)
+        assertEquals(chunks.joinToString(""), published)
+
+        // Retry switches to target B; cancel the in-flight A read after its first chunk. The next
+        // chunk must not be read, the stream still closes, and the stale A body cannot overwrite B.
+        cancelled = true
+        generation = 2
+        pendingTarget = "B"
+        var lateReadThrew = false
+        try {
+            read("A")
+        } catch (_: CancellationException) {
+            lateReadThrew = true
+        }
+        assertTrue(lateReadThrew)
+        assertTrue(streamClosed)
+        assertEquals(chunks.size, chunkReads)
+        // The cancelled A result never publishes; B's retained published value stays the initial A
+        // body until B's own successful read restores and publishes once.
+        assertEquals(chunks.joinToString(""), published)
+
+        cancelled = false
+        read("B")
+        assertEquals(chunks.size * 2, chunkReads)
+        assertEquals(chunks.joinToString(""), published)
     }
 
     private fun locateRouteRoot(): Path {

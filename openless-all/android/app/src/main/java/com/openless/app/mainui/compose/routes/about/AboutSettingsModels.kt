@@ -335,21 +335,38 @@ data class AboutVersionInfo(
     }
 
     companion object {
-        /**
-         * Placeholder used by the Compose candidate until a build-time Gradle adapter
-         * supplies the packaged `versionName`. Kept explicit so the UI can distinguish
-         * "no version resolved yet" from a real release string.
-         */
-        const val UNRESOLVED_VERSION = "Version unavailable"
-
         const val VERSION_SOURCE_GRADLE_VERSION_NAME =
             "Packaged versionName from app/build.gradle.kts (openlessVersionName property, " +
                 "else app/package.json version)"
 
-        val unresolved: AboutVersionInfo = AboutVersionInfo(
-            versionLabel = UNRESOLVED_VERSION,
+        /**
+         * Unavailable-state label resolved for the current UI language. A missing or blank packaged
+         * `versionName` falls back to this notice; a real release string keeps its raw value
+         * unchanged, including internal spaces, and no version number is fabricated.
+         */
+        fun unavailableLabel(): String =
+            MainUiCopy().text("版本不可用", "Version unavailable")
+
+        /**
+         * Placeholder instance used by the Compose candidate until a build-time Gradle adapter
+         * supplies the packaged `versionName`. Kept explicit so the UI can distinguish
+         * "no version resolved yet" from a real release string; its label follows the active locale.
+         */
+        fun unresolved(): AboutVersionInfo = AboutVersionInfo(
+            versionLabel = unavailableLabel(),
             source = VERSION_SOURCE_GRADLE_VERSION_NAME,
         )
+
+        /**
+         * Testable raw-string normalization seam shared with [fromBuildConfig]: an empty or
+         * whitespace-only packaged versionName resolves to the localized [unresolved] fallback,
+         * while a real release string keeps its raw label verbatim.
+         */
+        internal fun fromRawVersionName(raw: String?): AboutVersionInfo =
+            if (raw.isNullOrBlank()) unresolved() else AboutVersionInfo(
+                versionLabel = raw,
+                source = VERSION_SOURCE_GRADLE_VERSION_NAME,
+            )
 
         /**
          * Real packaged version bound at the assembly layer from the generated `BuildConfig.VERSION_NAME`;
@@ -358,16 +375,10 @@ data class AboutVersionInfo(
          * A missing property already falls back to `package.json` in `app/build.gradle.kts`, but an
          * explicitly provided pure-whitespace `openlessVersionName` reaches `BuildConfig.VERSION_NAME`
          * as blank. Such a value cannot satisfy the [AboutVersionInfo] non-blank `require`, so the
-         * factory normalizes an empty or whitespace-only string to the existing [unresolved] sentinel
-         * instead of throwing at assembly time; a real release string (including one with internal
-         * spaces) keeps its trimmed-equivalent raw label, and no version number is fabricated.
+         * factory normalizes an empty or whitespace-only string to the [unresolved] fallback
+         * instead of throwing at assembly time.
          */
-        fun fromBuildConfig(): AboutVersionInfo {
-            val raw = com.openless.app.BuildConfig.VERSION_NAME
-            return if (raw.isNullOrBlank()) unresolved else AboutVersionInfo(
-                versionLabel = raw,
-                source = VERSION_SOURCE_GRADLE_VERSION_NAME,
-            )
-        }
+        fun fromBuildConfig(): AboutVersionInfo =
+            fromRawVersionName(com.openless.app.BuildConfig.VERSION_NAME)
     }
 }

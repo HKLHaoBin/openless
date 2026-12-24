@@ -333,8 +333,18 @@ private fun PrimaryContent(
                 // retained offset. The covered chrome stays non-operable instead of exiting the
                 // layout; the destination hit surface and LocalFront exclusion already shield it
                 // from pointer, focus and keyboard activation.
+                // The recovery row shares the Column as a bounded weight sibling rather than an
+                // unrestricted non-weight child: under compact heights or large fonts the notice
+                // cards and return button cannot measure away the whole body slot, so the Help/About
+                // entries and the Voice/Keyboard/Developer/History shortcuts stay reachable inside
+                // their own scrollable body region while the recovery region scrolls separately.
                 if (state.connectionNotice != null || state.migrationNotice != null) {
-                    ComposeHostChrome(state = state, onIntent = onIntent, operable = showRecovery)
+                    ComposeHostChrome(
+                        state = state,
+                        onIntent = onIntent,
+                        operable = showRecovery,
+                        modifier = Modifier.weight(0.35f, fill = false),
+                    )
                 }
             }
         } else {
@@ -512,12 +522,13 @@ private fun ComposeHostChrome(
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
     operable: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
     val tokens = OpenLessTheme.tokens
     Column(
-        modifier = Modifier
+        modifier = modifier
             .testTag("host.recovery")
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())

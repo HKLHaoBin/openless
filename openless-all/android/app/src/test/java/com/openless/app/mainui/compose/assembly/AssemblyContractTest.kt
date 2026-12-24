@@ -410,7 +410,16 @@ class AssemblyContractTest {
         assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
         val settingsBranch = shell.substringAfter("PrimaryRouteId.SETTINGS) {")
         assertTrue(settingsBranch.contains("if (state.connectionNotice != null || state.migrationNotice != null)"))
-        assertTrue(settingsBranch.contains("ComposeHostChrome(state = state, onIntent = onIntent, operable = showRecovery)"))
+        assertTrue(settingsBranch.contains("ComposeHostChrome("))
+        assertTrue(settingsBranch.contains("operable = showRecovery"))
+        // Review 6490169077 item 2: the recovery row is a bounded weight sibling of the settings
+        // body rather than an unrestricted non-weight child. Under compact heights or large fonts
+        // the notice cards and return button cannot measure away the whole body slot; the Help/About
+        // entries and Voice/Keyboard/Developer/History shortcuts stay reachable in the body's own
+        // scrollable region while the recovery region scrolls separately. The modifier slot is the
+        // layout allocation anchor; runtime measurement, last-row reachability and scroll-offset
+        // restoration remain JVM-suite runtime blockers noted below.
+        assertTrue(settingsBranch.contains("modifier = Modifier.weight(0.35f, fill = false)"))
         // The settings branch must not bind the chrome operability to a literal true: a covered
         // source keeps the slot mounted but its notice stays non-operable through showRecovery.
         assertFalse(settingsBranch.contains("operable = true"))
@@ -420,6 +429,13 @@ class AssemblyContractTest {
         val recovery = source("host/HostRecovery")
         val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
         assertTrue(chrome.contains("operable: Boolean = true"))
+        assertTrue(chrome.contains("modifier: Modifier = Modifier"))
+        // The caller-supplied modifier is applied before the recovery test tag, fillMaxWidth and its
+        // own verticalScroll, so the bounded weight allocation composes with the region's internal
+        // scroll instead of replacing it.
+        assertTrue(chrome.contains("modifier"))
+        assertTrue(chrome.contains(".testTag(\"host.recovery\")"))
+        assertTrue(chrome.contains(".verticalScroll(rememberScrollState())"))
         assertTrue(chrome.contains("HostRecovery(state, onIntent, enabled = operable)"))
         assertTrue(chrome.contains("OpenLessComponentState(enabled = operable)"))
         assertTrue(recovery.contains("enabled: Boolean = true"))
@@ -430,7 +446,7 @@ class AssemblyContractTest {
         // hoisted saveable ScrollState seam and a vendor list ScrollState held outside this editable
         // module do not exist yet, and runtime viewport measurement and real button dispatch are not
         // exercised in this JVM contract suite. They remain residual blockers and are not asserted as
-        // measured, visible or restored here (review 6471505605 item 1).
+        // measured, visible or restored here (review 6471505605 item 1; review 6490169077 item 2).
         assertTrue(shell.contains("modifier = Modifier.weight(1f),"))
 
         // Half-swipe cancellation and full commit are the two ShellLevel return branches. A cancel
