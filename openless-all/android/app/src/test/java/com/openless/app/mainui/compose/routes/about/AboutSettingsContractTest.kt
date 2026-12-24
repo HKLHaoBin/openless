@@ -362,7 +362,10 @@ class AboutSettingsContractTest {
     fun assemblyWiresEveryAboutEntryAndExposesTheGroupToTheSettingsRoot() {
         val assemblyRoot = locateAssemblyRoot()
         val links = assemblyRoot.resolve("SettingsLinks.kt").readText()
-        val secondary = assemblyRoot.resolve("SecondarySettings.kt").readText()
+        // Review 6494910473 item 3: multiline source-block assertions must match LF-normalized
+        // source so a CRLF checkout does not fail fixed-LF block literals; the function-body
+        // constraints themselves are unchanged.
+        val secondary = normalizeNewlines(assemblyRoot.resolve("SecondarySettings.kt").readText())
         val frame = assemblyRoot.resolve("AssemblyFrame.kt").readText()
         val shell = assemblyRoot.resolve("../host/ComposeMochiShell.kt").normalize().readText()
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
@@ -424,6 +427,10 @@ class AboutSettingsContractTest {
         // subtree and its scroll holder stay alive across the detail open and return.
         assertTrue(secondary.contains("fun openLicense(target: LicenseDetail) {\n        selectedLicense = target\n    }"))
         assertTrue(secondary.contains("fun onDetailBack() {\n        selectedLicense = null\n        licenseLoad = LicenseDetailLoad.Loading\n    }"))
+        // Counterexample: a back block that drops the load-state cleanup must not match the
+        // retained source, so the normalization above cannot mask a deleted cleanup statement
+        // (review 6494910473 item 3).
+        assertFalse(secondary.contains("fun onDetailBack() {\n        selectedLicense = null\n    }"))
         // Review 6477740900 item 2: a late retry result must match both the pending target and the
         // generation. Returning to the list invalidates the generation and clears the pending
         // target, so a stale body cannot populate the next detail's shared load before its own
@@ -721,6 +728,14 @@ class AboutSettingsContractTest {
         val noBlock = replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
         return noBlock.lines().joinToString("\n") { it.substringBefore("//") }
     }
+
+    /**
+     * Normalizes CRLF and CR line endings to LF before multiline source-block matching, so the
+     * fixed-LF block literals in contract assertions match both an LF and a CRLF checkout; the
+     * inspected function bodies and their constraints are not altered (review 6494910473 item 3).
+     */
+    private fun normalizeNewlines(source: String): String =
+        source.replace("\r\n", "\n").replace("\r", "\n")
 
     @Test
     fun packagedNoticeSeamsMapRealResourceAndAssetAndPrivacyFailureIsNonRetryable() {
