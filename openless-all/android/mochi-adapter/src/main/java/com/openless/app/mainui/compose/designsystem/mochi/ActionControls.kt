@@ -39,6 +39,8 @@ import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
+import ui.feice.mochi.basic.MochiSlider
+import ui.feice.mochi.basic.MochiStepSlider
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.haptic.MochiHapticScope
@@ -364,6 +366,53 @@ fun OpenLessSwitch(
     MochiSwitch(
         checked = checked,
         onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+    )
+}
+
+/**
+ * OpenLess-owned boundary for the pinned fork's continuous slider. Used by #67 for the keyboard
+ * height percentage scale; the value contract stays a plain Float so feature code never imports
+ * the fork's slider color or haptic types.
+ */
+@Composable
+fun OpenLessSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    MochiSlider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+    )
+}
+
+/**
+ * OpenLess-owned boundary for the pinned fork's discrete step slider. Used by #67 for the four
+ * haptic and volume tiers; [count] must be >= 2 and [value] is coerced into 0 until count - 1.
+ */
+@Composable
+fun OpenLessStepSlider(
+    value: Int,
+    count: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    MochiStepSlider(
+        value = value.coerceIn(0, (count - 1).coerceAtLeast(0)),
+        count = count,
+        onValueChange = onValueChange,
         modifier = modifier,
         enabled = enabled,
     )
