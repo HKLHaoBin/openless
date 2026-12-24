@@ -231,8 +231,19 @@ private fun validClassName(part: String, allowLeadingDot: Boolean): Boolean {
  */
 private fun validClassIdentifierSegment(segment: String): Boolean {
     if (segment.isEmpty()) return false
-    if (!segment[0].isJavaIdentifierStart()) return false
-    return segment.substring(1).all { it.isJavaIdentifierPart() }
+    // Audit the segment by Unicode code point, not by UTF-16 Char: a supplementary identifier
+    // (for example the character U+20000 in `.𠀀Keyboard`) splits into two surrogate halves,
+    // and a Char-level scan would reject the pair as if it were a malformed record. Control
+    // characters are rejected explicitly: a trailing U+0001 is neither whitespace nor a Java
+    // identifier part, so a class record carrying it must land in Invalid instead of being
+    // treated as a valid distinct component.
+    val codePoints = segment.codePoints().toArray()
+    if (!Character.isJavaIdentifierStart(codePoints[0])) return false
+    for (index in 1 until codePoints.size) {
+        val codePoint = codePoints[index]
+        if (Character.isISOControl(codePoint) || !Character.isJavaIdentifierPart(codePoint)) return false
+    }
+    return true
 }
 
 /**

@@ -317,4 +317,32 @@ class KeyboardComponentNameMatchTest {
         assertTrue(parseRegisteredImeComponent(badValue) is ImeComponentParseResult.Invalid)
         assertFalse(matchesRegisteredImeComponent(badValue))
     }
+
+    @Test
+    fun supplementaryPlaneClassNameParsesAsForeignComponentWhileControlCharacterStaysInvalid() {
+        // Review 6491655335 item 3: a supplementary-plane identifier (U+20000, encoded as the
+        // surrogate pair D840/DC00) splits into two UTF-16 halves. A code-point audit accepts
+        // the pair as a legal foreign class name; the record parses to Component and reaches
+        // the explicit foreign bucket instead of being misread as Unknown.
+        val supplementaryClass = "com.other.ime/.\uD840\uDC00Keyboard"
+        val supplementaryParsed = parseRegisteredImeComponent(supplementaryClass)
+        assertTrue(supplementaryParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(supplementaryClass))
+
+        // A control character (U+0001) appended to an otherwise legal class name is rejected
+        // explicitly by the segment audit: the bad record lands in Invalid and never reaches
+        // the identity comparison as a valid distinct component.
+        val controlClass = "com.other.ime/.Keyboard\u0001"
+        val controlParsed = parseRegisteredImeComponent(controlClass)
+        assertTrue(controlParsed is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(controlClass))
+
+        // The registered component still matches and a structurally broken record stays Invalid.
+        val current = "com.openless.app/.OpenLessImeService"
+        assertTrue(parseRegisteredImeComponent(current) is ImeComponentParseResult.Component)
+        assertTrue(matchesRegisteredImeComponent(current))
+        val badValue = "com.openless.app/"
+        assertTrue(parseRegisteredImeComponent(badValue) is ImeComponentParseResult.Invalid)
+        assertFalse(matchesRegisteredImeComponent(badValue))
+    }
 }

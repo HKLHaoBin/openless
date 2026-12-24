@@ -921,10 +921,14 @@ class KeyboardSettingsContractTest {
         // modifier. A fixed message string alone would not bind the event number.
         assertTrue(errorBlock.contains("keyboardAccessibleError(message = message, failureEvent = failureEvent, zh = zh)"))
         assertTrue(Regex("error\\(accessibleError\\)").containsMatchIn(errorBlock))
-        // Retry binds the stored failed action: the onClick replays `action` captured from
-        // failedAction inside the error row; no fixed entry intent may be wired into it.
+        // Retry binds the stored failed action together with its retained failure event: the
+        // onClick replays `RetryFailedLaunch(action, failureEvent)` captured from failedAction
+        // and failureEvent inside the error row; no fixed entry intent may be wired into it.
         assertTrue(errorBlock.contains("val failedAction = state.keyboard.failedAction"))
-        assertTrue(Regex("onIntent\\(action\\)").containsMatchIn(errorBlock))
+        assertTrue(
+            Regex("onIntent\\(KeyboardSettingsIntent\\.RetryFailedLaunch\\(action, failureEvent\\)\\)")
+                .containsMatchIn(errorBlock),
+        )
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(errorBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(errorBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(errorBlock))
@@ -1107,7 +1111,13 @@ class KeyboardSettingsContractTest {
         val errorBlock = screen.substring(errorLetMatch.range.first, errorBlockEnd)
         assertTrue(errorBlock.contains("val failedAction = state.keyboard.failedAction"))
         val (rowBlock, _) = controlWindow(screen, errorTagMatch.range.first)
-        assertTrue(Regex("onClick = failedAction\\?\\.let \\{ action -> \\{ onIntent\\(action\\) \\} \\}").containsMatchIn(rowBlock))
+        assertTrue(
+            Regex(
+                "onClick = failedAction\\?\\.let \\{\\s*action ->\\s*\\{" +
+                    "\\s*onIntent\\(KeyboardSettingsIntent\\.RetryFailedLaunch\\(action, failureEvent\\)\\)\\s*\\}" +
+                    "\\s*,?",
+            ).containsMatchIn(rowBlock),
+        )
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenSystemSettings\\)").containsMatchIn(rowBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.ChooseDefaultKeyboard\\)").containsMatchIn(rowBlock))
         assertFalse(Regex("onIntent\\(KeyboardSettingsIntent\\.OpenKeyboardSettings\\)").containsMatchIn(rowBlock))

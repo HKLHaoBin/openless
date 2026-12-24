@@ -368,6 +368,28 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun supplementaryPlaneForeignImeReportsUnavailableWhileControlCharRecordStaysUnknown() {
+        // Review 6491655335 item 3: a supplementary-plane foreign class (U+20000 surrogate
+        // pair) parses cleanly through the production queryDefault seam and reports Unavailable
+        // (an explicit "no"); a class name carrying a control character (U+0001) is a bad
+        // record and stays Unknown instead of being treated as a valid other keyboard.
+        val supplementaryForeign = "com.other.ime/.\uD840\uDC00Keyboard"
+        setSecureDefault(supplementaryForeign)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+        val supplementaryMapped = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, supplementaryMapped.keyboard.default)
+
+        val controlRecord = "com.other.ime/.Keyboard\u0001"
+        setSecureDefault(controlRecord)
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+        setSecureDefault("com.openless.app/")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+    }
+
+    @Test
     fun secureSettingsSecurityExceptionKeepsDefaultUnknownAndEnabledIndependent() {
         // Review item 4: the injected SecurityException goes through the production queryDefault
         // seam instead of a hand-built null record. The default slot maps to Unknown; the

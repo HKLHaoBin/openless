@@ -439,6 +439,16 @@ class SettingsRouteContractTest {
             assertEquals("typing phrase 'typing default layout' must match exactly one row", 1, typingPhraseRows.size)
             assertEquals(SettingsRowDestination.Typing, typingPhraseRows.first().destination)
             assertNotEquals(SettingsRowDestination.Installation, typingPhraseRows.first().destination)
+
+            // Review 6491655335 item 2: the contiguous English install phrase stays on the
+            // Installation row only; the English base title and keywords remain one continuous
+            // haystack, so the localized title must not split the English substring match.
+            listOf("keyboard install", "install keyboard").forEach { installQuery ->
+                val installRows = settingsRouteSearchSections(snapshot, installQuery).input
+                assertEquals("install query '$installQuery' must match exactly one row", 1, installRows.size)
+                assertEquals(SettingsRowDestination.Installation, installRows.first().destination)
+                assertNotEquals(SettingsRowDestination.Typing, installRows.first().destination)
+            }
         }
 
         // A query unrelated to any input row leaves the input section empty.
