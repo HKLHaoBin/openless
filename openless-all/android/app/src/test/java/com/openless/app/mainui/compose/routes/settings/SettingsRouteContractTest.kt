@@ -1529,6 +1529,17 @@ class SettingsRouteContractTest {
         val retention = settingsRouteSearchSections(snapshot, "retention", chinese = false)
         assertTrue(retention.retention.isNotEmpty())
         assertTrue(retention.hasVisibleSections)
+
+        // Review 6491982321 item 4: the visible Chinese accent/canvas names resolve to the
+        // appearance row, while the English accent keyword still matches the same entry.
+        listOf("强调色", "底布").forEach { zhQuery ->
+            val zhAppearance = settingsRouteSearchSections(snapshot, zhQuery, chinese = true)
+            assertEquals(1, zhAppearance.appearance.size)
+            assertEquals(SettingsRowDestination.Appearance, zhAppearance.appearance.first().destination)
+        }
+        val enAccent = settingsRouteSearchSections(snapshot, "accent", chinese = false)
+        assertEquals(1, enAccent.appearance.size)
+        assertEquals(SettingsRowDestination.Appearance, enAccent.appearance.first().destination)
     }
 
     @Test

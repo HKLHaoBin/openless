@@ -118,7 +118,10 @@ fun settingsRouteSearchSections(
                     "Language & appearance",
                     "语言与外观",
                     value = draft.theme.displayLabel(chinese),
-                    keywords = "theme language accent",
+                    // Review 6491982321 item 4: the visible Chinese control names (accent color,
+                    // background canvas) must be searchable on this row; the English keywords
+                    // stay intact so an English query keeps matching the appearance entry.
+                    keywords = "theme language accent background wallpaper 强调色 底布",
                     destination = SettingsRowDestination.Appearance,
                 ),
             ),
