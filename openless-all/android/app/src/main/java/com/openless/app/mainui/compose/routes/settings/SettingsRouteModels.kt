@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.routes.settings
 
 import androidx.compose.runtime.Immutable
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.screens.NativeSettingsSnapshot
 import java.util.Locale
 
@@ -63,6 +64,10 @@ data class SettingsRouteSearchRow(
         return if (zh) localized else title
     }
 
+    /**
+     * Shared substring match for non-about snapshot rows: the trimmed query hits the English
+     * base title, keywords or value as a continuous substring, or the localized override title.
+     */
     fun matches(query: String): Boolean {
         val normalizedQuery = query.trim()
         if (normalizedQuery.isBlank()) return true
@@ -77,11 +82,38 @@ data class SettingsRouteSearchRow(
         return baseMatchable.contains(normalizedQuery, ignoreCase = true) ||
             (localized != null && localized.contains(normalizedQuery, ignoreCase = true))
     }
+
+    /**
+     * About-only tokenized match: every whitespace-separated token must hit title, keywords or the
+     * displayed value, so a multi-word query such as "licenses license" matches across fields. The
+     * baseline substring behavior above stays confined to the non-about rows; this match does not
+     * apply to appearance, voice, keyboard, typing or retention rows.
+     */
+    fun matchesAbout(query: String): Boolean {
+        val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return true
+        val corpus = "$title $keywords ${value.orEmpty()}".lowercase()
+        return tokens.all { token -> corpus.contains(token.lowercase()) }
+    }
 }
 
 enum class SettingsRowDestination {
     Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,
     Help, ReleaseNotes, Privacy, Licenses,
+}
+
+/**
+ * Shared search keywords for an about destination, reused by the ready snapshot rows and the
+ * load-state fallback group. English terms keep English-language search working; the Chinese
+ * terms keep localized queries (帮助中心 / 协议 / 安全) matching the same destination. Legacy
+ * English row aliases ("Help center", "Privacy & data", "Release notes") and the continuous
+ * Chinese release-notes wording stay in the corpus so the original direct queries still hit.
+ */
+internal fun aboutEntrySearchKeywords(entry: AboutSettingsEntry): String = when (entry) {
+    AboutSettingsEntry.Help -> "help guidance keyboard documentation 帮助中心 文档 键盘"
+    AboutSettingsEntry.ReleaseNotes -> "release notes version changelog updates 发布日志 更新日志 更新 日志 版本说明"
+    AboutSettingsEntry.Privacy -> "privacy data handling permission security privacy and data 隐私 权限 协议 安全 数据 隐私与数据"
+    AboutSettingsEntry.Licenses -> "license notice attribution third-party components 许可 开源 协议 组件"
 }
 
 /**
@@ -204,16 +236,38 @@ fun settingsRouteSearchSections(
                 ),
             ),
         ),
-        about = matched(
-            listOf(
-                SettingsRouteSearchRow("help", "Help center", keywords = "help documentation", destination = SettingsRowDestination.Help),
-                SettingsRouteSearchRow("release-notes", "Release notes", keywords = "release updates", destination = SettingsRowDestination.ReleaseNotes),
-                SettingsRouteSearchRow("privacy", "Privacy & data", keywords = "privacy security", destination = SettingsRowDestination.Privacy),
-                SettingsRouteSearchRow("license", "Open source licenses", keywords = "license", destination = SettingsRowDestination.Licenses),
-            ),
-        ),
+        // Help & about destinations appear in the same shared search as the snapshot rows, so the
+        // about list visibility and the empty "no match" state stay consistent (Issue #74, review 3).
+        about = aboutSearchRows(query),
     )
 }
+
+/**
+ * Static about destination rows, independent of the loaded snapshot. Shared by the Ready snapshot
+ * content and the load-state fallback group so the clickable entry list and the filtered rows use
+ * the same matching result instead of two separate filters. Only about rows use the tokenized
+ * [SettingsRouteSearchRow.matchesAbout] matcher; non-about rows keep their baseline substring match.
+ */
+internal fun aboutSearchRows(query: String): List<SettingsRouteSearchRow> =
+    AboutSettingsEntry.entries.map { entry ->
+        SettingsRouteSearchRow(
+            id = entry.routeKey,
+            title = entry.title,
+            // Both localized full titles enter the search corpus alongside the English identity
+            // retained for English-language queries, so a continuous full-title phrase such as
+            // "开源许可" matches even when the UI resolves the row title to English, and the
+            // English full title matches under a Chinese UI. The split keyword tokens stay as
+            // additional aliases (review 6444747813 item 1).
+            keywords = "${entry.titleZh} ${entry.titleEn} ${entry.englishTitle} " +
+                aboutEntrySearchKeywords(entry),
+            destination = when (entry) {
+                AboutSettingsEntry.Help -> SettingsRowDestination.Help
+                AboutSettingsEntry.ReleaseNotes -> SettingsRowDestination.ReleaseNotes
+                AboutSettingsEntry.Privacy -> SettingsRowDestination.Privacy
+                AboutSettingsEntry.Licenses -> SettingsRowDestination.Licenses
+            },
+        )
+    }.filter { it.matchesAbout(query) }
 
 @Immutable
 data class SettingsRouteDraft(

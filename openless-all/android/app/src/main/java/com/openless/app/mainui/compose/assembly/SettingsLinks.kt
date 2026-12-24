@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
+import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
 import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
 import java.util.Locale
 
@@ -21,11 +24,18 @@ enum class SettingsEntry(
     Keyboard("键盘设置", "Keyboard settings", "keyboard"),
     Developer("开发者", "Developer", "developer"),
     Typing("打字设置", "Typing settings", "typing"),
-    Installation("添加键盘", "Add keyboard", "installation");
+    Installation("添加键盘", "Add keyboard", "installation"),
+    Help("帮助中心", "Help center", "help"),
+    ReleaseNotes("发布日志", "Release notes", "release-notes"),
+    Privacy("权限与数据", "Privacy & data", "privacy"),
+    Licenses("开源许可", "Open source licenses", "licenses");
 
     companion object {
         /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
         val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
+
+        /** Help & about group destinations owned by Issue #74. */
+        val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
 
         /**
          * Resolve the row label for the given UI locale. The enum identity (and therefore the
@@ -74,9 +84,9 @@ internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination):
  * The typing row reaches the shared #72 keyboard destination; the installation
  * ("Add OpenLess Keyboard") row reaches the Installation destination, which is the
  * only secondary destination that opens the real setup flow for a newly added
- * keyboard. Every other row stays a non-operable plain text row rather than
- * opening an unavailable or later-issue page. The keyboard preview shortcut keeps
- * its own Keyboard destination and is not remapped here.
+ * keyboard. Help & about destinations reach their own #74 secondary pages through
+ * the AboutSettingsLinks group instead of this shortcut mapping. The keyboard
+ * preview shortcut keeps its own Keyboard destination and is not remapped here.
  */
 internal fun settingsEntryForRowDestination(destination: SettingsRowDestination): SettingsEntry? =
     when (destination) {
@@ -99,11 +109,13 @@ internal fun settingsEntryForRowDestination(destination: SettingsRowDestination)
 /**
  * Destinations whose settings pages are owned by later settings issues. The
  * Typing and Installation entries resolve to the shared #72 keyboard destination;
- * every remaining unavailable entry keeps an explicit truthful unavailable page.
+ * Help & about pages are rendered by the #74 secondary screen, so no unavailable
+ * fallback is supplied for them here.
  */
 internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String? = when (entry) {
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
     SettingsEntry.Typing, SettingsEntry.Installation -> null
+    SettingsEntry.Help, SettingsEntry.ReleaseNotes, SettingsEntry.Privacy, SettingsEntry.Licenses -> null
 }
 
 @Composable
@@ -115,4 +127,33 @@ internal fun SettingsLinks(open: (SettingsEntry) -> Unit, history: () -> Unit) {
         }
         OpenLessSemanticButton(settingsHistoryTitle(), onClick = history)
     }
+}
+
+/**
+ * Help & about entry group rendered below the settings root content (Issue #74).
+ * The existing horizontal shortcut row keeps its prior composition; this group adds
+ * the four typed secondary destinations without changing Voice/Keyboard/Developer.
+ * The open callback receives the [AboutSettingsEntry] directly; the one-time mapping
+ * to a [SettingsEntry] lives at the host shell boundary, not inside this group.
+ */
+@Composable
+internal fun AboutSettingsLinks(
+    open: (AboutSettingsEntry) -> Unit,
+    visibleEntries: List<AboutSettingsEntry> = AboutSettingsEntry.entries,
+    showVersion: Boolean = true,
+) {
+    AboutSettingsEntryList(
+        open = open,
+        version = AboutVersionInfo.fromBuildConfig(),
+        visibleEntries = visibleEntries,
+        showVersion = showVersion,
+    )
+}
+
+/** Host-boundary mapping from an about destination to its legacy shortcut enum entry. */
+internal fun AboutSettingsEntry.toSettingsEntry(): SettingsEntry = when (this) {
+    AboutSettingsEntry.Help -> SettingsEntry.Help
+    AboutSettingsEntry.ReleaseNotes -> SettingsEntry.ReleaseNotes
+    AboutSettingsEntry.Privacy -> SettingsEntry.Privacy
+    AboutSettingsEntry.Licenses -> SettingsEntry.Licenses
 }

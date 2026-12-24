@@ -329,9 +329,30 @@ private fun PrimaryContent(
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
                     openEntry = { entry -> openSettings(entry) },
                     modifier = Modifier.weight(1f),
+                    onOpenAboutEntry = { entry -> openSettings(entry.toSettingsEntry()) },
+                    linksContent = {
+                        SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
+                    },
                 )
-                SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }
-                if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)
+                // Keep the recovery chrome row's layout slot mounted while a notice exists, even
+                // when the Help/About detail covers the source: the weight(1f) settings body then
+                // keeps the same viewport height and its scroll range does not shrink and clamp the
+                // retained offset. The covered chrome stays non-operable instead of exiting the
+                // layout; the destination hit surface and LocalFront exclusion already shield it
+                // from pointer, focus and keyboard activation.
+                // The recovery row shares the Column as a bounded weight sibling rather than an
+                // unrestricted non-weight child: under compact heights or large fonts the notice
+                // cards and return button cannot measure away the whole body slot, so the Help/About
+                // entries and the Voice/Keyboard/Developer/History shortcuts stay reachable inside
+                // their own scrollable body region while the recovery region scrolls separately.
+                if (state.connectionNotice != null || state.migrationNotice != null) {
+                    ComposeHostChrome(
+                        state = state,
+                        onIntent = onIntent,
+                        operable = showRecovery,
+                        modifier = Modifier.weight(0.35f, fill = false),
+                    )
+                }
             }
         } else {
             Column(
@@ -507,22 +528,24 @@ private fun ComposeHostChrome(
     state: ComposeHostState,
     onIntent: (ComposeHostIntent) -> Unit,
     secondary: Boolean = false,
+    operable: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     // CLOSED is itself a notice, even when a restored sheet or FAB is still in state.
     if (state.connectionNotice == null && state.migrationNotice == null) return
     val tokens = OpenLessTheme.tokens
     Column(
-        modifier = Modifier
+        modifier = modifier
             .testTag("host.recovery")
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = tokens.spacing.page, vertical = if (secondary) tokens.spacing.page else 0.dp),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        HostRecovery(state, onIntent)
+        HostRecovery(state, onIntent, enabled = operable)
         OpenLessSemanticButton(
             label = MainUiCopy().text("返回原界面", "Return to original interface"),
-            state = OpenLessComponentState(),
+            state = OpenLessComponentState(enabled = operable),
             modifier = if (secondary) Modifier else Modifier.fillMaxWidth(),
             onClick = { onIntent(ComposeHostIntent.ReturnToViews) },
         )

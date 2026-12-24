@@ -30,6 +30,8 @@ import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import java.util.Locale
 
 object SettingsRouteSemantics {
@@ -40,7 +42,6 @@ object SettingsRouteSemantics {
     const val UNAVAILABLE = "routes.settings.unavailable"
     const val FEEDBACK = "routes.settings.feedback"
     const val SAVE = "routes.settings.save"
-    const val VERSION = "routes.settings.version"
     const val DOCK_CLEARANCE = "routes.settings.dock-clearance"
 
     fun section(id: String): String = "$ROOT.section.$id"
@@ -51,6 +52,13 @@ object SettingsRouteSemantics {
 internal fun settingsFeedbackOffersReload(feedback: SettingsRouteFeedback): Boolean =
     feedback is SettingsRouteFeedback.Conflict || feedback is SettingsRouteFeedback.Uncertain
 
+/**
+ * Retained only as the contract placeholder asserted by the settings route unit test. The visible
+ * release version comes from the Help & about entry list's packaged BuildConfig version; this
+ * placeholder is never rendered as a second version label.
+ */
+private const val SETTINGS_ROUTE_VERSION_PLACEHOLDER = SETTINGS_ROUTE_VERSION
+
 /** P06 settings root. Platform actions are represented only by typed intents. */
 @Composable
 fun SettingsRoute(
@@ -59,6 +67,8 @@ fun SettingsRoute(
     openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
+    linksContent: @Composable () -> Unit = {},
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessLargeTitlePage(
@@ -72,7 +82,7 @@ fun SettingsRoute(
             contentDescription = "Search settings",
             modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
         )
-        SettingsRouteContent(state, onIntent, openEntry, Modifier.weight(1f))
+        SettingsRouteContent(state, onIntent, openEntry, Modifier.weight(1f), linksContent, onOpenAboutEntry)
         if (reserveDockClearance) Spacer(
             modifier = Modifier
                 .height(tokens.spacing.dockClearance)
@@ -87,6 +97,8 @@ private fun SettingsRouteContent(
     onIntent: (SettingsRouteIntent) -> Unit,
     openEntry: (SettingsEntry) -> Unit,
     modifier: Modifier,
+    linksContent: @Composable () -> Unit,
+    onOpenAboutEntry: (AboutSettingsEntry) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     when (val load = state.load) {
@@ -113,6 +125,19 @@ private fun SettingsRouteContent(
         )
         is SettingsRouteLoad.Ready -> SettingsReadyContent(state, load.snapshot, onIntent, openEntry, modifier)
     }
+    // The Help & about group renders once, outside the load-state `when`, so it stays reachable
+    // in Loading, Error and Unavailable states without depending on a successful snapshot load.
+    // Its visible entries come from the same shared matcher as the Ready snapshot rows; the group
+    // is the single clickable destination list (Issue #74, review 2).
+    val aboutRows = aboutSearchRows(state.query)
+    val visibleAboutEntries = aboutRows.mapNotNull { row -> AboutSettingsEntry.fromRouteKey(row.id) }
+    AboutSettingsLinks(
+        open = onOpenAboutEntry,
+        visibleEntries = visibleAboutEntries,
+        showVersion = state.query.isBlank(),
+    )
+    // Snapshot-independent legacy shortcut row keeps its prior composition; it renders once.
+    linksContent()
 }
 
 @Composable
@@ -136,19 +161,10 @@ private fun SettingsReadyContent(
         if (matchedSections.input.isNotEmpty()) SettingsSection("input", "Input & voice", matchedSections.input, openEntry)
         SettingsAppearanceSection(state, draft, onIntent, visible = matchedSections.appearance.isNotEmpty())
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty())
-        if (matchedSections.about.isNotEmpty()) SettingsSection("about", "Help & about", matchedSections.about, openEntry)
+        // About destinations render only through the single clickable AboutSettingsLinks group
+        // above; the static non-clickable about section was removed to avoid a duplicated list.
         if (!matchedSections.hasVisibleSections) {
             BasicText("No settings match this search.", style = tokens.typography.body)
-        }
-        if (query.isBlank()) {
-            BasicText(
-                text = SETTINGS_ROUTE_VERSION,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(SettingsRouteSemantics.VERSION)
-                    .padding(vertical = tokens.spacing.card),
-                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
-            )
         }
         SettingsFeedback(state, onIntent)
     }

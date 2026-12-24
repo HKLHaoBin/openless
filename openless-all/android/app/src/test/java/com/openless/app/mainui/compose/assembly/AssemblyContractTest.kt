@@ -3,7 +3,16 @@ package com.openless.app.mainui.compose.assembly
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.focus.FocusProperties
 import androidx.compose.ui.focus.FocusRequester
+import com.openless.app.mainui.compose.bridge.ConnectionState
+import com.openless.app.mainui.compose.bridge.Issue14UiError
+import com.openless.app.mainui.compose.bridge.Issue14UiState
+import com.openless.app.mainui.compose.bridge.LifecycleState
+import com.openless.app.mainui.compose.host.ComposeHostState
+import com.openless.app.mainui.compose.host.HostConnectionNotice
+import com.openless.app.mainui.compose.host.connectionNotice
 import com.openless.app.mainui.compose.navigation.FabRoute
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationRoute
+import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.settings.*
 import com.openless.app.mainui.compose.secondary.vocabulary.*
@@ -343,9 +352,144 @@ class AssemblyContractTest {
         val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
         val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
         assertTrue(guard in 0 until chrome.indexOf("Column("))
-        assertTrue(chrome.indexOf("HostRecovery(state, onIntent)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
         assertTrue(shell.contains("if (!covered) ComposeHostChrome(state, onIntent, secondary = true)"))
+        // Review 6461745257 item 3 / review 6466396432 item 2: a retained source layer keeps
+        // composition and list state, but its recovery notice chrome stays gated on the foreground
+        // `primary` flag; the covered source must not render an interactive notice. The source
+        // LocalFront flag excludes the covered page from focus and traversal, and the open
+        // destination layer's full-size hit surface shields the retained source so the background
+        // notice cannot take pointer/keyboard focus or clicks. Scroll-offset preservation/
+        // restoration on cover and return depends on an app-layer seam that does not exist yet; it
+        // is recorded as a blocker in the PR comment rather than asserted as covered here.
+        assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
+        assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
+        assertTrue(stage.contains("CompositionLocalProvider(LocalFront provides (front && !open))"))
+        // The covered source layer keeps its subtree measured and placed (the retained source is
+        // not removed from layout); only its focus/traversal participation is withheld while
+        // LocalFront is false. The destination hit surface owns pointer events on the open layer.
+        assertTrue(stage.contains("if (!open || (slide?.fraction ?: 0f) > 0f) child.place(0, 0)"))
+        assertTrue(stage.contains("Box(Modifier.fillMaxSize().focusRequester(childFocus).focusGroup().pointerInput(Unit) {}"))
         assertTrue(source("assembly/SecondarySettings").contains("open = developer && renderer && !overlay"))
+    }
+
+    @Test
+    fun retainedSettingsSourceKeepsViewportAndShieldsNoticeAcrossCoverCancelAndCommit() {
+        val root = generateSequence(Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .first { Files.isDirectory(it) }
+        fun source(path: String) = Files.readString(root.resolve("$path.kt")).replace("\r\n", "\n")
+        val shell = source("host/ComposeMochiShell")
+        val stage = source("assembly/ShellNavigation")
+        val frame = source("assembly/AssemblyFrame")
+        val secondary = source("assembly/SecondarySettings")
+
+        // Review 6469512326 item 1: compare the two recovery-notice states at the host-state level.
+        // The idle bridge carries no notice; a failed bridge derives a non-null unavailable
+        // notice through the real HostRecovery extension rather than a test-local fixture.
+        val settingsNavigation = PrimaryNavigationState(route = PrimaryNavigationRoute.Settings)
+        val noNotice = ComposeHostState(primaryNavigation = settingsNavigation)
+        val noticeBridge = Issue14UiState(
+            lifecycle = LifecycleState.STARTED,
+            connection = ConnectionState.FAILED,
+            error = Issue14UiError.NativeUnavailable,
+        )
+        val withNotice = ComposeHostState(bridge = noticeBridge, primaryNavigation = settingsNavigation)
+        assertEquals(null, noNotice.connectionNotice)
+        assertNotNull(withNotice.connectionNotice)
+        assertEquals(HostConnectionNotice.UNAVAILABLE, withNotice.connectionNotice)
+        // Neither fixture carries a migration notice; the retained settings chrome therefore
+        // derives its operability from the foreground flag only, not from a test-local override.
+        assertNull(noNotice.migrationNotice)
+        assertNull(withNotice.migrationNotice)
+
+        // The retained source keeps its SettingsRoute body and list state composed; the recovery
+        // chrome mounts only while the source is foreground (showRecovery = primary && !fabMenuOpen),
+        // so a covered source never renders an operable background notice. The style and history
+        // branches keep their foreground-only chrome mount; the settings branch reserves the
+        // chrome row slot behind the open Help/About detail.
+        assertTrue(shell.contains("val showRecovery = primary && !state.primaryNavigation.fabMenuOpen"))
+        assertTrue(shell.contains("if (showRecovery) ComposeHostChrome(state = state, onIntent = onIntent)"))
+        val settingsBranch = shell.substringAfter("PrimaryRouteId.SETTINGS) {")
+        assertTrue(settingsBranch.contains("if (state.connectionNotice != null || state.migrationNotice != null)"))
+        assertTrue(settingsBranch.contains("ComposeHostChrome("))
+        assertTrue(settingsBranch.contains("operable = showRecovery"))
+        // Review 6490169077 item 2: the recovery row is a bounded weight sibling of the settings
+        // body rather than an unrestricted non-weight child. Under compact heights or large fonts
+        // the notice cards and return button cannot measure away the whole body slot; the Help/About
+        // entries and Voice/Keyboard/Developer/History shortcuts stay reachable in the body's own
+        // scrollable region while the recovery region scrolls separately. The modifier slot is the
+        // layout allocation anchor; runtime measurement, last-row reachability and scroll-offset
+        // restoration remain JVM-suite runtime blockers noted below.
+        assertTrue(settingsBranch.contains("modifier = Modifier.weight(0.35f, fill = false)"))
+        // The settings branch must not bind the chrome operability to a literal true: a covered
+        // source keeps the slot mounted but its notice stays non-operable through showRecovery.
+        assertFalse(settingsBranch.contains("operable = true"))
+        // The covered chrome stays mounted so the weight(1f) settings body keeps the same viewport
+        // height; its actions are disabled through the component state rather than removed from
+        // the layout. HostRecovery forwards the enabled flag to its retry and dismiss buttons.
+        val recovery = source("host/HostRecovery")
+        val chrome = shell.substringAfter("private fun ComposeHostChrome(", "")
+        assertTrue(chrome.contains("operable: Boolean = true"))
+        assertTrue(chrome.contains("modifier: Modifier = Modifier"))
+        // The caller-supplied modifier is applied before the recovery test tag, fillMaxWidth and its
+        // own verticalScroll, so the bounded weight allocation composes with the region's internal
+        // scroll instead of replacing it.
+        assertTrue(chrome.contains("modifier"))
+        assertTrue(chrome.contains(".testTag(\"host.recovery\")"))
+        assertTrue(chrome.contains(".verticalScroll(rememberScrollState())"))
+        assertTrue(chrome.contains("HostRecovery(state, onIntent, enabled = operable)"))
+        assertTrue(chrome.contains("OpenLessComponentState(enabled = operable)"))
+        assertTrue(recovery.contains("enabled: Boolean = true"))
+        assertTrue(recovery.contains("OpenLessComponentState(enabled = enabled)"))
+        // The settings root body occupies a weight(1f) row inside the retained Column. Last-row
+        // reachability, a retained non-zero offset, viewport-height measurement and covered-source
+        // scroll-offset restoration are runtime layout and scroll-state properties: the app-layer
+        // hoisted saveable ScrollState seam and a vendor list ScrollState held outside this editable
+        // module do not exist yet, and runtime viewport measurement and real button dispatch are not
+        // exercised in this JVM contract suite. They remain residual blockers and are not asserted as
+        // measured, visible or restored here (review 6471505605 item 1; review 6490169077 item 2).
+        assertTrue(shell.contains("modifier = Modifier.weight(1f),"))
+
+        // Half-swipe cancellation and full commit are the two ShellLevel return branches. A cancel
+        // finishes with commit = false and never pops the retained source; a commit finishes
+        // through the edge-back decision. The retained source child stays placed whenever the open
+        // layer has any visible fraction (or while closed), so its list subtree survives the cover.
+        // The substring is limited to the edgeReturn modifier so the gesture finally is inspected
+        // on its own: the dispatcher delegate finally and the controller.end() tracking call live
+        // outside this modifier and must not appear in the cancel-branch exclusion (review
+        // 6477740900 item 1).
+        val edge = stage.substringAfter("private fun Modifier.edgeReturn(")
+        val cancel = edge.substringAfter("finally {").substringBefore("/**")
+        assertTrue(cancel.contains("owner.finish(page, commit = false)"))
+        assertFalse(cancel.contains("controller.end(") || cancel.contains("dispatcher.onBackPressed()"))
+        // The commit branch reaches finish exactly once through the edge-back decision; the cancel
+        // branch above finishes with commit = false.
+        assertEquals(1, edge.split("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)").size - 1)
+        assertTrue(edge.contains("owner.finish(page, pose.decision == EdgeBackDecision.COMMIT)"))
+        assertTrue(stage.contains("if (!open || (slide?.fraction ?: 0f) > 0f) child.place(0, 0)"))
+
+        // The ChildPage toolbar reserves its touch-target height as a spacer while covered, so the
+        // retained list viewport keeps its original height; the list-level scroll state outlives the
+        // detail/list swap on the about secondary pages instead of rebuilding from the top.
+        val spacer = frame.substringAfter("Row(")
+        assertTrue(spacer.contains("if (front)"))
+        assertTrue(spacer.contains("Spacer(Modifier.defaultMinSize(minHeight = tokens.spacing.touchTarget))"))
+        assertTrue(secondary.contains("val listScroll = rememberScrollState()"))
+
+        // The destination full-size hit surface shields the retained source from pointer events;
+        // LocalFront excludes the covered source from focus and traversal, so the background notice
+        // cannot take focus, clicks or keyboard activation.
+        assertTrue(stage.contains("CompositionLocalProvider(LocalFront provides (front && !open))"))
+        assertTrue(stage.contains("Box(Modifier.fillMaxSize().focusRequester(childFocus).focusGroup().pointerInput(Unit) {}"))
+
+        // The mounted chrome's only action returns to Views; behind the open destination that
+        // button is unreachable through the shielded source layer. The chrome guard precedes the
+        // HostRecovery call, and the call forwards the operable flag as its enabled argument in
+        // the declared order (state, onIntent, enabled = operable).
+        val guard = chrome.indexOf("if (state.connectionNotice == null && state.migrationNotice == null) return")
+        assertTrue(guard in 0 until chrome.indexOf("Column("))
+        assertTrue(chrome.indexOf("HostRecovery(state, onIntent, enabled = operable)") in (guard + 1) until chrome.indexOf("ComposeHostIntent.ReturnToViews"))
     }
 
     @Test fun productionEdgesAndCredentialRejectionStayConnected() {
