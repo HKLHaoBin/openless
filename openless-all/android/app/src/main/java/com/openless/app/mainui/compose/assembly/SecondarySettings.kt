@@ -165,6 +165,10 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     var licenseJob by remember { mutableStateOf<Job?>(null) }
     var privacyJob by remember { mutableStateOf<Job?>(null) }
     var pendingLicenseTarget by remember { mutableStateOf<LicenseDetail?>(null) }
+    // Target whose confirmed Ready body licenseLoad currently holds. Unlike pendingLicenseTarget
+    // it survives ON_STOP so a resumed host keeps the retained body instead of resetting it to
+    // Loading; the retained Ready text then keeps the detail scroll identity across STOP/START.
+    var loadedLicenseTarget by remember { mutableStateOf<LicenseDetail?>(null) }
     // Foreground fence: a packaged read starts only while the page is active. The flag mirrors
     // the host lifecycle, so a composition effect cannot relaunch a read after ON_STOP; the
     // in-flight job itself is cancelled on exit, switch, retry and stop rather than merely
@@ -217,6 +221,11 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
     fun startLicenseRead(target: LicenseDetail) {
         // Only start a read while the page is active and the target is still the selected detail.
         if (!pageForeground) return
+        // Review 6497022779: a body already confirmed Ready for this target must survive a host
+        // STOP/START. Resetting it to Loading collapses the detail content height, so the retained
+        // reading offset cannot be restored; keep the retained Ready text and its scroll identity,
+        // and relaunch only for a target still missing a confirmed body (Loading or Failed).
+        if (licenseLoad is LicenseDetailLoad.Ready && loadedLicenseTarget === target) return
         val prior = licenseJob
         // A second restore for the same already-loaded target must not relaunch; otherwise the
         // ON_START observer and the selectedLicense effect would each start a read on resume.
@@ -237,11 +246,16 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
                 LicenseDetailLoad.resolve(target, attributions, { readLicenseBody(it, readJob) }, ::hasPackagedLicenseSource)
             }
             if (generation == licenseGeneration && pendingLicenseTarget === target) licenseLoad = result
+            if (generation == licenseGeneration && pendingLicenseTarget === target) loadedLicenseTarget = target
         }
     }
 
     fun startPrivacyRead() {
         if (!pageForeground) return
+        // Mirror the license retention contract: a confirmed Ready policy body survives STOP/START
+        // instead of being reset to Loading, so the retained policy detail keeps its scroll
+        // identity; the privacy target is the single fixed policy entry and needs no target fence.
+        if (privacyLoad is LicenseDetailLoad.Ready) return
         privacyJob?.cancel()
         privacyJob = null
         val generation = ++privacyGeneration
@@ -271,6 +285,7 @@ private fun AboutSettingsPage(entry: SettingsEntry, close: () -> Unit) {
             // into the shared load state and the cancelled work stops instead of running to finish.
             licenseGeneration++
             pendingLicenseTarget = null
+            loadedLicenseTarget = null
             licenseJob?.cancel()
             licenseJob = null
             licenseLoad = LicenseDetailLoad.Loading
