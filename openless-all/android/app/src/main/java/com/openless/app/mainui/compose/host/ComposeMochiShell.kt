@@ -55,6 +55,7 @@ import com.openless.app.mainui.compose.history.HistoryDetailPhase
 import com.openless.app.mainui.compose.history.HistoryIntent
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryScreen
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.GlobalNavigationAccessibilityLabels
 import com.openless.app.mainui.compose.navigation.PrimaryRouteId
@@ -274,7 +275,12 @@ private fun ComposeMochiShellContent(
                         VocabularyPage(state, entry, refresh) { words = null; refresh() }
                     }
                     section != null && (route.id == PrimaryRouteId.SETTINGS || route.id == PrimaryRouteId.HOME) ->
-                        SecondarySettings(section, { onIntent(ComposeHostIntent.ReturnToViews) }) { preferences = null }
+                        SecondarySettings(
+                            section,
+                            keyboardState = state.keyboard,
+                            onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
+                            returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
+                        ) { preferences = null }
                     route.toFabRouteOrNull() == FabRoute.MARKET -> MarketPage()
                     route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage()
                     else -> Unit
@@ -321,6 +327,7 @@ private fun PrimaryContent(
                     reserveDockClearance = false,
                     state = state.settings,
                     onIntent = { value -> onIntent(ComposeHostIntent.Settings(value)) },
+                    openEntry = { entry -> openSettings(entry) },
                     modifier = Modifier.weight(1f),
                 )
                 SettingsLinks(openSettings) { onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }

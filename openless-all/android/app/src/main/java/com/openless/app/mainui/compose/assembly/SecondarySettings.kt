@@ -6,6 +6,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsScreen
+import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
 import com.openless.app.mainui.compose.secondary.settings.*
 
 internal enum class PreviewStatus(val message: String) {
@@ -86,11 +89,7 @@ internal class SettingsSession(modelId: Long, credentialId: Long, surface: Setti
     }
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = when (entry) {
-    SettingsEntry.Typing -> "打字设置"
-    SettingsEntry.Installation -> "添加键盘"
-    else -> entry.title
-}
+private fun unavailableDestinationTitle(entry: SettingsEntry): String = settingsEntryTitle(entry)
 
 /**
  * Settings pages owned by later settings issues have no implementation at the pinned
@@ -109,7 +108,23 @@ private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String
 }
 
 @Composable
-internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, close: () -> Unit) {
+internal fun SecondarySettings(
+    entry: SettingsEntry,
+    keyboardState: KeyboardSettingsState,
+    onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
+    returnToViews: () -> Unit,
+    close: () -> Unit,
+) {
+    if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
+        ChildPage(onBack = close, popsPage = true) {
+            KeyboardSettingsScreen(
+                state = keyboardState,
+                onIntent = onKeyboardIntent,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
         UnavailableSettingsDestination(entry, unavailableMessage, close)
@@ -117,7 +132,12 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
     }
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
-    var query by remember(entry) { mutableStateOf(entry.title) }
+    // The seed query uses the stable locale-independent locator instead of the localized title:
+    // entering Voice, Keyboard or Developer keeps the target section visible under both zh and en,
+    // because section keywords in SettingsSecondaryModels.kt match stable English tokens only.
+    // The displayed title stays the localized row label; the shared bounded search contract and
+    // provider matching are unchanged.
+    var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }
     var surface by rememberSaveable { mutableStateOf(SettingsSurface.Sections) }
     val session = remember { SettingsSession(modelId, credentialId, surface) }
     val microphone = rememberMicrophoneRequest { session.status = it }
@@ -137,7 +157,7 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
     var renderer by rememberSaveable(entry) { mutableStateOf(false) }
     val developer = entry == SettingsEntry.Developer
     val overlay = session.state.isOverlayOpen
-    val clearQuery = query != entry.title && query.isNotEmpty()
+    val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()
     ShellLevel(open = developer && renderer && !overlay, push = true, source = {
         ChildPage(
             onBack = {
@@ -145,7 +165,7 @@ internal fun SecondarySettings(entry: SettingsEntry, returnToViews: () -> Unit, 
                     session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
                         send(SettingsSecondaryIntent.CancelProviderPicker)
                     session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = entry.title
+                    clearQuery -> query = settingsEntryLocator(entry)
                     else -> close()
                 }
             },

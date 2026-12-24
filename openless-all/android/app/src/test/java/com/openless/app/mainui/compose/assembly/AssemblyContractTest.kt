@@ -7,10 +7,12 @@ import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.settings.*
 import com.openless.app.mainui.compose.secondary.vocabulary.*
+import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.vocab.VocabularyFilter
 import com.openless.app.mainui.screens.NativeVocabulary
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -374,9 +376,26 @@ class AssemblyContractTest {
         assertFalse(source("assembly/SettingsLinks").contains("OverviewShortcuts("))
         listOf("HistoryFrame(", "HistorySecondaryScreen(",
             "VocabularyRouteIntent.Add -> openWords", "VocabularyRouteIntent.Menu -> openWords",
-            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(section, { onIntent(ComposeHostIntent.ReturnToViews) })",
+            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(",
+            "keyboardState = state.keyboard,", "onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },",
+            "returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },",
+            "openEntry = { entry -> openSettings(entry) }",
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
+
+        // Review 6470236728 item 5: SecondarySettings receives the actual selected destination
+        // (`section`) as its first positional argument. A fixed SettingsEntry literal in that
+        // slot would route both the home shortcut and the settings row into the wrong preview;
+        // both entries feed the same openSettings(entry) -> section argument.
+        val secondaryCall = shell.substringAfter("SecondarySettings(").substringBefore(") { preferences = null }")
+        val firstArg = secondaryCall.lineSequence().firstOrNull { it.trim().isNotBlank() }?.trim()?.removeSuffix(",")
+        assertEquals("section", firstArg)
+        assertFalse(secondaryCall.contains("SettingsEntry.Keyboard"))
+        assertFalse(secondaryCall.contains("SettingsEntry.Typing"))
+        assertTrue(shell.contains("openEntry = { entry -> openSettings(entry) }"))
+        assertTrue(shell.contains("onShortcut = { destination -> openSettings(settingsEntryForShortcut(destination)) }"))
+
+        assertTrue(source("assembly/SettingsLinks").contains("settingsEntryForRowDestination"))
         val settings = source("assembly/SecondarySettings")
         assertTrue(settings.contains("SettingsSecondaryScreen("))
         assertTrue(settings.contains("SettingsSecondaryIntent.CredentialValidationCompleted("))
@@ -434,5 +453,37 @@ class AssemblyContractTest {
         assertTrue(stage.contains("host.lifecycle.removeObserver(observer)"))
         assertNull(day("2025-02-29"))
         assertNotNull(day("2024-02-29"))
+    }
+
+    @Test fun settingsEntryLabelsFollowUiLocaleWhileShortcutDestinationsStayBound() {
+        val zh = Locale("zh", "CN")
+        val en = Locale("en", "US")
+        SettingsEntry.entries.forEach { entry ->
+            assertEquals(entry.zhTitle, SettingsEntry.titleFor(entry, zh))
+            assertEquals(entry.enTitle, SettingsEntry.titleFor(entry, en))
+            // The English label must not leak into the Chinese row and vice versa.
+            assertNotEquals(entry.enTitle, SettingsEntry.titleFor(entry, zh))
+            assertNotEquals(entry.zhTitle, SettingsEntry.titleFor(entry, en))
+            // The locator is stable across locales: the seed query used for section matching
+            // must not be the localized title, which would drop the target group under en.
+            assertEquals(entry.locator, SettingsEntry.locatorFor(entry))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, zh))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, en))
+        }
+        // Destination binding is locale-independent: the same shortcut resolves to the same entry.
+        assertEquals(SettingsEntry.Voice, settingsEntryForShortcut(OverviewShortcutDestination.SpeechMethod))
+        assertEquals(SettingsEntry.Keyboard, settingsEntryForShortcut(OverviewShortcutDestination.KeyboardPrefs))
+        assertEquals(SettingsEntry.Typing, settingsEntryForShortcut(OverviewShortcutDestination.TypingPrefs))
+        assertEquals(SettingsEntry.Installation, settingsEntryForShortcut(OverviewShortcutDestination.Installation))
+
+        val previousDefault = Locale.getDefault()
+        try {
+            Locale.setDefault(en)
+            assertEquals("History", settingsHistoryTitle())
+            Locale.setDefault(zh)
+            assertEquals("历史记录", settingsHistoryTitle())
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
     }
 }

@@ -249,11 +249,25 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         super.onResume()
         resumed = true
         if (hostMode == HostMode.COMPOSE) {
+            // The system IME picker can cancel or close without an Activity result, only
+            // restoring focus; onResume still fires on return, so the host clears busy and
+            // re-queries capability instead of leaving the portal request stuck busy.
+            composeHost?.onReturnToForeground()
             recording?.setVisible(recordingVisibilityToken, false)
             return
         }
         screen?.bindRecordingPermission(microphoneGranted(), microphoneRequestPending)
         updateRecordingVisibility()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hostMode == HostMode.COMPOSE && hasFocus) {
+            // A system window that returns focus without pausing this Activity does not
+            // fire onResume; the host consumes the pending portal return here so the busy
+            // action clears and the default/ enabled capability is re-queried once.
+            composeHost?.onWindowFocusReturned()
+        }
     }
     override fun onPause() {
         resumed = false

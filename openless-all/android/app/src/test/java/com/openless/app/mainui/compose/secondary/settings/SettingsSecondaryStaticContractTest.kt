@@ -1,9 +1,13 @@
 package com.openless.app.mainui.compose.secondary.settings
 
+import com.openless.app.mainui.compose.assembly.SettingsEntry
+import com.openless.app.mainui.compose.assembly.settingsEntryLocator
 import com.openless.app.mainui.compose.designsystem.OpenLessMochiAdapter
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.readText
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -407,6 +411,66 @@ class SettingsSecondaryStaticContractTest {
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+
+        // The stable entry locators seed the section match: Typing and Installation locators
+        // appear in the keyboard-section keyword list, while Voice and Developer keep their
+        // own sections. The provider match contract above is unchanged.
+        assertTrue(keyboard.contains("\"typing\""))
+        assertTrue(keyboard.contains("\"installation\""))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("typing"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("installation"),
+            listOf("typing", "installation"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("voice"),
+            listOf("voice"),
+        ))
+        assertTrue(settingsSecondarySectionMatches(
+            settingsSecondaryNormalizedQuery("developer"),
+            listOf("developer"),
+        ))
+
+        // Review item 7: the real entry seeds the query from the stable locale-independent
+        // locator rather than the localized title; Voice, Keyboard/Typing/Installation and
+        // Developer each keep their own section after the initial seed, after clearing the
+        // query and after typing then returning to the locator. Matching runs the shared
+        // production matcher on the entry locator tokens under both languages, so a rollback
+        // to the localized title would drop the target group under one locale.
+        listOf(
+            SettingsEntry.Voice to listOf("voice"),
+            SettingsEntry.Keyboard to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Typing to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Installation to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Developer to listOf("developer"),
+        ).forEach { (entry, keywords) ->
+            val locator = settingsEntryLocator(entry)
+            // Initial seed: the locator token matches its own section.
+            assertTrue(
+                settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords),
+            )
+            // Clearing to blank returns to the unfiltered section list.
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(""), keywords))
+            // Typing a short prefix and returning to the locator still matches the section.
+            assertTrue(
+                settingsSecondarySectionMatches(
+                    settingsSecondaryNormalizedQuery("$locator extra"),
+                    keywords,
+                ),
+            )
+            assertTrue(
+                settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords),
+            )
+            // The localized title must not be used as the seed query: it differs from the
+            // stable locator under zh and en, and a title-seeded match would depend on the
+            // translated label appearing in the stable keyword list.
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("zh", "CN")))
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("en", "US")))
+        }
+
         // Canonical English tier labels remain pinned; display labels switch by interface language.
         assertEquals(
             DictusHapticLevel.entries.map { it.label },
@@ -558,6 +622,39 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(prefix.contains("repeat(maxCodePoints)"))
         assertTrue(models.contains("value?.takeCodePoints(SETTINGS_SECONDARY_MAX_VALIDATION_MESSAGE_CODE_POINTS)?.takeUnless { it.isBlank() }"))
         assertTrue(models.contains("return boundedCompletedModelCheckMessage(value) ?: fallback"))
+    }
+
+    @Test
+    fun secondaryReturnRestoresLocatorSeedForVoiceKeyboardDeveloperInBothLocales() {
+        // Review item 7: the seed and the back-assignment live in the real SecondarySettings
+        // Composable, not in a test-assembled keyword list. On back press, an active overlay is
+        // closed first; otherwise a non-empty edited query resets to the stable entry locator,
+        // so the section list returns to the entry's own group after typing then returning.
+        val root = locateSettingsRoot()
+        val secondary = root.resolve("../../assembly/SecondarySettings.kt").readText()
+        assertTrue(secondary.contains("var query by remember(entry) { mutableStateOf(settingsEntryLocator(entry)) }"))
+        assertTrue(secondary.contains("val clearQuery = query != settingsEntryLocator(entry) && query.isNotEmpty()"))
+        assertTrue(secondary.contains("clearQuery -> query = settingsEntryLocator(entry)"))
+
+        listOf(
+            SettingsEntry.Voice to listOf("voice"),
+            SettingsEntry.Keyboard to listOf("keyboard", "typing", "installation"),
+            SettingsEntry.Developer to listOf("developer"),
+        ).forEach { (entry, keywords) ->
+            val locator = settingsEntryLocator(entry)
+            listOf(Locale("zh", "CN"), Locale("en", "US")).forEach { locale ->
+                // The localized title must not be used as the seed query: it differs from the
+                // stable locator under zh and en, and a title-seeded match would depend on the
+                // translated label appearing in the stable keyword list.
+                assertNotEquals(locator, SettingsEntry.titleFor(entry, locale))
+            }
+            // Initial seed, blank clear, typed prefix, and the return-restored locator all match
+            // the entry's own section through the shared production matcher.
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(""), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery("$locator extra"), keywords))
+            assertTrue(settingsSecondarySectionMatches(settingsSecondaryNormalizedQuery(locator), keywords))
+        }
     }
 
     private fun locateSettingsRoot(): Path {

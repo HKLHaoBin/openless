@@ -32,6 +32,22 @@ import androidx.core.view.WindowInsetsCompat
 class OpenLessKeyboardSettingsActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("openless_ime_ui", Context.MODE_PRIVATE) }
 
+    // Mirrored boolean rows can be stored under a non-boolean type by an older or external
+    // writer. A direct `getBoolean` at page creation throws a ClassCastException that the
+    // Compose launch-site `runCatching` cannot catch (the Activity `onCreate` runs after
+    // `startActivity`). These reads stay defensive: a mismatched or failing read falls back to
+    // the supplied default without rewriting the stored preference, the mismatched key is
+    // recorded, and a recoverable notice is shown once after the page builds. A missing key
+    // keeps its normal default and the entry stays openable; no preference value is changed here.
+    private val mismatchedBooleanKeys = mutableListOf<String>()
+
+    private fun safeBoolean(key: String, defaultValue: Boolean): Boolean = try {
+        prefs.getBoolean(key, defaultValue)
+    } catch (error: Throwable) {
+        mismatchedBooleanKeys.add(key)
+        defaultValue
+    }
+
     private val englishUi by lazy {
         val locale = prefs.getString("locale", null) ?: resources.configuration.locales[0].toLanguageTag()
         !locale.startsWith("zh", ignoreCase = true)
@@ -60,6 +76,17 @@ class OpenLessKeyboardSettingsActivity : Activity() {
         // stay reachable once the keyboard covers part of the screen.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(buildContent())
+        // A mirrored boolean row whose stored value has a different type fell back to its
+        // default during the buildContent reads above. Surface a recoverable, non-fatal notice
+        // instead of crashing the page; the stored preference is left untouched and the entry
+        // remains openable.
+        if (mismatchedBooleanKeys.isNotEmpty()) {
+            Toast.makeText(
+                this,
+                ui("部分键盘偏好读取类型不匹配，已使用默认显示；未改写已保存设置", "Some keyboard preferences have a mismatched stored type and were shown at their default; saved settings were not changed"),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
         // Some OEM ROMs only wire up the WindowInsets/IME dispatch chain
         // correctly once a WindowInsetsControllerCompat has actually been
         // instantiated for this window — never used for show()/hide() here,
@@ -245,7 +272,7 @@ class OpenLessKeyboardSettingsActivity : Activity() {
         )
         enabledRow.addView(
             Switch(this).apply {
-                isChecked = prefs.getBoolean("key_haptic_enabled", true)
+                isChecked = safeBoolean("key_haptic_enabled", true)
                 setOnCheckedChangeListener { _, checked -> saveMigrationSetting { prefs.edit().putBoolean("key_haptic_enabled", checked).apply() } }
             },
         )
@@ -259,12 +286,12 @@ class OpenLessKeyboardSettingsActivity : Activity() {
         content.addView(sectionLabel(ui("拼音云候选", "Cloud Pinyin candidates")))
         content.addView(Switch(this).apply {
             text = ui("Google 云候选（发送当前拼音；密码和隐私输入禁用）", "Google cloud candidates (sends Pinyin; disabled in private fields)")
-            isChecked = prefs.getBoolean("cloud_pinyin_enabled", false)
+            isChecked = safeBoolean("cloud_pinyin_enabled", false)
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("cloud_pinyin_enabled", checked).apply() }
         })
         content.addView(Switch(this).apply {
             text = ui("每周更新公共词库（学习词仅保存在本机）", "Weekly public dictionaries (learned words stay on this device)")
-            isChecked = prefs.getBoolean("public_dictionary_updates", true)
+            isChecked = safeBoolean("public_dictionary_updates", true)
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("public_dictionary_updates", checked).apply() }
         })
         content.addView(
@@ -298,7 +325,7 @@ class OpenLessKeyboardSettingsActivity : Activity() {
         )
         englishSuggestionsRow.addView(
             Switch(this).apply {
-                isChecked = prefs.getBoolean("english_suggestions_enabled", true)
+                isChecked = safeBoolean("english_suggestions_enabled", true)
                 setOnCheckedChangeListener { _, checked -> saveMigrationSetting { prefs.edit().putBoolean("english_suggestions_enabled", checked).apply() } }
             },
         )
