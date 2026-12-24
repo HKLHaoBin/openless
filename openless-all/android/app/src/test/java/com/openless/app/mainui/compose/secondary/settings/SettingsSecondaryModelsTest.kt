@@ -710,7 +710,7 @@ class SettingsSecondaryModelsTest {
                 SettingsSecondaryIntent.OpenProviderConfiguration(null),
                 SettingsSecondaryIntent.RequestMicrophonePermission,
                 SettingsSecondaryIntent.CheckVoiceModel,
-                SettingsSecondaryIntent.SetKeyboardHeight(DictusSnapLevel.HIGH),
+                SettingsSecondaryIntent.SetKeyboardHeight(120),
                 SettingsSecondaryIntent.SelectPipeline(PipelineMode.MULTIMODAL),
             ).forEach { action ->
                 assertEquals(SettingsSecondaryReduction(modal), reduceSettingsSecondary(modal, action))
@@ -737,14 +737,31 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun eachSavedHeightHasADistinctIncreasingPreview() {
-        val heights = DictusSnapLevel.entries.map { level ->
-            val changed = reduceSettingsSecondary(SettingsSecondaryUiState(), SettingsSecondaryIntent.SetKeyboardHeight(level))
-            val saved = (changed.effect as SettingsSecondaryEffect.AutoSave).snapshot.keyboard.height
-            assertEquals(level, saved)
-            saved.previewHeightDp
+    fun heightSliderSnapsToFivePercentStepsBetweenNinetyAndHundredTwenty() {
+        val bounds = mapOf(80 to 90, 90 to 90, 93 to 90, 100 to 100, 117 to 115, 120 to 120, 130 to 120)
+        bounds.forEach { raw, expected ->
+            val step = reduceSettingsSecondary(SettingsSecondaryUiState(), SettingsSecondaryIntent.SetKeyboardHeight(raw))
+            val saved = (step.effect as SettingsSecondaryEffect.AutoSave).snapshot.keyboard.heightPercent
+            assertEquals(expected, saved)
         }
-        assertEquals(listOf(92, 107, 122, 137), heights)
+        assertEquals(7, SettingsSecondaryStaticContract().keyboardHeightStepCount)
+    }
+
+    @Test
+    fun previewRowHeightRoundsHalfUpAtEveryFivePercentStep() {
+        // Half-up rounding (not toInt truncation): 90% yields 31 dp and 120% yields 41 dp.
+        val expectedRowHeight = mapOf(
+            90 to 31,
+            95 to 32,
+            100 to 34,
+            105 to 36,
+            110 to 37,
+            115 to 39,
+            120 to 41,
+        )
+        expectedRowHeight.forEach { percent, height ->
+            assertEquals(height, KeyboardHeight.previewRowHeightDp(percent))
+        }
     }
 
     @Test
@@ -769,15 +786,250 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun keyboardResetRestoresFourStepDictusContractInPlace() {
+    fun keyboardResetRestoresDefaultHeightAndFeedbackTiersInPlace() {
+        val changed = reduceSettingsSecondary(
+            reduceSettingsSecondary(
+                SettingsSecondaryUiState(),
+                SettingsSecondaryIntent.SetKeyboardHeight(120),
+            ).state,
+            SettingsSecondaryIntent.SetVibration(DictusHapticLevel.STRONG),
+        ).state
+        val withVolume = reduceSettingsSecondary(
+            changed,
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+        ).state
+        val reset = reduceSettingsSecondary(withVolume, SettingsSecondaryIntent.ResetKeyboard)
+        assertEquals(KeyboardSettingsState.DEFAULT, reset.state.keyboard)
+        assertEquals(4, SettingsSecondaryStaticContract().keyboardFeedbackStepCount)
+        assertTrue(reset.effect is SettingsSecondaryEffect.AutoSave)
+    }
+
+    @Test
+    fun soundSwitchFoldsVolumeButRetainsTheTierAcrossToggle() {
+        val on = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MEDIUM),
+        ).state
+        val muted = reduceSettingsSecondary(on, SettingsSecondaryIntent.SetSoundOn(false))
+        assertFalse(muted.state.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, muted.state.keyboard.volume)
+        val restored = reduceSettingsSecondary(muted.state, SettingsSecondaryIntent.SetSoundOn(true))
+        assertTrue(restored.state.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, restored.state.keyboard.volume)
+        assertTrue(restored.effect is SettingsSecondaryEffect.AutoSave)
+    }
+
+    @Test
+    fun mutedVolumeStepTurnsSoundOffAndReopenRestoresNonZeroTier() {
+        val muted = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED),
+        ).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        // No non-zero tier has been recorded yet; reopening falls back to the default MEDIUM tier.
+        assertNull(muted.keyboard.retainedVolume)
+
+        val reopened = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, reopened.keyboard.volume)
+
+        val light = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.LIGHT)).state
+        assertTrue(light.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, light.keyboard.volume)
+    }
+
+    @Test
+    fun lowTierSurvivesMuteThroughZeroFoldAndReopen() {
+        val light = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.LIGHT),
+        ).state
+        assertEquals(DictusVolumeLevel.LIGHT, light.keyboard.retainedVolume)
+
+        val muted = reduceSettingsSecondary(light, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED)).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        // The retained low tier survives crossing to zero and folding the switch off.
+        assertEquals(DictusVolumeLevel.LIGHT, muted.keyboard.retainedVolume)
+
+        val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(folded.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, folded.keyboard.retainedVolume)
+
+        val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.LIGHT, reopened.keyboard.volume)
+    }
+
+    @Test
+    fun highTierSurvivesMuteThroughZeroFoldAndReopen() {
+        val high = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+        ).state
+        assertEquals(DictusVolumeLevel.HIGH, high.keyboard.retainedVolume)
+
+        val muted = reduceSettingsSecondary(high, SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED)).state
+        assertFalse(muted.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+        assertEquals(DictusVolumeLevel.HIGH, muted.keyboard.retainedVolume)
+
+        val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(folded.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, folded.keyboard.retainedVolume)
+
+        val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(reopened.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, reopened.keyboard.volume)
+    }
+
+    @Test
+    fun directSoundSwitchOffOnKeepsExistingNonZeroTier() {
+        val medium = reduceSettingsSecondary(
+            SettingsSecondaryUiState(),
+            SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MEDIUM),
+        ).state
+        val off = reduceSettingsSecondary(medium, SettingsSecondaryIntent.SetSoundOn(false)).state
+        assertFalse(off.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, off.keyboard.volume)
+        assertEquals(DictusVolumeLevel.MEDIUM, off.keyboard.retainedVolume)
+
+        val on = reduceSettingsSecondary(off, SettingsSecondaryIntent.SetSoundOn(true)).state
+        assertTrue(on.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.MEDIUM, on.keyboard.volume)
+    }
+
+    @Test
+    fun restoredLegacySnapshotKeepsNonZeroTierAcrossDirectSwitchToggle() {
+        // A restored legacy snapshot can carry a non-zero volume while retainedVolume is null:
+        // the existing non-zero tier must survive a direct off-on toggle instead of collapsing
+        // to the default MEDIUM tier.
+        listOf(DictusVolumeLevel.HIGH, DictusVolumeLevel.LIGHT).forEach { tier ->
+            val restored = SettingsSecondaryUiState(
+                keyboard = KeyboardSettingsState(
+                    soundOn = true,
+                    volume = tier,
+                    retainedVolume = null,
+                ),
+            )
+            val off = reduceSettingsSecondary(restored, SettingsSecondaryIntent.SetSoundOn(false)).state
+            assertFalse(off.keyboard.soundOn)
+            assertEquals(tier, off.keyboard.volume)
+            assertEquals(tier, off.keyboard.retainedVolume)
+
+            val on = reduceSettingsSecondary(off, SettingsSecondaryIntent.SetSoundOn(true)).state
+            assertTrue(on.keyboard.soundOn)
+            assertEquals(tier, on.keyboard.volume)
+        }
+    }
+
+    @Test
+    fun restoredLegacySnapshotKeepsTierAfterCrossingZeroThenFoldAndReopen() {
+        // Legacy low/high snapshots with a null retained record: crossing to the muted zero tier
+        // must preserve the existing non-zero tier as retained, folding the switch off must not
+        // replace it with an empty record, and reopening restores the tier instead of MEDIUM.
+        listOf(DictusVolumeLevel.HIGH, DictusVolumeLevel.LIGHT).forEach { tier ->
+            val restored = SettingsSecondaryUiState(
+                keyboard = KeyboardSettingsState(
+                    soundOn = true,
+                    volume = tier,
+                    retainedVolume = null,
+                ),
+            )
+            val muted = reduceSettingsSecondary(
+                restored,
+                SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.MUTED),
+            ).state
+            assertFalse(muted.keyboard.soundOn)
+            assertEquals(DictusVolumeLevel.MUTED, muted.keyboard.volume)
+            assertEquals(tier, muted.keyboard.retainedVolume)
+
+            val folded = reduceSettingsSecondary(muted, SettingsSecondaryIntent.SetSoundOn(false)).state
+            assertFalse(folded.keyboard.soundOn)
+            assertEquals(tier, folded.keyboard.retainedVolume)
+
+            val reopened = reduceSettingsSecondary(folded, SettingsSecondaryIntent.SetSoundOn(true)).state
+            assertTrue(reopened.keyboard.soundOn)
+            assertEquals(tier, reopened.keyboard.volume)
+        }
+    }
+
+    @Test
+    fun heightResetToDefaultPercentLeavesPositionVibrationAndVolumeUntouched() {
+        val configured = reduceSettingsSecondary(
+            reduceSettingsSecondary(
+                reduceSettingsSecondary(
+                    reduceSettingsSecondary(
+                        SettingsSecondaryUiState(),
+                        SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+                    ).state,
+                    SettingsSecondaryIntent.SetVibration(DictusHapticLevel.STRONG),
+                ).state,
+                SettingsSecondaryIntent.SetVolume(DictusVolumeLevel.HIGH),
+            ).state,
+            SettingsSecondaryIntent.SetKeyboardHeight(120),
+        ).state
+
+        // Height-only reset restores the 100% baseline but must not touch microphone position,
+        // vibration, sound switch or volume; the full ResetKeyboard intent clears those instead.
+        val heightOnly = reduceSettingsSecondary(
+            configured,
+            SettingsSecondaryIntent.SetKeyboardHeight(KeyboardHeight.DEFAULT_PERCENT),
+        ).state
+        assertEquals(KeyboardHeight.DEFAULT_PERCENT, heightOnly.keyboard.heightPercent)
+        assertEquals(DictusVoiceButtonPosition.BOTTOM_RIGHT, heightOnly.keyboard.voiceButtonPosition)
+        assertEquals(DictusHapticLevel.STRONG, heightOnly.keyboard.vibration)
+        assertTrue(heightOnly.keyboard.soundOn)
+        assertEquals(DictusVolumeLevel.HIGH, heightOnly.keyboard.volume)
+
+        val fullReset = reduceSettingsSecondary(configured, SettingsSecondaryIntent.ResetKeyboard).state
+        assertEquals(KeyboardSettingsState.DEFAULT, fullReset.keyboard)
+    }
+
+    @Test
+    fun repeatedSamePositionDoesNotResaveAfterDistinctPositionCommits() {
+        val initial = SettingsSecondaryUiState()
+        // This seam covers same-position callback dedup only: a release for the already-selected
+        // TOP_BAR leaves state unchanged and emits no AutoSave. A genuine different position
+        // commits once; a repeated callback for that committed position then does not save again.
+        // Cancel-signal coverage for cross-segment presses, drags past the split, and releasing the
+        // first tier after cancellation is deferred until the component cancel contract is reliable.
+        val spuriousSameSegment = reduceSettingsSecondary(
+            initial,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.TOP_BAR),
+        )
+        assertEquals(initial, spuriousSameSegment.state)
+        assertNull(spuriousSameSegment.effect)
+
+        // A genuine tap commits exactly once and emits the typed AutoSave snapshot.
+        val committed = reduceSettingsSecondary(
+            initial,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(DictusVoiceButtonPosition.BOTTOM_RIGHT, committed.state.keyboard.voiceButtonPosition)
+        assertTrue(committed.effect is SettingsSecondaryEffect.AutoSave)
+
+        // A repeated callback for the already committed segment after the real commit must not
+        // change the preview or save a second time; the next normal operation then still commits.
+        val repeated = reduceSettingsSecondary(
+            committed.state,
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(committed.state, repeated.state)
+        assertNull(repeated.effect)
+    }
+
+    @Test
+    fun persistedSnapshotKeepsKeyboardPreviewStateSeparateFromAppliedImeState() {
         val changed = reduceSettingsSecondary(
             SettingsSecondaryUiState(),
-            SettingsSecondaryIntent.SetKeyboardHeight(DictusSnapLevel.HIGH),
-        ).state
-        val reset = reduceSettingsSecondary(changed, SettingsSecondaryIntent.ResetKeyboard)
-        assertEquals(KeyboardSettingsState.DEFAULT, reset.state.keyboard)
-        assertEquals(DictusSnapLevel.entries.size, SettingsSecondaryStaticContract().keyboardSnapCount)
-        assertTrue(reset.effect is SettingsSecondaryEffect.AutoSave)
+            SettingsSecondaryIntent.SetVoiceButtonPosition(DictusVoiceButtonPosition.BOTTOM_RIGHT),
+        )
+        assertEquals(changed.state.keyboard, changed.state.persisted().keyboard)
+        // No native IME read-back command exists in this seam; the reducer emits only the typed
+        // AutoSave snapshot and never marks these settings as applied to the installed keyboard.
+        assertFalse(changed.state.isOverlayOpen)
     }
 
     @Test

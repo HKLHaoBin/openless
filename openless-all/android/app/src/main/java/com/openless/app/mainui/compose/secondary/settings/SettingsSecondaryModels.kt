@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.secondary.settings
 
 import androidx.compose.runtime.Immutable
 import java.text.Normalizer
+import kotlin.math.roundToInt
 
 const val SETTINGS_SECONDARY_MAX_QUERY_CODE_POINTS = 200
 const val SETTINGS_SECONDARY_MAX_PROVIDER_NAME_CODE_POINTS = 80
@@ -53,27 +54,94 @@ data class VoiceSettingsState(
 )
 
 internal const val VOICE_BUTTON_POSITION_LABEL = "Voice button position"
+internal const val VOICE_BUTTON_POSITION_LABEL_ZH = "语音按键位置"
 
-enum class DictusVoiceButtonPosition(val stableId: String, val label: String) {
-    LEFT("left", "Left"),
-    RIGHT("right", "Right"),
+/**
+ * #67 P14: voice button placement in the non-interactive settings preview. `stableId` is the
+ * persistent identity and never translates; `label` keeps the English canonical name while
+ * `zhLabel` backs the Chinese display and search copy.
+ */
+enum class DictusVoiceButtonPosition(val stableId: String, val label: String, val zhLabel: String) {
+    TOP_BAR("top-bar", "Top bar", "顶栏"),
+    BOTTOM_RIGHT("bottom-right", "Bottom right", "右下角");
+
+    /** Display copy follows the active interface language; the stable id stays unchanged. */
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
 }
 
-enum class DictusSnapLevel(val stableId: String, val label: String, val percent: Int) {
-    LOW("low", "Low", 25),
-    MEDIUM_LOW("medium-low", "Medium", 40),
-    MEDIUM_HIGH("medium-high", "High", 55),
-    HIGH("high", "Maximum", 70);
+/**
+ * #67 P14: discrete haptic feedback tier. The height slider uses an independent percentage
+ * scale; these four entries must never share that scale.
+ */
+enum class DictusHapticLevel(val stableId: String, val label: String, val zhLabel: String) {
+    OFF("off", "Off", "关闭"),
+    LIGHT("light", "Light", "轻微"),
+    MEDIUM("medium", "Medium", "中等"),
+    STRONG("strong", "Strong", "较强");
 
-    internal val previewHeightDp: Int get() = 92 + (percent - LOW.percent)
+    internal val step: Int get() = entries.indexOf(this)
+
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
 }
 
+/** #67 P14: discrete key-tone volume tier. Folded out while the sound switch is off. */
+enum class DictusVolumeLevel(val stableId: String, val label: String, val zhLabel: String) {
+    MUTED("muted", "Muted", "静音"),
+    LIGHT("light", "Light", "轻微"),
+    MEDIUM("medium", "Medium", "中等"),
+    HIGH("high", "High", "较高");
+
+    internal val step: Int get() = entries.indexOf(this)
+
+    internal fun displayLabel(chinese: Boolean): String = if (chinese) zhLabel else label
+}
+
+/** #67 P14 height slider: 90%–120% in 5% steps; reset returns in place to 100%. */
+internal object KeyboardHeight {
+    const val MIN_PERCENT = 90
+    const val MAX_PERCENT = 120
+    const val STEP_PERCENT = 5
+    const val DEFAULT_PERCENT = 100
+
+    fun clamp(percent: Int): Int {
+        val bounded = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+        val snapped = MIN_PERCENT + ((bounded - MIN_PERCENT) / STEP_PERCENT) * STEP_PERCENT
+        return snapped.coerceIn(MIN_PERCENT, MAX_PERCENT)
+    }
+
+    fun fromPercent(percent: Int): Int = clamp(percent)
+
+    /**
+     * Preview key-row height in dp, proportional to the percentage around the 100% baseline.
+     * The baseline uses half-up rounding (原稿 Math.round) instead of truncating the fractional
+     * part: 90% and 120% yield 31 and 41 dp rather than 30 and 40.
+     */
+    internal fun previewRowHeightDp(percent: Int): Int {
+        val ratio = clamp(percent).toFloat() / DEFAULT_PERCENT
+        return (34f * ratio).roundToInt().coerceAtLeast(20)
+    }
+}
+
+/**
+ * #67 P14 keyboard settings contract.
+ *
+ * The preview in this section is a non-interactive settings preview: it does not establish an
+ * input connection and is not applied to the real IME. Preview-local appearance and the persisted
+ * settings snapshot are kept separate; the reducer only emits typed intents and an AutoSave
+ * snapshot for the existing persistence seam. No native command currently persists these fields
+ * (see r2-native-seams.md §#67), so a missing read-back command must be reported as a gap rather
+ * than faked as saved or applied.
+ */
 @Immutable
 data class KeyboardSettingsState(
-    val height: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
-    val voiceButtonPosition: DictusVoiceButtonPosition = DictusVoiceButtonPosition.RIGHT,
-    val vibration: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
-    val volume: DictusSnapLevel = DictusSnapLevel.MEDIUM_LOW,
+    val heightPercent: Int = KeyboardHeight.DEFAULT_PERCENT,
+    val voiceButtonPosition: DictusVoiceButtonPosition = DictusVoiceButtonPosition.TOP_BAR,
+    val vibration: DictusHapticLevel = DictusHapticLevel.MEDIUM,
+    val soundOn: Boolean = true,
+    val volume: DictusVolumeLevel = DictusVolumeLevel.MEDIUM,
+    // Last non-zero tier, retained while sound is muted so reopening restores the original tier
+    // instead of collapsing to MEDIUM. Null means no non-zero tier has ever been recorded.
+    val retainedVolume: DictusVolumeLevel? = null,
 ) {
     companion object {
         val DEFAULT = KeyboardSettingsState()
@@ -732,10 +800,11 @@ sealed interface SettingsSecondaryIntent {
     data object OpenCaptureMethodPortal : SettingsSecondaryIntent
     data class SelectCaptureMethod(val method: CaptureMethod) : SettingsSecondaryIntent
 
-    data class SetKeyboardHeight(val level: DictusSnapLevel) : SettingsSecondaryIntent
+    data class SetKeyboardHeight(val percent: Int) : SettingsSecondaryIntent
     data class SetVoiceButtonPosition(val position: DictusVoiceButtonPosition) : SettingsSecondaryIntent
-    data class SetVibration(val level: DictusSnapLevel) : SettingsSecondaryIntent
-    data class SetVolume(val level: DictusSnapLevel) : SettingsSecondaryIntent
+    data class SetVibration(val level: DictusHapticLevel) : SettingsSecondaryIntent
+    data class SetSoundOn(val on: Boolean) : SettingsSecondaryIntent
+    data class SetVolume(val level: DictusVolumeLevel) : SettingsSecondaryIntent
     data object ResetKeyboard : SettingsSecondaryIntent
 
     data class SelectPipeline(val pipeline: PipelineMode) : SettingsSecondaryIntent
@@ -854,17 +923,85 @@ private fun reduceAdmittedIntent(
     )
 
     is SettingsSecondaryIntent.SetKeyboardHeight -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(height = intent.level)),
+        state.copy(keyboard = state.keyboard.copy(heightPercent = KeyboardHeight.clamp(intent.percent))),
     )
-    is SettingsSecondaryIntent.SetVoiceButtonPosition -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(voiceButtonPosition = intent.position)),
-    )
+    is SettingsSecondaryIntent.SetVoiceButtonPosition -> {
+        // A cancelled/consumed gesture can surface a spurious release through the pinned segmented
+        // control. The screen guard locks the accepted index across the press/release cycle; this
+        // reducer seam treats a release for the already-selected position as a non-actionable
+        // no-op: the preview state stays unchanged and no AutoSave effect is emitted.
+        if (intent.position == state.keyboard.voiceButtonPosition) {
+            SettingsSecondaryReduction(state)
+        } else {
+            state.changeAndSave(
+                state.copy(keyboard = state.keyboard.copy(voiceButtonPosition = intent.position)),
+            )
+        }
+    }
     is SettingsSecondaryIntent.SetVibration -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(vibration = intent.level)),
     )
-    is SettingsSecondaryIntent.SetVolume -> state.changeAndSave(
-        state.copy(keyboard = state.keyboard.copy(volume = intent.level)),
-    )
+    is SettingsSecondaryIntent.SetSoundOn -> {
+        // The switch and the last non-zero tier are stored separately. A retained record and the
+        // existing non-zero current tier are both preserved before any fold; reopening restores a
+        // non-zero tier and only falls back to the default MEDIUM when no non-zero tier has ever
+        // been recorded. A restored legacy snapshot may carry a non-zero volume with a null
+        // retained record: that existing non-zero tier wins over the default, and crossing to the
+        // muted zero tier before folding the switch off must not overwrite it with an empty record.
+        val keyboard = state.keyboard
+        val currentNonZero = keyboard.volume.takeUnless { it == DictusVolumeLevel.MUTED }
+        val retained = if (intent.on) {
+            keyboard.retainedVolume ?: currentNonZero
+        } else if (currentNonZero != null) {
+            currentNonZero
+        } else {
+            keyboard.retainedVolume
+        }
+        val restoredVolume = if (intent.on) {
+            retained?.takeUnless { it == DictusVolumeLevel.MUTED }
+                ?: currentNonZero
+                ?: DictusVolumeLevel.MEDIUM
+        } else {
+            keyboard.volume
+        }
+        state.changeAndSave(
+            state.copy(
+                keyboard = keyboard.copy(
+                    soundOn = intent.on,
+                    volume = restoredVolume,
+                    retainedVolume = retained,
+                ),
+            ),
+        )
+    }
+    is SettingsSecondaryIntent.SetVolume -> {
+        // Muted (step 0) turns the switch off; any non-zero tier turns sound on and records it as
+        // the retained non-zero tier, so muting to zero later cannot overwrite it. Before folding
+        // to the muted tier, an existing non-zero current volume (including a restored legacy
+        // snapshot whose retained record is null) is preserved as the retained tier. The default
+        // MEDIUM tier on a first-run state has never been recorded, so it leaves the record null.
+        val soundOn = intent.level != DictusVolumeLevel.MUTED
+        val retained = if (intent.level == DictusVolumeLevel.MUTED) {
+            state.keyboard.retainedVolume
+                ?: state.keyboard.volume.takeUnless {
+                    it == DictusVolumeLevel.MUTED || it == DictusVolumeLevel.MEDIUM
+                }
+        } else {
+            intent.level
+        }
+        state.changeAndSave(
+            state.copy(
+                keyboard = state.keyboard.copy(
+                    soundOn = soundOn,
+                    volume = intent.level,
+                    retainedVolume = retained,
+                ),
+            ),
+        )
+    }
+    // Full keyboard reset: clears height, microphone position, vibration, sound switch and volume.
+    // The in-place height reset on the height row uses SetKeyboardHeight only and must not touch
+    // the other keyboard fields.
     SettingsSecondaryIntent.ResetKeyboard -> state.changeAndSave(
         state.copy(keyboard = KeyboardSettingsState.DEFAULT),
     )
