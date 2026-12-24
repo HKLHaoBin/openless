@@ -10,12 +10,12 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 
-internal enum class SettingsEntry(val english: String, val chinese: String) {
-    Voice("Voice", "语音"),
-    Keyboard("Keyboard", "键盘"),
-    Developer("Developer", "开发者"),
-    Typing("Typing", "打字"),
-    Installation("Installation", "安装");
+internal enum class SettingsEntry(val stableId: String, val english: String, val chinese: String) {
+    Voice("voice", "Voice", "语音"),
+    Keyboard("keyboard", "Keyboard", "键盘"),
+    Developer("developer", "Developer", "开发者"),
+    Typing("typing", "Typing", "打字"),
+    Installation("installation", "Installation", "安装");
 
     companion object {
         /** Existing settings-root link row. P01 shortcuts own the additional destinations. */

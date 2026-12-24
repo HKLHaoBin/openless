@@ -485,16 +485,22 @@ private fun SettingsAppearanceSection(
                 )
             }
         }
+        val unavailableLanguage = settingsRouteUiLanguages.firstOrNull {
+            !openlessLanguageAvailable(it.id) && it.id != language?.id
+        }
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             OpenLessListRow(
                 title = copy.interfaceLanguage,
                 enabled = state.canEdit,
                 trailing = {
+                    val selectedLabel = language?.let { row ->
+                        if (openlessLanguageAvailable(preview.languageTag)) row.label
+                        else "${row.label} (${copy.languageUnavailableSuffix})"
+                    } ?: copy.languageDefault
                     BasicText(
-                        text = language?.let { row ->
-                            if (openlessLanguageAvailable(preview.languageTag)) row.label
-                            else "${row.label} (${copy.languageUnavailableSuffix})"
-                        } ?: copy.languageDefault,
+                        text = unavailableLanguage?.let { unavailable ->
+                            "$selectedLabel; ${unavailable.label} (${copy.languageUnavailableSuffix})"
+                        } ?: selectedLabel,
                         style = tokens.typography.body.copy(color = tokens.colors.contentSecondary),
                     )
                 },
@@ -842,12 +848,14 @@ private fun SettingsFeedback(
                     if (offersReload) {
                         onIntent(SettingsRouteIntent.RetryLoad)
                     } else {
+                        val currentError = state.feedback as? SettingsRouteFeedback.Error
                         onIntent(
                             SettingsRouteIntent.Restore(
                                 query = state.query,
                                 draft = state.draft,
                                 feedbackOnly = true,
                                 clearError = true,
+                                errorGeneration = currentError?.generation ?: -1L,
                             ),
                         )
                     }

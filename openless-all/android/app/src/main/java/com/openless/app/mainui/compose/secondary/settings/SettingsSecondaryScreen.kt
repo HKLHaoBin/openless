@@ -55,6 +55,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 @Composable
 fun SettingsSecondaryScreen(
     state: SettingsSecondaryUiState,
+    group: SettingsSecondarySectionGroup,
     query: String = "",
     onQueryChange: (String) -> Unit = {},
     onIntent: (SettingsSecondaryIntent) -> Unit,
@@ -63,42 +64,47 @@ fun SettingsSecondaryScreen(
     val tokens = OpenLessTheme.tokens
     val boundedQuery = settingsSecondaryBoundedQuery(query)
     val normalizedQuery = settingsSecondaryNormalizedQuery(query)
-    val voiceMatches = settingsSecondarySectionMatches(
-        normalizedQuery,
-        listOf(
-            "voice",
-            "engine",
-            "model",
-            "check model",
-            "checking model",
-            "retry model check",
-            "model ready",
-            "model unavailable",
-            "microphone",
-            "microphone permission",
-            "capture",
-            "capture method",
-            "hold to speak",
-            "tap to toggle",
-            "automatic",
-            "system",
-            "system voice",
-            "dictus",
-            "dictusengine",
-            "whisper",
-        ),
-    )
-    val keyboardMatches = settingsSecondarySectionMatches(
-        normalizedQuery,
-        listOf("keyboard", "height", "position", "vibration", "volume", "dictus", "reset") +
-            settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
-            DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
-            DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
-    )
-    val developerMatches = settingsSecondarySectionMatches(
-        normalizedQuery,
-        listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),
-    )
+    // The opened section is admitted by its stable group identity, never by a localized
+    // label or a literal keyword match; the query still narrows the remaining sections.
+    val voiceMatches = group == SettingsSecondarySectionGroup.VOICE ||
+        settingsSecondarySectionMatches(
+            normalizedQuery,
+            listOf(
+                "voice",
+                "engine",
+                "model",
+                "check model",
+                "checking model",
+                "retry model check",
+                "model ready",
+                "model unavailable",
+                "microphone",
+                "microphone permission",
+                "capture",
+                "capture method",
+                "hold to speak",
+                "tap to toggle",
+                "automatic",
+                "system",
+                "system voice",
+                "dictus",
+                "dictusengine",
+                "whisper",
+            ),
+        )
+    val keyboardMatches = group == SettingsSecondarySectionGroup.KEYBOARD ||
+        settingsSecondarySectionMatches(
+            normalizedQuery,
+            listOf("keyboard", "height", "position", "vibration", "volume", "dictus", "reset") +
+                settingsSecondaryNormalizedQuery(VOICE_BUTTON_POSITION_LABEL) +
+                DictusSnapLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
+                DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
+        )
+    val developerMatches = group == SettingsSecondarySectionGroup.DEVELOPER ||
+        settingsSecondarySectionMatches(
+            normalizedQuery,
+            listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),
+        )
     val visibleProviders = if (normalizedQuery.isBlank()) state.providers else state.providers.filter {
         settingsSecondaryProviderMatches(it.name, normalizedQuery)
     }

@@ -25,6 +25,18 @@ enum class CaptureMethod(val stableId: String, val label: String) {
     AUTOMATIC("automatic", "Automatic"),
 }
 
+/**
+ * Stable identity of the secondary settings section the host opened. The enum identity
+ * (not a localized label or a literal keyword match) decides which section stays visible;
+ * localized display names only appear on the entry button and never participate in filtering.
+ */
+enum class SettingsSecondarySectionGroup(val stableId: String) {
+    VOICE("voice"),
+    KEYBOARD("keyboard"),
+    DEVELOPER("developer"),
+    OTHER("other"),
+}
+
 @Immutable
 data class VoiceModelStatus(
     val checked: Boolean = false,

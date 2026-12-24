@@ -144,10 +144,18 @@ internal fun SecondarySettings(
         )
         return
     }
-    val entryLabel = if (chinese) entry.chinese else entry.english
+    // The query starts empty: the localized entry label must not seed the search field,
+    // otherwise a Chinese entry label fails the English keyword matching and hides the
+    // opened section. The stable group identity below carries section admission instead.
+    val entryGroup = when (entry) {
+        SettingsEntry.Voice -> SettingsSecondarySectionGroup.VOICE
+        SettingsEntry.Keyboard -> SettingsSecondarySectionGroup.KEYBOARD
+        SettingsEntry.Developer -> SettingsSecondarySectionGroup.DEVELOPER
+        SettingsEntry.Typing, SettingsEntry.Installation -> SettingsSecondarySectionGroup.OTHER
+    }
     var modelId by rememberSaveable { mutableLongStateOf(0L) }
     var credentialId by rememberSaveable { mutableLongStateOf(0L) }
-    var query by remember(entry, languageTag) { mutableStateOf(entryLabel) }
+    var query by remember(entry, languageTag) { mutableStateOf("") }
     var surface by rememberSaveable { mutableStateOf(SettingsSurface.Sections) }
     val session = remember { SettingsSession(modelId, credentialId, surface) }
     val microphone = rememberMicrophoneRequest { session.status = it }
@@ -167,7 +175,7 @@ internal fun SecondarySettings(
     var renderer by rememberSaveable(entry) { mutableStateOf(false) }
     val developer = entry == SettingsEntry.Developer
     val overlay = session.state.isOverlayOpen
-    val clearQuery = query != entryLabel && query.isNotEmpty()
+    val clearQuery = query.isNotEmpty()
     ShellLevel(open = developer && renderer && !overlay, push = true, source = {
         ChildPage(
             onBack = {
@@ -175,7 +183,7 @@ internal fun SecondarySettings(
                     session.state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal ->
                         send(SettingsSecondaryIntent.CancelProviderPicker)
                     session.state.isOverlayOpen -> send(SettingsSecondaryIntent.CloseOverlay)
-                    clearQuery -> query = entryLabel
+                    clearQuery -> query = ""
                     else -> close()
                 }
             },
@@ -192,6 +200,7 @@ internal fun SecondarySettings(
             Feedback(previewStatusMessage(session.status, chinese))
             SettingsSecondaryScreen(
                 state = session.state,
+                group = entryGroup,
                 query = query,
                 onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
                 onIntent = ::send,

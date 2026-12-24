@@ -262,7 +262,7 @@ sealed interface SettingsRouteFeedback {
     data object Idle : SettingsRouteFeedback
     data object Saving : SettingsRouteFeedback
     data class Saved(val revision: Long, val themeOnly: Boolean = false) : SettingsRouteFeedback
-    data class Error(val message: String) : SettingsRouteFeedback
+    data class Error(val message: String, val generation: Long = -1L) : SettingsRouteFeedback
     data class Conflict(val expectedRevision: Long, val actualRevision: Long?) : SettingsRouteFeedback
     data class Validation(val message: String) : SettingsRouteFeedback
     data object NoChanges : SettingsRouteFeedback
@@ -350,6 +350,10 @@ sealed interface SettingsRouteIntent {
         // definitive Error being closed now apart from an older clear callback that
         // must not erase a newer failure.
         val clearError: Boolean = false,
+        // Save generation of the failure this dismissal targets. A close callback for
+        // an older failure carries its own generation; it must not clear a newer Error
+        // that shares the same message text. -1L means no error identity was supplied.
+        val errorGeneration: Long = -1L,
     ) : SettingsRouteIntent
 }
 
@@ -500,7 +504,7 @@ fun reduceSettingsRoute(
         SettingsRouteReduction(
             state.copy(
                 draft = rolledBackDraft,
-                feedback = intent.failure.toFeedback(),
+                feedback = intent.failure.toFeedback(intent.generation),
                 pendingSave = if (keepPending) state.pendingSave else null,
             ),
         )
@@ -516,7 +520,8 @@ fun reduceSettingsRoute(
         // message: its own "close" action clears the feedback only, while a late
         // old Saved-dismiss callback must leave the newer Error untouched.
         val dismissingCurrentError = intent.clearError &&
-            state.feedback is SettingsRouteFeedback.Error
+            state.feedback is SettingsRouteFeedback.Error &&
+            (state.feedback as SettingsRouteFeedback.Error).generation == intent.errorGeneration
         if (intent.feedbackOnly) {
             // A feedback-only dismissal clears a stale Saved/Idle message but must
             // not rewrite a save fence: while a pending save or an Uncertain
@@ -743,8 +748,8 @@ private fun beginSettingsRouteSave(state: SettingsRouteState): SettingsRouteRedu
     )
 }
 
-private fun SettingsRouteSaveFailure.toFeedback(): SettingsRouteFeedback = when (this) {
-    is SettingsRouteSaveFailure.Error -> SettingsRouteFeedback.Error(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH))
+private fun SettingsRouteSaveFailure.toFeedback(generation: Long): SettingsRouteFeedback = when (this) {
+    is SettingsRouteSaveFailure.Error -> SettingsRouteFeedback.Error(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH), generation)
     is SettingsRouteSaveFailure.Conflict -> SettingsRouteFeedback.Conflict(expectedRevision, actualRevision)
     is SettingsRouteSaveFailure.Uncertain -> SettingsRouteFeedback.Uncertain(message.take(SETTINGS_ROUTE_MAX_ERROR_LENGTH))
 }

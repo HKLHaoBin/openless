@@ -326,9 +326,12 @@ fun OpenLessSegmentedControl(
     // The keyboard candidate is an unselected preview, not the committed item:
     // the host exposes its label separately for assistive technology without
     // marking the segment selected, and the fork keeps the selected styling honest.
+    // The preview label and its localized hint never replace the committed selection
+    // until activation confirms the candidate.
     val candidateLabel = labels.getOrNull(candidate)
+    val candidatePrefix = if (java.util.Locale.getDefault().language.startsWith("zh")) "候选：" else "Candidate: "
     val candidateSemantics = if (candidate != clampedSelected && candidateLabel != null) {
-        Modifier.semantics { contentDescription = "Candidate: $candidateLabel" }
+        Modifier.semantics { contentDescription = "$candidatePrefix$candidateLabel" }
     } else {
         Modifier
     }

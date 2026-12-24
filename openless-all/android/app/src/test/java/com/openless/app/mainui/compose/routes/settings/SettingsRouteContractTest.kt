@@ -742,7 +742,7 @@ class SettingsRouteContractTest {
         val links = composeRoot.resolve("assembly/SettingsLinks.kt").readText()
         links.requireParts("languageTag: String? = null", "openlessIsChinese(languageTag)")
         val secondary = composeRoot.resolve("assembly/SecondarySettings.kt").readText()
-        secondary.requireParts("languageTag: String? = null", "entryLabel")
+        secondary.requireParts("languageTag: String? = null", "entryGroup")
 
         val shell = composeRoot.resolve("host/ComposeMochiShell.kt").readText()
         // The holder is passed explicitly to PrimaryContent and FloatingChrome instead
@@ -883,6 +883,7 @@ class SettingsRouteContractTest {
         // Dismissing a definitive failure clears the feedback only. The retained
         // retention-day and debug-audio edits survive; the theme already rolled
         // back to the snapshot must not be resurrected.
+        val currentError = error.feedback as SettingsRouteFeedback.Error
         val dismissed = reduceSettingsRoute(
             error,
             SettingsRouteIntent.Restore(
@@ -890,6 +891,7 @@ class SettingsRouteContractTest {
                 draft = error.draft,
                 feedbackOnly = true,
                 clearError = true,
+                errorGeneration = currentError.generation,
             ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
@@ -929,6 +931,7 @@ class SettingsRouteContractTest {
         assertEquals(60, error.draft?.retentionDays)
         assertEquals(true, error.draft?.debugAudio)
 
+        val currentError = error.feedback as SettingsRouteFeedback.Error
         val dismissed = reduceSettingsRoute(
             error,
             SettingsRouteIntent.Restore(
@@ -936,6 +939,7 @@ class SettingsRouteContractTest {
                 draft = error.draft,
                 feedbackOnly = true,
                 clearError = true,
+                errorGeneration = currentError.generation,
             ),
         ).state
         assertEquals(SettingsRouteTheme.SYSTEM, dismissed.draft?.theme)
@@ -1208,6 +1212,67 @@ class SettingsRouteContractTest {
     }
 
     @Test
+    fun errorCloseMatchesTheFailureGenerationInsteadOfTheSharedMessage() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
+        val firstEdited = reduceSettingsRoute(
+            SettingsRouteState.ready(snapshot),
+            SettingsRouteIntent.SetRetentionDaysText("60"),
+        ).state
+        val firstSaving = reduceSettingsRoute(firstEdited, SettingsRouteIntent.SetTheme(SettingsRouteTheme.DARK))
+        val firstEffect = firstSaving.effect as SettingsRouteEffect.Save
+        val firstError = reduceSettingsRoute(
+            firstSaving.state,
+            SettingsRouteIntent.SaveFailed(firstEffect.generation, SettingsRouteSaveFailure.Error("offline")),
+        ).state
+        assertEquals(SettingsRouteFeedback.Error("offline", firstEffect.generation), firstError.feedback)
+
+        // A second write fails with the identical message; its feedback owns a newer
+        // generation identity. The draft and pending fence from the first failure stay put.
+        val secondSaving = reduceSettingsRoute(firstError, SettingsRouteIntent.Save)
+        val secondEffect = secondSaving.effect as SettingsRouteEffect.Save
+        val secondError = reduceSettingsRoute(
+            secondSaving.state,
+            SettingsRouteIntent.SaveFailed(secondEffect.generation, SettingsRouteSaveFailure.Error("offline")),
+        ).state
+        assertEquals(SettingsRouteFeedback.Error("offline", secondEffect.generation), secondError.feedback)
+        assertEquals(firstError.draft, secondError.draft)
+        assertEquals(firstError.pendingSave, secondError.pendingSave)
+
+        // The old failure's close callback carries the stale generation and must not
+        // erase the newer error even though the message text matches.
+        val staleClose = reduceSettingsRoute(
+            secondError,
+            SettingsRouteIntent.Restore(
+                query = secondError.query,
+                draft = secondError.draft,
+                feedbackOnly = true,
+                clearError = true,
+                errorGeneration = firstEffect.generation,
+            ),
+        ).state
+        assertTrue(staleClose.feedback is SettingsRouteFeedback.Error)
+        assertEquals(secondError.draft, staleClose.draft)
+        assertEquals(secondError.pendingSave, staleClose.pendingSave)
+
+        // The current failure's own close matches its generation and clears only the
+        // feedback; the retained draft and pending fence are untouched.
+        val currentError = secondError.feedback as SettingsRouteFeedback.Error
+        val currentClose = reduceSettingsRoute(
+            secondError,
+            SettingsRouteIntent.Restore(
+                query = secondError.query,
+                draft = secondError.draft,
+                feedbackOnly = true,
+                clearError = true,
+                errorGeneration = currentError.generation,
+            ),
+        ).state
+        assertEquals(SettingsRouteFeedback.Idle, currentClose.feedback)
+        assertEquals(secondError.draft, currentClose.draft)
+        assertEquals(secondError.pendingSave, currentClose.pendingSave)
+    }
+
+    @Test
     fun successfulThemeCommitRetainsPendingNonThemeEditsAtNewRevision() {
         val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 4L)
         val mixedDays = reduceSettingsRoute(
@@ -1420,12 +1485,17 @@ class SettingsRouteContractTest {
         // unavailable in the row trailing label instead of being shown as active.
         assertTrue(route.contains("openlessLanguageAvailable(preview.languageTag)"))
         assertTrue(route.contains("languageUnavailableSuffix"))
+        // Another unavailable entry (when the selected language itself is available)
+        // surfaces its unavailable reason in the trailing label as well.
+        assertTrue(route.contains("val unavailableLanguage = settingsRouteUiLanguages.firstOrNull"))
+        assertTrue(route.contains("unavailable.label"))
         // The cycle walks forward entry by entry and breaks on the first available
         // tag; an unavailable entry (Japanese resources are not bundled) is skipped
-        // instead of being published as the applied selection or kept on `current`.
+        // instead of being published as the applied selection. The local candidate
+        // starts from `current`; only an available next tag replaces it.
+        assertTrue(route.contains("var next = current"))
         assertTrue(route.contains("if (nextTag != null && openlessLanguageAvailable(nextTag)) break"))
         assertFalse(route.contains("!openlessLanguageAvailable(nextTag)"))
-        assertFalse(route.contains("next = current"))
     }
 
     private fun locateSettingsRouteSource(): String {

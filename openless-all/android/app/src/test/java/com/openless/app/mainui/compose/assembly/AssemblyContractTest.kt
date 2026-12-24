@@ -406,15 +406,16 @@ class AssemblyContractTest {
             "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
             .forEach { assertTrue(it, shell.contains(it)) }
         // SecondarySettings and SettingsLinks pass the return/close callbacks and the
-        // preview language tag by name; parse the real call arguments instead of a
-        // stale collapsed call expression.
-        val settingsSectionCall = shell.substringAfter("SecondarySettings(").substringBefore("\n)")
+        // preview language tag by name; parse the balanced call argument block instead
+        // of a newline-paren cut that can run past an indented closing paren and match
+        // the following ComposeHostChrome call.
+        val settingsSectionCall = callArguments(shell, "SecondarySettings(")
         assertTrue(settingsSectionCall.contains("section,"))
         assertTrue(settingsSectionCall.contains("{ onIntent(ComposeHostIntent.ReturnToViews) }"))
         assertTrue(settingsSectionCall.contains("close = { preferences = null }"))
         assertTrue(settingsSectionCall.contains("languageTag = appearancePreview.value.languageTag,"))
         assertFalse(settingsSectionCall.contains("languageTag = null"))
-        val linksCall = shell.substringAfter("SettingsLinks(").substringBefore("\n)")
+        val linksCall = callArguments(shell, "SettingsLinks(")
         assertTrue(linksCall.contains("openSettings,"))
         assertTrue(linksCall.contains("{ onIntent(ComposeHostIntent.Overview(OverviewIntent.OpenHistory)) }"))
         assertTrue(linksCall.contains("languageTag = appearancePreview.languageTag,"))
@@ -476,5 +477,22 @@ class AssemblyContractTest {
         assertTrue(stage.contains("host.lifecycle.removeObserver(observer)"))
         assertNull(day("2025-02-29"))
         assertNotNull(day("2024-02-29"))
+    }
+
+    private fun callArguments(source: String, marker: String): String {
+        val markerStart = source.indexOf(marker)
+        require(markerStart >= 0) { "Missing call marker: $marker" }
+        val paren = source.indexOf('(', markerStart)
+        var depth = 0
+        for (index in paren until source.length) {
+            when (source[index]) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth == 0) return source.substring(paren + 1, index)
+                }
+            }
+        }
+        return source.substring(paren + 1)
     }
 }

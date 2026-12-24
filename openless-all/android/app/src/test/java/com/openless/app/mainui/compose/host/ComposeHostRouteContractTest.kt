@@ -358,7 +358,7 @@ class ComposeHostRouteContractTest {
         val retry = host.substringAfter("private fun dispatchSettingsRouteIfLoading(").substringBefore("private fun ")
         assertTrue(retry.contains("SettingsRouteIntent.RetryLoad"))
         assertTrue(retry.contains("SettingsRouteLoad.Error"))
-        // The helper distinguishes a pre-dispatch cold start (requestGeneration == 0,
+        // The helper distinguishes a pre-dispatch cold start (generation == 0,
         // first read still pending) from an in-flight read (positive generation): the
         // former dispatches the initial Load on the bridge-ready activation; the latter
         // must not dispatch a duplicate that advances the generation and drops the first
@@ -367,7 +367,8 @@ class ComposeHostRouteContractTest {
         // the path emits a Load effect only and never re-sends an outstanding save.
         // A failed read (Error) still retries on a later activation.
         assertTrue(retry.contains("SettingsRouteLoad.Loading"))
-        assertTrue(retry.contains("state.settings.requestGeneration == 0L"))
+        assertTrue(retry.contains("val generation = state.settings.requestGeneration"))
+        assertTrue(retry.contains("generation == 0L"))
         assertTrue(retry.contains("settingsLoadCancelledGeneration"))
         assertTrue(retry.contains("generation == settingsLoadCancelledGeneration"))
         assertFalse(retry.contains("state.settings.load is SettingsRouteLoad.Loading"))

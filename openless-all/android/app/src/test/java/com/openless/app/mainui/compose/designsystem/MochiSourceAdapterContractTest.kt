@@ -166,7 +166,8 @@ class MochiSourceAdapterContractTest {
             "OpenLessSegmentedFocusAction(",
             "var candidate by remember",
             "candidateSemantics",
-            "contentDescription = \"Candidate: \$candidateLabel\"",
+            "val candidatePrefix =",
+            "contentDescription = \"\$candidatePrefix\$candidateLabel\"",
             "onActivate = onSelect",
             "MochiSegmentedControl(",
         )
