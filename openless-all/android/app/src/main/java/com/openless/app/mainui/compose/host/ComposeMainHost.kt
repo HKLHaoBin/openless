@@ -251,6 +251,13 @@ class ComposeMainHost(
      * cleared and capability is re-queried exactly once per launch instead of repeating.
      */
     private var pendingPortalReturn = false
+    /**
+     * True when the pending portal return for the current launch cycle has already been
+     * settled by the focus-only callback. The same cycle's later `onResume` callback then
+     * stays idle instead of dispatching a second plain [KeyboardSettingsIntent.Refresh]; the
+     * next independent foreground wake starts a fresh cycle and refreshes once as usual.
+     */
+    private var portalReturnFocusHandled = false
     private var historyRouteInstance = initialHistoryRestoration.routeInstance
 
     val state: ComposeHostState get() = stateHolder.value
@@ -304,7 +311,12 @@ class ComposeMainHost(
         if (closed) return
         if (pendingPortalReturn) {
             pendingPortalReturn = false
+            portalReturnFocusHandled = false
             dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+        } else if (portalReturnFocusHandled) {
+            // The current launch cycle was already settled by the focus callback; this resume
+            // callback is the second half of the same return and must not run a plain refresh.
+            portalReturnFocusHandled = false
         } else {
             dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.Refresh))
         }
@@ -320,6 +332,7 @@ class ComposeMainHost(
     fun onWindowFocusReturned() {
         if (closed || !pendingPortalReturn) return
         pendingPortalReturn = false
+        portalReturnFocusHandled = true
         dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
     }
 
@@ -506,6 +519,7 @@ class ComposeMainHost(
                         val opened = keyboardPort.openSystemSettings()
                         if (opened) {
                             pendingPortalReturn = true
+                            portalReturnFocusHandled = false
                         } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
@@ -524,6 +538,7 @@ class ComposeMainHost(
                         val opened = keyboardPort.openDefaultKeyboardPicker()
                         if (opened) {
                             pendingPortalReturn = true
+                            portalReturnFocusHandled = false
                         } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(
@@ -542,6 +557,7 @@ class ComposeMainHost(
                         val opened = keyboardPort.openKeyboardSettingsActivity()
                         if (opened) {
                             pendingPortalReturn = true
+                            portalReturnFocusHandled = false
                         } else {
                             stateHolder.value = stateHolder.value.copy(
                                 keyboard = reduceKeyboardSettings(

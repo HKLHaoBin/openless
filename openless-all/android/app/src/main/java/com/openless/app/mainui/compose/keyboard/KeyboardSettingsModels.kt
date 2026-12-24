@@ -55,7 +55,10 @@ data class KeyboardCapabilityState(
      * increments it, so two consecutive failures that settle to the same message and the
      * same action still produce a distinct value; the destination's scroll/announce effect
      * keys on this event instead of the message text, which would stay unchanged and skip
-     * the second feedback pass. Zero means no failure has been recorded.
+     * the second feedback pass. This number is the retained failure's stable identity: it is
+     * never reset when the error message or row presentation is cleared, so a stale retry
+     * callback left over after the retained row was replaced cannot match a newer failure of
+     * the same entry. Zero means no failure has been recorded.
      */
     val failureEvent: Long = 0L,
 ) {
@@ -333,11 +336,14 @@ fun reduceKeyboardSettings(
     }
 
     KeyboardSettingsIntent.ClearLaunchError -> {
+        // The retained error message, retry row and pending action are presentation state and
+        // are cleared; the monotonic failure identity ([failureEvent]) persists so a stale
+        // retry callback bound to the older event can never match a later failure of the same
+        // entry after the row was replaced.
         val cleared = state.keyboard.copyCapability(
             launchError = null,
             failedAction = null,
             pendingAction = null,
-            failureEvent = 0L,
             failedRowId = "",
         )
         KeyboardSettingsReduction(state.copy(keyboard = cleared), null)
@@ -390,7 +396,8 @@ fun KeyboardSettingsState.applyCapability(
         default = default,
         openingSystemSettings = false,
         launchError = null,
-        failureEvent = 0L,
+        failedAction = null,
+        pendingAction = null,
         failedRowId = "",
     ),
 )

@@ -169,14 +169,16 @@ internal fun parseRegisteredImeComponent(flatId: String): ImeComponentParseResul
  */
 private fun validPackageName(part: String): Boolean {
     if (part.isEmpty()) return false
-    // Package segments stay ASCII identifiers: Android package segments are ASCII
-    // identifiers separated by dots. The segment's first character must be an ASCII
-    // letter; underscores and digits may continue the segment, but a leading underscore
-    // (e.g. the `_bad` piece of `com._bad.ime`) is not a valid Android package segment.
-    // Non-ASCII characters and the `$` separator belong in the class part only; this
-    // keeps the package audit distinct from the class-name audit below.
+    // A regular Android application package names at least two dot-separated segments; a
+    // record carrying a single-segment package (e.g. `bad/.Keyboard`) must be rejected before
+    // identity comparison instead of falling through to an explicit Unavailable verdict. The
+    // framework package `android` is the documented single-segment exception and stays valid.
+    // Independent class-name segments are audited separately by [validClassName] and are not
+    // tightened by this package rule.
+    val segments = part.split('.')
+    if (segments.size < 2 && part != "android") return false
     val segment = Regex("[A-Za-z][A-Za-z0-9_]*")
-    return part.split('.').all { segment.matches(it) }
+    return segments.all { segment.matches(it) }
 }
 
 /**

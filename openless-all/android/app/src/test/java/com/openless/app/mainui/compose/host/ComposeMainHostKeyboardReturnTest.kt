@@ -323,6 +323,61 @@ class ComposeMainHostKeyboardReturnTest {
     }
 
     @Test
+    fun successfulLaunchFocusReturnFirstThenResumeDoesNotRepeatQueryAndNextPlainForegroundRefreshes() {
+        // Review 6495646451 item 3: reverse order of the resume-first case. When the focus
+        // callback settles the portal return first, the same cycle's later onResume must stay
+        // idle instead of running a second plain refresh; a repeated focus stays idle too, and
+        // the next independent foreground wake refreshes each slot exactly once.
+        val port = FakeKeyboardPort().apply {
+            openedByIntent = mapOf(KeyboardSettingsIntent.OpenSystemSettings to true)
+            enabledState = AvailabilityState.Available
+            defaultState = AvailabilityState.Unavailable
+        }
+        val host = newHost(port)
+        try {
+            launch(host, KeyboardSettingsIntent.OpenSystemSettings)
+            assertTrue(host.state.keyboard.keyboard.openingSystemSettings)
+
+            val enabledBeforeFocus = port.enabledQueryCount
+            val defaultBeforeFocus = port.defaultQueryCount
+            val preferenceBeforeFocus = port.preferenceQueryCount
+            host.onWindowFocusReturned()
+
+            val focused = host.state.keyboard.keyboard
+            assertFalse(focused.openingSystemSettings)
+            assertNull(focused.pendingAction)
+            assertEquals(AvailabilityState.Available, focused.enabled)
+            assertEquals(AvailabilityState.Unavailable, focused.default)
+            assertEquals("one enabled query on focus return", 1, port.enabledQueryCount - enabledBeforeFocus)
+            assertEquals("one default query on focus return", 1, port.defaultQueryCount - defaultBeforeFocus)
+            assertEquals("one preference query on focus return", 1, port.preferenceQueryCount - preferenceBeforeFocus)
+
+            // The resume callback of the same return cycle must not add another query.
+            val enabledAfterFocus = port.enabledQueryCount
+            val defaultAfterFocus = port.defaultQueryCount
+            val preferenceAfterFocus = port.preferenceQueryCount
+            host.onReturnToForeground()
+            assertEquals("resume after focus return adds no enabled query", enabledAfterFocus, port.enabledQueryCount)
+            assertEquals("resume after focus return adds no default query", defaultAfterFocus, port.defaultQueryCount)
+            assertEquals("resume after focus return adds no preference query", preferenceAfterFocus, port.preferenceQueryCount)
+
+            // A repeated focus callback also stays idle for this cycle.
+            host.onWindowFocusReturned()
+            assertEquals(enabledAfterFocus, port.enabledQueryCount)
+            assertEquals(defaultAfterFocus, port.defaultQueryCount)
+            assertEquals(preferenceAfterFocus, port.preferenceQueryCount)
+
+            // The next independent foreground wake is a plain refresh and queries each slot once.
+            host.onReturnToForeground()
+            assertEquals("plain refresh queries enabled once", 1, port.enabledQueryCount - enabledAfterFocus)
+            assertEquals("plain refresh queries default once", 1, port.defaultQueryCount - defaultAfterFocus)
+            assertEquals("plain refresh queries preferences once", 1, port.preferenceQueryCount - preferenceAfterFocus)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
     fun failedLaunchClearsBusyImmediatelyAndKeepsTheFailureRecord() {
         val port = FakeKeyboardPort().apply {
             openedByIntent = mapOf(KeyboardSettingsIntent.ChooseDefaultKeyboard to false)

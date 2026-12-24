@@ -202,6 +202,114 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
+    fun clearBetweenTwoSameActionFailuresKeepsOldRetryDeadAndNewRetryLive() {
+        // Review 6495646451 item 1: clearing the retained error row between two failures of the
+        // same entry must not resurrect the older retry callback. The monotonic failure identity
+        // survives the clear, so the second failure advances to a new event; the old
+        // RetryFailedLaunch(action, oldEvent) leaves state untouched and emits no effect, while
+        // the fresh retry bound to the new event replays the entry once.
+        val message = "输入法选择器暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(1L, first.state.keyboard.failureEvent)
+
+        val cleared = reduceKeyboardSettings(first.state, KeyboardSettingsIntent.ClearLaunchError)
+        assertNull(cleared.state.keyboard.failedAction)
+        assertEquals("", cleared.state.keyboard.failedRowId)
+        assertEquals(1L, cleared.state.keyboard.failureEvent)
+
+        val second = reduceKeyboardSettings(
+            cleared.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(2L, second.state.keyboard.failureEvent)
+
+        val staleRetry = reduceKeyboardSettings(
+            second.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.ChooseDefaultKeyboard, 1L),
+        )
+        assertEquals(second.state.keyboard, staleRetry.state.keyboard)
+        assertNull(staleRetry.effect)
+
+        val freshRetry = reduceKeyboardSettings(
+            second.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.ChooseDefaultKeyboard, 2L),
+        )
+        assertTrue(freshRetry.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, freshRetry.effect)
+    }
+
+    @Test
+    fun capabilityRefreshBetweenTwoSameActionFailuresKeepsOldRetryDeadAndNewRetryLive() {
+        // Review 6495646451 item 1: a successful capability query (applyCapability) settles the
+        // retained row presentation but must not reset the failure identity. After the refresh
+        // the same entry fails again and advances to a new event; the old retry callback cannot
+        // match, the fresh retry fires once, and a different-action replacement still binds to
+        // its own stored entry.
+        val message = "系统设置页面暂时无法打开，请重试"
+        val first = reduceKeyboardSettings(
+            keyboardState(),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(1L, first.state.keyboard.failureEvent)
+
+        val refreshed = first.state.applyCapability(AvailabilityState.Available, AvailabilityState.Available)
+        assertNull(refreshed.keyboard.failedAction)
+        assertEquals("", refreshed.keyboard.failedRowId)
+        assertEquals(1L, refreshed.keyboard.failureEvent)
+
+        val second = reduceKeyboardSettings(
+            refreshed,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = message,
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
+        )
+        assertEquals(2L, second.state.keyboard.failureEvent)
+
+        val staleRetry = reduceKeyboardSettings(
+            second.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.OpenSystemSettings, 1L),
+        )
+        assertEquals(second.state.keyboard, staleRetry.state.keyboard)
+        assertNull(staleRetry.effect)
+
+        val freshRetry = reduceKeyboardSettings(
+            second.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.OpenSystemSettings, 2L),
+        )
+        assertTrue(freshRetry.state.keyboard.openingSystemSettings)
+        assertEquals(KeyboardSettingsEffect.OpenSystemSettings, freshRetry.effect)
+
+        // A different-action replacement keeps its own stored action and retry entry.
+        val replaced = reduceKeyboardSettings(
+            freshRetry.state,
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "picker failed",
+                failedAction = KeyboardSettingsIntent.ChooseDefaultKeyboard,
+            ),
+        )
+        assertEquals(3L, replaced.state.keyboard.failureEvent)
+        assertEquals(KeyboardSettingsIntent.ChooseDefaultKeyboard, replaced.state.keyboard.failedAction)
+        val replacedRetry = reduceKeyboardSettings(
+            replaced.state,
+            KeyboardSettingsIntent.RetryFailedLaunch(KeyboardSettingsIntent.ChooseDefaultKeyboard, 3L),
+        )
+        assertEquals(KeyboardSettingsEffect.ChooseDefaultKeyboard, replacedRetry.effect)
+    }
+
+    @Test
     fun repeatedConsecutiveFailuresAdvanceFailureEventDespiteIdenticalMessageAndAction() {
         // Same entry failing twice settles to the same message and failed action; the event
         // number must still advance each time so the destination scroll/announce effect
@@ -587,27 +695,31 @@ class KeyboardSettingsContractTest {
 
     @Test
     fun launchErrorIsClearedOnRetryWithoutRewritingCapabilityRecord() {
-        val failed = keyboardState(
-            AvailabilityState.Available,
-            AvailabilityState.Unknown,
-            opening = false,
-            launchError = "输入法选择器暂时无法打开，请重试",
+        val failed = reduceKeyboardSettings(
+            keyboardState(AvailabilityState.Available, AvailabilityState.Unknown),
+            KeyboardSettingsIntent.SystemSettingsUnavailable(
+                message = "输入法选择器暂时无法打开，请重试",
+                failedAction = KeyboardSettingsIntent.OpenSystemSettings,
+            ),
         )
-        val retry = reduceKeyboardSettings(failed, KeyboardSettingsIntent.OpenSystemSettings)
+        val retry = reduceKeyboardSettings(failed.state, KeyboardSettingsIntent.OpenSystemSettings)
         assertNull(retry.state.keyboard.launchError)
         assertTrue(retry.state.keyboard.openingSystemSettings)
         assertEquals(AvailabilityState.Available, retry.state.keyboard.enabled)
         assertEquals(AvailabilityState.Unknown, retry.state.keyboard.default)
         assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retry.effect)
 
-        val cleared = reduceKeyboardSettings(failed, KeyboardSettingsIntent.ClearLaunchError)
+        val cleared = reduceKeyboardSettings(failed.state, KeyboardSettingsIntent.ClearLaunchError)
         assertNull(cleared.state.keyboard.launchError)
         assertFalse(cleared.state.keyboard.openingSystemSettings)
         assertNull(cleared.effect)
-        // Review 6482422247 item 1: clearing the error also resets the retry row identity, so a
-        // later failure starts from a clean arm/focus state instead of inheriting the old row id.
+        // Review 6495646451 item 1: clearing the error clears the retry row presentation
+        // (message, failed action, row id) but keeps the monotonic failure identity, so a
+        // stale retry callback bound to the older event cannot match a later replacement failure.
+        assertNull(cleared.state.keyboard.failedAction)
         assertEquals("", cleared.state.keyboard.failedRowId)
-        assertEquals(0L, cleared.state.keyboard.failureEvent)
+        assertEquals(failed.state.keyboard.failureEvent, cleared.state.keyboard.failureEvent)
+        assertTrue("failure identity persists after clearing the row", cleared.state.keyboard.failureEvent > 0L)
     }
 
     @Test
@@ -967,11 +1079,11 @@ class KeyboardSettingsContractTest {
     }
 
     @Test
-    fun repeatedFailureAdvancesEventRetryReplaysOriginalAndClearResetsEvent() {
+    fun repeatedFailureAdvancesEventRetryReplaysOriginalAndClearKeepsFailureIdentity() {
         // Two consecutive failures of the same entry settle to the same message and action;
         // the failure event still advances so the accessible error node text differs. The
-        // retry replays the original stored action, and cancelling/clearing the error resets
-        // the event back to zero.
+        // retry replays the original stored action; clearing the error row clears the row
+        // presentation but keeps the monotonic failure identity (review 6495646451 item 1).
         val message = "系统设置页面暂时无法打开，请重试"
         val first = reduceKeyboardSettings(
             keyboardState(),
@@ -997,7 +1109,8 @@ class KeyboardSettingsContractTest {
         assertEquals(KeyboardSettingsEffect.OpenSystemSettings, retry.effect)
 
         val cleared = reduceKeyboardSettings(second.state, KeyboardSettingsIntent.ClearLaunchError)
-        assertEquals(0L, cleared.state.keyboard.failureEvent)
+        assertEquals(second.state.keyboard.failureEvent, cleared.state.keyboard.failureEvent)
+        assertTrue("failure identity persists after clearing the row", cleared.state.keyboard.failureEvent > 0L)
         assertNull(cleared.state.keyboard.launchError)
         assertNull(cleared.state.keyboard.failedAction)
         assertEquals("", cleared.state.keyboard.failedRowId)

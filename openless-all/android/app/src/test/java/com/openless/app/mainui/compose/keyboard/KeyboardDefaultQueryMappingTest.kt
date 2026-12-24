@@ -92,6 +92,22 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun singleSegmentBadPackageReportsUnknownInsteadOfExplicitUnavailable() {
+        // Review 6495646451 item 2: a record with a single-segment bad package (`bad/.Keyboard`)
+        // must map to Unknown rather than the explicit Unavailable bucket. A clean foreign IME
+        // stays Unavailable and the registered own service stays Available; the three states
+        // remain separate through the production queryDefault path.
+        setSecureDefault("bad/.Keyboard")
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+
+        setSecureDefault("com.other.ime/com.other.ime.OtherKeyboard")
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+    }
+
+    @Test
     fun nullAndBlankRecordsMapToUnknownDefault() {
         setSecureDefault(null)
         assertEquals(AvailabilityState.Unknown, port().queryDefault())
@@ -113,6 +129,7 @@ class KeyboardDefaultQueryMappingTest {
             "com.openless.app;/com.openless.app.OpenLessImeService",
             "com.openless.app/com.openless.app.OpenLess@ImeService",
             "com.other\$ime/com.other.ime.OtherKeyboard",
+            "bad/.Keyboard",
             "",
         )
         badRecords.forEach { record ->

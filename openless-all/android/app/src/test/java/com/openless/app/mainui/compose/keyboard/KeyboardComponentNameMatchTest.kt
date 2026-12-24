@@ -344,6 +344,30 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun singleSegmentPackageIsInvalidWhileFrameworkAndroidPackageStaysValid() {
+        // Review 6495646451 item 2: an ordinary Android application package carries at least two
+        // dot-separated segments. A single-segment package such as `bad` in `bad/.Keyboard` must
+        // land in Invalid before identity comparison; the production queryDefault path maps it to
+        // Unknown, not an explicit Unavailable verdict. The framework package `android` is the
+        // documented single-segment exception and still parses as a Component.
+        val singleSegmentPackage = "bad/.Keyboard"
+        assertTrue(
+            parseRegisteredImeComponent(singleSegmentPackage) is ImeComponentParseResult.Invalid,
+        )
+        assertFalse(matchesRegisteredImeComponent(singleSegmentPackage))
+
+        val frameworkPackage = "android/.Keyboard"
+        val frameworkParsed = parseRegisteredImeComponent(frameworkPackage)
+        assertTrue(frameworkParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(frameworkPackage))
+
+        // A normal two-segment foreign package still parses to Component and reaches Unavailable.
+        val foreignTwoSegment = "com.other.ime/.OtherKeyboard"
+        assertTrue(parseRegisteredImeComponent(foreignTwoSegment) is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(foreignTwoSegment))
+    }
+
+    @Test
     fun supplementaryPlaneClassNameParsesAsForeignComponentWhileControlCharacterStaysInvalid() {
         // Review 6491655335 item 3: a supplementary-plane identifier (U+20000, encoded as the
         // surrogate pair D840/DC00) splits into two UTF-16 halves. A code-point audit accepts
