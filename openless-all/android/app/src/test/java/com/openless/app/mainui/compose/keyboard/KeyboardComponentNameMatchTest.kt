@@ -319,6 +319,31 @@ class KeyboardComponentNameMatchTest {
     }
 
     @Test
+    fun packageSegmentLeadingUnderscoreIsInvalidWhileTrailingUnderscoreAndDigitStayValid() {
+        // Review 6494009920: a package segment must lead with an ASCII letter; a leading
+        // underscore (e.g. `_bad` in `com._bad.ime/.Keyboard`) is not a valid Android package
+        // segment, so the record lands in Invalid and reaches the identity comparison never.
+        // A trailing underscore and a digit continuation (`good_2`) keep the segment valid;
+        // the foreign record parses to Component and reaches the explicit Unavailable bucket.
+        val leadingUnderscorePackage = "com._bad.ime/.Keyboard"
+        assertTrue(
+            parseRegisteredImeComponent(leadingUnderscorePackage) is ImeComponentParseResult.Invalid,
+        )
+        assertFalse(matchesRegisteredImeComponent(leadingUnderscorePackage))
+
+        val underscoreAndDigitPackage = "com.good_2.ime/.Keyboard"
+        val validParsed = parseRegisteredImeComponent(underscoreAndDigitPackage)
+        assertTrue(validParsed is ImeComponentParseResult.Component)
+        assertFalse(matchesRegisteredImeComponent(underscoreAndDigitPackage))
+
+        // The registered component still matches and a structurally broken record stays Invalid.
+        assertTrue(matchesRegisteredImeComponent("com.openless.app/.OpenLessImeService"))
+        assertTrue(
+            parseRegisteredImeComponent("com.openless.app/") is ImeComponentParseResult.Invalid,
+        )
+    }
+
+    @Test
     fun supplementaryPlaneClassNameParsesAsForeignComponentWhileControlCharacterStaysInvalid() {
         // Review 6491655335 item 3: a supplementary-plane identifier (U+20000, encoded as the
         // surrogate pair D840/DC00) splits into two UTF-16 halves. A code-point audit accepts

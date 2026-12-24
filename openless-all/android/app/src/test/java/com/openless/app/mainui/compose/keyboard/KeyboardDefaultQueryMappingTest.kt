@@ -368,6 +368,30 @@ class KeyboardDefaultQueryMappingTest {
     }
 
     @Test
+    fun packageSegmentLeadingUnderscoreStaysUnknownWhileUnderscoreDigitForeignStaysUnavailable() {
+        // Review 6494009920: a package segment leading with an underscore (`com._bad.ime/.Keyboard`)
+        // is a structurally invalid record; the production queryDefault path maps it to Unknown,
+        // not to an explicit non-default Unavailable keyboard. A segment that continues with an
+        // underscore and a digit (`com.good_2.ime/.Keyboard`) stays a valid foreign IME and maps
+        // to Unavailable; the app's own registered service maps to Available.
+        val leadingUnderscorePackage = "com._bad.ime/.Keyboard"
+        setSecureDefault(leadingUnderscorePackage)
+        assertEquals(AvailabilityState.Unknown, port().queryDefault())
+        val unknownMapped = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unknown, unknownMapped.keyboard.default)
+
+        val underscoreDigitPackage = "com.good_2.ime/.Keyboard"
+        setSecureDefault(underscoreDigitPackage)
+        assertEquals(AvailabilityState.Unavailable, port().queryDefault())
+        val foreignMapped = mappedDefaultState(port().queryDefault())
+        assertEquals(AvailabilityState.Unavailable, foreignMapped.keyboard.default)
+        assertFalse(foreignMapped.keyboard.default == AvailabilityState.Unknown)
+
+        setSecureDefault("com.openless.app/.OpenLessImeService")
+        assertEquals(AvailabilityState.Available, port().queryDefault())
+    }
+
+    @Test
     fun supplementaryPlaneForeignImeReportsUnavailableWhileControlCharRecordStaysUnknown() {
         // Review 6491655335 item 3: a supplementary-plane foreign class (U+20000 surrogate
         // pair) parses cleanly through the production queryDefault seam and reports Unavailable
