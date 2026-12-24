@@ -605,12 +605,17 @@ private fun VoicePositionRow(
                                     }
                                     Key.DirectionLeft, Key.DirectionRight -> {
                                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                                            val neighbor = if (event.key == Key.DirectionRight) {
-                                                (index + 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
-                                            } else {
-                                                (index - 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
+                                            armed = event.key
+                                        } else if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                            armed = null
+                                            if (!event.nativeKeyEvent.isCanceled) {
+                                                val neighbor = if (event.key == Key.DirectionRight) {
+                                                    (index + 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
+                                                } else {
+                                                    (index - 1).coerceIn(0, DictusVoiceButtonPosition.entries.lastIndex)
+                                                }
+                                                commitPosition(neighbor)
                                             }
-                                            commitPosition(neighbor)
                                         }
                                         true
                                     }
@@ -661,6 +666,7 @@ private fun KeyboardHeightRow(
                 steps = (KeyboardHeight.MAX_PERCENT - KeyboardHeight.MIN_PERCENT) / KeyboardHeight.STEP_PERCENT - 1,
             )
             var focused by remember { mutableStateOf(false) }
+            var armed by remember(enabled) { mutableStateOf<Key?>(null) }
             val outline = if (focused) tokens.colors.focusIndicator else Color.Transparent
             Box(
                 Modifier.matchParentSize()
@@ -669,19 +675,32 @@ private fun KeyboardHeightRow(
                         contentDescription = copy.heightSliderDescription
                         if (!enabled) disabled()
                     }
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (!focused) armed = null
+                    }
                     .onKeyEvent { event ->
                         if (!enabled || !focused) return@onKeyEvent false
                         when (event.key) {
                             Key.DirectionLeft, Key.DirectionDown -> {
                                 if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                                    onPercent(KeyboardHeight.clamp(percent - KeyboardHeight.STEP_PERCENT))
+                                    armed = event.key
+                                } else if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                    armed = null
+                                    if (!event.nativeKeyEvent.isCanceled) {
+                                        onPercent(KeyboardHeight.clamp(percent - KeyboardHeight.STEP_PERCENT))
+                                    }
                                 }
                                 true
                             }
                             Key.DirectionRight, Key.DirectionUp -> {
                                 if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                                    onPercent(KeyboardHeight.clamp(percent + KeyboardHeight.STEP_PERCENT))
+                                    armed = event.key
+                                } else if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                    armed = null
+                                    if (!event.nativeKeyEvent.isCanceled) {
+                                        onPercent(KeyboardHeight.clamp(percent + KeyboardHeight.STEP_PERCENT))
+                                    }
                                 }
                                 true
                             }
@@ -767,12 +786,49 @@ private fun KeySoundRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText(copy.keySoundTitle, style = tokens.typography.body)
-            OpenLessSwitch(
-                checked = soundOn,
-                enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = copy.keySoundSwitchDescription },
-                onCheckedChange = onSoundOn,
-            )
+            var switchFocused by remember { mutableStateOf(false) }
+            var switchArmed by remember(enabled) { mutableStateOf<Key?>(null) }
+            val switchOutline = if (switchFocused) tokens.colors.focusIndicator else Color.Transparent
+            Box(
+                Modifier
+                    .border(2.dp, switchOutline, tokens.shapes.control)
+                    .semantics {
+                        role = Role.Switch
+                        contentDescription = copy.keySoundSwitchDescription
+                        if (!enabled) disabled()
+                        onClick {
+                            if (enabled) onSoundOn(!soundOn)
+                            true
+                        }
+                    }
+                    .onFocusChanged {
+                        switchFocused = it.isFocused
+                        if (!switchFocused) switchArmed = null
+                    }
+                    .onKeyEvent { event ->
+                        if (!enabled || !switchFocused) return@onKeyEvent false
+                        when (event.key) {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                    switchArmed = event.key
+                                } else if (event.type == KeyEventType.KeyUp && switchArmed == event.key) {
+                                    switchArmed = null
+                                    if (!event.nativeKeyEvent.isCanceled) onSoundOn(!soundOn)
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusable(enabled = enabled),
+            ) {
+                OpenLessSwitch(
+                    checked = soundOn,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { contentDescription = copy.keySoundSwitchDescription },
+                    onCheckedChange = onSoundOn,
+                )
+            }
         }
         // The volume tier folds away with the sound switch; the retained value reappears unchanged.
         if (soundOn) {
