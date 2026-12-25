@@ -1,41 +1,46 @@
 package com.openless.app.mainui.compose.secondary.translation
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
-
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.round
+import com.openless.app.mainui.compose.designsystem.MenuAction
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.OpenLessCornerMenu
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessOverlay
+import com.openless.app.mainui.compose.designsystem.OpenLessOverlayPage
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessSwipeRow
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 
 object TranslationSemantics {
@@ -59,73 +64,82 @@ fun TranslationScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(tokens.colors.canvas)
-            .testTag(TranslationSemantics.ROOT),
+    var anchor by remember { mutableStateOf<IntOffset?>(null) }
+    OpenLessOverlayPage(
+        kind = if (state.menuOpen) OpenLessOverlay.Menu else OpenLessOverlay.None,
+        modifier = Modifier.background(tokens.colors.canvas),
+        floating = {
+            if (anchor != null) {
+                TranslationOutputMenu(
+                    anchor = anchor,
+                    options = state.menuOptions,
+                    selectedId = state.defaultOutputLanguageId,
+                    onIntent = onIntent,
+                )
+            }
+        },
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.page),
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag(TranslationSemantics.ROOT),
         ) {
-            BasicText(
-                "Translation",
-                modifier = Modifier
-                    .padding(top = tokens.spacing.page)
-                    .testTag(TranslationSemantics.TITLE)
-                    .semantics { heading() },
-                style = tokens.typography.largeTitle,
-            )
-            TranslationOutputSelector(
-                state = state,
-                onIntent = onIntent,
-            )
-            if (state.emptyGuidanceVisible) {
-                TranslationEmpty(onAdd = { onIntent(TranslationIntent.RequestAddLanguage) })
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag(TranslationSemantics.LIST),
-                    verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-                    contentPadding = PaddingValues(bottom = (TranslationRouteContract.SEARCH_CLEARANCE_DP + 24).dp),
-                ) {
-                    items(state.visibleLanguages, key = { it.id }) { language ->
-                        TranslationLanguageRow(
-                            language = language,
-                            swipe = state.swipe,
-                            busy = state.pendingDeleteLanguageId == language.id,
-                            onIntent = onIntent,
-                        )
-                    }
-                    if (state.visibleLanguages.isEmpty()) item {
-                        BasicText("No target languages match this search.", style = tokens.typography.body)
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                BasicText(
+                    "Translation",
+                    modifier = Modifier
+                        .padding(top = tokens.spacing.page)
+                        .testTag(TranslationSemantics.TITLE)
+                        .semantics { heading() },
+                    style = tokens.typography.largeTitle,
+                )
+                TranslationOutputSelector(
+                    state = state,
+                    onIntent = onIntent,
+                    onAnchor = { anchor = it },
+                )
+                if (state.emptyGuidanceVisible) {
+                    TranslationEmpty(onAdd = { onIntent(TranslationIntent.RequestAddLanguage) })
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth().testTag(TranslationSemantics.LIST),
+                        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                    ) {
+                        items(state.visibleLanguages, key = { it.id }) { language ->
+                            TranslationLanguageRow(
+                                language = language,
+                                swipe = state.swipe,
+                                busy = state.pendingDeleteLanguageId == language.id,
+                                onIntent = onIntent,
+                            )
+                        }
+                        if (state.visibleLanguages.isEmpty()) {
+                            item {
+                                BasicText("No target languages match this search.", style = tokens.typography.body)
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.height(TranslationRouteContract.SEARCH_CLEARANCE_DP.dp))
             }
-            Spacer(Modifier.height(TranslationRouteContract.SEARCH_CLEARANCE_DP.dp))
-        }
-        OpenLessGlassSurface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = tokens.spacing.page, vertical = 12.dp)
-                .zIndex(2f)
-                .testTag(TranslationSemantics.SEARCH),
-            contentDescription = "Target language search",
-        ) {
-            OpenLessSearchField(
-                query = state.query,
-                onQueryChange = { onIntent(TranslationIntent.SearchChanged(it)) },
-                placeholder = "Search target languages…",
-                contentDescription = "Search target languages",
-            )
-        }
-        if (state.menuOpen) {
-            TranslationOutputMenu(
-                options = state.menuOptions,
-                selectedId = state.defaultOutputLanguageId,
-                onSelect = { onIntent(TranslationIntent.SelectDefaultOutput(it)) },
-            )
+            OpenLessGlassSurface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = tokens.spacing.page, vertical = 12.dp)
+                    .testTag(TranslationSemantics.SEARCH),
+                contentDescription = "Target language search",
+            ) {
+                OpenLessSearchField(
+                    query = state.query,
+                    onQueryChange = { onIntent(TranslationIntent.SearchChanged(it)) },
+                    placeholder = "Search target languages…",
+                    contentDescription = "Search target languages",
+                )
+            }
         }
     }
 }
@@ -134,6 +148,7 @@ fun TranslationScreen(
 private fun TranslationOutputSelector(
     state: TranslationState,
     onIntent: (TranslationIntent) -> Unit,
+    onAnchor: (IntOffset) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     val selected = state.languages.firstOrNull { it.id == state.defaultOutputLanguageId }
@@ -158,38 +173,53 @@ private fun TranslationOutputSelector(
                 state = OpenLessComponentState(contentDescription = "Choose default output language"),
                 onClick = { onIntent(TranslationIntent.ToggleOutputMenu) },
             )
+            Spacer(
+                Modifier
+                    .size(tokens.spacing.touchTarget)
+                    .onGloballyPositioned { onAnchor(it.positionInRoot().round()) },
+            )
         }
     }
 }
 
 @Composable
-private fun BoxScope.TranslationOutputMenu(
+private fun TranslationOutputMenu(
+    anchor: IntOffset,
     options: List<TranslationLanguage>,
     selectedId: String?,
-    onSelect: (String) -> Unit,
+    onIntent: (TranslationIntent) -> Unit,
 ) {
-    val tokens = OpenLessTheme.tokens
-    OpenLessGlassSurface(
-        modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(top = 132.dp, end = tokens.spacing.page)
-            .zIndex(5f)
+    Box(
+        Modifier
+            .fillMaxSize()
             .testTag(TranslationSemantics.OUTPUT_MENU),
-        contentDescription = "Default output language menu",
+        contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            options.forEach { language ->
-                OpenLessSemanticButton(
-                    label = language.name,
-                    state = OpenLessComponentState(
-                        selected = language.id == selectedId,
-                        contentDescription = "Select ${language.name} as default output language",
-                    ),
-                    onClick = { onSelect(language.id) },
-                )
-            }
-            if (options.isEmpty()) BasicText("Add a target language first.", style = tokens.typography.subhead)
-        }
+        OpenLessCornerMenu(
+            anchor = anchor,
+            label = "Default output language",
+            expanded = true,
+            enabled = options.isNotEmpty(),
+            actions = if (options.isEmpty()) {
+                listOf(MenuAction("Add a target language first.", enabled = false))
+            } else {
+                options.map { language ->
+                    MenuAction(
+                        label = language.name,
+                        enabled = true,
+                        checked = language.id == selectedId,
+                    )
+                }
+            },
+            onExpandedChange = { open ->
+                if (!open) onIntent(TranslationIntent.ToggleOutputMenu)
+            },
+            onChoice = { index ->
+                options.getOrNull(index)?.let { language ->
+                    onIntent(TranslationIntent.SelectDefaultOutput(language.id))
+                }
+            },
+        )
     }
 }
 
@@ -200,65 +230,32 @@ private fun TranslationLanguageRow(
     busy: Boolean,
     onIntent: (TranslationIntent) -> Unit,
 ) {
-    val tokens = OpenLessTheme.tokens
     val active = when (swipe) {
         is TranslationSwipeState.Dragging -> swipe.languageId == language.id
         is TranslationSwipeState.Open -> swipe.languageId == language.id
         TranslationSwipeState.Idle -> false
     }
-    val deleteActionOpen = swipe is TranslationSwipeState.Open && swipe.languageId == language.id
-    val offset = when (swipe) {
-        is TranslationSwipeState.Dragging -> if (swipe.languageId == language.id) swipe.offsetPx else 0f
-        is TranslationSwipeState.Open -> if (swipe.languageId == language.id) -TRANSLATION_SWIPE_DELETE_THRESHOLD_PX else 0f
-        TranslationSwipeState.Idle -> 0f
-    }
-    val animatedOffset = animateFloatAsState(offset, tween(if (active) tokens.motion.controlMillis else 0), label = "translation-swipe-${language.id}").value
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(tokens.colors.error, RoundedCornerShape(12.dp)),
-    ) {
-        OpenLessSemanticButton(
-            label = "Delete",
-            state = OpenLessComponentState(
-                enabled = deleteActionOpen && !busy,
-                busy = busy,
-                contentDescription = "Delete ${language.name}",
-            ),
-            modifier = Modifier.align(Alignment.CenterEnd).testTag(TranslationSemantics.delete(language.id)),
-            onClick = { onIntent(TranslationIntent.DeleteLanguage(language.id)) },
-        )
-        OpenLessGlassSurface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { translationX = animatedOffset }
-                .pointerInput(language.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { onIntent(TranslationIntent.StartSwipe(language.id)) },
-                        onDragCancel = { onIntent(TranslationIntent.CancelSwipe(language.id)) },
-                        onDragEnd = { onIntent(TranslationIntent.CommitSwipe(language.id)) },
-                        onHorizontalDrag = { _, dragAmount ->
-                            onIntent(TranslationIntent.UpdateSwipe(language.id, dragAmount))
-                        },
-                    )
-                }
-                .testTag(TranslationSemantics.language(language.id))
-                .semantics {
-                    contentDescription = "${language.name} ${language.nativeName}".trim()
-                    stateDescription = if (active) "Delete actions revealed" else "Target language"
-                }
-                .padding(tokens.spacing.card),
-            contentDescription = language.name,
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    BasicText(language.name, style = tokens.typography.headline)
-                    if (language.nativeName.isNotBlank()) BasicText(language.nativeName, style = tokens.typography.subhead)
-                }
-                BasicText("↔", style = tokens.typography.headline)
-            }
-        }
-    }
+    OpenLessSwipeRow(
+        title = language.name,
+        rowId = language.id,
+        subtitle = language.nativeName.ifBlank { null },
+        enabled = true,
+        deleteEnabled = !busy,
+        semanticsModifier = Modifier
+            .testTag(TranslationSemantics.language(language.id))
+            .semantics {
+                contentDescription = "${language.name} ${language.nativeName}".trim()
+                stateDescription = if (active) "Delete actions revealed" else "Target language"
+            },
+        onDelete = {
+            // The pinned fork owns the reveal gesture; drive the existing reducer row through its
+            // public open transition before the typed delete effect so the open-row guard holds.
+            onIntent(TranslationIntent.StartSwipe(language.id))
+            onIntent(TranslationIntent.UpdateSwipe(language.id, -100f))
+            onIntent(TranslationIntent.CommitSwipe(language.id))
+            onIntent(TranslationIntent.DeleteLanguage(language.id))
+        },
+    )
 }
 
 @Composable

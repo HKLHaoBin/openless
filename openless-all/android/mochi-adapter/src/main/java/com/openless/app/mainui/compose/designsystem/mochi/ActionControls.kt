@@ -55,12 +55,16 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.haptic.MochiHapticScope
 import ui.feice.mochi.haptic.MochiHapticSpec
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.MochiSwipeAction
+import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.MochiHapticProfile
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -700,6 +704,52 @@ fun OpenLessListActionRow(
             colors = MochiListDefaults.colors(),
             leadingStyle = MochiListLeadingStyle.Symbol,
         )
+    }
+}
+
+/**
+ * OpenLess-owned boundary over the pinned fork's real swipe row. The fork owns the drag
+ * gesture, snap state machine and one-open-row grouping; this adapter only resolves the
+ * destructive delete action's colors and glyph. No second pointer/click handler is installed.
+ */
+@Composable
+fun OpenLessSwipeRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    deleteEnabled: Boolean = true,
+    semanticsModifier: Modifier = Modifier,
+    onDelete: (() -> Unit)? = null,
+) {
+    val scheme = MochiTheme.colorScheme
+    val action = if (deleteEnabled && onDelete != null) {
+        MochiSwipeAction(
+            label = "Delete",
+            color = scheme.error,
+            contentColor = scheme.onError,
+            removesRow = false,
+            icon = { tint ->
+                MochiLucideIcon(name = "trash", tint = tint, size = 18.dp, contentDescription = null)
+            },
+            onClick = onDelete,
+        )
+    } else {
+        null
+    }
+    key(rowId) {
+        MochiSwipeRow(
+            actions = listOfNotNull(action),
+            modifier = modifier.then(semanticsModifier),
+            hapticProfile = MochiHapticProfile.Inherit,
+        ) {
+            OpenLessListRow(
+                title = title,
+                subtitle = subtitle,
+                enabled = enabled,
+            )
+        }
     }
 }
 

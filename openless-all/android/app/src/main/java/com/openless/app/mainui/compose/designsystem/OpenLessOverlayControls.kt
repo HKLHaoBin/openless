@@ -35,7 +35,12 @@ internal fun OpenLessSheet(kind: OpenLessOverlay, busy: Boolean, onDismiss: () -
     }
 }
 
-internal data class MenuAction(val label: String, val enabled: Boolean, val destructive: Boolean = false)
+internal data class MenuAction(
+    val label: String,
+    val enabled: Boolean,
+    val destructive: Boolean = false,
+    val checked: Boolean = false,
+)
 
 /** The measured toolbar slot is in root (physical) coordinates. The menu itself is never a list child. */
 @Composable
@@ -88,7 +93,7 @@ internal fun OpenLessCornerMenu(
             true
         }.actionTarget(state, label, t.shapes.pill, ::activate)
     OverlayDropdown(
-        expanded, enabled, actions.map { OverlayChoice(it.label, it.enabled, it.destructive) }, cursor,
+        expanded, enabled, actions.map { OverlayChoice(it.label, it.enabled, it.destructive, it.checked) }, cursor,
         t.colors.surfaceElevated, t.colors.contentPrimary, t.colors.error, 224.dp, button,
         onExpandedChange = ::change,
         onChoice = ::choose,
