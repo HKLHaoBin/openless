@@ -259,14 +259,14 @@ class MochiSourceAdapterContractTest {
         fun File.source() = readText().replace("\r\n", "\n")
         val fork = adapter.resolve("OverlayControls.kt").source()
         fork.requireParts("MochiSheet(\n        state = state", "MochiDropdown(\n        expanded = expanded",
-            "MochiToastHost(state = host, modifier = modifier)", "durationMillis = 2200L, onClick = null",
+            "MochiToastHost(state = host, modifier = modifier)", "host.showPassive(title = title, durationMillis = 2200L)",
             "if (choices.any { !it.enabled })", "enabled = enabled && item.enabled", "MochiConfirmationDialogBox(")
         val disabled = fork.substringAfter("MochiConfirmationDialogBox(").substringBefore(") { button() }")
         assertFalse(disabled.contains("menuWidth")) // Only the normal dropdown accepts this argument.
         assertFalse(fork.contains(".itemEnabled ="))
         val controls = design.resolve("OpenLessOverlayControls.kt").source()
         controls.requireParts("OverlayDropdown(", "OverlaySheet(", "OverlayToast(", "index !in available",
-            "!chosen && open != expanded", "if (currentEvent === event) expire()", "56.dp - 8.dp")
+            "!chosen && open != expanded", "if (currentEvent === event) expire()", "56.dp - 8.dp", "if (onUndo == null)")
         val portal = design.resolve("OpenLessPortal.kt").source()
         portal.requireParts("owners.lastOrNull()", "onDispose { host?.detach(slot) }", "host.isTop(slot)")
         OpenLessOverlay.entries.forEach { assertEquals(it == OpenLessOverlay.Configuration, it.recessesPage) }

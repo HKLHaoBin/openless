@@ -109,14 +109,20 @@ fun OverlayDropdown(
     ) { button() }
 }
 
-/** One host, replaced by event identity. The product owns the deadline and the -8dp entry. */
+/**
+ * One host, replaced by event identity. The product owns the deadline and the -8dp entry.
+ *
+ * Passive notices use the fork's showPassive: no pointer handler is mounted, so taps
+ * and scrolls beginning beneath the capsule pass through to the controls below
+ * (TOAST-01 nonblocking). The caller owns expiry via onExpired; the host's own
+ * passive timer is a backstop only.
+ */
 @Composable
 fun OverlayToast(event: Any?, title: String, modifier: Modifier) {
     val host = rememberMochiToastState()
-    // Null means dismiss on tap, not pointer pass-through. The pinned host has no passive flag.
     LaunchedEffect(event) {
         if (event == null) host.dismiss()
-        else host.show(title = title, durationMillis = 2200L, onClick = null)
+        else host.showPassive(title = title, durationMillis = 2200L)
     }
     // Disable the fork's fly-in from above the status bar; its built-in 8dp margin is retained.
     CompositionLocalProvider(LocalMochiReduceMotion provides true) {

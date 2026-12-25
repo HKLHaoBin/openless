@@ -139,12 +139,17 @@ internal fun OpenLessTopNotice(
         alpha = p.coerceIn(0f, 1f)
         translationY = (p - 1f) * 8.dp.toPx()
     }
-    // MochiToastHost adds 8dp after consumed status insets. Never attach a whole-capsule Undo callback.
-    OverlayToast(event.takeIf { onUndo == null }, message,
-        inset.padding(top = 56.dp - 8.dp).then(enter).clearAndSetSemantics {
-            contentDescription = message
-            liveRegion = LiveRegionMode.Polite
-        })
+    // No-Undo notices are passive: the fork mounts no gesture handler, so touches
+    // pass through (TOAST-01). The host applies its own 56dp passive margin inside
+    // the status-bar inset; the -8dp/+56dp compensation below stays for the
+    // self-drawn Undo row, whose capsule must sit at the same height.
+    if (onUndo == null) {
+        OverlayToast(event, message,
+            inset.then(enter).clearAndSetSemantics {
+                contentDescription = message
+                liveRegion = LiveRegionMode.Polite
+            })
+    }
     if (event != null && onUndo != null) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Row(inset.padding(top = 56.dp).padding(horizontal = t.spacing.page).then(enter)
