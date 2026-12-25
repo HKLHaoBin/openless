@@ -1,11 +1,11 @@
 package com.openless.app.mainui.compose.secondary.market
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 
+import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessMarketDownloadButton
+import com.openless.app.mainui.compose.designsystem.OpenLessMarketDownloadState
+import com.openless.app.mainui.compose.designsystem.OpenLessMarketPullRefresh
+import com.openless.app.mainui.compose.designsystem.OpenLessMarketSkeleton
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
@@ -92,31 +96,16 @@ fun StyleMarketScreen(
                 )
             }
             when (val content = state.content) {
-                StyleMarketContent.Loading -> MarketLoading(motionMillis)
+                StyleMarketContent.Loading -> MarketLoading()
                 is StyleMarketContent.Error -> MarketError(content.message) {
                     onIntent(StyleMarketIntent.Retry)
                 }
                 is StyleMarketContent.Empty -> MarketEmpty()
-                is StyleMarketContent.Ready -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag(StyleMarketSemantics.LIST),
-                        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-                        contentPadding = PaddingValues(bottom = (StyleMarketRouteContract.SEARCH_CLEARANCE_DP + 24).dp),
-                    ) {
-                        items(visibleItems, key = { it.id }) { item ->
-                            StyleMarketCard(
-                                item = item,
-                                busy = state.pendingInstallStyleId == item.id,
-                                onOpen = { onIntent(StyleMarketIntent.OpenDetail(item.id)) },
-                                onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
-                            )
-                        }
-                        if (visibleItems.isEmpty()) item { MarketFilteredEmpty() }
-                    }
-                }
+                is StyleMarketContent.Ready -> MarketCatalog(
+                    state = state,
+                    visibleItems = visibleItems,
+                    onIntent = onIntent,
+                )
             }
             Spacer(Modifier.height(StyleMarketRouteContract.SEARCH_CLEARANCE_DP.dp))
         }
@@ -172,6 +161,49 @@ fun StyleMarketScreen(
 }
 
 @Composable
+private fun MarketCatalog(
+    state: StyleMarketState,
+    visibleItems: List<StyleMarketItem>,
+    onIntent: (StyleMarketIntent) -> Unit,
+) {
+    val tokens = OpenLessTheme.tokens
+    val listState = rememberLazyListState()
+    OpenLessMarketPullRefresh(
+        listState = listState,
+        onRefresh = { onIntent(StyleMarketIntent.Refresh) },
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .testTag(StyleMarketSemantics.LIST),
+    ) { holdModifier, overscroll ->
+        LazyColumn(
+            modifier = holdModifier.fillMaxWidth(),
+            state = listState,
+            overscrollEffect = overscroll,
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            contentPadding = PaddingValues(bottom = (StyleMarketRouteContract.SEARCH_CLEARANCE_DP + 24).dp),
+        ) {
+            items(visibleItems, key = { it.id }) { item ->
+                StyleMarketCard(
+                    item = item,
+                    busy = state.pendingInstallStyleId == item.id,
+                    onOpen = { onIntent(StyleMarketIntent.OpenDetail(item.id)) },
+                    onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
+                )
+            }
+            if (visibleItems.isEmpty()) item { MarketFilteredEmpty() }
+        }
+    }
+}
+
+@Composable
+private fun downloadState(item: StyleMarketItem, busy: Boolean): OpenLessMarketDownloadState = when {
+    item.installed -> OpenLessMarketDownloadState.Done
+    busy -> OpenLessMarketDownloadState.Waiting
+    else -> OpenLessMarketDownloadState.Idle
+}
+
+@Composable
 private fun StyleMarketCard(
     item: StyleMarketItem,
     busy: Boolean,
@@ -196,23 +228,27 @@ private fun StyleMarketCard(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 BasicText(item.name, style = tokens.typography.headline)
+                if (item.author.isNotBlank()) {
+                    BasicText(item.author, style = tokens.typography.caption)
+                }
                 BasicText(item.description, style = tokens.typography.subhead)
-                BasicText("${item.downloads} downloads", style = tokens.typography.caption)
+                BasicText(
+                    "${item.downloads} downloads · ${item.likes} likes",
+                    style = tokens.typography.caption,
+                )
             }
             OpenLessSemanticButton(
                 label = "Details",
                 state = OpenLessComponentState(contentDescription = "Open ${item.name} details"),
                 onClick = onOpen,
             )
-            OpenLessSemanticButton(
-                label = if (item.installed) "Installed" else "Install",
-                state = OpenLessComponentState(
-                    enabled = !item.installed,
-                    busy = busy,
-                    contentDescription = if (item.installed) "${item.name} installed" else "Install ${item.name}",
-                ),
-                modifier = Modifier.testTag(StyleMarketSemantics.install(item.id)),
+            OpenLessMarketDownloadButton(
+                state = downloadState(item, busy),
+                label = "Install",
+                doneLabel = "Installed",
+                enabled = !item.installed,
                 onClick = onInstall,
+                modifier = Modifier.testTag(StyleMarketSemantics.install(item.id)),
             )
         }
     }
@@ -246,33 +282,76 @@ private fun StyleMarketDetail(
                     onClick = onClose,
                 )
             }
+            if (item.author.isNotBlank()) {
+                MarketMetadataRow("Author", item.author)
+            }
             BasicText(item.description, style = tokens.typography.body)
-            OpenLessSemanticButton(
-                label = if (item.installed) "Installed" else "Install",
-                state = OpenLessComponentState(
-                    enabled = !item.installed,
-                    busy = busy,
-                    contentDescription = "Install ${item.name}",
-                ),
-                modifier = Modifier.testTag(StyleMarketSemantics.DETAIL_INSTALL),
+            MarketMetadataRow("Downloads", item.downloads.toString())
+            MarketMetadataRow("Likes", item.likes.toString())
+            MarketPromptRow(item.prompt)
+            OpenLessMarketDownloadButton(
+                state = downloadState(item, busy),
+                label = "Install",
+                doneLabel = "Installed",
+                enabled = !item.installed,
                 onClick = onInstall,
+                modifier = Modifier.testTag(StyleMarketSemantics.DETAIL_INSTALL),
             )
         }
     }
 }
 
 @Composable
-private fun MarketLoading(motionMillis: Int) {
+private fun MarketMetadataRow(label: String, value: String) {
     val tokens = OpenLessTheme.tokens
-    val alpha = animateFloatAsState(1f, tween(motionMillis), label = "market-loading").value
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(label, style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary))
+        BasicText(value, style = tokens.typography.body)
+    }
+}
+
+@Composable
+private fun MarketPromptRow(prompt: String) {
+    val tokens = OpenLessTheme.tokens
     BasicText(
-        "Loading styles…",
-        modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
-            .testTag(StyleMarketSemantics.LIST)
-            .semantics { contentDescription = "Loading style market" },
+        prompt.ifBlank { "Prompt unavailable in market catalog." },
         style = tokens.typography.body,
     )
+}
+
+@Composable
+private fun MarketLoading() {
+    val tokens = OpenLessTheme.tokens
+    OpenLessMarketSkeleton(
+        loading = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(StyleMarketSemantics.LIST)
+            .semantics { contentDescription = "Loading style market" },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
+            repeat(6) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(tokens.spacing.card),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        BasicText("Style name", style = tokens.typography.headline)
+                        BasicText("Style description", style = tokens.typography.subhead)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
