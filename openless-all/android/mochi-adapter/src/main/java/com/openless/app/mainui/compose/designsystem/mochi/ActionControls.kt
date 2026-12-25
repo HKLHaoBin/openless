@@ -756,6 +756,7 @@ fun OpenLessTextField(
     supportingText: String? = null,
     maxLength: Int = 20,
     textStyle: TextStyle,
+    onTextTransition: ((String) -> Unit)? = null,
 ) {
     MochiTextField(
         value = value,
@@ -769,5 +770,6 @@ fun OpenLessTextField(
         maxLength = maxLength,
         clearButton = false,
         textStyle = textStyle,
+        onTextTransition = onTextTransition,
     )
 }

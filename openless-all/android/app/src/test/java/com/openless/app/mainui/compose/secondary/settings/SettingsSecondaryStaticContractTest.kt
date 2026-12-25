@@ -24,7 +24,7 @@ class SettingsSecondaryStaticContractTest {
         assertEquals(32, contract.sheetCornerRadiusDp)
         assertTrue(contract.sheetMasksUnderlyingPage)
         assertFalse(contract.toastBlocksPointerInput)
-        assertTrue(OpenLessMochiAdapter.PINNED_SOURCE_REVISION == "50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0")
+        assertTrue(OpenLessMochiAdapter.PINNED_SOURCE_REVISION == "944f888b2a0567a5ad758286e6c94992fd98a67f")
     }
 
     @Test

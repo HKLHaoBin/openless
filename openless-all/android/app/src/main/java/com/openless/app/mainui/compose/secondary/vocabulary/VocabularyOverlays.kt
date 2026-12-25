@@ -147,7 +147,11 @@ private fun AddSheet(state: VocabularySecondaryState, enabled: Boolean, send: (V
                     if (state.duplicate) error(VocabularyNotice.Duplicate.label)
                 }, placeholder = "中文或英文 / Chinese or English", enabled = enabled,
                 error = validation, supportingText = validation, maxLength = WordLimit,
-                textStyle = t.typography.body)
+                textStyle = t.typography.body,
+                // Gate-suppressed transitions (IME composition over limit truncating
+                // back) still changed the internal text; fold them into the same
+                // draft edit so Submit can never observe a stale value.
+                onTextTransition = { send(VocabularyAction.Edit(it)) })
             BasicText("字数 / Characters: ${state.draft.length}/$WordLimit", style = t.typography.caption)
         }
         BasicText(validation.orEmpty(), Modifier.heightIn(min = 16.dp), style = t.typography.footnote.copy(color = t.colors.error))

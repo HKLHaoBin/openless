@@ -3,8 +3,8 @@
 This describes only the earlier local subset, not the separately linked #45
 modules in [README](README.md). The subset is not proof of library adoption.
 
-Verified HKLHaoBin/mochi-compose commit `50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0`,
-tree `8dab111f9a880a8a9f990666bfe381f60dc812aa`. Git blob IDs and repo-relative paths:
+Verified HKLHaoBin/mochi-compose commit `944f888b2a0567a5ad758286e6c94992fd98a67f`,
+tree `05fa02ab44acb66598217fccd023fee1420f8aa7`. Git blob IDs and repo-relative paths:
 
 ```text
 25ee6810336be2bab00d489fed078b41e8ddfd10  mochi-compose/src/main/java/ui/feice/mochi/basic/Text.kt
@@ -13,6 +13,7 @@ b26c3566be26acdefbd373984537e714bd6406fd  mochi-compose/src/main/java/ui/feice/m
 74701a0cfea4dab805f97abeda0948f212c86882  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiSearchBar.kt
 51ac41bf754c73f231b1fc337034f72af1c691aa  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiFloatingActionButton.kt
 c03c83a9242abe8fa4d5e97ac4972eeb0579fd55  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiSegmentedControl.kt
+8e4f734adad4edd924999ada3761af05ed8e3097  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiTextField.kt
 d645695673349e3947e8e5ae42332d0ac3164cd7  LICENSE
 8cf11c18d23a7e141496352b5d1efcb152d258cc  THIRD_PARTY_NOTICES.md
 ```
