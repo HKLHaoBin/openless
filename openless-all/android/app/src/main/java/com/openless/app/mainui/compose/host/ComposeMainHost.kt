@@ -463,6 +463,10 @@ class ComposeMainHost(
                 }
             }
             is ComposeHostIntent.Overview -> {
+                if (intent.value == OverviewIntent.RetryStartup) {
+                    if (started && state.canRetryHomeStartup) dispatch(ComposeHostIntent.Retry)
+                    return
+                }
                 onOverviewIntent(intent.value)
                 if (intent.value == OverviewIntent.OpenHistory) {
                     openHistorySecondary(HistorySecondaryEntry.STATISTIC_CARD)

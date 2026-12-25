@@ -172,16 +172,25 @@ class HomeRouteContractTest {
             "overviewStatisticsState(state)",
             "onIntent(OverviewIntent.OpenHistory)",
             "onShortcut(OverviewShortcutDestination.Installation)",
+            "HomeShortcutGrid(onShortcut, shortcutOwner)",
+            "onAction = key(shortcutOwner) { rememberFirstUseAction(onShortcut) }",
             "OpenLessStatisticsCard(",
             "OpenLessHomeShortcutCard(",
             "OpenLessEmptyState(",
             "OverviewShortcutDestination.entries.chunked(2)",
             "HomeRouteSemantics.shortcut(destination)",
         ).forEach { assertTrue("HomeRoute is missing $it", route.contains(it)) }
+        // Neither binding may satisfy the other one's foreground ownership contract.
+        val empty = route.substringAfter("OverviewStatisticsState.FirstUse ->").substringBefore("is OverviewStatisticsState.Loaded")
+        val shortcut = route.substringAfter("OpenLessHomeShortcutCard(").substringBefore("onClick = { onShortcut(destination) }")
+        assertTrue(empty.contains("actionKey = shortcutOwner"))
+        assertTrue(shortcut.contains("actionKey = shortcutOwner"))
 
         val shell = root.resolve("host/ComposeMochiShell.kt").readText()
         assertFalse(shell.contains("OverviewShortcuts("))
-        assertTrue(shell.contains("onShortcut = { destination -> openSettings(settingsEntryForShortcut(destination)) }"))
+        val home = shell.substringAfter("PrimaryRouteId.HOME -> key(").substringBefore("PrimaryRouteId.HISTORY -> key(")
+        assertTrue(home.contains("onShortcut = rememberHomeShortcut(state, primary, preferencesState)"))
+        assertTrue(shell.contains("slot.value = settingsEntryForShortcut(destination)"))
 
         val links = root.resolve("assembly/SettingsLinks.kt").readText()
         assertTrue(links.contains("fun settingsEntryForShortcut(destination: OverviewShortcutDestination): SettingsEntry"))
@@ -205,9 +214,38 @@ class HomeRouteContractTest {
         val samples = listOf("12,480", "184", "42")
         samples.forEach { sample ->
             sources.forEach { (path, source) ->
-                assertFalse("$path contains wireframe sample $sample", source.contains(sample))
+                assertFalse("$path contains wireframe sample $sample", containsWireframeSample(source, sample))
             }
         }
+    }
+
+    private fun containsWireframeSample(source: String, sample: String): Boolean {
+        // Keep raw and escaped string literals intact, even when their text looks like a float.
+        val quoted = """("{3}[\s\S]*?"{3}|"(?:[^"\\\r\n]++|\\.)*")"""
+        val fraction = """(?<![\w.])0?\.\d+[fF]\b"""
+        val searchable = Regex("$quoted|$fraction").replace(source) { match ->
+            match.groups[1]?.value ?: " "
+        }
+        return searchable.contains(sample)
+    }
+
+    @Test fun sampleGuardAllowsFractionalMotionCoefficients() {
+        assertFalse(containsWireframeSample("floatArrayOf(0f, .42f, .92f, 1f)", "42"))
+        assertFalse(containsWireframeSample("val weight = 0.42f", "42"))
+    }
+
+    @Test fun sampleGuardStillRejectsNumbersAndDisplayTextAlongsideCoefficients() {
+        for (sample in listOf("184", "42")) {
+            assertTrue(containsWireframeSample("val count = $sample", sample))
+            assertTrue(containsWireframeSample("val count = ${sample}L", sample))
+            assertTrue(containsWireframeSample("val label = \"$sample\"", sample))
+            assertTrue(containsWireframeSample("val label = \"${sample}分钟\"", sample))
+        }
+        assertTrue(containsWireframeSample("val label = \"12,480 字\"", "12,480"))
+        assertTrue(containsWireframeSample("val scale = .42f; val minutes = 42L", "42"))
+        assertTrue(containsWireframeSample("val scale = 0.42f; val label = \"42分钟\"", "42"))
+        assertTrue(containsWireframeSample("val label = \".42f\"", "42"))
+        assertTrue(containsWireframeSample("val label = \"\"\"0.42f\"\"\"", "42"))
     }
 
     @Test fun recordingCardResolvesTheSameDesignSystemThemeAsTheRoute() {

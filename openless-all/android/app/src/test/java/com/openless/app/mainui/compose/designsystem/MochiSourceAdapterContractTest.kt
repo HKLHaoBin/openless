@@ -191,6 +191,78 @@ class MochiSourceAdapterContractTest {
     }
 
     @Test
+    fun shellReadsMotionBeforeItsOwnThemeAndPassesTheResultToBothCanvasLayers() {
+        fun String.function(name: String) = replace("\r\n", "\n")
+            .substringAfter("fun $name(", "").substringBefore("\n}")
+        val shell = compose.resolve("host/ComposeMochiShell.kt").readText().function("ComposeMochiShell")
+        shell.requireParts("OpenLessCanvas(\n        appearance = shellAppearance(state.settings, lightCanvas),")
+        val beforeCanvas = shell.substringBefore("OpenLessCanvas(")
+        assertFalse(beforeCanvas.contains("OpenLessTheme(") || beforeCanvas.contains("CompositionLocalProvider("))
+
+        val appearance = compose.resolve("assembly/PrimaryAssembly.kt").readText().function("shellAppearance")
+        appearance.requireParts("val inherited = OpenLessTheme.tokens", "val systemReduced = currentReducedMotion()",
+            "return OpenLessAppearance(", "accessibility = shellAccessibility(inherited, systemReduced),")
+        assertFalse(appearance.contains("ValueAnimator") || appearance.contains("remember") ||
+            appearance.contains("CompositionLocalProvider(") || appearance.contains("OpenLessTheme("))
+
+        val bridge = adapter.resolve("OpenLessMochi.kt").readText()
+        bridge.requireParts("import ui.feice.mochi.anim.mochiReduceMotion",
+            "fun currentMochiReduceMotion(): Boolean = mochiReduceMotion()")
+        api.requireParts("import com.openless.app.mainui.compose.designsystem.mochi.currentMochiReduceMotion",
+            "fun currentReducedMotion(): Boolean = currentMochiReduceMotion()")
+        val canvas = design.resolve("OpenLessCanvas.kt").readText().function("OpenLessCanvas")
+        canvas.requireParts("val tokens = remember(appearance, available) {",
+            "OpenLessMochiAdapter.tokens(appearance, backdropAvailable = available)",
+            "val body = remember(appearance) { OpenLessMochiAdapter.tokens(appearance) }",
+            "OpenLessTheme(tokens)", "LocalOpenLessTokens provides body")
+        api.substringAfter("object OpenLessTheme {", "").function("invoke")
+            .requireParts("MochiRoot(", "reducedMotion = tokens.motion.reduced,")
+        val provider = bridge.function("MochiRoot")
+        provider.requireParts("CompositionLocalProvider(", "LocalMochiReduceMotion provides if (reducedMotion) true else null,")
+        assertFalse(provider.contains("mochiReduceMotion()") || provider.contains("currentMochiReduceMotion()"))
+    }
+
+    @Test
+    fun keyboardSlotObservesMotionAboveItsOwnThemeWithoutRekeyingInput() {
+        val source = root.resolve("app/src/main/java/com/openless/app/ComposeImeControls.kt")
+            .readText().replace("\r\n", "\n")
+        source.requireParts("import com.openless.app.mainui.compose.designsystem.currentReducedMotion",
+            "KeyboardSlot(context, palette.surface == ImePalette.resolve(true).surface)")
+        assertFalse(source.contains("ValueAnimator") || source.contains("designsystem.mochi.") ||
+            source.contains("ui.feice.mochi."))
+
+        val slot = source.substringAfter("private class KeyboardSlot(", "").substringBefore("\n}", "")
+        val attach = slot.substringAfter("override fun onAttachedToWindow() {", "").substringBefore("\n    }", "")
+        val view = attach.substringAfter("val view = ComposeView(context).apply {", "")
+            .substringBefore("\n        }", "")
+        attach.requireParts("addView(view, LayoutParams(")
+        val content = view.substringAfter("\n            setContent {\n", "").substringBefore("\n            }", "")
+        // A nested read would see the slot's own true override and miss recovery from zero.
+        assertEquals(
+            """
+            val ticket = generation
+            val reduced = currentReducedMotion()
+            val tokens = androidx.compose.runtime.remember(reduced) {
+                OpenLessMochiAdapter.tokens(OpenLessAppearance(
+                    dark = dark,
+                    accessibility = OpenLessAccessibilityPreferences(reduceMotion = reduced, flatDark = dark),
+                ), backdropAvailable = false)
+            }
+            OpenLessTheme(tokens) {
+                key(ticket) {
+                    this@KeyboardSlot.content?.let { model ->
+                        OpenLessImeControls(model) {
+                            owner === attachment && generation == ticket && isShown && windowVisibility == VISIBLE
+                        }
+                    }
+                }
+            }
+            """.trimIndent(),
+            content.trimIndent(),
+        )
+    }
+
+    @Test
     fun persistentSceneRecordsOnlyTheBackgroundAndPageBeforeFloatingChrome() {
         val shell = compose.resolve("host/ComposeMochiShell.kt").readText()
         val rootCall = shell.substringAfter("fun ComposeMochiShell(").substringBefore("fun ComposeHostFallbackNotice(")

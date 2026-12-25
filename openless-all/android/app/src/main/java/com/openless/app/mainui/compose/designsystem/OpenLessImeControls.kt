@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.withTimeoutOrNull
@@ -60,6 +61,10 @@ internal fun OpenLessImeControls(model: ImeControlContent, active: () -> Boolean
         is ImeControlContent.Keys -> KeyFaces(model, active)
         is ImeControlContent.Candidates -> CandidateRow(model, active)
         is ImeControlContent.Expanded -> ExpandedChoices(model, active)
+        is ImeControlContent.VoiceCancel -> ImeButton(
+            "ime-typing-voice-cancel", model.label, active, model::cancel, Modifier.fillMaxSize(),
+            enabled = model.enabled, kind = Kind.VoiceCancel,
+        )
         is ImeControlContent.Preedit -> key(model.text) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 val scroll = rememberScrollState()
@@ -103,7 +108,9 @@ private fun KeyFaces(model: ImeControlContent.Keys, active: () -> Boolean) {
                     }
                     val kind = when {
                         spec.action == ImeKeyAction.Enter -> Kind.Return
-                        spec.auxiliary || spec.action == ImeKeyAction.Space -> Kind.Auxiliary
+                        spec.action == ImeKeyAction.Space -> Kind.Space
+                        glyph != null -> Kind.Icon
+                        spec.auxiliary -> Kind.Auxiliary
                         else -> Kind.Letter
                     }
                     ImeButton("ime-key-${spec.id}", face.label, active, { model.activate(spec) },
@@ -199,7 +206,18 @@ private fun Choice(cell: ImeControlContent.Cell, enabled: Boolean, active: () ->
     }
 }
 
-private enum class Kind { Letter, Auxiliary, Return, Mode, Choice, First, Brand }
+private enum class Kind(val fontSize: TextUnit, val fontWeight: FontWeight, val cap: Boolean = false) {
+    Letter(16.5.sp, FontWeight.Normal, cap = true),
+    Space(12.sp, FontWeight.Normal, cap = true),
+    Auxiliary(12.5.sp, FontWeight.Medium, cap = true),
+    Return(12.5.sp, FontWeight.Medium, cap = true),
+    Icon(12.5.sp, FontWeight.Normal, cap = true), // Text fallback while the key glyph loads.
+    Mode(12.5.sp, FontWeight.Normal),
+    Choice(17.sp, FontWeight.Normal),
+    First(17.sp, FontWeight.Bold),
+    Brand(16.sp, FontWeight.Bold),
+    VoiceCancel(15.sp, FontWeight.Normal),
+}
 
 @Composable
 private fun ImeButton(
@@ -221,16 +239,16 @@ private fun ImeButton(
 ) {
     val tokens = OpenLessTheme.tokens
     val colors = tokens.colors
-    val cap = kind == Kind.Letter || kind == Kind.Auxiliary || kind == Kind.Return
     val fill = when {
-        pressed -> colors.surfaceMuted
+        pressed || kind == Kind.VoiceCancel -> colors.surfaceMuted
         kind == Kind.Return -> Color(0xFF007AFF)
         selected || kind == Kind.First -> colors.accentContainer
-        cap -> if (colors.isDark) Color(0xFF3D3D3D) else Color.White
+        kind.cap -> if (colors.isDark) Color(0xFF3D3D3D) else Color.White
         else -> Color.Transparent
     }
     val ink = when {
         !enabled -> colors.disabledContent
+        kind == Kind.VoiceCancel -> colors.error
         pressed -> colors.contentPrimary
         kind == Kind.Return -> Color.White
         selected || kind == Kind.First -> colors.onAccentContainer
@@ -238,7 +256,11 @@ private fun ImeButton(
     }
     val palette = ActionPalette(fill, ink, colors.disabledContainer, colors.disabledContent,
         colors.contentPrimary.copy(alpha = 0.14f), colors.isFlat || tokens.motion.reduced)
-    val radius = if (kind == Kind.Mode) 15.dp else 9.dp
+    val radius = when (kind) {
+        Kind.Mode -> 15.dp
+        Kind.VoiceCancel -> 18.dp
+        else -> 9.dp
+    }
     val fire: () -> Unit = { if (enabled && active()) click() }
     val target = modifier.testTag(tag)
         .actionTarget(OpenLessComponentState(enabled = enabled, selected = selected), description,
@@ -267,16 +289,9 @@ private fun ImeButton(
 
 @Composable
 private fun ImeLabel(label: String, ink: Color, kind: Kind, modifier: Modifier = Modifier) {
-    val size = when (kind) {
-        Kind.Letter -> 16.5.sp
-        Kind.Auxiliary, Kind.Return, Kind.Mode -> 12.5.sp
-        Kind.Brand -> 16.sp
-        else -> 17.sp
-    }
-    val bold = kind == Kind.First || kind == Kind.Brand
     val inset = if (kind == Kind.First || kind == Kind.Choice) 10.dp else 1.dp
-    MochiMeasuredText(label, TextStyle(color = ink, fontSize = size,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal),
+    MochiMeasuredText(label, TextStyle(color = ink, fontSize = kind.fontSize,
+        fontWeight = kind.fontWeight),
         modifier.padding(horizontal = inset).clearAndSetSemantics { })
 }
 

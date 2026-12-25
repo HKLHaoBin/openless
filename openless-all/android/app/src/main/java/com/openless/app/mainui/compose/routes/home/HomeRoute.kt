@@ -12,8 +12,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -70,6 +74,7 @@ fun HomeRoute(
     modifier: Modifier = Modifier,
     reserveDockClearance: Boolean = true,
     languageTag: String? = null,
+    shortcutOwner: Any? = Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     // The preview language chosen in settings owns the empty-state copy; an unset
@@ -93,8 +98,8 @@ fun HomeRoute(
         ) {
             HomePosters()
             HomeAvailability(state, onIntent, chinese)
-            HomeStatistics(state, onIntent, onShortcut, chinese)
-            HomeShortcutGrid(onShortcut, chinese)
+            HomeStatistics(state, onIntent, onShortcut, chinese, shortcutOwner)
+            HomeShortcutGrid(onShortcut, chinese, shortcutOwner)
             if (reserveDockClearance) Spacer(modifier = Modifier.height(tokens.spacing.dockClearance))
         }
     }
@@ -164,6 +169,7 @@ private fun HomeStatistics(
     onIntent: (OverviewIntent) -> Unit,
     onShortcut: (OverviewShortcutDestination) -> Unit,
     chinese: Boolean,
+    shortcutOwner: Any?,
 ) {
     when (val statistics = overviewStatisticsState(state)) {
         OverviewStatisticsState.Loading -> OpenLessStatisticsCard(
@@ -176,7 +182,8 @@ private fun HomeStatistics(
             title = if (chinese) "还没有输入数据" else "No input yet",
             iconName = "chart-column",
             actionLabel = if (chinese) "开始使用" else "Get started",
-            onAction = { onShortcut(OverviewShortcutDestination.Installation) },
+            actionKey = shortcutOwner,
+            onAction = key(shortcutOwner) { rememberFirstUseAction(onShortcut) },
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_EMPTY),
         )
         is OverviewStatisticsState.Loaded -> OpenLessStatisticsCard(
@@ -185,6 +192,14 @@ private fun HomeStatistics(
             modifier = Modifier.testTag(HomeRouteSemantics.STATISTICS_CARD),
         )
     }
+}
+
+// The grid's Installation action remains valid when the empty state disappears.
+@Composable
+internal fun rememberFirstUseAction(onShortcut: (OverviewShortcutDestination) -> Unit): () -> Unit {
+    val current = remember { mutableStateOf(true) }
+    DisposableEffect(current) { onDispose { current.value = false } }
+    return { if (current.value) onShortcut(OverviewShortcutDestination.Installation) }
 }
 
 private fun homeStatisticsColumns(
@@ -248,6 +263,7 @@ private fun HomeStatisticsUnavailable(
 private fun HomeShortcutGrid(
     onShortcut: (OverviewShortcutDestination) -> Unit,
     chinese: Boolean,
+    shortcutOwner: Any?,
 ) {
     val tokens = OpenLessTheme.tokens
     Column(
@@ -269,6 +285,7 @@ private fun HomeShortcutGrid(
             ) {
                 row.forEach { destination ->
                     OpenLessHomeShortcutCard(
+                        actionKey = shortcutOwner,
                         label = homeShortcutLabelLocalized(destination, chinese),
                         icon = { tint -> OpenLessGlyph(homeShortcutIcon(destination), 24.dp, tint) },
                         onClick = { onShortcut(destination) },

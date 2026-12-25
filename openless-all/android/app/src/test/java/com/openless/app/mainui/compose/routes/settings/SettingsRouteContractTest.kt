@@ -2281,10 +2281,10 @@ class SettingsRouteContractTest {
         // The same SettingsSection renders both unfiltered and query-matched rows; rows without an
         // entry owner keep the plain text-row branch, so the cancel/non-operable path is untouched.
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
-        assertTrue(route.contains("val rowEntry = settingsEntryForRowDestination(row.destination)"))
-        assertTrue(route.contains("OpenLessListActionRow("))
-        assertTrue(route.contains("onClick = { openEntry(rowEntry) }"))
-        assertTrue(route.contains("if (rowEntry != null) role = Role.Button"))
+        assertTrue(route.contains("val destination = onDestination"))
+        assertTrue(route.contains("OpenLessNavigationRow("))
+        assertTrue(route.contains("onClick = destination?.let { open -> { open(row.destination) } }"))
+        assertTrue(route.contains("if (destination != null) role = Role.Button"))
     }
 
     @Test
@@ -2327,12 +2327,12 @@ class SettingsRouteContractTest {
         // retained click owner opens the resolved entry for that row; the non-operable rows keep
         // the plain text-row branch.
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
-        assertTrue(route.contains("val rowEntry = settingsEntryForRowDestination(row.destination)"))
-        assertTrue(route.contains("OpenLessListActionRow("))
-        assertTrue(route.contains("rowId = row.id,"))
-        assertTrue(route.contains("onClick = { openEntry(rowEntry) }"))
+        assertTrue(route.contains("val destination = onDestination"))
+        assertTrue(route.contains("OpenLessNavigationRow("))
+        assertTrue(route.contains("key(row.id)"))
+        assertTrue(route.contains("onClick = destination?.let { open -> { open(row.destination) } }"))
         assertTrue(route.contains("testTag(SettingsRouteSemantics.row(row.id))"))
-        assertTrue(route.contains("if (rowEntry != null) role = Role.Button"))
+        assertTrue(route.contains("if (destination != null) role = Role.Button"))
     }
 
     @Test

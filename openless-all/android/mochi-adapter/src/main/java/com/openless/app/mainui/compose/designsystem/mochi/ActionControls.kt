@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -22,6 +23,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -30,6 +32,7 @@ import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -87,7 +90,7 @@ private fun ActionPalette.colors() = MochiButtonColors(
 // consumes even a normal up, so only inspect release eligibility in Initial.
 // Internal (not private) so the adapter's other control owners (FabControls) reuse the
 // same gate instead of growing a second release observer.
-internal class ReleaseGate {
+internal class ReleaseGate(val backTouchSlop: Float? = null) {
     var allowed = true // No pointer: leave the fork's accessibility action available.
 }
 
@@ -98,20 +101,29 @@ internal data class ObserveRelease(val gate: ReleaseGate) : ModifierNodeElement<
 
 internal class ReleaseObserver(var gate: ReleaseGate) : Modifier.Node(), PointerInputModifierNode {
     private var owner: PointerId? = null
+    private var origin = Offset.Zero
     private var yielded = false
 
     override fun interceptOutOfBoundsChildEvents() = true // Include the fork's expanded touch target.
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         if (pass == PointerEventPass.Initial && owner == null) {
-            owner = pointerEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
+            val down = pointerEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: return
+            owner = down.id
+            origin = down.position
         }
         val change = pointerEvent.changes.firstOrNull { it.id == owner } ?: return
         if (pass == PointerEventPass.Initial) {
+            // Back consumes even tiny moves in Main. Latch excursions in Initial instead:
+            // neither reversing nor the page translating under the finger re-arms a tap.
+            val slop = gate.backTouchSlop
+            if (slop != null && (change.isConsumed || pointerEvent.changes.size != 1 ||
+                    (change.position - origin).getDistance() > slop ||
+                    (!change.pressed && pointerEvent.type != PointerEventType.Release))) yielded = true
             gate.allowed = !yielded && change.changedToUp()
         } else if (pass == PointerEventPass.Final) {
             if (!change.pressed) reset()
-            else if (change.previousPressed && change.isConsumed) yielded = true
+            else if (gate.backTouchSlop == null && change.previousPressed && change.isConsumed) yielded = true
         }
     }
 
@@ -122,6 +134,7 @@ internal class ReleaseObserver(var gate: ReleaseGate) : Modifier.Node(), Pointer
 
     private fun reset() {
         owner = null
+        origin = Offset.Zero
         yielded = false
         gate.allowed = true
     }
@@ -195,11 +208,20 @@ fun MochiIconAction(
 /** The fork supplies the localized label, icon and click semantics. The host owns navigation. */
 @Composable
 fun NavigationBackAction(modifier: Modifier, onClick: () -> Unit) {
-    val gate = remember { ReleaseGate() }
-    MochiBackButton(
-        modifier = modifier.then(ObserveRelease(gate)),
-        onClick = { if (gate.allowed) onClick() },
-    )
+    val slop = LocalViewConfiguration.current.touchSlop
+    val gate = remember(slop) { ReleaseGate(backTouchSlop = slop) }
+    val feedback = MochiTheme.feedback
+    MochiHapticScope(MochiHapticSpec.Off) {
+        MochiBackButton(
+            modifier = modifier.then(ObserveRelease(gate)),
+            onClick = {
+                if (gate.allowed) {
+                    feedback.tap()
+                    onClick()
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -551,6 +573,7 @@ fun OpenLessListRow(
     onClick: (() -> Unit)? = null,
     chevron: Boolean = false,
     semanticsModifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     MochiListRow(
         title = title,

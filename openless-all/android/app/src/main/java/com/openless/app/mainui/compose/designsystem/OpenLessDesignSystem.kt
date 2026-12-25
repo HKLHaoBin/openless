@@ -76,6 +76,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSlider as Pinn
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessStepSlider as PinnedOpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch as PinnedOpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessTextField as PinnedOpenLessTextField
+import com.openless.app.mainui.compose.designsystem.mochi.currentMochiReduceMotion
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
 
 /**
@@ -509,6 +510,9 @@ internal val LocalOpenLessTokens = staticCompositionLocalOf { OpenLessMochiAdapt
 
 @Composable
 internal fun currentOpenLessDesignTokens(): OpenLessTokens = LocalOpenLessTokens.current
+
+@Composable
+internal fun currentReducedMotion(): Boolean = currentMochiReduceMotion()
 
 object OpenLessTheme {
     val tokens: OpenLessTokens
