@@ -55,7 +55,12 @@ fun OverlaySheet(
     }
 }
 
-data class OverlayChoice(val title: String, val enabled: Boolean, val destructive: Boolean)
+data class OverlayChoice(
+    val title: String,
+    val enabled: Boolean,
+    val destructive: Boolean,
+    val checked: Boolean = false,
+)
 
 @Composable
 fun OverlayDropdown(
@@ -98,7 +103,7 @@ fun OverlayDropdown(
         return
     }
     val items = remember(choices) {
-        choices.map { MochiItem(label = it.title, destructive = it.destructive, divider = it.destructive) }.toImmutableList()
+        choices.map { MochiItem(label = it.title, destructive = it.destructive, divider = it.destructive, checked = it.checked) }.toImmutableList()
     }
     MochiDropdown(
         expanded = expanded, enabled = enabled, items = items, selectedIndex = highlighted,
