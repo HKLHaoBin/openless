@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState as ButtonState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.foundation.OpenLessComponentState
@@ -96,21 +98,32 @@ fun HistorySecondaryScreen(
                     .testTag(HistorySecondarySemantics.REORDER_LAYER),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.control),
             ) {
-                items(visibleRecords, key = { it.id }) { record ->
-                    HistorySecondaryRecord(
-                        record = record,
-                        selected = record.id in state.selection.selectedIds,
-                        selecting = state.selection.isSelecting,
-                        lifted = record.id == state.liftedRecordId,
-                        onClick = {
-                            if (state.selection.isSelecting) {
-                                onIntent(HistorySecondaryIntent.ToggleSelection(record.id))
-                            } else {
-                                onOpenRecord(record.id)
-                            }
-                        },
-                        onLongClick = { onIntent(HistorySecondaryIntent.LiftRecord(record.id)) },
-                    )
+                val groups = groupHistoryRecords(visibleRecords)
+                items(groups, key = { group -> group.bucket.stableId }) { group ->
+                    OpenLessListSection(
+                        header = group.label,
+                        modifier = Modifier.testTag(
+                            HistorySecondarySemantics.group(group.bucket.stableId),
+                        ),
+                        footer = "${group.count} records",
+                    ) {
+                        group.records.forEach { record ->
+                            HistorySecondaryRecord(
+                                record = record,
+                                selected = record.id in state.selection.selectedIds,
+                                selecting = state.selection.isSelecting,
+                                lifted = record.id == state.liftedRecordId,
+                                onClick = {
+                                    if (state.selection.isSelecting) {
+                                        onIntent(HistorySecondaryIntent.ToggleSelection(record.id))
+                                    } else {
+                                        onOpenRecord(record.id)
+                                    }
+                                },
+                                onLongClick = { onIntent(HistorySecondaryIntent.LiftRecord(record.id)) },
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(HistorySecondaryRouteContract.SEARCH_CLEARANCE_DP.dp))
@@ -124,6 +137,11 @@ fun HistorySecondaryScreen(
                 .testTag(HistorySecondarySemantics.SEARCH),
             contentDescription = "History search",
         ) {
+            // GAP (Issue #59, owner coordination comment 2026-12-25): the pinned fork's
+            // MochiSearchOverlay and MochiSearchBar are not yet adopted behind the
+            // adapter/facade boundary. This screen keeps the existing OpenLessSearchField
+            // presentation seam; do not import or self-draw the fork search component before
+            // that adapter wiring exists.
             OpenLessSearchField(
                 query = state.query,
                 onQueryChange = onQueryChange,
@@ -268,9 +286,23 @@ private fun BoxScope.HistoryMenu(onIntent: (HistorySecondaryIntent) -> Unit) {
             HistoryMenuAction("Select records", HistorySecondarySemantics.SELECT_MODE) {
                 onIntent(HistorySecondaryIntent.EnterSelection)
             }
-            HistoryMenuAction("Close menu", HistorySecondarySemantics.MENU) {
-                onIntent(HistorySecondaryIntent.ToggleMenu)
-            }
+            // Reserved entry for the later date-filter order (#63). It stays non-operable here:
+            // no intent, no host effect, and no edit-page navigation is dispatched from this row.
+            HistoryMenuAction(
+                label = "Filter by date (unavailable)",
+                tag = HistorySecondarySemantics.MENU_FILTER_DATE,
+                enabled = false,
+                unavailableReason = "Date filtering belongs to a later history order",
+            )
+            // Reserved entry for clearing retained history. The history mutation/readback
+            // contract is not closed yet, so the row is a fail-closed placeholder: it issues no
+            // delete command, records no pending mutation, and must not claim persisted state.
+            HistoryMenuAction(
+                label = "Clear history (unavailable)",
+                tag = HistorySecondarySemantics.MENU_CLEAR_HISTORY,
+                enabled = false,
+                unavailableReason = "History mutation and readback contract is not closed",
+            )
         }
     }
 }
@@ -342,11 +374,22 @@ private fun BoxScope.HistoryPeelActions(
 }
 
 @Composable
-private fun HistoryMenuAction(label: String, tag: String, onClick: () -> Unit) {
+private fun HistoryMenuAction(
+    label: String,
+    tag: String,
+    enabled: Boolean = true,
+    unavailableReason: String? = null,
+    onClick: () -> Unit = {},
+) {
     OpenLessSemanticAction(
         label = label,
-        state = OpenLessComponentState(contentDescription = label),
-        modifier = Modifier.testTag(tag),
+        state = OpenLessComponentState(enabled = enabled, contentDescription = label),
+        modifier = Modifier
+            .testTag(tag)
+            .semantics {
+                if (!enabled) disabled()
+                unavailableReason?.let { stateDescription = it }
+            },
         onClick = onClick,
     )
 }
