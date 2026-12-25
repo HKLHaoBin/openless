@@ -573,7 +573,6 @@ fun OpenLessListRow(
     onClick: (() -> Unit)? = null,
     chevron: Boolean = false,
     semanticsModifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
 ) {
     MochiListRow(
         title = title,

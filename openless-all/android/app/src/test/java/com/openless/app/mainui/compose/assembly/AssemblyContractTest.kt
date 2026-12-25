@@ -617,7 +617,7 @@ class AssemblyContractTest {
         assertFalse(secondaryCall.contains("SettingsEntry.Typing"))
         assertTrue(shell.contains("onDestination = { destination ->"))
         assertTrue(shell.contains("in aboutDestinations -> openAbout(destination)"))
-        assertTrue(shell.contains("onShortcut = { destination -> openSettings(settingsEntryForShortcut(destination)) }"))
+        assertTrue(shell.contains("onShortcut = rememberHomeShortcut(state, primary, preferencesState)"))
 
         // SecondarySettings and SettingsLinks pass the return/close callbacks and the
         // preview language tag by name; parse the balanced call argument block instead
