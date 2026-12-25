@@ -58,7 +58,7 @@ class MochiSourceAdapterContractTest {
             assertFalse(implementation.contains("onClick = onClick"))
         }
         assertFalse(actionsSource.contains(".clickable(") || actionsSource.contains(".pointerInput("))
-        val observer = actionsSource.substringAfter("private class ReleaseObserver").substringBefore("@Composable")
+        val observer = actionsSource.substringAfter("internal class ReleaseObserver").substringBefore("@Composable")
         observer.requireParts("PointerEventPass.Initial", "it.id == owner", "!yielded && change.changedToUp()",
             "PointerEventPass.Final", "if (!change.pressed) reset()", "change.previousPressed && change.isConsumed",
             "onCancelPointerInput() = reset()", "owner = null", "gate.allowed = true")
@@ -97,15 +97,24 @@ class MochiSourceAdapterContractTest {
     fun actionsShareOneGuardedClickAndRespectMotionAndSemantics() {
         val actions = api.substringAfter("fun OpenLessSemanticButton(").substringBefore("fun OpenLessGlassSurface(")
         assertFalse(actions.contains(".clickable("))
-        actions.substringAfter("fun OpenLessFloatingActionButton(").requireParts(
-            "BoxScope.()", "content = content", "tokens.spacing.fab", ".mochiAction(state, CircleShape, onClick)",
-            "this.contentDescription = contentDescription",
+        val fab = actions.substringAfter("fun OpenLessFloatingActionButton(")
+        fab.requireParts(
+            "BoxScope.()", "content = content", "tokens.spacing.fab", "MochiFabAction(",
+            "state.enabled && !state.busy", "this.contentDescription = contentDescription",
+            "role = Role.Button", "selected = state.selected",
+            "if (!enabled) disabled()", "ProgressBarRangeInfo.Indeterminate",
         )
-        assertEquals(1, controls.split(".clickable(").size - 1)
-        controls.requireParts("state.enabled && !state.busy", "enabled = enabled", "if (enabled) onClick()",
-            "interactionSource = interactions", "interactions.collectIsPressedAsState()", "pressed.value",
-            "!tokens.motion.reduced", "!tokens.colors.isFlat", "Role.Button", "selected = state.selected",
-            "if (!enabled) disabled()", "ProgressBarRangeInfo.Indeterminate")
+        assertFalse(fab.contains(".mochiAction(") || fab.contains(".clickable("))
+        // The resident FAB no longer owns a Foundation click: mochiAction is gone, so the
+        // only remaining click owner in app controls is none at all.
+        assertEquals(0, controls.split(".clickable(").size - 1)
+        assertFalse(controls.contains("fun Modifier.mochiAction("))
+        val fabImpl = adapter.resolve("FabControls.kt").readText()
+        fabImpl.requireParts(
+            "MochiFloatingActionButton(", "remember { ReleaseGate() }", "modifier.then(ObserveRelease(gate))",
+            "MochiHapticSpec.Off", "if (enabled && gate.allowed)", "enabled = enabled", "size = size",
+        )
+        assertFalse(fabImpl.contains(".clickable(") || fabImpl.contains("detectTapGestures") || fabImpl.contains(".pointerInput("))
         assertFalse(controls.contains("rememberInfiniteTransition"))
     }
 

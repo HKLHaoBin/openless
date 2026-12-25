@@ -79,16 +79,18 @@ private fun ActionPalette.colors() = MochiButtonColors(
 
 // ButtonCore calls the same callback for semantics and touch. Its Main pass
 // consumes even a normal up, so only inspect release eligibility in Initial.
-private class ReleaseGate {
+// Internal (not private) so the adapter's other control owners (FabControls) reuse the
+// same gate instead of growing a second release observer.
+internal class ReleaseGate {
     var allowed = true // No pointer: leave the fork's accessibility action available.
 }
 
-private data class ObserveRelease(val gate: ReleaseGate) : ModifierNodeElement<ReleaseObserver>() {
+internal data class ObserveRelease(val gate: ReleaseGate) : ModifierNodeElement<ReleaseObserver>() {
     override fun create() = ReleaseObserver(gate)
     override fun update(node: ReleaseObserver) { node.gate = gate }
 }
 
-private class ReleaseObserver(var gate: ReleaseGate) : Modifier.Node(), PointerInputModifierNode {
+internal class ReleaseObserver(var gate: ReleaseGate) : Modifier.Node(), PointerInputModifierNode {
     private var owner: PointerId? = null
     private var yielded = false
 

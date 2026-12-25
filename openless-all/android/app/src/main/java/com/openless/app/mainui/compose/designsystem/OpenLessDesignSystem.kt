@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.openless.app.mainui.compose.designsystem.mochi.ActionPalette
 import com.openless.app.mainui.compose.designsystem.mochi.MochiButtonContent
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFabGlyph
+import com.openless.app.mainui.compose.designsystem.mochi.MochiFabAction
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFloatingMaterial
 import com.openless.app.mainui.compose.designsystem.mochi.MochiIconAction
 import com.openless.app.mainui.compose.designsystem.mochi.MochiProgress
@@ -75,7 +76,6 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessStepSlider as 
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch as PinnedOpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessTextField as PinnedOpenLessTextField
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
-import com.openless.app.mainui.compose.designsystem.mochi.mochiAction
 
 /**
  * Product-owned semantic appearance input. It is deliberately independent of
@@ -725,6 +725,11 @@ fun OpenLessFixedGlyph(name: String, size: Dp, tint: Color) {
     PosterGlyph(name, size, tint)
 }
 
+/**
+ * The resident plus button: the fork's real [MochiFabAction] behind this facade.
+ * [state] still owns enabled/selected/busy presentation and the localized label;
+ * press, cancel-slop, hero behavior and the glyph surface belong to the fork button.
+ */
 @Composable
 fun OpenLessFloatingActionButton(
     contentDescription: String,
@@ -734,14 +739,32 @@ fun OpenLessFloatingActionButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    Box(
+    val palette = ActionPalette(
+        fill = tokens.colors.accent,
+        ink = tokens.colors.onAccent,
+        disabledFill = tokens.colors.disabledContainer,
+        disabledInk = tokens.colors.disabledContent,
+        pressed = tokens.colors.accentContainer,
+        flat = tokens.colors.isFlat,
+    )
+    val enabled = state.enabled && !state.busy
+    MochiFabAction(
         modifier = modifier
             .size(tokens.spacing.fab)
-            .mochiAction(state, CircleShape, onClick)
-            .semantics { this.contentDescription = contentDescription },
-        contentAlignment = Alignment.Center,
-        content = content,
-    )
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+                selected = state.selected
+                if (!enabled) disabled()
+                if (state.busy) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+            },
+        palette = palette,
+        enabled = enabled,
+        size = tokens.spacing.fab,
+        onClick = onClick,
+    ) {
+        Box(contentAlignment = Alignment.Center, content = content)
+    }
 }
 
 enum class OpenLessFloatingRole { BAR, MENU, SHEET }
