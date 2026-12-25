@@ -22,11 +22,15 @@ data class StyleMarketItem(
     val description: String,
     val downloads: Int,
     val installed: Boolean = false,
+    val author: String = "",
+    val likes: Int = 0,
+    val prompt: String = "",
 ) {
     init {
         require(id.isNotBlank()) { "Market style identity is required" }
         require(name.isNotBlank()) { "Market style name is required" }
         require(downloads >= 0) { "Market download count must be non-negative" }
+        require(likes >= 0) { "Market like count must be non-negative" }
     }
 }
 
@@ -85,7 +89,8 @@ data class StyleMarketState(
     val visibleItems: List<StyleMarketItem>
         get() = (content as? StyleMarketContent.Ready)?.page?.items.orEmpty().filter { item ->
             query.isBlank() || item.name.contains(query, ignoreCase = true) ||
-                item.description.contains(query, ignoreCase = true)
+                item.description.contains(query, ignoreCase = true) ||
+                item.author.contains(query, ignoreCase = true)
         }
 
     val detailItem: StyleMarketItem?
