@@ -810,7 +810,16 @@ private fun SettingsSection(
                     // Localized row title + accessible name (no English locator suffix);
                     // rows the host cannot open keep no Button role and no click.
                     val rowTitle = row.displayTitle(zh)
-                    val destination = onDestination
+                    // The shell's onDestination is always non-null, so gate Button
+                    // role/click per row: only destinations that open a page (the
+                    // entry mapping, plus the about destinations routed below) are
+                    // announced as buttons; in-place editing rows stay plain text.
+                    val rowEntry = settingsEntryForRowDestination(row.destination)
+                    val navigates = rowEntry != null || row.destination in listOf(
+                        SettingsRowDestination.Help, SettingsRowDestination.ReleaseNotes,
+                        SettingsRowDestination.Privacy, SettingsRowDestination.Licenses,
+                    )
+                    val destination = if (navigates) onDestination else null
                     key(row.id) {
                         OpenLessNavigationRow(
                             title = rowTitle,

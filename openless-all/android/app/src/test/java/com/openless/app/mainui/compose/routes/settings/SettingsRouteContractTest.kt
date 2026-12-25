@@ -2281,7 +2281,7 @@ class SettingsRouteContractTest {
         // The same SettingsSection renders both unfiltered and query-matched rows; rows without an
         // entry owner keep the plain text-row branch, so the cancel/non-operable path is untouched.
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
-        assertTrue(route.contains("val destination = onDestination"))
+        assertTrue(route.contains("val destination = if (navigates) onDestination else null"))
         assertTrue(route.contains("OpenLessNavigationRow("))
         assertTrue(route.contains("onClick = destination?.let { open -> { open(row.destination) } }"))
         assertTrue(route.contains("if (destination != null) role = Role.Button"))
@@ -2327,7 +2327,7 @@ class SettingsRouteContractTest {
         // retained click owner opens the resolved entry for that row; the non-operable rows keep
         // the plain text-row branch.
         val route = locateRouteRoot().resolve("settings/SettingsRoute.kt").readText()
-        assertTrue(route.contains("val destination = onDestination"))
+        assertTrue(route.contains("val destination = if (navigates) onDestination else null"))
         assertTrue(route.contains("OpenLessNavigationRow("))
         assertTrue(route.contains("key(row.id)"))
         assertTrue(route.contains("onClick = destination?.let { open -> { open(row.destination) } }"))
