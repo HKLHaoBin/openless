@@ -64,9 +64,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.tween
+import com.openless.app.mainui.compose.designsystem.OpenLessActionSheet
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.DestructivePrompt
 import com.openless.app.mainui.compose.designsystem.OpenLessFixedGlyph
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessListRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -150,6 +154,10 @@ fun SettingsSecondaryScreen(
     val visibleProviders = if (normalizedQuery.isBlank()) state.providers else state.providers.filter {
         settingsSecondaryProviderMatches(it.name, normalizedQuery)
     }
+    // #69 destructive delete confirmation stages a provider id locally; the typed reducer still owns
+    // the removal and the #52 OpenLessActionSheet surface renders the confirm/cancel actions.
+    var deletionConfirmId by remember { mutableStateOf<String?>(null) }
+    val deletionTarget = deletionConfirmId?.let { id -> state.providers.firstOrNull { it.id == id } }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -185,7 +193,12 @@ fun SettingsSecondaryScreen(
                 if (voiceMatches) VoiceSettingsSection(state, onIntent, chinese)
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
-                    DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
+                    DeveloperSettingsSection(
+                        state.copy(providers = visibleProviders),
+                        onIntent,
+                        chinese,
+                        onRequestDelete = { deletionConfirmId = it },
+                    )
                 }
             }
             Spacer(Modifier.height(tokens.spacing.dockClearance))
@@ -210,6 +223,21 @@ fun SettingsSecondaryScreen(
                 chinese = chinese,
             )
         }
+        OpenLessActionSheet(
+            prompt = deletionTarget?.let { provider ->
+                DestructivePrompt(
+                    title = if (chinese) "删除提供商 ${provider.name}？" else "Delete provider ${provider.name}?",
+                    confirm = if (chinese) "删除" else "Delete",
+                    cancel = if (chinese) "取消" else "Cancel",
+                    busy = false,
+                )
+            },
+            onConfirm = {
+                deletionConfirmId?.let { onIntent(SettingsSecondaryIntent.DeleteProvider(it)) }
+                deletionConfirmId = null
+            },
+            onCancel = { deletionConfirmId = null },
+        )
     }
 }
 
@@ -886,75 +914,128 @@ private fun KeySoundRow(
 private fun DeveloperSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
+    onRequestDelete: (String) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Developer", SettingsSecondarySemantics.DEVELOPER_SECTION) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-            PipelineMode.entries.forEach { mode ->
-                OpenLessSemanticButton(
-                    label = mode.label,
-                    state = OpenLessComponentState(enabled = !state.isOverlayOpen, selected = state.pipeline == mode, contentDescription = "Pipeline: ${mode.label}"),
-                    modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.PIPELINE}.${mode.stableId}"),
-                    onClick = { onIntent(SettingsSecondaryIntent.SelectPipeline(mode)) },
-                )
-            }
-        }
-        if (state.pipeline == PipelineMode.MULTIMODAL) {
-            BasicText("Multimodal providers", style = tokens.typography.subhead)
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = tween(OpenLessTheme.tokens.motion.controlMillis))
-                .testTag(SettingsSecondarySemantics.PROVIDERS),
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+    val enabled = !state.isOverlayOpen
+    SettingsSecondarySection(
+        if (chinese) "开发者" else "Developer",
+        SettingsSecondarySemantics.DEVELOPER_SECTION,
+    ) {
+        // P15 pipeline switch: the pinned fork segmented control selects among the typed
+        // PipelineMode choices. The accepted index locks across the press/release cycle; the
+        // committed mode travels through the existing SelectPipeline intent. No bridge command or
+        // pipeline identifier is invented in the Compose layer.
+        val modes = PipelineMode.entries
+        val modeIndex = modes.indexOf(state.pipeline).coerceAtLeast(0)
+        val acceptedModeIndex = remember(modes.size, state.pipeline) { mutableIntStateOf(modeIndex) }
+        OpenLessListSection(
+            header = if (chinese) "管线" else "Pipeline",
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            state.providers.forEach { provider ->
-                ProviderRow(provider, !state.isOverlayOpen, onIntent)
+            OpenLessSegmentedControl(
+                selectedIndex = acceptedModeIndex.value,
+                labels = modes.map { it.localizedLabel(chinese) },
+                modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
+                enabled = enabled,
+                chinese = chinese,
+                onSelect = { index ->
+                    val target = modes.getOrNull(index) ?: return@OpenLessSegmentedControl
+                    if (target == state.pipeline || index == acceptedModeIndex.value) return@OpenLessSegmentedControl
+                    acceptedModeIndex.value = index
+                    onIntent(SettingsSecondaryIntent.SelectPipeline(target))
+                },
+            )
+        }
+        // Provider groups follow the typed ProviderKind. ASR and LLM are the P15 list groups; OMNI
+        // entries render only when present. The frozen ProviderUi contract exposes enabled and
+        // configured only: a single-select active badge and a built-in marker are not modeled yet,
+        // so this seam renders the typed on/off switch and does not invent those fields.
+        ProviderKind.entries.forEach { kind ->
+            val rows = state.providers.filter { it.kind == kind }
+            if (rows.isNotEmpty()) {
+                OpenLessListSection(
+                    header = kind.localizedLabel(chinese),
+                    modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
+                ) {
+                    rows.forEach { provider ->
+                        ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                    }
+                }
             }
         }
-        OpenLessSemanticButton(
-            label = "+ Add provider",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Add provider"),
+        // Add-provider entry row only opens the existing configuration sheet; the high provider
+        // configuration panel itself belongs to #70 and is not implemented here.
+        OpenLessListRow(
+            title = if (chinese) "添加提供商" else "Add provider",
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_CONFIG),
+            enabled = enabled,
+            chevron = true,
             onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(null)) },
         )
     }
 }
 
 @Composable
-private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (SettingsSecondaryIntent) -> Unit) {
+private fun ProviderRow(
+    provider: ProviderUi,
+    enabled: Boolean,
+    onIntent: (SettingsSecondaryIntent) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    chinese: Boolean,
+) {
     val tokens = OpenLessTheme.tokens
-    OpenLessGlassSurface(modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id))) {
-        Row(
-            Modifier.fillMaxWidth().padding(tokens.spacing.card),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-        ) {
-            Column(Modifier.weight(1f)) {
-                BasicText(provider.name, style = tokens.typography.body)
-                BasicText(if (provider.configured) "Configured" else "Not configured", style = tokens.typography.footnote)
-            }
-            OpenLessSemanticButton(
-                label = if (provider.enabled) "On" else "Off",
-                state = OpenLessComponentState(enabled = enabled, selected = provider.enabled, contentDescription = "Toggle ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Configure",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Configure ${provider.name}"),
-                modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
-                onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Delete",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Delete ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.DeleteProvider(provider.id)) },
-            )
-        }
+    val status = if (provider.configured) {
+        if (chinese) "已配置" else "Configured"
+    } else {
+        if (chinese) "未配置" else "Not configured"
     }
+    OpenLessListRow(
+        title = provider.name,
+        subtitle = status,
+        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id)),
+        enabled = enabled,
+        semanticsModifier = Modifier.semantics {
+            contentDescription = if (chinese) "提供商 ${provider.name}" else "Provider ${provider.name}"
+        },
+        trailing = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OpenLessSwitch(
+                    checked = provider.enabled,
+                    enabled = enabled,
+                    modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)).semantics {
+                        contentDescription = if (chinese) "切换 ${provider.name}" else "Toggle ${provider.name}"
+                    },
+                    onCheckedChange = { next ->
+                        if (next != provider.enabled) onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id))
+                    },
+                )
+                OpenLessSemanticButton(
+                    label = if (chinese) "编辑" else "Edit",
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        contentDescription = if (chinese) "编辑 ${provider.name}" else "Edit ${provider.name}",
+                    ),
+                    modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
+                    onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
+                )
+                OpenLessSemanticButton(
+                    label = if (chinese) "删除" else "Delete",
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        contentDescription = if (chinese) "删除 ${provider.name}" else "Delete ${provider.name}",
+                    ),
+                    modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
+                    onClick = { onRequestDelete(provider.id) },
+                )
+            }
+        },
+        onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
+    )
 }
 
 @Composable
