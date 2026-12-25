@@ -35,6 +35,7 @@ object StyleRouteSemantics {
     const val ERROR = "routes.styles.error"
     const val UNAVAILABLE = "routes.styles.unavailable"
     const val EDIT = "routes.styles.edit"
+    const val IMPORT = "routes.styles.import"
     const val NOTICE = "routes.styles.notice"
     const val DOCK_CLEARANCE = "routes.styles.dock-clearance"
     const val CLOSE = "routes.styles.close"
@@ -63,9 +64,11 @@ internal class StyleLabels(private val chinese: Boolean) {
         StyleReadFailure.TRANSPORT -> invoke("读取风格失败。", "Could not load styles.")
     }
 
-    fun rejection(notice: String) = if (notice == STYLE_ROUTE_REMOVAL_UNAVAILABLE) {
-        invoke(notice, "Removing styles is unavailable.")
-    } else invoke(notice, "Switching or deactivating styles is unavailable.")
+    fun rejection(notice: String) = when (notice) {
+        STYLE_ROUTE_REMOVAL_UNAVAILABLE -> invoke(notice, "Removing styles is unavailable.")
+        STYLE_ROUTE_IMPORT_UNAVAILABLE -> invoke(notice, "Importing style packs is unavailable.")
+        else -> invoke(notice, "Switching or deactivating styles is unavailable.")
+    }
 }
 
 /** P05 style-library root. State is down; only typed style intents travel up. */
@@ -97,6 +100,15 @@ fun StyleRoute(
                     BasicText(if (chinese) state.route.chineseTitle else state.route.title, Modifier.weight(1f).semantics { heading() },
                         style = tokens.typography.largeTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (state.content is StyleRouteContent.Ready || state.content is StyleRouteContent.Empty) {
+                        // Import entry remains visible but fail-closed: no SAF result
+                        // channel or native import read-back exists in this slice, so the
+                        // reducer rejects the tap without changing the loaded list.
+                        OpenLessIconButton(
+                            t("导入风格包", "Import style pack"),
+                            { onIntent(StyleRouteIntent.RequestImport) },
+                            Modifier.testTag(StyleRouteSemantics.IMPORT),
+                            OpenLessComponentState(enabled = available),
+                        ) { OpenLessGlyph("file-up", 18.dp, it) }
                         OpenLessIconButton(t("刷新风格", "Refresh styles"), { onIntent(StyleRouteIntent.Refresh) },
                             state = OpenLessComponentState(enabled = available)) {
                             OpenLessGlyph("refresh-cw", 18.dp, it)

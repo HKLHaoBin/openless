@@ -20,6 +20,10 @@ const val STYLE_ROUTE_SELECTION_UNAVAILABLE =
 const val STYLE_ROUTE_REMOVAL_UNAVAILABLE =
     "Removing styles is unavailable in this native slice; nothing was changed."
 
+/** Import has no verified native command or SAF read-back in this slice; the list stays unchanged. */
+const val STYLE_ROUTE_IMPORT_UNAVAILABLE =
+    "Importing style packs is unavailable in this native slice; nothing was changed."
+
 /**
  * Presentation-layer translation for the two fail-closed slice notices. The reducer
  * keeps the typed English constants so reducer equality and contract tests stay
@@ -35,6 +39,11 @@ internal fun styleRouteNoticeCopy(notice: String?, chinese: Boolean): String? = 
     }
     STYLE_ROUTE_REMOVAL_UNAVAILABLE -> if (chinese) {
         "当前原生切片无法移除风格；未做任何更改。"
+    } else {
+        notice
+    }
+    STYLE_ROUTE_IMPORT_UNAVAILABLE -> if (chinese) {
+        "当前原生切片无法导入风格包；未做任何更改。"
     } else {
         notice
     }
@@ -207,6 +216,13 @@ sealed interface StyleRouteIntent {
     data class LoadFailed(val generation: Long, val reason: StyleReadFailure) : StyleRouteIntent
     /** Host-local rejection for a removal request with no verified native command. */
     data class RemovalUnavailable(val id: String) : StyleRouteIntent
+    /**
+     * User tapped the import entry. There is no verified SAF result channel, ZIP
+     * validation or import read-back command in this slice, so the host keeps the
+     * request local and fail-closed; the list must not change and no success state
+     * may be shown.
+     */
+    data object RequestImport : StyleRouteIntent
     data class Restore(val query: String, val editMode: Boolean, val activeStyleId: String?) : StyleRouteIntent
 }
 
@@ -332,6 +348,14 @@ fun reduceStyleRoute(
     is StyleRouteIntent.RemovalUnavailable -> StyleRouteReduction(
         state.copy(
             selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE.take(STYLE_ROUTE_MAX_ERROR_LENGTH),
+        ),
+    )
+    // Import has no verified native command or SAF read-back in this slice. Reject
+    // visibly and leave the loaded page, query and active identity untouched; no
+    // effect leaves the reducer, so nothing can fabricate an imported pack.
+    StyleRouteIntent.RequestImport -> StyleRouteReduction(
+        state.copy(
+            selectionNotice = STYLE_ROUTE_IMPORT_UNAVAILABLE.take(STYLE_ROUTE_MAX_ERROR_LENGTH),
         ),
     )
     StyleRouteIntent.Retry -> if ((state.content as? StyleRouteContent.Error)?.retryable == true) {
