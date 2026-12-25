@@ -34,6 +34,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.openless.app.mainui.compose.designsystem.mochi.StyleListCard
 import com.openless.app.mainui.compose.designsystem.mochi.StyleStatusPill
+import ui.feice.mochi.basic.MochiSegmentSelectionSource
 
 internal val styleCardGap = 12.dp
 
@@ -161,21 +162,24 @@ internal fun OpenLessStyleWindow(title: String, onDismiss: () -> Unit, content: 
     }
 }
 
-// MochiSegmentedControl treats any !pressed as release, including synthetic
-// cancellation. Observe eligibility only, never consume or calculate a second index.
-private class TabRelease { var allowed = false }
+// The fork's touch paths treat any !pressed as a release, including the synthetic
+// release it emits after a system cancellation, and feed the same onSelect. Touch
+// selections therefore pass through this gate: only a clean, unconsumed single-pointer
+// release is admitted. Semantics selections never enter here — the sourced callback
+// in OpenLessStyleTabs admits them directly, so a touch hold (even dragged within
+// slop) can no longer swallow an independent accessibility activation.
+private class TabRelease { var touchAllowed = true }
 
 private class TabObserver(gate: TabRelease) : Modifier.Node(), PointerInputModifierNode {
     var gate = gate
         set(value) {
             if (field === value) return
-            field.allowed = false
+            field.touchAllowed = true
             field = value
-            field.allowed = isAttached && owner == null
+            field.touchAllowed = isAttached && owner == null
         }
     private var owner: PointerId? = null
     private var rejected = false
-    private var cleanDown = false
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         val changes = pointerEvent.changes
@@ -184,19 +188,10 @@ private class TabObserver(gate: TabRelease) : Modifier.Node(), PointerInputModif
                 if (owner == null) owner = changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
                 val change = changes.singleOrNull()?.takeIf { it.id == owner }
                 if (change == null) rejected = true
-                cleanDown = !rejected && change?.changedToDown() == true
-                // Close the hold exception before the fork sees ANY further event.
-                gate.allowed = !rejected && change?.changedToUp() == true
-            }
-            PointerEventPass.Main -> {
-                // The pinned control is the only inner gesture owner. Only its thumb
-                // consumes Down. Before another event it cannot have dragged, so even
-                // a child-first synthetic Up targets current and emits no selection.
-                // A callback in this interval is the real tab semantics action.
-                gate.allowed = cleanDown && changes.singleOrNull()?.isConsumed == true
-                cleanDown = false
-                // Off-thumb or after motion, cancel can emit the very same index as
-                // semantics before we see onCancelPointerInput. No source bit exists.
+                // Admit only the Initial-pass clean release itself. Any later event
+                // (move, second pointer, jitter) closes the gate before the fork's
+                // Main/synthetic release can report a selection.
+                gate.touchAllowed = !rejected && change?.changedToUp() == true && !change.isConsumed
             }
             PointerEventPass.Final -> if (changes.none { it.pressed }) reset()
         }
@@ -205,8 +200,7 @@ private class TabObserver(gate: TabRelease) : Modifier.Node(), PointerInputModif
     private fun reset(available: Boolean = isAttached) {
         owner = null
         rejected = false
-        cleanDown = false
-        gate.allowed = available
+        gate.touchAllowed = available
     }
 
     // Configuration notifications run outer-first, unlike system cancellation.
@@ -214,8 +208,7 @@ private class TabObserver(gate: TabRelease) : Modifier.Node(), PointerInputModif
     private fun invalidatePress() {
         if (owner != null) {
             rejected = true
-            cleanDown = false
-            gate.allowed = false
+            gate.touchAllowed = false
         }
     }
 
@@ -257,6 +250,10 @@ internal fun OpenLessStyleTabs(labels: List<String>, index: Int, onSelect: (Int)
                 }
                 true
             }.focusable(),
-        onSelect = { if (gate.allowed) onSelect(it) },
+        // Touch passes the clean-release gate; Semantics is an independent
+        // accessibility activation and is always admitted (no pointer owner).
+        onSelectWithSource = { index, source ->
+            if (source == MochiSegmentSelectionSource.Semantics || gate.touchAllowed) onSelect(index)
+        },
     )
 }

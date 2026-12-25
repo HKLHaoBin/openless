@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openless.app.mainui.compose.designsystem.mochi.ActionPalette
+import ui.feice.mochi.basic.MochiSegmentSelectionSource
 import com.openless.app.mainui.compose.designsystem.mochi.MochiButtonContent
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFabGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiFabAction
@@ -496,7 +497,7 @@ interface OpenLessVisualAdapter {
  * exposed here. Sampling is opt-in at a real composition root, never inferred from a preference.
  */
 object OpenLessMochiAdapter : OpenLessVisualAdapter {
-    const val PINNED_SOURCE_REVISION = "d4ce710a7ef128a331c18bc948f6d631cc10f5a6"
+    const val PINNED_SOURCE_REVISION = "50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0"
 
     override fun tokens(appearance: OpenLessAppearance): OpenLessTokens = OpenLessTokens.from(appearance)
 
@@ -881,6 +882,7 @@ fun OpenLessSegmentedControl(
     semanticsModifier: Modifier = Modifier,
     chinese: Boolean = false,
     onSelect: (Int) -> Unit,
+    onSelectWithSource: ((Int, MochiSegmentSelectionSource) -> Unit)? = null,
 ) {
     PinnedOpenLessSegmentedControl(
         selectedIndex = selectedIndex,
@@ -890,6 +892,7 @@ fun OpenLessSegmentedControl(
         semanticsModifier = semanticsModifier,
         chinese = chinese,
         onSelect = onSelect,
+        onSelectWithSource = onSelectWithSource,
     )
 }
 

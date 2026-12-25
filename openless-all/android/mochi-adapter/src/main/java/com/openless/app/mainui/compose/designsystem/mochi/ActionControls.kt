@@ -41,6 +41,7 @@ import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
+import ui.feice.mochi.basic.MochiSegmentSelectionSource
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
 import ui.feice.mochi.basic.MochiSlider
@@ -327,6 +328,7 @@ fun OpenLessSegmentedControl(
     semanticsModifier: Modifier = Modifier,
     chinese: Boolean = false,
     onSelect: (Int) -> Unit,
+    onSelectWithSource: ((Int, MochiSegmentSelectionSource) -> Unit)? = null,
 ) {
     val lastIndex = (labels.size - 1).coerceAtLeast(0)
     val clampedSelected = selectedIndex.coerceIn(0, lastIndex)
@@ -345,9 +347,17 @@ fun OpenLessSegmentedControl(
     } else {
         Modifier
     }
+    // Keyboard activation is a non-touch selection: it reports Semantics so a
+    // source-aware caller admits it without the touch-release gate. Without a
+    // sourced callback it falls back to the plain onSelect contract.
+    val sourcedSelect: (Int, MochiSegmentSelectionSource) -> Unit = { index, source ->
+        val sourced = onSelectWithSource
+        if (sourced != null) sourced(index, source) else onSelect(index)
+    }
     MochiSegmentedControl(
         selectedIndex = clampedSelected,
         onSelect = onSelect,
+        onSelectWithSource = sourcedSelect,
         items = labels.toImmutableList(),
         modifier = modifier
             .then(
@@ -357,7 +367,7 @@ fun OpenLessSegmentedControl(
                     candidate = candidate,
                     resetIndex = clampedSelected,
                     onCandidate = { candidate = it },
-                    onActivate = onSelect,
+                    onActivate = { sourcedSelect(it, MochiSegmentSelectionSource.Semantics) },
                 ),
             )
             .then(candidateSemantics)

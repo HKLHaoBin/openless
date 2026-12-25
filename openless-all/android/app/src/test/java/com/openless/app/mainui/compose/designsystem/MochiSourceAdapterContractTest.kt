@@ -426,7 +426,7 @@ class MochiSourceAdapterContractTest {
             "RoundedCornerShape(12.dp)",
         )
         assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
-        assertEquals("d4ce710a7ef128a331c18bc948f6d631cc10f5a6", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+        assertEquals("50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 
     @Test

@@ -57,6 +57,10 @@ class StyleRouteSemanticsTest {
         compose.mainClock.autoAdvance = false
         try {
             selected.performTouchInput { down(center) }
+            // r43 regression: sub-slop jitter on the held thumb must not close the
+            // semantics path. Semantics now arrives tagged Semantics and is admitted
+            // regardless of the touch gate, so the switch below must still happen.
+            selected.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(1f, 0f)) }
             other.performSemanticsAction(SemanticsActions.OnClick) { action -> assertTrue(action()) }
             compose.runOnIdle {
                 assertEquals(listOf(StyleRouteIntent.Switch(prompt, StylePart.EXAMPLES)), switches)

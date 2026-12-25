@@ -1,6 +1,6 @@
 Copyright 2026, mochi-compose contributors
 SPDX-License-Identifier: Apache-2.0
-https://github.com/HKLHaoBin/mochi-compose/commit/d4ce710a7ef128a331c18bc948f6d631cc10f5a6
+https://github.com/HKLHaoBin/mochi-compose/commit/50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0
 
 Modified by OpenLess: MochiMeasuredText.kt adapts measurement and button
 sizing. MochiControls.kt adapts button content, search decoration and solid
@@ -23,3 +23,4 @@ b26c3566be26acdefbd373984537e714bd6406fd  mochi-compose/src/main/java/ui/feice/m
 53c23f39dfd3b566daac66ea495e75564477bea8  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiButton.kt
 74701a0cfea4dab805f97abeda0948f212c86882  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiSearchBar.kt
 51ac41bf754c73f231b1fc337034f72af1c691aa  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiFloatingActionButton.kt
+c03c83a9242abe8fa4d5e97ac4972eeb0579fd55  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiSegmentedControl.kt

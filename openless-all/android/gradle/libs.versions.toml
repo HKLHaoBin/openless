@@ -4,7 +4,7 @@ compose = "1.8.3"
 compileSdk = "37"
 minSdk = "26"
 # Verified HKLHaoBin/mochi-compose source revision.
-mochiSourceSha = "d4ce710a7ef128a331c18bc948f6d631cc10f5a6"
+mochiSourceSha = "50766240b9f544c074aa0fcf7f6ed8fe3cd02ae0"
 
 [libraries]
 # Production dependencies of the two source modules at mochiSourceSha.
