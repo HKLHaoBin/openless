@@ -26,14 +26,15 @@ enum class SettingsEntry(
     Developer("开发者", "Developer", "developer"),
     Typing("打字设置", "Typing settings", "typing"),
     Installation("添加键盘", "Add keyboard", "installation"),
+    Account("账户与同步", "Account & sync", "account"),
     Help("帮助中心", "Help center", "help"),
     ReleaseNotes("发布日志", "Release notes", "release-notes"),
     Privacy("权限与数据", "Privacy & data", "privacy"),
     Licenses("开源许可", "Open source licenses", "licenses");
 
     companion object {
-        /** Settings-root link row. Typing and Installation share the #72 keyboard destination. */
-        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
+        /** Settings-root link row. Typing and Installation share the #72 keyboard destination; #71 Account & sync opens the account destination. */
+        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Account, Developer)
 
         /** Help & about group destinations owned by Issue #74. */
         val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
@@ -105,6 +106,7 @@ internal fun settingsEntryForRowDestination(destination: SettingsRowDestination)
         SettingsRowDestination.ReleaseNotes,
         SettingsRowDestination.Privacy,
         SettingsRowDestination.Licenses -> null
+        SettingsRowDestination.Account -> SettingsEntry.Account
     }
 
 /**
@@ -117,6 +119,7 @@ internal fun settingsDestinationUnavailableMessage(entry: SettingsEntry): String
     SettingsEntry.Voice, SettingsEntry.Keyboard, SettingsEntry.Developer -> null
     SettingsEntry.Typing, SettingsEntry.Installation -> null
     SettingsEntry.Help, SettingsEntry.ReleaseNotes, SettingsEntry.Privacy, SettingsEntry.Licenses -> null
+    SettingsEntry.Account -> null
 }
 
 @Composable
