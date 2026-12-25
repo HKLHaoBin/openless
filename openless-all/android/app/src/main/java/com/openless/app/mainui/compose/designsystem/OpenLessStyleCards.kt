@@ -250,8 +250,11 @@ internal fun OpenLessStyleTabs(labels: List<String>, index: Int, onSelect: (Int)
                 }
                 true
             }.focusable(),
+        // onSelect is intentionally omitted: the sourced callback replaces it
+        // downstream (exactly one callback per selection, no double-fire).
         // Touch passes the clean-release gate; Semantics is an independent
         // accessibility activation and is always admitted (no pointer owner).
+        onSelect = {},
         onSelectWithSource = { index, source ->
             if (source == MochiSegmentSelectionSource.Semantics || gate.touchAllowed) onSelect(index)
         },
