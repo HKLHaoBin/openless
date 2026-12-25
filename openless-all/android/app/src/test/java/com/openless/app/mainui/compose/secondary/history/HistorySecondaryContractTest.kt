@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.secondary.history
 
 import com.openless.app.mainui.compose.host.ComposeHostHistoryEffect
 import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -169,9 +170,64 @@ class HistorySecondaryContractTest {
         assertEquals("openless.history.secondary.retry", HistorySecondarySemantics.RETRY)
     }
 
-    private fun fakeRecord(id: String, finalText: String = "final") = com.openless.app.mainui.compose.history.HistoryRecordUi(
+    @Test
+    fun recordsAreBucketedIntoTodayYesterdayEarlierInFixedOrder() {
+        val today = LocalDate.parse("2026-12-26")
+        val records = listOf(
+            fakeRecord("older", createdAt = "2026-12-20T09:00:00"),
+            fakeRecord("today-a", createdAt = "2026-12-26T21:42:00"),
+            fakeRecord("yesterday", createdAt = "2026-12-25T19:15:00"),
+            fakeRecord("today-b", createdAt = "2026-12-26T08:30:00"),
+        )
+
+        val groups = groupHistoryRecords(records, today)
+
+        assertEquals(
+            listOf(
+                HistoryGroupBucket.TODAY,
+                HistoryGroupBucket.YESTERDAY,
+                HistoryGroupBucket.EARLIER,
+            ),
+            groups.map { it.bucket },
+        )
+        assertEquals(listOf("today-a", "today-b"), groups[0].records.map { it.id })
+        assertEquals(listOf("yesterday"), groups[1].records.map { it.id })
+        assertEquals(listOf("older"), groups[2].records.map { it.id })
+        assertEquals(4, groups.sumOf { it.count })
+    }
+
+    @Test
+    fun unparseableCreatedAtFallsBackToEarlierWithoutDroppingTheRecord() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(fakeRecord("broken", createdAt = "now")),
+            today,
+        )
+
+        assertEquals(listOf(HistoryGroupBucket.EARLIER), groups.map { it.bucket })
+        assertEquals(listOf("broken"), groups.single().records.map { it.id })
+    }
+
+    @Test
+    fun emptyVisibleSliceProducesNoGroups() {
+        assertTrue(groupHistoryRecords(emptyList(), LocalDate.parse("2026-12-26")).isEmpty())
+    }
+
+    @Test
+    fun groupSemanticTagCarriesTheBucketStableId() {
+        assertEquals(
+            "openless.history.secondary.group.history.group.today",
+            HistorySecondarySemantics.group(HistoryGroupBucket.TODAY.stableId),
+        )
+    }
+
+    private fun fakeRecord(
+        id: String,
+        finalText: String = "final",
+        createdAt: String = "now",
+    ) = com.openless.app.mainui.compose.history.HistoryRecordUi(
         id = id,
-        createdAt = "now",
+        createdAt = createdAt,
         raw = "raw",
         finalText = finalText,
         hasAudio = null,
