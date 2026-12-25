@@ -1,0 +1,185 @@
+package com.openless.app.mainui.compose.account
+
+import androidx.compose.runtime.Immutable
+import java.util.Locale
+
+/**
+ * #71 Account, sync and migration presentation state.
+ *
+ * This destination renders typed, immutable presentation state only. There is no
+ * account backend, sync service or migration commit seam in the Compose candidate:
+ * every action stays fail-closed. A missing seam must never be presented as a
+ * signed-in account, a completed sync, or a finished migration.
+ */
+
+/** Authentication availability for the account entry. No backend session crosses this contract. */
+enum class AccountAuthState {
+    /** No session is available and no backend identity can be established from the Compose seam. */
+    SignedOut,
+
+    /** The seam query is absent, failed or unreadable; the row stays unknown instead of a default signed-in state. */
+    Unknown,
+}
+
+/** Sync availability for the status row. */
+enum class SyncAvailability {
+    /** No sync service seam is connected; the row reports unavailable rather than an idle "synced" state. */
+    Unavailable,
+
+    /** The seam query is absent, failed or unreadable. */
+    Unknown,
+}
+
+/**
+ * Migration capability on this destination. The real bundle export/import flow
+ * remains owned by the native [com.openless.app.OpenLessLocalMigrationActivity];
+ * the Compose page only labels that the native surface exists and does not drive
+ * its SAF, password, preview or conflict resolution steps.
+ */
+enum class MigrationAvailability {
+    /** The native migration Activity surface exists; this Compose page does not perform export/import. */
+    NativeSurface,
+
+    /** The seam could not confirm the native surface; the row stays blocked instead of opening a fabricated flow. */
+    Unknown,
+}
+
+/** One immutable row for the account destination. No Android framework object crosses this contract. */
+@Immutable
+data class AccountPageState(
+    val auth: AccountAuthState = AccountAuthState.Unknown,
+    val sync: SyncAvailability = SyncAvailability.Unknown,
+    val migration: MigrationAvailability = MigrationAvailability.NativeSurface,
+    /** Non-null when an account or sync action was requested but no backend seam can fulfill it. */
+    val blockedMessage: String? = null,
+) {
+    val authLabel: String
+        get() = when (auth) {
+            AccountAuthState.SignedOut -> stateText("未登录", "Signed out")
+            AccountAuthState.Unknown -> stateText("未知", "Unknown")
+        }
+
+    val syncLabel: String
+        get() = when (sync) {
+            SyncAvailability.Unavailable -> stateText("同步不可用", "Sync unavailable")
+            SyncAvailability.Unknown -> stateText("未知", "Unknown")
+        }
+
+    val migrationLabel: String
+        get() = when (migration) {
+            MigrationAvailability.NativeSurface -> stateText("由原生页面提供", "Native page provided")
+            MigrationAvailability.Unknown -> stateText("未知", "Unknown")
+        }
+
+    private fun stateText(zh: String, en: String): String =
+        if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en
+
+    companion object {
+        internal val INITIAL = AccountPageState()
+
+        /** Stable Compose test tags for the account, sync and migration rows. */
+        const val ROW_ACCOUNT = "account.row.auth"
+        const val ROW_SYNC = "account.row.sync"
+        const val ROW_MIGRATION = "account.row.migration"
+        const val ACTION_SIGN_IN = "account.action.signIn"
+        const val ACTION_SYNC = "account.action.sync"
+        const val ACTION_OPEN_MIGRATION = "account.action.openMigration"
+        const val ACTION_RETRY = "account.action.retry"
+        const val ERROR_BLOCKED = "account.error.blocked"
+    }
+}
+
+/**
+ * User intents for the #71 destination. Every side effect (account session,
+ * sync push/pull, migration bundle write) runs outside this reducer; with no
+ * real backend connected the host leaves every action closed and never writes a
+ * success state from a request alone.
+ */
+sealed interface AccountSettingsIntent {
+    /** Re-query the presentation records from whatever seam exists; the candidate has none, so state stays Unknown/fail-closed. */
+    data object Refresh : AccountSettingsIntent
+
+    /** Sign-in requested; no backend session can be established here. */
+    data object SignIn : AccountSettingsIntent
+
+    /** Sync requested; no connected sync service can fulfill it. */
+    data object SyncNow : AccountSettingsIntent
+
+    /** Open the native local migration surface. */
+    data object OpenMigration : AccountSettingsIntent
+
+    /** Re-query the closed seam after a blocked failure; the port still returns Unknown/unavailable, so retry never writes a success state. */
+    data object Retry : AccountSettingsIntent
+
+    /** A requested action has no fulfillable seam; retain an accessible blocked-failure message. */
+    data class Blocked(val message: String, val failedAction: AccountSettingsIntent) : AccountSettingsIntent
+}
+
+sealed interface AccountSettingsEffect {
+    /** Query the account/sync/migration records through the native seam; the candidate ships no such port. */
+    data object QueryState : AccountSettingsEffect
+
+    /** The sign-in action has no backend seam; fail closed. */
+    data object SignInUnavailable : AccountSettingsEffect
+
+    /** The sync action has no connected service; fail closed. */
+    data object SyncUnavailable : AccountSettingsEffect
+
+    /** Open the existing native migration Activity through the native owner. */
+    data object OpenNativeMigration : AccountSettingsEffect
+}
+
+@Immutable
+data class AccountSettingsReduction(
+    val state: AccountPageState,
+    val effect: AccountSettingsEffect?,
+)
+
+/**
+ * Reduce a typed intent against immutable state. No success state is produced
+ * from a request alone: a blocked action keeps the previous record and exposes
+ * the failure as an accessible retained message.
+ */
+fun reduceAccountSettings(
+    state: AccountPageState,
+    intent: AccountSettingsIntent,
+): AccountSettingsReduction = when (intent) {
+    AccountSettingsIntent.Refresh -> AccountSettingsReduction(state, AccountSettingsEffect.QueryState)
+
+    AccountSettingsIntent.SignIn -> AccountSettingsReduction(
+        state.copy(blockedMessage = null),
+        AccountSettingsEffect.SignInUnavailable,
+    )
+
+    AccountSettingsIntent.SyncNow -> AccountSettingsReduction(
+        state.copy(blockedMessage = null),
+        AccountSettingsEffect.SyncUnavailable,
+    )
+
+    AccountSettingsIntent.OpenMigration -> AccountSettingsReduction(
+        state.copy(blockedMessage = null),
+        AccountSettingsEffect.OpenNativeMigration,
+    )
+
+    AccountSettingsIntent.Retry -> AccountSettingsReduction(
+        state,
+        AccountSettingsEffect.QueryState,
+    )
+
+    is AccountSettingsIntent.Blocked -> AccountSettingsReduction(
+        state.copy(blockedMessage = intent.message),
+        null,
+    )
+}
+
+/** Apply a fresh capability record returned by a native seam; an absent seam leaves the initial Unknown/unavailable values untouched. */
+fun AccountPageState.applyRecords(
+    auth: AccountAuthState,
+    sync: SyncAvailability,
+    migration: MigrationAvailability,
+): AccountPageState = copy(
+    auth = auth,
+    sync = sync,
+    migration = migration,
+    blockedMessage = null,
+)

@@ -15,6 +15,9 @@ import com.openless.app.OpenLessAppContext
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
+import com.openless.app.mainui.compose.account.AccountSettingsIntent
+import com.openless.app.mainui.compose.account.AccountSettingsScreen
+import com.openless.app.mainui.compose.account.AccountPageState
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsScreen
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
@@ -450,6 +453,8 @@ internal fun SecondarySettings(
     entry: SettingsEntry,
     keyboardState: KeyboardSettingsState,
     onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
+    accountState: AccountPageState,
+    onAccountIntent: (AccountSettingsIntent) -> Unit,
     returnToViews: () -> Unit,
     close: () -> Unit,
     languageTag: String? = null,
@@ -462,7 +467,7 @@ internal fun SecondarySettings(
         SettingsEntry.Voice -> SettingsSecondarySectionGroup.VOICE
         SettingsEntry.Keyboard -> SettingsSecondarySectionGroup.KEYBOARD
         SettingsEntry.Developer -> SettingsSecondarySectionGroup.DEVELOPER
-        SettingsEntry.Typing, SettingsEntry.Installation -> SettingsSecondarySectionGroup.OTHER
+        SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Account -> SettingsSecondarySectionGroup.OTHER
     }
     if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
         ChildPage(onBack = close, popsPage = true) {
@@ -470,6 +475,17 @@ internal fun SecondarySettings(
                 state = keyboardState,
                 onIntent = onKeyboardIntent,
                 modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
+    if (entry == SettingsEntry.Account) {
+        ChildPage(onBack = close, popsPage = true) {
+            AccountSettingsScreen(
+                state = accountState,
+                onIntent = onAccountIntent,
+                modifier = Modifier.weight(1f),
+                languageTag = languageTag,
             )
         }
         return
