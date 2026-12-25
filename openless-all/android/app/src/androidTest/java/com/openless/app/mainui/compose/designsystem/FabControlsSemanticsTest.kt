@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -67,7 +68,7 @@ class FabControlsSemanticsTest {
     fun disabledFabCannotBeActivated() {
         var clicks = 0
         setFab(OpenLessComponentState(enabled = false)) { clicks++ }
-        composeTestRule.onNodeWithTag("fab").assertIsNotEnabled().performClick()
+        composeTestRule.onNodeWithTag("fab").assertIsNotEnabled().assertHasNoClickAction()
         assertEquals(0, clicks)
     }
 
@@ -75,7 +76,7 @@ class FabControlsSemanticsTest {
     fun busyFabCannotBeActivated() {
         var clicks = 0
         setFab(OpenLessComponentState(busy = true)) { clicks++ }
-        composeTestRule.onNodeWithTag("fab").assertIsNotEnabled().performClick()
+        composeTestRule.onNodeWithTag("fab").assertIsNotEnabled().assertHasNoClickAction()
         assertEquals(0, clicks)
     }
 }
