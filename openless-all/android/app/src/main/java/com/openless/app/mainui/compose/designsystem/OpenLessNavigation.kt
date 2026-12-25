@@ -44,6 +44,9 @@ internal fun OpenLessLargeTitlePage(
         allowBlur = LocalView.current.isHardwareAccelerated && !accessibility.reduceTransparency &&
             !accessibility.forcedColors && !tokens.colors.isFlat,
         navigationIcon = navigationIcon,
+        // The page layer may have zeroed the canvas alpha; the bar needs the opaque form
+        // (same RGB, alpha treated as opaque) or its tint/fallback fill stays invisible.
+        barColor = tokens.colors.canvas.copy(alpha = 1f),
         content = content,
     )
 }

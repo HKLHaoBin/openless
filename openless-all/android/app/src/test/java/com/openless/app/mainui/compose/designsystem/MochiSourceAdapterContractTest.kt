@@ -279,6 +279,26 @@ class MochiSourceAdapterContractTest {
     }
 
     @Test
+    fun settingsTitleUsesLinearHandoffWithDecoupledOpaqueBar() {
+        // The settings root is the only ScrollingTitle caller; its canvas may be alpha-zeroed
+        // by the page layer, so the adapter must keep the page background transparent for the
+        // persistent canvas while feeding the opaque form only to the bar fill.
+        val navigation = design.resolve("OpenLessNavigation.kt").readText()
+        navigation.requireParts(
+            "barColor = tokens.colors.canvas.copy(alpha = 1f)",
+            "scroll = scroll",
+        )
+        val scrolling = adapter.resolve("NavigationControls.kt").readText()
+        scrolling.requireParts(
+            "MochiTitleHandoff(distance = 36.dp, snapEnabled = false, barBackground = barColor)",
+            "handoff = handoff",
+            "background = canvas",
+            "MochiLargeTitleScaffold(",
+        )
+        assertFalse(scrolling.contains("background = barColor"))
+    }
+
+    @Test
     fun pinnedSubsetStaysInternalAndCarriesDistributionNotices() {
         val resources = root.resolve("app/src/main/resources/META-INF/openless-mochi")
         resources.resolve("LICENSE.txt").readText().requireParts("Apache License", "END OF TERMS AND CONDITIONS")
@@ -397,7 +417,7 @@ class MochiSourceAdapterContractTest {
             "RoundedCornerShape(12.dp)",
         )
         assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
-        assertEquals("ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+        assertEquals("d4ce710a7ef128a331c18bc948f6d631cc10f5a6", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 
     @Test

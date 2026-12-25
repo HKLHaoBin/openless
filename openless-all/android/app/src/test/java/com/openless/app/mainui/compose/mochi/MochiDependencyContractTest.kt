@@ -45,7 +45,7 @@ class MochiDependencyContractTest {
     @Test
     fun compatibilityAndSourcePinAreRecordedInTheVersionCatalog() {
         val catalog = Files.readString(locateAndroidRoot().resolve("gradle/libs.versions.toml"))
-        assertTrue(catalog.contains("mochiSourceSha = \"ab16d1a2b8e2c348c0196e7762ce9e39e2694ad3\""))
+        assertTrue(catalog.contains("mochiSourceSha = \"d4ce710a7ef128a331c18bc948f6d631cc10f5a6\""))
         val stage = Files.readString(locateAndroidRoot().resolve("gradle/mochi-source.gradle.kts"))
         assertTrue(stage.contains("https://github.com/HKLHaoBin/mochi-compose.git"))
         assertTrue(stage.contains("findVersion(\"mochiSourceSha\")"))

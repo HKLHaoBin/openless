@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.navigation.MochiTitleHandoff
 import ui.feice.mochi.theme.MochiMaterialsScope
 import ui.feice.mochi.theme.MochiScrollEdge
 import ui.feice.mochi.theme.MochiTheme
@@ -23,12 +24,19 @@ fun ScrollingTitle(
     spacing: Dp,
     allowBlur: Boolean,
     navigationIcon: (@Composable () -> Unit)?,
+    barColor: Color?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val materials = MochiTheme.materials
     val blur = allowBlur && supportsBackdropSampling()
     val scoped = remember(materials, blur) {
         materials.copy(scrollEdge = if (blur) MochiScrollEdge.of(MochiTopBarStyle.GradientBlur) else null)
+    }
+    // NAV-01: the settings root follows the wireframe's linear 36dp handoff and keeps its
+    // release position (no fling landing correction, no idle snap). The bar fill is decoupled
+    // so it stays opaque even where the page layer paints a transparent canvas.
+    val handoff = remember(barColor) {
+        MochiTitleHandoff(distance = 36.dp, snapEnabled = false, barBackground = barColor)
     }
     MochiMaterialsScope(scoped) {
         MochiLargeTitleScaffold(
@@ -38,6 +46,7 @@ fun ScrollingTitle(
             navigationIcon = navigationIcon,
             background = canvas,
             contentSpacing = spacing,
+            handoff = handoff,
             content = content,
         )
     }
