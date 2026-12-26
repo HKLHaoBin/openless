@@ -21,11 +21,18 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,11 +69,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.tween
+import com.openless.app.mainui.compose.designsystem.OpenLessActionSheet
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.DestructivePrompt
 import com.openless.app.mainui.compose.designsystem.OpenLessFixedGlyph
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessListRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -147,9 +158,20 @@ fun SettingsSecondaryScreen(
         normalizedQuery,
         listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),
     )
-    val visibleProviders = if (normalizedQuery.isBlank()) state.providers else state.providers.filter {
-        settingsSecondaryProviderMatches(it.name, normalizedQuery)
+    // Search only narrows which rows are listed; it must not change a provider's configured
+    // record. An active search with no match is a separate empty state from an unconfigured list,
+    // so the section keeps the original provider records for configured status while the visible
+    // subset drives row rendering.
+    val searchActive = !normalizedQuery.isBlank()
+    val visibleProviders = if (searchActive) {
+        state.providers.filter { settingsSecondaryProviderMatches(it.name, normalizedQuery) }
+    } else {
+        state.providers
     }
+    // #69 destructive delete confirmation stages a provider id locally; the typed reducer still owns
+    // the removal and the #52 OpenLessActionSheet surface renders the confirm/cancel actions.
+    var deletionConfirmId by remember { mutableStateOf<String?>(null) }
+    val deletionTarget = deletionConfirmId?.let { id -> state.providers.firstOrNull { it.id == id } }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -185,7 +207,14 @@ fun SettingsSecondaryScreen(
                 if (voiceMatches) VoiceSettingsSection(state, onIntent, chinese)
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
-                    DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
+                    DeveloperSettingsSection(
+                        state,
+                        visibleProviders,
+                        onIntent,
+                        chinese,
+                        searchActive,
+                        onRequestDelete = { deletionConfirmId = it },
+                    )
                 }
             }
             Spacer(Modifier.height(tokens.spacing.dockClearance))
@@ -210,6 +239,21 @@ fun SettingsSecondaryScreen(
                 chinese = chinese,
             )
         }
+        OpenLessActionSheet(
+            prompt = deletionTarget?.let { provider ->
+                DestructivePrompt(
+                    title = if (chinese) "删除提供商 ${provider.name}？" else "Delete provider ${provider.name}?",
+                    confirm = if (chinese) "删除" else "Delete",
+                    cancel = if (chinese) "取消" else "Cancel",
+                    busy = false,
+                )
+            },
+            onConfirm = {
+                deletionConfirmId?.let { onIntent(SettingsSecondaryIntent.DeleteProvider(it)) }
+                deletionConfirmId = null
+            },
+            onCancel = { deletionConfirmId = null },
+        )
     }
 }
 
@@ -885,76 +929,303 @@ private fun KeySoundRow(
 @Composable
 private fun DeveloperSettingsSection(
     state: SettingsSecondaryUiState,
+    visibleProviders: List<ProviderUi>,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
+    searchActive: Boolean,
+    onRequestDelete: (String) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Developer", SettingsSecondarySemantics.DEVELOPER_SECTION) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-            PipelineMode.entries.forEach { mode ->
-                OpenLessSemanticButton(
-                    label = mode.label,
-                    state = OpenLessComponentState(enabled = !state.isOverlayOpen, selected = state.pipeline == mode, contentDescription = "Pipeline: ${mode.label}"),
-                    modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.PIPELINE}.${mode.stableId}"),
-                    onClick = { onIntent(SettingsSecondaryIntent.SelectPipeline(mode)) },
+    val enabled = !state.isOverlayOpen
+    // DEV-01 collapse transition: the PROVIDERS container owns the size animation so that inserting
+    // or removing a middle/last row keeps the following rows in place instead of jumping. Under
+    // reduced motion the spec degrades to an immediate swap; animateContentSize then has a zero
+    // duration spec (same fallback the rest of this seam uses for motion). animateContentSize
+    // accepts a FiniteAnimationSpec<IntSize> (the layout size it animates), so the declaration
+    // keeps that concrete finite type rather than the broader AnimationSpec supertype; both the
+    // reduced-motion and normal tween branches produce a FiniteAnimationSpec<IntSize>.
+    val providersAnimationSpec: FiniteAnimationSpec<IntSize> = if (tokens.motion.reduced) {
+        tween<IntSize>(durationMillis = 0)
+    } else {
+        tween<IntSize>(durationMillis = tokens.motion.panelMillis)
+    }
+    // Per-row enter/exit lifecycle: an exiting row stays composed through its exit transition
+    // instead of disappearing together with its Box. The retained union keeps the previous rows
+    // around; AnimatedVisibility marks them not visible, and the container size animation settles
+    // after the exit finishes. Reduced motion collapses the duration to zero on both sides.
+    val providerMotionMillis = if (tokens.motion.reduced) 0 else tokens.motion.panelMillis
+    val providerEnter = fadeIn(tween(durationMillis = providerMotionMillis))
+    val providerExit = fadeOut(tween(durationMillis = providerMotionMillis))
+    var retainedProviders by remember { mutableStateOf<List<ProviderUi>>(emptyList()) }
+    // Retained rows keep the previous list through the exit transition so a middle/last row
+    // removal or pipeline switch does not make later rows jump. Exited rows are dropped once
+    // they are no longer referenced by any visible section: retained order follows the visible
+    // list, and records filtered out by the active pipeline (displaySection == null) are not
+    // kept around after their exit. The AnimatedVisibility exit, stable keys, reduced-motion
+    // zero duration and the onRequestDelete/onIntent contract are unchanged.
+    LaunchedEffect(visibleProviders) {
+        val currentIds = visibleProviders.map { it.id }.toSet()
+        val retainedOrder = retainedProviders.filter { it.id in currentIds }
+        val exited = retainedProviders.filter { it.id !in currentIds }
+        retainedProviders = retainedOrder + exited.filter { it.displaySection(state.pipeline) != null }
+    }
+    SettingsSecondarySection(
+        if (chinese) "开发者" else "Developer",
+        SettingsSecondarySemantics.DEVELOPER_SECTION,
+    ) {
+        // P15 pipeline switch: the pinned fork segmented control selects among the typed
+        // PipelineMode choices. The accepted index locks across the press/release cycle; the
+        // committed mode travels through the existing SelectPipeline intent. No bridge command or
+        // pipeline identifier is invented in the Compose layer.
+        val modes = PipelineMode.entries
+        val modeIndex = modes.indexOf(state.pipeline).coerceAtLeast(0)
+        val acceptedModeIndex = remember(modes.size, state.pipeline) { mutableIntStateOf(modeIndex) }
+        // Dedup guard shared by the pinned segmented control's pointer selection and the per-entry
+        // semantics node: the accepted index locks across the press/release cycle, and a repeated
+        // callback for the already-selected mode does not re-emit. The guard adds no second pointer
+        // gesture layer; Assistive Technology activation goes through the semantics onClick only.
+        val commitMode: (Int) -> Unit = pipelineSelect@{ index ->
+            val target = modes.getOrNull(index) ?: return@pipelineSelect
+            if (target == state.pipeline || index == acceptedModeIndex.value) return@pipelineSelect
+            acceptedModeIndex.value = index
+            onIntent(SettingsSecondaryIntent.SelectPipeline(target))
+        }
+        OpenLessListSection(
+            header = if (chinese) "管线" else "Pipeline",
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                OpenLessSegmentedControl(
+                    selectedIndex = acceptedModeIndex.value,
+                    labels = modes.map { it.localizedLabel(chinese) },
+                    modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
+                    enabled = enabled,
+                    chinese = chinese,
+                    onSelect = commitMode,
+                )
+                // DEV-01: each pipeline segment owns an independent semantics node underneath the
+                // shared PIPELINE control tag, so Assistive Technology and Compose test traversal
+                // can address TRADITIONAL / MULTIMODAL separately. The node is bound to the same
+                // operable segment the control selects: it reports the selected tab role, marks the
+                // node disabled when the overlay blocks input, and exposes an onClick that commits
+                // the mode; focusable keeps keyboard/AT focus on the entry. No separate gesture
+                // handler is attached to this overlay Row.
+                Row(Modifier.matchParentSize().selectableGroup()) {
+                    modes.forEachIndexed { index, mode ->
+                        var focused by remember { mutableStateOf(false) }
+                        var armed by remember(enabled) { mutableStateOf<Key?>(null) }
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = index == acceptedModeIndex.value
+                                    contentDescription = mode.localizedLabel(chinese)
+                                    if (!enabled) disabled()
+                                    onClick {
+                                        if (enabled) commitMode(index)
+                                        true
+                                    }
+                                }
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (!focused) armed = null
+                                }
+                                .onKeyEvent { event ->
+                                    if (!enabled || !focused) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                            if (event.type == KeyEventType.KeyDown &&
+                                                event.nativeKeyEvent.repeatCount == 0
+                                            ) {
+                                                armed = event.key
+                                            }
+                                            if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                                armed = null
+                                                if (!event.nativeKeyEvent.isCanceled) commitMode(index)
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .focusable(enabled = enabled),
+                        )
+                    }
+                }
+            }
+        }
+        // Provider sections are driven by the active pipeline, not by iterating every kind against
+        // the full list. DEV-01: the provider's real frozen identity (`kind`, exposed through
+        // `providerGroup`) and `displaySection` preserve the real capability in every pipeline;
+        // an ASR record stays ASR instead of being folded into OMNI, so the multimodal empty-state
+        // caption still appears on an ASR-only list. The frozen ProviderUi contract exposes enabled
+        // and configured only: a single-select active badge and a built-in marker are not modeled
+        // yet, so this seam renders the typed on/off switch and does not invent those fields.
+        Column(
+            Modifier.fillMaxWidth()
+                .testTag(SettingsSecondarySemantics.PROVIDERS)
+                .animateContentSize(animationSpec = providersAnimationSpec),
+        ) {
+            ProviderKind.entries.forEach { kind ->
+                val rows = visibleProviders.filter { it.displaySection(state.pipeline) == kind }
+                val retainedRows = retainedProviders.filter { it.displaySection(state.pipeline) == kind }
+                if (retainedRows.isNotEmpty()) {
+                    OpenLessListSection(
+                        header = kind.localizedLabel(chinese),
+                        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
+                    ) {
+                        retainedRows.forEach { provider ->
+                            // Stable per-row keys keep item identities in place when a middle or last
+                            // row is removed. AnimatedVisibility keeps the exiting row composed until
+                            // its exit transition finishes, so the following rows settle after the
+                            // collapse instead of jumping; no second pointer or gesture source is
+                            // attached to a row.
+                            key(provider.id) {
+                                AnimatedVisibility(
+                                    visible = rows.any { it.id == provider.id },
+                                    enter = providerEnter,
+                                    exit = providerExit,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Captions keep configured state, visible list and pipeline explanation separate. The
+            // pipeline-applicable records decide emptiness: a search that only matches a kind the
+            // active pipeline excludes (ASR under MULTIMODAL, OMNI under TRADITIONAL) still leaves
+            // an empty applicable list, while the pipeline-specific direct-processing note renders
+            // independently of the no-match/empty-config state. Existing strings and localization
+            // are preserved.
+            val applicableProviders = state.providers.filter {
+                it.displaySection(state.pipeline) != null
+            }
+            val multimodalRows = state.providers.filter {
+                it.displaySection(state.pipeline) == ProviderKind.OMNI
+            }
+            if (searchActive && visibleProviders.isEmpty()) {
+                BasicText(
+                    if (chinese) "未找到匹配的提供商" else "No providers match this search.",
+                    style = tokens.typography.footnote,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (chinese) "搜索无匹配说明" else "Provider search no-match caption"
+                    },
+                )
+            } else if (state.pipeline == PipelineMode.MULTIMODAL) {
+                if (multimodalRows.isEmpty()) {
+                    BasicText(
+                        if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
+                        style = tokens.typography.footnote,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (chinese) "多模态提供商说明" else "Multimodal provider caption"
+                        },
+                    )
+                } else {
+                    BasicText(
+                        if (chinese) "多模态提供商可直接处理语音输入" else "Multimodal providers process speech input directly.",
+                        style = tokens.typography.footnote,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (chinese) "多模态语音处理说明" else "Multimodal direct-audio caption"
+                        },
+                    )
+                }
+            } else if (applicableProviders.isEmpty()) {
+                BasicText(
+                    if (chinese) "传统流程提供商列表为空" else "No traditional providers configured",
+                    style = tokens.typography.footnote,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (chinese) "传统流程提供商说明" else "Traditional provider caption"
+                    },
                 )
             }
         }
-        if (state.pipeline == PipelineMode.MULTIMODAL) {
-            BasicText("Multimodal providers", style = tokens.typography.subhead)
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = tween(OpenLessTheme.tokens.motion.controlMillis))
-                .testTag(SettingsSecondarySemantics.PROVIDERS),
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-        ) {
-            state.providers.forEach { provider ->
-                ProviderRow(provider, !state.isOverlayOpen, onIntent)
-            }
-        }
-        OpenLessSemanticButton(
-            label = "+ Add provider",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Add provider"),
+        // DEV boundary: auto-polish has no typed state field or switch intent in the frozen
+        // SettingsSecondaryUiState contract yet. The entry is rendered as a disabled marker so the
+        // capability gap stays explicit in the UI; it emits no intent, no save and no persisted
+        // state. No on/off badge or "saved" copy is invented here.
+        OpenLessListRow(
+            title = if (chinese) "自动润色" else "Auto polish",
+            subtitle = if (chinese) "暂不可用：尚未接入状态与开关" else "Unavailable: state and switch not wired yet",
+            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.POLISH),
+            enabled = false,
+            chevron = false,
+            onClick = {},
+        )
+        // Add-provider entry row only opens the existing configuration sheet; the high provider
+        // configuration panel itself belongs to #70 and is not implemented here.
+        OpenLessListRow(
+            title = if (chinese) "添加提供商" else "Add provider",
             modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_CONFIG),
+            enabled = enabled,
+            chevron = true,
             onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(null)) },
         )
     }
 }
 
 @Composable
-private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (SettingsSecondaryIntent) -> Unit) {
+private fun ProviderRow(
+    provider: ProviderUi,
+    enabled: Boolean,
+    onIntent: (SettingsSecondaryIntent) -> Unit,
+    onRequestDelete: (String) -> Unit,
+    chinese: Boolean,
+) {
     val tokens = OpenLessTheme.tokens
-    OpenLessGlassSurface(modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id))) {
-        Row(
-            Modifier.fillMaxWidth().padding(tokens.spacing.card),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-        ) {
-            Column(Modifier.weight(1f)) {
-                BasicText(provider.name, style = tokens.typography.body)
-                BasicText(if (provider.configured) "Configured" else "Not configured", style = tokens.typography.footnote)
-            }
-            OpenLessSemanticButton(
-                label = if (provider.enabled) "On" else "Off",
-                state = OpenLessComponentState(enabled = enabled, selected = provider.enabled, contentDescription = "Toggle ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Configure",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Configure ${provider.name}"),
-                modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
-                onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Delete",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Delete ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.DeleteProvider(provider.id)) },
-            )
-        }
+    val status = if (provider.configured) {
+        if (chinese) "已配置" else "Configured"
+    } else {
+        if (chinese) "未配置" else "Not configured"
     }
+    OpenLessListRow(
+        title = provider.name,
+        subtitle = status,
+        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id)),
+        enabled = enabled,
+        semanticsModifier = Modifier.semantics {
+            contentDescription = if (chinese) "提供商 ${provider.name}" else "Provider ${provider.name}"
+        },
+        trailing = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OpenLessSwitch(
+                    checked = provider.enabled,
+                    enabled = enabled,
+                    modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)).semantics {
+                        contentDescription = if (chinese) "切换 ${provider.name}" else "Toggle ${provider.name}"
+                    },
+                    onCheckedChange = { next ->
+                        if (next != provider.enabled) onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id))
+                    },
+                )
+                OpenLessSemanticButton(
+                    label = if (chinese) "编辑" else "Edit",
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        contentDescription = if (chinese) "编辑 ${provider.name}" else "Edit ${provider.name}",
+                    ),
+                    modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
+                    onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
+                )
+                OpenLessSemanticButton(
+                    label = if (chinese) "删除" else "Delete",
+                    state = OpenLessComponentState(
+                        enabled = enabled,
+                        contentDescription = if (chinese) "删除 ${provider.name}" else "Delete ${provider.name}",
+                    ),
+                    modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
+                    onClick = { onRequestDelete(provider.id) },
+                )
+            }
+        },
+        onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
+    )
 }
 
 @Composable

@@ -72,7 +72,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("query = boundedQuery"))
         assertFalse(screen.contains("val normalizedQuery = query.trim()"))
         assertTrue(screen.contains("settingsSecondarySectionMatches("))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
+        assertTrue(screen.contains("val searchActive = !normalizedQuery.isBlank()"))
+        assertTrue(screen.contains("val visibleProviders = if (searchActive) {"))
         assertTrue(models.contains("internal fun settingsSecondaryProviderMatches("))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
         assertFalse(screen.contains("settingsSecondaryNormalizedQuery(it.name).contains(normalizedQuery)"))
@@ -140,7 +141,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(settingsSecondarySectionMatches(sectionQuery, keywords))
         assertFalse(settingsSecondaryProviderMatches("Cloud", sectionQuery))
         assertTrue(settingsSecondaryProviderMatches("Check Model Cloud", sectionQuery))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
+        assertTrue(screen.contains("val searchActive = !normalizedQuery.isBlank()"))
+        assertTrue(screen.contains("val visibleProviders = if (searchActive) {"))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
         assertTrue(screen.contains("if (developerMatches || visibleProviders.isNotEmpty())"))
     }
@@ -176,7 +178,7 @@ class SettingsSecondaryStaticContractTest {
             val component = button.substringBefore("onClick =").substringAfter("OpenLessComponentState(", "").trimStart()
             assertTrue(component.startsWith("enabled = !state.isOverlayOpen,") || component.startsWith("enabled = enabled,"))
         }
-        assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent)"))
+        assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
         assertTrue(sections.contains("val enabled = !state.isOverlayOpen"))
         listOf(
             "VoicePositionRow(",
@@ -338,9 +340,89 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(guard.contains("pending.credential.isEchoedIn(draft.name)"))
         assertTrue(guard.contains("return rejectProviderIdentity("))
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        assertTrue(screen.substringAfter("state.providers.forEach { provider ->", "").contains("ProviderRow(provider,"))
+        // Provider rows render inside the grouped per-kind retained-row loop (retainedRows.forEach),
+        // not a flat state.providers.forEach; the real call passes the five ProviderRow arguments.
+        assertTrue(screen.contains("retainedRows.forEach { provider ->"))
+        assertTrue(screen.substringAfter("retainedRows.forEach { provider ->", "").contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.provider(provider.id))"))
         assertFalse(beforeRow.contains("SettingsSecondaryEffect.AutoSave("))
+    }
+
+    @Test
+    fun developerPipelineKeepsPerModeStableIdsProviderContainerAnimationAndPolishBoundary() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val semantics = root.resolve("SettingsSecondarySemantics.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+
+        // DEV-01 item 1: the provider's frozen identity (providerGroup -> kind) and displaySection
+        // preserve the real capability in every pipeline; an ASR record stays ASR instead of being
+        // folded into OMNI. displaySection returns null for the group the active pipeline does not
+        // apply, so that section is omitted; the multimodal empty-state caption still appears on an
+        // ASR-only list.
+        assertTrue(models.contains("internal fun ProviderUi.providerGroup("))
+        assertTrue(models.contains("internal fun ProviderUi.providerGroup(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
+        assertTrue(models.contains("internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind?"))
+        assertTrue(models.contains("PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind"))
+        assertTrue(models.contains("PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind"))
+        assertTrue(screen.contains("val rows = visibleProviders.filter { it.displaySection(state.pipeline) == kind }"))
+        assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
+        assertFalse(models.contains("if (kind == ProviderKind.ASR) ProviderKind.OMNI else kind"))
+
+        // DEV-01 item 2: each pipeline segment owns an independent semantics node (its own Tab role,
+        // selected state, disabled marker and stableId testTag) bound to the operable segment under
+        // the shared PIPELINE control tag. The node's onClick commits the same mode the control's
+        // pointer selection commits; keyboard activation (Enter, NumPadEnter, Spacebar, D-pad center)
+        // reuses that same commit path, and a disabled segment never commits. No second gesture source
+        // is attached to the overlay Row. Rows are retained through an AnimatedVisibility exit so a
+        // middle/last row removal or pipeline-switch change settles after the exit; reduced motion
+        // zeroes the enter/exit duration. Captions split the search no-match hint, the configured-
+        // empty multimodal state and the independent OMNI direct-audio note.
+        assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"\$PIPELINE.mode.\$mode\""))
+        assertTrue(screen.contains("Row(Modifier.matchParentSize().selectableGroup())"))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))"))
+        assertTrue(screen.contains("role = Role.Tab"))
+        assertTrue(screen.contains("selected = index == acceptedModeIndex.value"))
+        assertTrue(screen.contains("val commitMode: (Int) -> Unit"))
+        assertTrue(screen.contains("if (!enabled) disabled()"))
+        assertTrue(screen.contains("if (enabled) commitMode(index)"))
+        assertTrue(screen.contains(".focusable(enabled = enabled)"))
+        assertTrue(screen.contains(".onFocusChanged {"))
+        assertTrue(screen.contains(".onKeyEvent { event ->"))
+        assertTrue(screen.contains("Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter ->"))
+        assertTrue(screen.contains("armed = null"))
+        assertTrue(screen.contains("if (!event.nativeKeyEvent.isCanceled) commitMode(index)"))
+        assertTrue(screen.contains("visibleProviders: List<ProviderUi>,"))
+        assertTrue(screen.contains("searchActive: Boolean,"))
+        assertTrue(screen.contains("searchActive,"))
+        assertFalse(screen.contains("state.copy(providers = visibleProviders)"))
+        assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
+        assertTrue(screen.contains("val providersAnimationSpec: FiniteAnimationSpec<IntSize>"))
+        assertTrue(screen.contains("tween<IntSize>(durationMillis = 0)"))
+        assertTrue(screen.contains("tokens.motion.reduced"))
+        assertTrue(screen.contains("val providerMotionMillis = if (tokens.motion.reduced) 0 else tokens.motion.panelMillis"))
+        assertTrue(screen.contains("val providerEnter = fadeIn(tween(durationMillis = providerMotionMillis))"))
+        assertTrue(screen.contains("val providerExit = fadeOut(tween(durationMillis = providerMotionMillis))"))
+        assertTrue(screen.contains("var retainedProviders by remember { mutableStateOf<List<ProviderUi>>(emptyList()) }"))
+        assertTrue(screen.contains("AnimatedVisibility("))
+        assertTrue(screen.contains("visible = rows.any { it.id == provider.id }"))
+        assertTrue(screen.contains("key(provider.id)"))
+        assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
+        assertTrue(screen.contains("it.displaySection(state.pipeline) == ProviderKind.OMNI"))
+        assertTrue(screen.contains("if (searchActive && visibleProviders.isEmpty()) {"))
+        assertTrue(screen.contains("No providers match this search."))
+        assertTrue(screen.contains("Multimodal providers process speech input directly."))
+
+        // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row
+        // emits no intent, no save and no persisted state. The frozen UiState still has no polish
+        // field or switch intent in the models layer.
+        assertTrue(semantics.contains("const val POLISH = \"\$DEVELOPER_SECTION.polish\""))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.POLISH)"))
+        assertTrue(screen.contains("enabled = false,"))
+        assertFalse(models.contains("val polish"))
+        assertFalse(models.contains("Polish"))
+        assertFalse(screen.contains("SettingsSecondaryIntent.SetPolish"))
+        assertFalse(screen.contains("SettingsSecondaryIntent.TogglePolish"))
     }
 
     @Test

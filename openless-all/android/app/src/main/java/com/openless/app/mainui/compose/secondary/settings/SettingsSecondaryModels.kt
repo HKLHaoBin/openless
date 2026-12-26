@@ -234,6 +234,24 @@ data class ProviderUi(
     }
 }
 
+// DEV-01: collapsing the standalone recognition (ASR) section into the multimodal pipeline never
+// relabels the provider's own capability. The typed `kind` stays unchanged; the pipeline only
+// selects which section caption/collapse track applies, so an ASR record remains ASR in both
+// TRADITIONAL and MULTIMODAL. The returned value is the frozen ProviderKind identity used to pick
+// the section, never a rewritten OMNI capability.
+internal fun ProviderUi.providerGroup(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
+
+// DEV-01: pipeline-scoped section applicability for grouping. The frozen [ProviderUi.kind] (the
+// real provider identity) is never rewritten; this mapping only decides which section a pipeline
+// presents. TRADITIONAL shows ASR and LLM; MULTIMODAL shows OMNI and LLM. The group a pipeline does
+// not apply resolves to null so the seam omits its section instead of displaying a standalone
+// inapplicable group. The multimodal empty-state caption is evaluated against OMNI rows only, so
+// it stays independent of ASR rows and still appears on an ASR-only list.
+internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind? = when (pipeline) {
+    PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind
+    PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind
+}
+
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
     fun isAcceptable(): Boolean = value.codePointCount(0, value.length) >= MIN_LENGTH && value.none(Char::isWhitespace)
