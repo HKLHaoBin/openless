@@ -98,18 +98,44 @@ class AssemblyContractTest {
         )
 
         // Placeholder fixtures cover both card shapes: one without an author row and one
-        // with the author caption, plus a long description that wraps onto multiple lines.
+        // with the author caption, plus a long wrapped description and a short one-line card.
         val placeholders = screen.substringAfter("private fun marketLoadingPlaceholders()")
         placeholders.requireParts(
             "author = \"\"",
             "author = \"Placeholder author\"",
             "wraps onto several lines",
+            "Short description.",
         )
 
-        // The catalog keys cards by id; the reducer keeps ids/order across a refresh so the
-        // LazyColumn keys stay put and cards do not jump position or height between states.
+        // The list state is hoisted to the screen and passed into the catalog so a refresh
+        // turn keeps the mounted LazyColumn and its scroll offset instead of resetting to top.
+        screen.requireParts(
+            "val listState = rememberLazyListState()",
+            "listState: LazyListState,",
+            "listState = listState,",
+        )
+
+        // The reducer caches the last Ready page; visible items and detail resolution fall back
+        // to that cache during a Loading turn so prior cards keep their keys and position.
         val stateSource = source("secondary/market/StyleMarketState")
-        assertTrue(stateSource.contains("val hasAuthorRow: Boolean get() = author.isNotBlank()"))
+        stateSource.requireParts(
+            "val cachedPage: StyleMarketPage? = null",
+            "(content as? StyleMarketContent.Ready)?.page ?: cachedPage",
+            "cachedPage = intent.page",
+            "val hasAuthorRow: Boolean get() = author.isNotBlank()",
+        )
+
+        // Visible and read-screen copy flows through the localized StyleMarketCopy instead of
+        // hard-coded English literals in the card Details, detail close, loading and error rows.
+        screen.requireParts(
+            "copy.detailsLabel()",
+            "copy.openDetailsDescription(item.name)",
+            "copy.closeLabel()",
+            "copy.closeDetailsDescription()",
+            "copy.loadingDescription()",
+            "copy.refreshLabel()",
+            "copy.searchPlaceholder()",
+        )
     }
 
     @Test fun previewDoesNotBecomeSavedAndRestoredEditorIsEmpty() {

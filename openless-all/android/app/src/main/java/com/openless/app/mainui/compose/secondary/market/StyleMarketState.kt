@@ -84,6 +84,7 @@ data class StyleMarketState(
     val requestGeneration: Long = 0L,
     val installGeneration: Long = 0L,
     val pendingInstallStyleId: String? = null,
+    val cachedPage: StyleMarketPage? = null,
 ) {
     init {
         require(query.length <= STYLE_MARKET_MAX_QUERY_LENGTH) { "Market query is too long" }
@@ -93,10 +94,19 @@ data class StyleMarketState(
         pendingInstallStyleId?.let { require(it.isNotBlank()) { "Market install identity is required" } }
     }
 
+    /**
+     * The last successfully loaded catalog page, retained across a refresh Loading turn so the
+     * existing cards and their keys stay mounted while the next page arrives. The visible list
+     * and detail resolution fall back to this cached page when the current content is not Ready;
+     * a cold first load (no cache yet) still renders the loading skeleton placeholders.
+     */
+    internal val sourcePage: StyleMarketPage?
+        get() = (content as? StyleMarketContent.Ready)?.page ?: cachedPage
+
     val visibleItems: List<StyleMarketItem>
         get() {
             val normalizedQuery = query.trim()
-            return (content as? StyleMarketContent.Ready)?.page?.items.orEmpty().filter { item ->
+            return sourcePage?.items.orEmpty().filter { item ->
                 normalizedQuery.isBlank() || item.name.contains(normalizedQuery, ignoreCase = true) ||
                     item.description.contains(normalizedQuery, ignoreCase = true) ||
                     item.author.trim().contains(normalizedQuery, ignoreCase = true)
@@ -104,7 +114,7 @@ data class StyleMarketState(
         }
 
     val detailItem: StyleMarketItem?
-        get() = (content as? StyleMarketContent.Ready)?.page?.items?.firstOrNull { it.id == detailStyleId }
+        get() = sourcePage?.items?.firstOrNull { it.id == detailStyleId }
 
     companion object {
         fun initial(): StyleMarketState = StyleMarketState()
@@ -176,6 +186,47 @@ internal class StyleMarketCopy(private val chinese: Boolean) {
     fun emptyPromptLabel(): String =
         if (chinese) "提示词暂未收录于市场目录。" else "Prompt unavailable in market catalog."
 
+    /** Screen title shown above the catalog list. */
+    fun marketTitle(): String = if (chinese) "风格市场" else "Style market"
+
+    /** Toolbar refresh action label and its read-screen description. */
+    fun refreshLabel(): String = if (chinese) "刷新" else "Refresh"
+
+    fun refreshDescription(): String = if (chinese) "刷新风格市场" else "Refresh style market"
+
+    /** Search field placeholder text and its read-screen description. */
+    fun searchPlaceholder(): String = if (chinese) "搜索风格市场…" else "Search style market…"
+
+    fun searchDescription(): String = if (chinese) "搜索风格市场" else "Search style market"
+
+    /** Card row Details action label and its open-details read-screen description. */
+    fun detailsLabel(): String = if (chinese) "详情" else "Details"
+
+    fun openDetailsDescription(name: String): String =
+        if (chinese) "打开 $name 详情" else "Open $name details"
+
+    /** Detail panel close action label and its read-screen description. */
+    fun closeLabel(): String = if (chinese) "关闭" else "Close"
+
+    fun closeDetailsDescription(): String = if (chinese) "关闭风格详情" else "Close style details"
+
+    /** Loading state read-screen description announced for the catalog list. */
+    fun loadingDescription(): String = if (chinese) "正在加载风格市场" else "Loading style market"
+
+    /** Empty catalog, filtered-empty and error fallback visible copy. */
+    fun marketEmptyLabel(): String =
+        if (chinese) "暂无可用风格，请稍后再试。" else "No styles available. Try again later."
+
+    fun filteredEmptyLabel(): String =
+        if (chinese) "没有符合搜索条件的风格。" else "No styles match this search."
+
+    fun unavailableLabel(): String =
+        if (chinese) "风格市场暂不可用。" else "Style market unavailable."
+
+    fun retryLabel(): String = if (chinese) "重试" else "Retry"
+
+    fun retryDescription(): String = if (chinese) "重试加载风格市场" else "Retry loading style market"
+
     /**
      * Detail prompt display: a blank prompt falls back to the localized placeholder; a non-blank
      * prompt is passed through unchanged. The Composable row delegates this decision here so the
@@ -219,7 +270,7 @@ fun reduceStyleMarket(
         } else {
             StyleMarketContent.Ready(intent.page)
         }
-        StyleMarketReduction(state.copy(content = content))
+        StyleMarketReduction(state.copy(content = content, cachedPage = intent.page))
     }
     is StyleMarketIntent.LoadFailed -> if (intent.generation != state.requestGeneration) {
         StyleMarketReduction(state)
@@ -265,6 +316,7 @@ fun reduceStyleMarket(
                 StyleMarketReduction(
                     state.copy(
                         content = StyleMarketContent.Ready(updatedPage),
+                        cachedPage = updatedPage,
                         pendingInstallStyleId = null,
                     ),
                 )
@@ -281,4 +333,4 @@ fun reduceStyleMarket(
 }
 
 private fun marketItem(state: StyleMarketState, id: String): StyleMarketItem? =
-    (state.content as? StyleMarketContent.Ready)?.page?.items?.firstOrNull { it.id == id }
+    state.sourcePage?.items?.firstOrNull { it.id == id }
