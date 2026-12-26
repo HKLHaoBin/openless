@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -74,6 +75,7 @@ fun StyleMarketScreen(
     val motionMillis = tokens.motion.screenMillis
     val copy = StyleMarketCopy(openlessIsChinese(tokens.appearance.languageTag))
     val visibleItems = state.visibleItems
+    val listState = rememberLazyListState()
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -90,28 +92,39 @@ fun StyleMarketScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
-                    "Style market",
+                    copy.marketTitle(),
                     modifier = Modifier.testTag(StyleMarketSemantics.TITLE).semantics { heading() },
                     style = tokens.typography.largeTitle,
                 )
                 OpenLessSemanticButton(
-                    label = "Refresh",
-                    state = OpenLessComponentState(contentDescription = "Refresh style market"),
+                    label = copy.refreshLabel(),
+                    state = OpenLessComponentState(contentDescription = copy.refreshDescription()),
                     modifier = Modifier.testTag(StyleMarketSemantics.REFRESH),
                     onClick = { onIntent(StyleMarketIntent.Refresh) },
                 )
             }
             when (val content = state.content) {
-                StyleMarketContent.Loading -> MarketLoading(copy = copy)
-                is StyleMarketContent.Error -> MarketError(content.message) {
+                StyleMarketContent.Loading -> if (visibleItems.isEmpty()) {
+                    MarketLoading(copy = copy)
+                } else {
+                    MarketCatalog(
+                        state = state,
+                        visibleItems = visibleItems,
+                        onIntent = onIntent,
+                        copy = copy,
+                        listState = listState,
+                    )
+                }
+                is StyleMarketContent.Error -> MarketError(content.message, copy) {
                     onIntent(StyleMarketIntent.Retry)
                 }
-                is StyleMarketContent.Empty -> MarketEmpty()
+                is StyleMarketContent.Empty -> MarketEmpty(copy)
                 is StyleMarketContent.Ready -> MarketCatalog(
                     state = state,
                     visibleItems = visibleItems,
                     onIntent = onIntent,
                     copy = copy,
+                    listState = listState,
                 )
             }
             Spacer(Modifier.height(StyleMarketRouteContract.SEARCH_CLEARANCE_DP.dp))
@@ -123,13 +136,13 @@ fun StyleMarketScreen(
                 .padding(horizontal = tokens.spacing.page, vertical = 12.dp)
                 .zIndex(2f)
                 .testTag(StyleMarketSemantics.SEARCH),
-            contentDescription = "Style market search",
+            contentDescription = copy.searchDescription(),
         ) {
             OpenLessSearchField(
                 query = state.query,
                 onQueryChange = { onIntent(StyleMarketIntent.SearchChanged(it)) },
-                placeholder = "Search style market…",
-                contentDescription = "Search style market",
+                placeholder = copy.searchPlaceholder(),
+                contentDescription = copy.searchDescription(),
             )
         }
         if (state.detailItem != null) {
@@ -174,9 +187,9 @@ private fun ColumnScope.MarketCatalog(
     visibleItems: List<StyleMarketItem>,
     onIntent: (StyleMarketIntent) -> Unit,
     copy: StyleMarketCopy,
+    listState: LazyListState,
 ) {
     val tokens = OpenLessTheme.tokens
-    val listState = rememberLazyListState()
     OpenLessMarketPullRefresh(
         listState = listState,
         onRefresh = { onIntent(StyleMarketIntent.Refresh) },
@@ -200,7 +213,7 @@ private fun ColumnScope.MarketCatalog(
                     onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
                 )
             }
-            if (visibleItems.isEmpty()) item { MarketFilteredEmpty() }
+            if (visibleItems.isEmpty()) item { MarketFilteredEmpty(copy) }
         }
     }
 }
@@ -278,10 +291,10 @@ private fun StyleMarketCardBody(
             )
         }
         OpenLessSemanticButton(
-            label = "Details",
+            label = copy.detailsLabel(),
             state = OpenLessComponentState(
                 enabled = interactive,
-                contentDescription = if (interactive) "Open ${item.name} details" else null,
+                contentDescription = if (interactive) copy.openDetailsDescription(item.name) else null,
             ),
             onClick = onOpen,
         )
@@ -316,7 +329,7 @@ private fun StyleMarketDetail(
             .fillMaxWidth()
             .padding(tokens.spacing.page)
             .testTag(StyleMarketSemantics.DETAIL),
-        contentDescription = "${item.name} details",
+        contentDescription = copy.openDetailsDescription(item.name),
     ) {
         Column(
             modifier = Modifier
@@ -327,8 +340,8 @@ private fun StyleMarketDetail(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 BasicText(item.name, style = tokens.typography.title)
                 OpenLessSemanticButton(
-                    label = "Close",
-                    state = OpenLessComponentState(contentDescription = "Close style details"),
+                    label = copy.closeLabel(),
+                    state = OpenLessComponentState(contentDescription = copy.closeDetailsDescription()),
                     modifier = Modifier.testTag(StyleMarketSemantics.DETAIL_CLOSE),
                     onClick = onClose,
                 )
@@ -385,14 +398,12 @@ private fun MarketPromptRow(copy: StyleMarketCopy, prompt: String) {
 }
 
 /**
- * Placeholder catalog rendered while [StyleMarketContent.Loading] is active. Each
- * placeholder card reuses [StyleMarketCardBody] inside the [OpenLessMarketSkeleton]
- * wrapper, so the skeleton row, text-column weight, conditional author caption,
- * multi-line wrapped description and Details/install capsule widths match a real card.
- * The placeholder fixtures alternate a no-author entry with an author-present entry and
- * carry a long description that wraps onto several lines on narrow screens; this keeps
- * the placeholder footprint representative instead of the previous fixed six-card ×
- * four-row strip that jumped position when a real card omitted the author or wrapped.
+ * Placeholder catalog rendered on a cold first load while [StyleMarketContent.Loading]
+ * is active. Each placeholder card reuses [StyleMarketCardBody] inside the
+ * [OpenLessMarketSkeleton] wrapper, so the skeleton row, text-column weight, conditional
+ * author caption, wrapped/short description height and Details/install capsule widths
+ * match a real card. A refresh turn with a cached prior page keeps the real catalog
+ * mounted behind this state instead of swapping in placeholder cards.
  */
 @Composable
 private fun MarketLoading(copy: StyleMarketCopy) {
@@ -401,7 +412,7 @@ private fun MarketLoading(copy: StyleMarketCopy) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag(StyleMarketSemantics.LIST)
-            .semantics { contentDescription = "Loading style market" },
+            .semantics { contentDescription = copy.loadingDescription() },
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
         marketLoadingPlaceholders().forEach { item ->
@@ -451,35 +462,43 @@ private fun marketLoadingPlaceholders(): List<StyleMarketItem> = listOf(
         author = "Placeholder author",
         likes = 0,
     ),
+    StyleMarketItem(
+        id = "skeleton-short-description",
+        name = "Style name",
+        description = "Short description.",
+        downloads = 0,
+        author = "",
+        likes = 0,
+    ),
 )
 
 @Composable
-private fun MarketEmpty() {
+private fun MarketEmpty(copy: StyleMarketCopy) {
     val tokens = OpenLessTheme.tokens
     BasicText(
-        "No styles available. Try again later.",
+        copy.marketEmptyLabel(),
         modifier = Modifier.fillMaxWidth().testTag(StyleMarketSemantics.EMPTY),
         style = tokens.typography.body,
     )
 }
 
 @Composable
-private fun MarketFilteredEmpty() {
+private fun MarketFilteredEmpty(copy: StyleMarketCopy) {
     val tokens = OpenLessTheme.tokens
-    BasicText("No styles match this search.", style = tokens.typography.body)
+    BasicText(copy.filteredEmptyLabel(), style = tokens.typography.body)
 }
 
 @Composable
-private fun MarketError(message: String, onRetry: () -> Unit) {
+private fun MarketError(message: String, copy: StyleMarketCopy, onRetry: () -> Unit) {
     val tokens = OpenLessTheme.tokens
     Column(
         modifier = Modifier.fillMaxWidth().testTag(StyleMarketSemantics.ERROR),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        BasicText(message.ifBlank { "Style market unavailable." }, style = tokens.typography.body)
+        BasicText(message.ifBlank { copy.unavailableLabel() }, style = tokens.typography.body)
         OpenLessSemanticButton(
-            label = "Retry",
-            state = OpenLessComponentState(contentDescription = "Retry loading style market"),
+            label = copy.retryLabel(),
+            state = OpenLessComponentState(contentDescription = copy.retryDescription()),
             onClick = onRetry,
         )
     }
