@@ -171,7 +171,9 @@ private fun TranslationOutputSelector(
             }
             OpenLessSemanticButton(
                 label = "Choose",
-                state = OpenLessComponentState(contentDescription = "Choose default output language"),
+                state = OpenLessComponentState(
+                    contentDescription = "Choose default output language",
+                ),
                 onClick = { onIntent(TranslationIntent.ToggleOutputMenu) },
             )
             Spacer(
@@ -190,6 +192,7 @@ private fun TranslationOutputMenu(
     selectedId: String?,
     onIntent: (TranslationIntent) -> Unit,
 ) {
+    val empty = options.isEmpty()
     Box(
         Modifier
             .fillMaxSize()
@@ -200,9 +203,17 @@ private fun TranslationOutputMenu(
             anchor = anchor,
             label = "Default output language",
             expanded = true,
-            enabled = options.isNotEmpty(),
-            actions = if (options.isEmpty()) {
-                listOf(MenuAction("Add a target language first.", enabled = false))
+            // The empty-list panel stays open and dismissible: closing is a plain navigation
+            // exit, not a language choice, so the menu host must not gate on whether any
+            // enabled choice exists. The add entry below forwards to RequestAddLanguage.
+            enabled = true,
+            actions = if (empty) {
+                listOf(
+                    MenuAction(
+                        label = "Add target language / 添加目标语言",
+                        enabled = true,
+                    ),
+                )
             } else {
                 options.map { language ->
                     MenuAction(
@@ -216,8 +227,12 @@ private fun TranslationOutputMenu(
                 if (!open) onIntent(TranslationIntent.ToggleOutputMenu)
             },
             onChoice = { index ->
-                options.getOrNull(index)?.let { language ->
-                    onIntent(TranslationIntent.SelectDefaultOutput(language.id))
+                if (empty) {
+                    onIntent(TranslationIntent.RequestAddLanguage)
+                } else {
+                    options.getOrNull(index)?.let { language ->
+                        onIntent(TranslationIntent.SelectDefaultOutput(language.id))
+                    }
                 }
             },
         )
