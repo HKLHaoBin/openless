@@ -329,6 +329,7 @@ private fun ComposeMochiShellContent(
                                 else -> Modifier.fillMaxSize()
                             },
                             languageTag = appearancePreview.value.languageTag,
+                            lifecycleStarted = state.bridge.lifecycle == LifecycleState.STARTED,
                         )
                         if (state.history.listPhase == HistoryListPhase.Ready && state.history.hasMore &&
                             !detailMounted && !secondaryDetailOpen && !state.historySecondary.menuOpen &&
