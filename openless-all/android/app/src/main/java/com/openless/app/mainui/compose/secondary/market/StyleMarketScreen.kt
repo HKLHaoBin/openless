@@ -107,15 +107,19 @@ fun StyleMarketScreen(
                 StyleMarketContent.Loading -> if (visibleItems.isEmpty()) {
                     MarketLoading(copy = copy)
                 } else {
-                    MarketCatalog(
-                        state = state,
-                        visibleItems = visibleItems,
-                        onIntent = onIntent,
-                        copy = copy,
-                        listState = listState,
-                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        MarketCatalog(
+                            state = state,
+                            visibleItems = visibleItems,
+                            onIntent = onIntent,
+                            copy = copy,
+                            listState = listState,
+                            interactive = false,
+                        )
+                        MarketLoading(copy = copy)
+                    }
                 }
-                is StyleMarketContent.Error -> MarketError(content.message, copy) {
+                is StyleMarketContent.Error -> MarketError(copy = copy) {
                     onIntent(StyleMarketIntent.Retry)
                 }
                 is StyleMarketContent.Empty -> MarketEmpty(copy)
@@ -125,6 +129,7 @@ fun StyleMarketScreen(
                     onIntent = onIntent,
                     copy = copy,
                     listState = listState,
+                    interactive = true,
                 )
             }
             Spacer(Modifier.height(StyleMarketRouteContract.SEARCH_CLEARANCE_DP.dp))
@@ -188,6 +193,7 @@ private fun ColumnScope.MarketCatalog(
     onIntent: (StyleMarketIntent) -> Unit,
     copy: StyleMarketCopy,
     listState: LazyListState,
+    interactive: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessMarketPullRefresh(
@@ -209,6 +215,7 @@ private fun ColumnScope.MarketCatalog(
                     item = item,
                     busy = state.pendingInstallStyleId == item.id,
                     copy = copy,
+                    interactive = interactive,
                     onOpen = { onIntent(StyleMarketIntent.OpenDetail(item.id)) },
                     onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
                 )
@@ -230,6 +237,7 @@ private fun StyleMarketCard(
     item: StyleMarketItem,
     busy: Boolean,
     copy: StyleMarketCopy,
+    interactive: Boolean,
     onOpen: () -> Unit,
     onInstall: () -> Unit,
 ) {
@@ -248,7 +256,7 @@ private fun StyleMarketCard(
             item = item,
             copy = copy,
             busy = busy,
-            interactive = true,
+            interactive = interactive,
             onOpen = onOpen,
             onInstall = onInstall,
         )
@@ -489,13 +497,15 @@ private fun MarketFilteredEmpty(copy: StyleMarketCopy) {
 }
 
 @Composable
-private fun MarketError(message: String, copy: StyleMarketCopy, onRetry: () -> Unit) {
+private fun MarketError(copy: StyleMarketCopy, onRetry: () -> Unit) {
     val tokens = OpenLessTheme.tokens
     Column(
         modifier = Modifier.fillMaxWidth().testTag(StyleMarketSemantics.ERROR),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        BasicText(message.ifBlank { copy.unavailableLabel() }, style = tokens.typography.body)
+        // The native seam message is an internal fail-closed reason and must never bypass the
+        // localized fallback label; the visible error always renders the market unavailable copy.
+        BasicText(copy.unavailableLabel(), style = tokens.typography.body)
         OpenLessSemanticButton(
             label = copy.retryLabel(),
             state = OpenLessComponentState(contentDescription = copy.retryDescription()),

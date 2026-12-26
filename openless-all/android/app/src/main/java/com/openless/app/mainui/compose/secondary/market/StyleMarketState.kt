@@ -227,6 +227,10 @@ internal class StyleMarketCopy(private val chinese: Boolean) {
 
     fun retryDescription(): String = if (chinese) "重试加载风格市场" else "Retry loading style market"
 
+    /** Fail-closed install denial shown when the native installation seam is unconnected. */
+    fun installUnavailableLabel(): String =
+        if (chinese) "安装暂不可用，未做更改。" else "Installation unavailable. No changes made."
+
     /**
      * Detail prompt display: a blank prompt falls back to the localized placeholder; a non-blank
      * prompt is passed through unchanged. The Composable row delegates this decision here so the
@@ -252,9 +256,11 @@ fun reduceStyleMarket(
     StyleMarketIntent.Refresh,
     StyleMarketIntent.Retry -> {
         val generation = state.requestGeneration + 1L
+        val retainedPage = (state.content as? StyleMarketContent.Ready)?.page ?: state.cachedPage
         StyleMarketReduction(
             state.copy(
                 content = StyleMarketContent.Loading,
+                cachedPage = retainedPage,
                 requestGeneration = generation,
                 installGeneration = state.installGeneration + 1L,
                 pendingInstallStyleId = null,
@@ -287,7 +293,10 @@ fun reduceStyleMarket(
     StyleMarketIntent.CloseDetail -> StyleMarketReduction(state.copy(detailStyleId = null))
     is StyleMarketIntent.Install -> {
         val item = marketItem(state, intent.styleId)
-        if (item == null || item.installed || state.pendingInstallStyleId != null) {
+        if (
+            item == null || item.installed || state.pendingInstallStyleId != null ||
+            state.content !is StyleMarketContent.Ready
+        ) {
             StyleMarketReduction(state)
         } else {
             val generation = state.installGeneration + 1L
@@ -305,7 +314,7 @@ fun reduceStyleMarket(
         if (pending == null || pending != intent.item.id || intent.generation != state.installGeneration) {
             StyleMarketReduction(state)
         } else {
-            val page = (state.content as? StyleMarketContent.Ready)?.page
+            val page = state.sourcePage
             if (page == null || page.items.none { it.id == intent.item.id }) {
                 StyleMarketReduction(state.copy(pendingInstallStyleId = null))
             } else {
@@ -313,9 +322,14 @@ fun reduceStyleMarket(
                     total = page.total,
                     values = page.items.map { if (it.id == intent.item.id) intent.item else it },
                 )
+                val content = if (state.content is StyleMarketContent.Ready) {
+                    StyleMarketContent.Ready(updatedPage)
+                } else {
+                    state.content
+                }
                 StyleMarketReduction(
                     state.copy(
-                        content = StyleMarketContent.Ready(updatedPage),
+                        content = content,
                         cachedPage = updatedPage,
                         pendingInstallStyleId = null,
                     ),
