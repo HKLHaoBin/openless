@@ -102,34 +102,39 @@ fun HistorySecondaryScreen(
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.control),
             ) {
                 val groups = groupHistoryRecords(visibleRecords, chinese = chinese)
-                items(groups, key = { group -> group.bucket.stableId }) { group ->
-                    OpenLessListSection(
-                        header = group.label,
-                        modifier = Modifier.testTag(
-                            HistorySecondarySemantics.group(group.bucket.stableId),
-                        ),
-                        footer = if (group.count == 1) {
-                            if (chinese) "1 条记录" else "1 record"
-                        } else {
-                            if (chinese) "${group.count} 条记录" else "${group.count} records"
-                        },
-                    ) {
-                        group.records.forEach { record ->
-                            HistorySecondaryRecord(
-                                record = record,
-                                selected = record.id in state.selection.selectedIds,
-                                selecting = state.selection.isSelecting,
-                                lifted = record.id == state.liftedRecordId,
-                                onClick = {
-                                    if (state.selection.isSelecting) {
-                                        onIntent(HistorySecondaryIntent.ToggleSelection(record.id))
-                                    } else {
-                                        onOpenRecord(record.id)
-                                    }
-                                },
-                                onLongClick = { onIntent(HistorySecondaryIntent.LiftRecord(record.id)) },
-                            )
-                        }
+                val rows = historyRows(groups)
+                items(rows, key = { row ->
+                    when (row) {
+                        is HistoryRow.GroupHeader -> row.group.bucket.stableId
+                        is HistoryRow.Record -> row.record.id
+                    }
+                }) { row ->
+                    when (row) {
+                        is HistoryRow.GroupHeader -> OpenLessListSection(
+                            header = row.group.label,
+                            modifier = Modifier.testTag(
+                                HistorySecondarySemantics.group(row.group.bucket.stableId),
+                            ),
+                            footer = if (row.group.count == 1) {
+                                if (chinese) "1 条记录" else "1 record"
+                            } else {
+                                if (chinese) "${row.group.count} 条记录" else "${row.group.count} records"
+                            },
+                        ) {}
+                        is HistoryRow.Record -> HistorySecondaryRecord(
+                            record = row.record,
+                            selected = row.record.id in state.selection.selectedIds,
+                            selecting = state.selection.isSelecting,
+                            lifted = row.record.id == state.liftedRecordId,
+                            onClick = {
+                                if (state.selection.isSelecting) {
+                                    onIntent(HistorySecondaryIntent.ToggleSelection(row.record.id))
+                                } else {
+                                    onOpenRecord(row.record.id)
+                                }
+                            },
+                            onLongClick = { onIntent(HistorySecondaryIntent.LiftRecord(row.record.id)) },
+                        )
                     }
                 }
             }
@@ -180,6 +185,17 @@ sealed interface HistorySecondaryIntent {
     data class PerformPeel(val recordId: String, val operation: HistoryPeelOperation) : HistorySecondaryIntent
     data object DismissPeel : HistorySecondaryIntent
     data object CloseDetail : HistorySecondaryIntent
+}
+
+private sealed interface HistoryRow {
+    data class GroupHeader(val group: HistoryGroup) : HistoryRow
+    data class Record(val group: HistoryGroup, val record: HistoryRecordUi) : HistoryRow
+}
+
+private fun historyRows(groups: List<HistoryGroup>): List<HistoryRow> = groups.flatMap { group ->
+    listOf(HistoryRow.GroupHeader(group)) + group.records.map { record ->
+        HistoryRow.Record(group, record)
+    }
 }
 
 @Composable
