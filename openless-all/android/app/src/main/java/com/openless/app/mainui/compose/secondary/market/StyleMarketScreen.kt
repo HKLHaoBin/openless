@@ -39,6 +39,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessMarketDownloadButton
 import com.openless.app.mainui.compose.designsystem.OpenLessMarketDownloadState
+import com.openless.app.mainui.compose.designsystem.OpenLessMarketDownloadStates
 import com.openless.app.mainui.compose.designsystem.OpenLessMarketPullRefresh
 import com.openless.app.mainui.compose.designsystem.OpenLessMarketSkeleton
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
@@ -200,9 +201,9 @@ private fun ColumnScope.MarketCatalog(
 
 @Composable
 private fun downloadState(item: StyleMarketItem, busy: Boolean): OpenLessMarketDownloadState = when {
-    item.installed -> OpenLessMarketDownloadState.Done
-    busy -> OpenLessMarketDownloadState.Waiting
-    else -> OpenLessMarketDownloadState.Idle
+    item.installed -> OpenLessMarketDownloadStates.Done
+    busy -> OpenLessMarketDownloadStates.Waiting
+    else -> OpenLessMarketDownloadStates.Idle
 }
 
 @Composable

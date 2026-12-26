@@ -12,6 +12,22 @@ import com.openless.app.mainui.compose.designsystem.mochi.MarketSkeleton
 /** Product-facing install/download button state; fork download types remain adapter-internal. */
 typealias OpenLessMarketDownloadState = MarketDownloadState
 
+/**
+ * Referenceable product-facing install/download states. The adapter nested objects stay the
+ * single source of truth; this facade object exposes them in the designsystem root package so
+ * feature screens never qualify a nested object through the [OpenLessMarketDownloadState] typealias.
+ */
+object OpenLessMarketDownloadStates {
+    /** Not installed: shows the request label (获取 / 下载 / 更新). */
+    val Idle: OpenLessMarketDownloadState get() = MarketDownloadState.Idle
+
+    /** Queued or connecting: spinner ring. */
+    val Waiting: OpenLessMarketDownloadState get() = MarketDownloadState.Waiting
+
+    /** Installed / finished: shows the done label. */
+    val Done: OpenLessMarketDownloadState get() = MarketDownloadState.Done
+}
+
 /** Pinned fork App Store download capsule, surfaced through the OpenLess design system facade. */
 @Composable
 fun OpenLessMarketDownloadButton(
