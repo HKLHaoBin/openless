@@ -482,7 +482,7 @@ internal fun SecondarySettings(
     if (entry == SettingsEntry.Account) {
         ChildPage(onBack = close, popsPage = true) {
             AccountSettingsScreen(
-                state = accountState,
+                state = accountState.copy(interfaceLanguageTag = languageTag),
                 onIntent = onAccountIntent,
                 modifier = Modifier.weight(1f),
                 languageTag = languageTag,
