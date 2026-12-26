@@ -670,11 +670,15 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("if (chinese) \"搜索设置\" else \"Search settings\""))
 
         // Voice section: section title, engine, model, microphone and capture labels
-        // together with their accessibility descriptions.
+        // together with their accessibility descriptions. The model row renders the
+        // bilingual model-check / retry / ready / unavailable copy; the capture row
+        // renders the bilingual capture-method title without a legacy colon prefix.
         listOf(
             "语音", "语音引擎",
             "正在检查模型…", "重试模型检查", "模型就绪", "模型不可用", "检查模型",
-            "检查语音模型", "麦克风权限", "请求麦克风权限", "采集：", "采集方式",
+            "Check model", "Retry model check", "Model ready", "Model unavailable",
+            "麦克风权限", "Microphone permission", "请求麦克风权限", "Request microphone permission",
+            "采集方式", "Capture method",
         ).forEach { assertTrue("Voice copy missing: $it", screen.contains(it)) }
 
         // Keyboard section: title, height, button position, vibration, volume and reset.
