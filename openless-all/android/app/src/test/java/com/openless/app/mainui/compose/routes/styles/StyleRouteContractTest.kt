@@ -211,13 +211,23 @@ class StyleRouteContractTest {
         val loaded = StyleRouteState(content = StyleRouteContent.Ready(page("one")))
         val covered = reduceStyleRoute(loaded, StyleRouteIntent.Open("one", loaded.requestGeneration)).state
         assertEquals("one", covered.detail?.id)
-        for (state in listOf(covered, StyleRouteState.initial(),
+        for (state in listOf(StyleRouteState.initial(),
             StyleRouteState(content = StyleRouteContent.Error(StyleReadFailure.TRANSPORT)))) {
             assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.ToggleEdit))
             assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.RequestImport))
         }
         val restored = StyleRouteState(editMode = true)
         assertEquals(StyleRouteReduction(StyleRouteState.initial()), reduceStyleRoute(restored, StyleRouteIntent.ToggleEdit))
+    }
+
+    @Test fun toggleEditClosesReaderAndLeavesEditModeTogether() {
+        val editing = StyleRouteState(editMode = true, content = StyleRouteContent.Ready(page("one")))
+        val covered = reduceStyleRoute(editing, StyleRouteIntent.Open("one", editing.requestGeneration)).state
+        assertEquals("one", covered.detail?.id)
+        assertEquals(
+            StyleRouteReduction(editing),
+            reduceStyleRoute(covered, StyleRouteIntent.ToggleEdit),
+        )
     }
 
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {

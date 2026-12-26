@@ -307,9 +307,14 @@ fun reduceStyleRoute(
         StyleRouteReduction(if (query == state.query) state else state.closeReader().copy(query = query))
     }
     StyleRouteIntent.ToggleEdit -> StyleRouteReduction(
-        // A covered toolbar cannot dismiss the reader. Always allow leaving restored edit mode.
-        if (state.reader != null || (!state.editMode && !state.hasSnapshot)) state
-        else state.copy(editMode = !state.editMode, selectionNotice = null),
+        // Back is also the host-owned dismiss action while a reader is open. Close
+        // the reader and leave edit mode in the same reducer transition so a reader
+        // cannot trap the route in edit mode.
+        when {
+            state.reader != null -> state.closeReader().copy(editMode = !state.editMode, selectionNotice = null)
+            !state.editMode && !state.hasSnapshot -> state
+            else -> state.copy(editMode = !state.editMode, selectionNotice = null)
+        },
     )
     is StyleRouteIntent.Open -> {
         val admitted = state.reader == null && intent.generation == state.requestGeneration &&
