@@ -117,6 +117,9 @@ sealed interface AccountSettingsIntent {
 
     /** A requested action has no fulfillable seam; retain an accessible blocked-failure message. */
     data class Blocked(val message: String, val failedAction: AccountSettingsIntent) : AccountSettingsIntent
+
+    /** The migration surface opened successfully; the retained blocked message and retry entry are cleared on this explicit success. */
+    data object MigrationOpened : AccountSettingsIntent
 }
 
 sealed interface AccountSettingsEffect {
@@ -180,6 +183,17 @@ fun reduceAccountSettings(
             blockedMessage = intent.message,
             failedAction = intent.failedAction,
         ),
+        null,
+    )
+
+    /**
+     * The native migration surface opened successfully. The retained blocked message and its
+     * retry entry for that action are cleared on this explicit success; a failed open keeps
+     * them. No success state (signed-in, synced or migration-complete) is written here, and
+     * the blocked action is not auto-replayed.
+     */
+    AccountSettingsIntent.MigrationOpened -> AccountSettingsReduction(
+        state.copy(blockedMessage = null, failedAction = null),
         null,
     )
 }

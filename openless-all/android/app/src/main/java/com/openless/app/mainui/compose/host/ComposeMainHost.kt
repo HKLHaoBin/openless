@@ -26,6 +26,7 @@ import com.openless.app.mainui.compose.account.AccountCapabilityPort
 import com.openless.app.mainui.compose.account.AndroidAccountCapabilityPort
 import com.openless.app.mainui.compose.account.applyRecords
 import com.openless.app.mainui.compose.account.reduceAccountSettings
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
@@ -81,6 +82,8 @@ sealed interface ComposeHostIntent {
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
     data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
     data class Account(val value: AccountSettingsIntent) : ComposeHostIntent
+    /** Update the selected interface preview tag; presentation copy and a11y labels resolve through it instead of the device Locale. */
+    data class AccountLanguageTag(val languageTag: String?) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -144,16 +147,8 @@ private fun keyboardLaunchFailureMessage(action: KeyboardSettingsIntent): String
     return if (zh) zhText else enText
 }
 
-private fun accountPortQueryZh(): Boolean =
-    java.util.Locale.getDefault().language.equals("zh", ignoreCase = true)
-
-/**
- * Retained fail-closed message for a #71 account/sync/migration action. The
- * candidate ships no backend session or connected sync service; the message
- * names the missing capability without reporting a login, sync or migration
- * success.
- */
-private fun accountBlockedMessage(action: AccountSettingsIntent, zh: Boolean): String {
+private fun accountBlockedMessage(action: AccountSettingsIntent, languageTag: String?): String {
+    val zh = openlessIsChinese(languageTag)
     val (zhText, enText) = when (action) {
         AccountSettingsIntent.SignIn ->
             "当前没有可用的账户登录服务，登录暂不可用" to "No account sign-in service is available; sign in is unavailable"
@@ -179,6 +174,8 @@ data class ComposeHostState(
     val settings: SettingsRouteState = SettingsRouteState.initial(),
     val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
     val account: AccountPageState = AccountPageState(),
+    /** Selected interface preview tag for the shell; device Locale must not decide this presentation copy. */
+    val interfaceLanguageTag: String? = null,
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -634,7 +631,9 @@ class ComposeMainHost(
             }
             is ComposeHostIntent.Account -> {
                 val reduction = reduceAccountSettings(state.account, intent.value)
-                stateHolder.value = stateHolder.value.copy(account = reduction.state)
+                stateHolder.value = stateHolder.value.copy(
+                    account = reduction.state.copy(interfaceLanguageTag = state.interfaceLanguageTag),
+                )
                 when (reduction.effect) {
                     AccountSettingsEffect.QueryState -> {
                         val auth = accountPort.queryAuth()
@@ -647,7 +646,10 @@ class ComposeMainHost(
                     AccountSettingsEffect.SignInUnavailable -> {
                         // No backend session seam ships with the Compose candidate: keep the
                         // signed-out/unknown record and retain an accessible blocked message.
-                        val message = accountBlockedMessage(AccountSettingsIntent.SignIn, accountPortQueryZh())
+                        val message = accountBlockedMessage(
+                            AccountSettingsIntent.SignIn,
+                            state.interfaceLanguageTag,
+                        )
                         stateHolder.value = stateHolder.value.copy(
                             account = reduceAccountSettings(
                                 stateHolder.value.account,
@@ -656,7 +658,10 @@ class ComposeMainHost(
                         )
                     }
                     AccountSettingsEffect.SyncUnavailable -> {
-                        val message = accountBlockedMessage(AccountSettingsIntent.SyncNow, accountPortQueryZh())
+                        val message = accountBlockedMessage(
+                            AccountSettingsIntent.SyncNow,
+                            state.interfaceLanguageTag,
+                        )
                         stateHolder.value = stateHolder.value.copy(
                             account = reduceAccountSettings(
                                 stateHolder.value.account,
@@ -667,17 +672,36 @@ class ComposeMainHost(
                     AccountSettingsEffect.OpenNativeMigration -> {
                         val opened = accountPort.openMigrationActivity()
                         if (!opened) {
-                            val message = accountBlockedMessage(AccountSettingsIntent.OpenMigration, accountPortQueryZh())
+                            val message = accountBlockedMessage(
+                                AccountSettingsIntent.OpenMigration,
+                                state.interfaceLanguageTag,
+                            )
                             stateHolder.value = stateHolder.value.copy(
                                 account = reduceAccountSettings(
                                     stateHolder.value.account,
                                     AccountSettingsIntent.Blocked(message, AccountSettingsIntent.OpenMigration),
                                 ).state,
                             )
+                        } else {
+                            // Explicit successful launch: clear the retained blocked message and its
+                            // retry entry for this action. A failure above keeps them; no success
+                            // state is written and the blocked action is not replayed here.
+                            stateHolder.value = stateHolder.value.copy(
+                                account = reduceAccountSettings(
+                                    stateHolder.value.account,
+                                    AccountSettingsIntent.MigrationOpened,
+                                ).state.copy(interfaceLanguageTag = state.interfaceLanguageTag),
+                            )
                         }
                     }
                     null -> Unit
                 }
+            }
+            is ComposeHostIntent.AccountLanguageTag -> {
+                stateHolder.value = stateHolder.value.copy(
+                    interfaceLanguageTag = intent.languageTag,
+                    account = state.account.copy(interfaceLanguageTag = intent.languageTag),
+                )
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(
