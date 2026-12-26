@@ -14,7 +14,7 @@ const val STYLE_ROUTE_MAX_ERROR_LENGTH = 240
  * showing an "In use" state that the backend never accepted.
  */
 const val STYLE_ROUTE_SELECTION_UNAVAILABLE =
-    "当前版本不支持切换或停用风格。"
+    "Switching or disabling styles is unavailable in this native slice; nothing was changed."
 
 /** Removal has no verified native command in this slice; the loaded page must stay visible. */
 const val STYLE_ROUTE_REMOVAL_UNAVAILABLE =

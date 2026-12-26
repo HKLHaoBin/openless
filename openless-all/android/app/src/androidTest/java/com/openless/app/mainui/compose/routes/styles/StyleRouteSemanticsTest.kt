@@ -174,14 +174,17 @@ class StyleRouteSemanticsTest {
         assertEquals("id0", state.activeStyleId)
     }
 
-    @Test fun emptyImportNoticeFollowsInterfaceLanguage() {
+    @Test fun emptyImportNoticeUsesChineseRenderedCopy() {
         val emptyContent = StyleRouteContent.Empty(2)
         val zh = showImportNotice(emptyContent, "zh")
         compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
             .assertTextEquals("当前原生切片无法导入风格包；未做任何更改。")
         compose.onNodeWithTag(StyleRouteSemantics.EMPTY).assertIsDisplayed()
         assertEquals(emptyContent, zh.content)
+    }
 
+    @Test fun emptyImportNoticeKeepsEnglishSourceCopy() {
+        val emptyContent = StyleRouteContent.Empty(2)
         val en = showImportNotice(emptyContent, "en")
         compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
             .assertTextEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE)
