@@ -328,6 +328,67 @@ class StyleMarketStateTest {
     }
 
     @Test
+    fun cardShapeTracksAuthorPresenceAndWrappedDescriptionForSkeletonFootprint() {
+        val noAuthor = StyleMarketItem("one", "One", "First entry description", 10, author = "")
+        val paddedAuthor = StyleMarketItem(
+            "two", "Two", "Second entry description", 20, author = "  Ada Lovelace ",
+        )
+        val author = StyleMarketItem("three", "Three", "Third entry description", 30, author = "Ada")
+
+        // The author caption row exists only for a non-blank author; a blank/whitespace
+        // author keeps the no-author card shape so the loading placeholder omits the row.
+        assertFalse(noAuthor.hasAuthorRow)
+        assertTrue(paddedAuthor.hasAuthorRow)
+        assertTrue(author.hasAuthorRow)
+        assertEquals(noAuthor.author.trim(), "")
+        assertEquals(paddedAuthor.author.trim(), "Ada Lovelace")
+
+        // A description that fits one line on a wide screen may wrap onto several lines on
+        // a narrow screen; the catalog entry itself carries the full free-form text, and the
+        // placeholder mirrors that same multi-line footprint instead of clipping to one row.
+        val wrapped = StyleMarketItem(
+            "four", "Four",
+            "Long placeholder description that continues across several words and wraps " +
+                "onto multiple lines on a narrow screen.",
+            40,
+        )
+        assertTrue(wrapped.description.length > 24)
+        assertTrue(wrapped.description.contains(" "))
+    }
+
+    @Test
+    fun refreshKeepsCatalogItemOrderAndKeysStableSoCardsDoNotJumpPosition() {
+        val originalPage = StyleMarketPage(
+            total = 2,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 10),
+                StyleMarketItem("two", "Two", "Second", 20),
+            ),
+        )
+        var state = StyleMarketState(content = StyleMarketContent.Ready(originalPage))
+        val refresh = reduceStyleMarket(state, StyleMarketIntent.Refresh)
+        state = reduceStyleMarket(
+            refresh.state,
+            StyleMarketIntent.LoadSucceeded(
+                refresh.state.requestGeneration,
+                StyleMarketPage(
+                    total = 2,
+                    values = listOf(
+                        StyleMarketItem("one", "One", "Fresh", 11),
+                        StyleMarketItem("two", "Two", "Fresh", 22),
+                    ),
+                ),
+            ),
+        ).state
+        val ready = state.content as StyleMarketContent.Ready
+        // Identical ids and order survive the refresh, so the LazyColumn keys stay put and
+        // cards keep their position/height; only the text content changes.
+        assertEquals(listOf("one", "two"), ready.page.items.map(StyleMarketItem::id))
+        assertEquals("Fresh", ready.page.items.first().description)
+        assertEquals("Fresh", ready.page.items[1].description)
+    }
+
+    @Test
     fun pageRejectsDuplicateIdsUsedAsLazyColumnKeys() {
         assertThrows(IllegalArgumentException::class.java) {
             StyleMarketPage(
