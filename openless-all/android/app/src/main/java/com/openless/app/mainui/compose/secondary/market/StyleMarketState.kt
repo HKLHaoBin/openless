@@ -164,6 +164,18 @@ internal class StyleMarketCopy(private val chinese: Boolean) {
     fun metadataSummary(downloads: Int, likes: Int): String =
         if (chinese) "$downloads 次下载 · $likes 个点赞"
         else "${downloadsLabel(downloads)} · ${likesLabel(likes)}"
+
+    /** Placeholder shown in the detail panel when the catalog entry carries no prompt. */
+    fun emptyPromptLabel(): String =
+        if (chinese) "提示词暂未收录于市场目录。" else "Prompt unavailable in market catalog."
+
+    /**
+     * Detail prompt display: a blank prompt falls back to the localized placeholder; a non-blank
+     * prompt is passed through unchanged. The Composable row delegates this decision here so the
+     * placeholder language matches the active interface language.
+     */
+    fun promptDisplay(prompt: String): String =
+        if (prompt.isBlank()) emptyPromptLabel() else prompt
 }
 
 @Immutable
