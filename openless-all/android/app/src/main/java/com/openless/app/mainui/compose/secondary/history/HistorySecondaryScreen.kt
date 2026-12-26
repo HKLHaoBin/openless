@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState as ButtonState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -54,8 +55,10 @@ fun HistorySecondaryScreen(
     onIntent: (HistorySecondaryIntent) -> Unit,
     onOpenRecord: (String) -> Unit,
     modifier: Modifier = Modifier,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    val chinese = openlessIsChinese(languageTag)
     val visibleRecords = historyVisibleRecords(state, records)
     Box(
         modifier = modifier
@@ -73,7 +76,7 @@ fun HistorySecondaryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 BasicText(
-                    "History",
+                    if (chinese) "历史" else "History",
                     modifier = Modifier.semantics { heading() },
                     style = tokens.typography.heading,
                 )
@@ -81,7 +84,7 @@ fun HistorySecondaryScreen(
                     label = "···",
                     state = ButtonState(
                         selected = state.menuOpen,
-                        contentDescription = "History actions",
+                        contentDescription = if (chinese) "历史操作" else "History actions",
                     ),
                     modifier = Modifier.testTag(HistorySecondarySemantics.MENU),
                     onClick = { onIntent(HistorySecondaryIntent.ToggleMenu) },
@@ -98,14 +101,18 @@ fun HistorySecondaryScreen(
                     .testTag(HistorySecondarySemantics.REORDER_LAYER),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.control),
             ) {
-                val groups = groupHistoryRecords(visibleRecords)
+                val groups = groupHistoryRecords(visibleRecords, chinese = chinese)
                 items(groups, key = { group -> group.bucket.stableId }) { group ->
                     OpenLessListSection(
                         header = group.label,
                         modifier = Modifier.testTag(
                             HistorySecondarySemantics.group(group.bucket.stableId),
                         ),
-                        footer = "${group.count} records",
+                        footer = if (group.count == 1) {
+                            if (chinese) "1 条记录" else "1 record"
+                        } else {
+                            if (chinese) "${group.count} 条记录" else "${group.count} records"
+                        },
                     ) {
                         group.records.forEach { record ->
                             HistorySecondaryRecord(
