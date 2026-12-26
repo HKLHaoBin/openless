@@ -94,8 +94,10 @@ internal data class HistoryScrollAnchor(
 /**
  * Extracts the record anchor from the first visible record row. When the visible row is a
  * section header, the first record row below it is captured instead of leaving the anchor on
- * the header. The retained anchor is only a fallback when no record row remains in the list;
- * steady-state scrolling from record A to record B updates the anchor to B here.
+ * the header. The captured offset belongs to that record row, not to the header: a header that
+ * occupies the first visible row (fully or partially visible) must not hand its scroll offset
+ * to the next record. The retained anchor is only a fallback when no record row remains in the
+ * list; steady-state scrolling from record A to record B updates the anchor to B here.
  */
 internal fun captureHistoryAnchor(
     rows: List<HistoryRow>,
@@ -107,20 +109,29 @@ internal fun captureHistoryAnchor(
     if (visible is HistoryRow.Record) {
         return HistoryScrollAnchor(visible.record.id, firstVisibleOffset)
     }
-    val nextRecord = rows
-        .drop(firstVisibleIndex.coerceAtLeast(0))
-        .firstOrNull { it is HistoryRow.Record } as? HistoryRow.Record
-    return if (nextRecord != null) {
-        HistoryScrollAnchor(nextRecord.record.id, firstVisibleOffset)
-    } else {
-        retained
+    if (visible is HistoryRow.GroupHeader) {
+        val recordIndex = rows.indexOfFirst { it is HistoryRow.Record }
+        val nextRecord = rows.getOrNull(recordIndex) as? HistoryRow.Record
+        return if (nextRecord != null) {
+            // Record-local offset: the header's own offset is discarded rather than copied onto
+            // the record. The record's retained relative viewport offset stays bound to the
+            // record across a cross-midnight re-bucket, covering both a fully visible and a
+            // partially visible header; the header offset must never move the record to the top
+            // or drop header/spacing.
+            HistoryScrollAnchor(nextRecord.record.id, retained?.offset ?: firstVisibleOffset)
+        } else {
+            retained
+        }
     }
+    return retained
 }
 
 /**
  * Re-captures the anchor against an already-restored record row in the new list. This runs only
  * after the retained record id has been resolved to a target index in the rebuilt rows, so the new
- * rows are never read with a stale index from the previous list.
+ * rows are never read with a stale index from the previous list. The restored offset is the
+ * record's retained relative viewport offset; a cross-midnight re-bucket never substitutes a
+ * header offset for it.
  */
 internal fun recaptureHistoryAnchor(
     rows: List<HistoryRow>,
