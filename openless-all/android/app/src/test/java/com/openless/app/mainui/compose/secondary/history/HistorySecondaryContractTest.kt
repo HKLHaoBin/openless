@@ -197,6 +197,17 @@ class HistorySecondaryContractTest {
     }
 
     @Test
+    fun groupLabelsFollowChineseInterface() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(fakeRecord("today-a", createdAt = "2026-12-26T21:42:00")),
+            today,
+            chinese = true,
+        )
+        assertEquals("今天", groups.single().label)
+    }
+
+    @Test
     fun unparseableCreatedAtFallsBackToEarlierWithoutDroppingTheRecord() {
         val today = LocalDate.parse("2026-12-26")
         val groups = groupHistoryRecords(

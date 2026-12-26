@@ -43,6 +43,7 @@ private val groupOrder = listOf(
 internal fun groupHistoryRecords(
     records: List<HistoryRecordUi>,
     today: LocalDate = LocalDate.now(),
+    chinese: Boolean = false,
 ): List<HistoryGroup> {
     val byBucket = LinkedHashMap<HistoryGroupBucket, MutableList<HistoryRecordUi>>()
     records.forEach { record ->
@@ -60,13 +61,13 @@ internal fun groupHistoryRecords(
         if (items.isNullOrEmpty()) {
             null
         } else {
-            HistoryGroup(bucket, groupLabel(bucket), items.toList())
+            HistoryGroup(bucket, groupLabel(bucket, chinese), items.toList())
         }
     }
 }
 
-private fun groupLabel(bucket: HistoryGroupBucket): String = when (bucket) {
-    HistoryGroupBucket.TODAY -> "Today"
-    HistoryGroupBucket.YESTERDAY -> "Yesterday"
-    HistoryGroupBucket.EARLIER -> "Earlier"
+private fun groupLabel(bucket: HistoryGroupBucket, chinese: Boolean): String = when (bucket) {
+    HistoryGroupBucket.TODAY -> if (chinese) "今天" else "Today"
+    HistoryGroupBucket.YESTERDAY -> if (chinese) "昨天" else "Yesterday"
+    HistoryGroupBucket.EARLIER -> if (chinese) "更早" else "Earlier"
 }

@@ -328,6 +328,7 @@ private fun ComposeMochiShellContent(
                                     .semantics(mergeDescendants = true) { invisibleToUser() }
                                 else -> Modifier.fillMaxSize()
                             },
+                            languageTag = appearancePreview.value.languageTag,
                         )
                         if (state.history.listPhase == HistoryListPhase.Ready && state.history.hasMore &&
                             !detailMounted && !secondaryDetailOpen && !state.historySecondary.menuOpen &&
