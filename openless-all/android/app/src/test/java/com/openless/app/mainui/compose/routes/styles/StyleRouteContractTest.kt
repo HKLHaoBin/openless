@@ -156,6 +156,32 @@ class StyleRouteContractTest {
         assertTrue(rejected.state.content !is StyleRouteContent.Error)
     }
 
+    @Test
+    fun importRequestPreservesReadyAndEmptyStateWithoutAnEffect() {
+        val readyPage = StyleRoutePage(
+            2,
+            listOf(
+                StyleRouteItem("active.one", "Active", "", enabled = true, active = true),
+                StyleRouteItem("custom.one", "Custom", "", enabled = true),
+            ),
+        )
+        val ready = reduceStyleRoute(
+            StyleRouteState.initial(),
+            StyleRouteIntent.LoadSucceeded(0L, readyPage),
+        ).state
+        val rejectedReady = reduceStyleRoute(ready, StyleRouteIntent.RequestImport)
+        assertEquals(ready.content, rejectedReady.state.content)
+        assertEquals(ready.activeStyleId, rejectedReady.state.activeStyleId)
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, rejectedReady.state.selectionNotice)
+        assertNull(rejectedReady.effect)
+
+        val empty = StyleRouteState(content = StyleRouteContent.Empty(2))
+        val rejectedEmpty = reduceStyleRoute(empty, StyleRouteIntent.RequestImport)
+        assertEquals(empty.content, rejectedEmpty.state.content)
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, rejectedEmpty.state.selectionNotice)
+        assertNull(rejectedEmpty.effect)
+    }
+
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
         assertEquals(
             "当前原生切片无法切换活动风格；未做任何更改。",

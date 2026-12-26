@@ -141,6 +141,54 @@ class StyleRouteSemanticsTest {
         compose.runOnIdle { assertEquals(emptyList<StyleRouteIntent>(), intents) }
     }
 
+    private fun showImportNotice(content: StyleRouteContent, languageTag: String): StyleRouteState {
+        val state = mutableStateOf(StyleRouteState(content = content))
+        compose.setContent {
+            OpenLessTheme {
+                StyleRoute(
+                    state.value,
+                    { state.value = reduceStyleRoute(state.value, it).state },
+                    reserveDockClearance = false,
+                    languageTag = languageTag,
+                )
+            }
+        }
+        compose.onNodeWithTag(StyleRouteSemantics.IMPORT).performClick()
+        compose.waitForIdle()
+        return state.value
+    }
+
+    @Test fun readyImportNoticeUsesChineseRenderedCopy() {
+        val state = showImportNotice(ready(active = true).content, "zh")
+        compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
+            .assertTextEquals("当前原生切片无法导入风格包；未做任何更改。")
+        compose.onNodeWithTag(StyleRouteSemantics.card("id0")).assertIsDisplayed()
+        assertEquals("id0", state.activeStyleId)
+    }
+
+    @Test fun readyImportNoticeKeepsEnglishSourceCopy() {
+        val state = showImportNotice(ready(active = true).content, "en")
+        compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
+            .assertTextEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE)
+        compose.onNodeWithTag(StyleRouteSemantics.card("id0")).assertIsDisplayed()
+        assertEquals("id0", state.activeStyleId)
+    }
+
+    @Test fun emptyImportNoticeFollowsInterfaceLanguage() {
+        val emptyContent = StyleRouteContent.Empty(2)
+        val zh = showImportNotice(emptyContent, "zh")
+        compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
+            .assertTextEquals("当前原生切片无法导入风格包；未做任何更改。")
+        compose.onNodeWithTag(StyleRouteSemantics.EMPTY).assertIsDisplayed()
+        assertEquals(emptyContent, zh.content)
+
+        val en = showImportNotice(emptyContent, "en")
+        compose.onNodeWithTag(StyleRouteSemantics.NOTICE)
+            .assertTextEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE)
+        compose.onNodeWithTag(StyleRouteSemantics.EMPTY).assertIsDisplayed()
+        assertEquals(emptyContent, en.content)
+    }
+
     @Test fun cancelledPressDoesNotOpenAndClosingKeepsTheScrolledSource() {
         val state = mutableStateOf(ready())
         compose.setContent {

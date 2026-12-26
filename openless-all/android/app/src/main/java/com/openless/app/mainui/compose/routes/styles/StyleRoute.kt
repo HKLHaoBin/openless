@@ -64,11 +64,7 @@ internal class StyleLabels(private val chinese: Boolean) {
         StyleReadFailure.TRANSPORT -> invoke("读取风格失败。", "Could not load styles.")
     }
 
-    fun rejection(notice: String) = when (notice) {
-        STYLE_ROUTE_REMOVAL_UNAVAILABLE -> invoke(notice, "Removing styles is unavailable.")
-        STYLE_ROUTE_IMPORT_UNAVAILABLE -> invoke(notice, "Importing style packs is unavailable.")
-        else -> invoke(notice, "Switching or deactivating styles is unavailable.")
-    }
+    fun rejection(notice: String): String = styleRouteNoticeCopy(notice, chinese) ?: notice
 }
 
 /** P05 style-library root. State is down; only typed style intents travel up. */
