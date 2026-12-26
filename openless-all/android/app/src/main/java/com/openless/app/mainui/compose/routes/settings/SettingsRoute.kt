@@ -209,16 +209,6 @@ private fun SettingsReadyContent(
         if (!matchedSections.hasVisibleSections) {
             BasicText(copy.noMatches, style = tokens.typography.body)
         }
-        if (query.isBlank()) {
-            BasicText(
-                text = SETTINGS_ROUTE_VERSION,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(SettingsRouteSemantics.VERSION)
-                    .padding(vertical = tokens.spacing.card),
-                style = tokens.typography.caption.copy(color = tokens.colors.contentSecondary),
-            )
-        }
         SettingsFeedback(state, onIntent, chinese)
     }
 }
