@@ -69,6 +69,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow 
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwipeRow as PinnedOpenLessSwipeRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
@@ -1019,6 +1020,34 @@ fun OpenLessListSection(
         modifier = modifier,
         footer = footer,
         content = content,
+    )
+}
+
+/** Public OpenLess facade over the pinned fork's swipe list row. */
+@Composable
+fun OpenLessSwipeRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    deleteEnabled: Boolean = true,
+    deleteLabel: String? = null,
+    semanticsModifier: Modifier = Modifier,
+    fullSwipe: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+) {
+    PinnedOpenLessSwipeRow(
+        title = title,
+        rowId = rowId,
+        modifier = modifier,
+        subtitle = subtitle,
+        enabled = enabled,
+        deleteEnabled = deleteEnabled,
+        deleteLabel = deleteLabel,
+        semanticsModifier = semanticsModifier,
+        fullSwipe = fullSwipe,
+        onDelete = onDelete,
     )
 }
 

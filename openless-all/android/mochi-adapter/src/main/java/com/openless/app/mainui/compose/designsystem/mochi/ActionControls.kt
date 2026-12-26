@@ -55,12 +55,16 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.haptic.MochiHapticScope
 import ui.feice.mochi.haptic.MochiHapticSpec
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.MochiSwipeAction
+import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.MochiHapticProfile
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -700,6 +704,71 @@ fun OpenLessListActionRow(
             colors = MochiListDefaults.colors(),
             leadingStyle = MochiListLeadingStyle.Symbol,
         )
+    }
+}
+
+/**
+ * OpenLess-owned boundary over the pinned fork's real swipe row. The fork owns the drag
+ * gesture, snap state machine and one-open-row grouping; this adapter only resolves the
+ * destructive delete action's colors, glyph and per-row label. No second pointer/click
+ * handler is installed.
+ *
+ * Reveal-state seam note: the pinned `MochiSwipeRow` (vendor `MochiSwipeRow.kt` at the
+ * `944f888b` pin) keeps its `opened`/`offset` state internally. Its public parameter list
+ * (`actions`, `modifier`, `leadingActions`, `fullSwipe`, `fullSwipeFraction`, `dividerInset`,
+ * `actionWidth`, `background`, `hapticProfile`, `content`) exposes no callback such as
+ * `onReveal: (rowId: String) -> Unit` or `onHide: (rowId: String) -> Unit`, no open-state or
+ * offset-change lambda, and no expand/collapse listener. The fork-side tap that closes an
+ * opened row and the drag snap lifecycle are therefore not observable from this adapter, and
+ * the adapter must not install a second pointer or long-press handler to derive reveal state.
+ * The reducer-side `RowRevealed`/`RowHidden` intents stay the OpenLess seam: when the pinned
+ * fork adds a state callback, wiring it here forwards the real open/close machine to the
+ * reducer without any synthesis in the delete path. Until then the reducer guard, Back
+ * collapse and TalkBack state description rely on the preview row state supplied by the
+ * screen; the missing callback capability is recorded here rather than faked from pointer
+ * gestures.
+ */
+@Composable
+fun OpenLessSwipeRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    deleteEnabled: Boolean = true,
+    deleteLabel: String? = null,
+    semanticsModifier: Modifier = Modifier,
+    fullSwipe: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+) {
+    val scheme = MochiTheme.colorScheme
+    val action = if (deleteEnabled && onDelete != null) {
+        MochiSwipeAction(
+            label = deleteLabel?.takeIf { it.isNotBlank() } ?: "Delete",
+            color = scheme.error,
+            contentColor = scheme.onError,
+            removesRow = false,
+            icon = { tint ->
+                MochiLucideIcon(name = "trash", tint = tint, size = 18.dp, contentDescription = null)
+            },
+            onClick = onDelete,
+        )
+    } else {
+        null
+    }
+    key(rowId) {
+        MochiSwipeRow(
+            actions = listOfNotNull(action),
+            modifier = modifier.then(semanticsModifier),
+            fullSwipe = fullSwipe,
+            hapticProfile = MochiHapticProfile.Inherit,
+        ) {
+            OpenLessListRow(
+                title = title,
+                subtitle = subtitle,
+                enabled = enabled,
+            )
+        }
     }
 }
 

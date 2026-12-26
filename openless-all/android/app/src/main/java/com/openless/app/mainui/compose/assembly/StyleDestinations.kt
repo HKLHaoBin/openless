@@ -50,7 +50,7 @@ internal fun MarketPage() {
 
 /** Device locale names are choices for a local preview, not a list of supported engines. */
 @Composable
-internal fun TranslationPage() {
+internal fun TranslationPage(languageTag: String? = null) {
     var preview by remember { mutableStateOf(TranslationState.initial()) }
     var rejection by remember { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -72,7 +72,16 @@ internal fun TranslationPage() {
     val back: (() -> Unit)? = when {
         picking -> ({ picking = false })
         preview.menuOpen -> ({ send(TranslationIntent.ToggleOutputMenu) })
-        preview.swipe != TranslationSwipeState.Idle -> ({ preview = preview.copy(swipe = TranslationSwipeState.Idle) })
+        // Collapse the expanded row through the reducer: an opened row publishes RowHidden for
+        // its matching id; a row still being dragged cancels the swipe. The preview must not be
+        // overwritten with a cleared swipe state directly, so Back and the screen reader keep
+        // the row's expanded/collapsed state in one place.
+        preview.swipe is TranslationSwipeState.Open -> ({
+            send(TranslationIntent.RowHidden(preview.activeRowLanguageId!!))
+        })
+        preview.swipe is TranslationSwipeState.Dragging -> ({
+            send(TranslationIntent.CancelSwipe(preview.activeRowLanguageId!!))
+        })
         preview.query.isNotEmpty() -> ({ send(TranslationIntent.SearchChanged("")) })
         else -> null
     }
@@ -107,7 +116,7 @@ internal fun TranslationPage() {
                 }
             }
         } else {
-            TranslationScreen(state = preview, onIntent = ::send, modifier = Modifier.weight(1f))
+            TranslationScreen(state = preview, onIntent = ::send, modifier = Modifier.weight(1f), languageTag = languageTag)
         }
     }
 }

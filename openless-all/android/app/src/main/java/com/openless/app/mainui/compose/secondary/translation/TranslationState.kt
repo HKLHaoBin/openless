@@ -86,6 +86,18 @@ class TranslationState(
     val emptyGuidanceVisible: Boolean get() = languages.isEmpty()
     val menuOptions: List<TranslationLanguage> get() = languages
 
+    /**
+     * Identity of the row currently being dragged or opened, or null when idle. Exposed so the
+     * host Back handler can collapse the expanded row through the reducer instead of copying a
+     * cleared swipe state directly over the preview.
+     */
+    val activeRowLanguageId: String?
+        get() = when (val active = swipe) {
+            TranslationSwipeState.Idle -> null
+            is TranslationSwipeState.Dragging -> active.languageId
+            is TranslationSwipeState.Open -> active.languageId
+        }
+
     operator fun component1(): List<TranslationLanguage> = languages
     operator fun component2(): String? = defaultOutputLanguageId
     operator fun component3(): String = query
@@ -144,6 +156,14 @@ sealed interface TranslationIntent {
     data class UpdateSwipe(val languageId: String, val deltaPx: Float) : TranslationIntent
     data class CommitSwipe(val languageId: String) : TranslationIntent
     data class CancelSwipe(val languageId: String) : TranslationIntent
+    /**
+     * Publish the pinned row's real reveal state to the reducer for one matching row. The row
+     * component owns the drag, snap and open/close machine; this intent mirrors that state
+     * instead of synthesising an open transition inside the delete callback.
+     */
+    data class RowRevealed(val languageId: String) : TranslationIntent
+    /** Publish that the pinned row's real reveal state collapsed back to idle for one row. */
+    data class RowHidden(val languageId: String) : TranslationIntent
     data class DeleteLanguage(val languageId: String) : TranslationIntent
     data class DeleteSucceeded(val languageId: String) : TranslationIntent
     data class DeleteFailed(val languageId: String, val message: String) : TranslationIntent
@@ -204,7 +224,27 @@ fun reduceTranslation(
             TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
         }
     }
-    is TranslationIntent.CancelSwipe -> if (state.swipeLanguageId() == intent.languageId) {
+    is TranslationIntent.CancelSwipe -> if (state.activeRowLanguageId == intent.languageId) {
+        TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
+    } else {
+        TranslationReduction(state)
+    }
+    // Mirror the component's real open/close machine for the matching row. A reveal is accepted
+    // only while idle or on another row; a hide applies only to the same row already open, so a
+    // stale close from a previous row cannot collapse the newly opened one.
+    is TranslationIntent.RowRevealed -> if (
+        state.pendingDeleteLanguageId == null &&
+            state.languages.any { it.id == intent.languageId } &&
+            (state.swipe == TranslationSwipeState.Idle ||
+                (state.swipe as? TranslationSwipeState.Open)?.languageId != intent.languageId)
+    ) {
+        TranslationReduction(state.copy(swipe = TranslationSwipeState.Open(intent.languageId)))
+    } else {
+        TranslationReduction(state)
+    }
+    is TranslationIntent.RowHidden -> if (
+        (state.swipe as? TranslationSwipeState.Open)?.languageId == intent.languageId
+    ) {
         TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
     } else {
         TranslationReduction(state)
@@ -248,7 +288,9 @@ fun reduceTranslation(
         TranslationReduction(state.copy(pendingDeleteLanguageId = null, swipe = TranslationSwipeState.Idle))
     }
     TranslationIntent.RequestAddLanguage -> TranslationReduction(
-        state,
+        // Collapse the output menu before opening the add picker: the panel must not stay
+        // mounted behind the picker or reappear after a cancel or successful add.
+        state.copy(menuOpen = false),
         TranslationEffect.RequestAddLanguage,
     )
     is TranslationIntent.LanguageAdded -> if (
@@ -263,10 +305,4 @@ fun reduceTranslation(
             ),
         )
     }
-}
-
-private fun TranslationState.swipeLanguageId(): String? = when (val value = swipe) {
-    TranslationSwipeState.Idle -> null
-    is TranslationSwipeState.Dragging -> value.languageId
-    is TranslationSwipeState.Open -> value.languageId
 }
