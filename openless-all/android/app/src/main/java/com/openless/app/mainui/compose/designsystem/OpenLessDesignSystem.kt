@@ -498,7 +498,7 @@ interface OpenLessVisualAdapter {
  * exposed here. Sampling is opt-in at a real composition root, never inferred from a preference.
  */
 object OpenLessMochiAdapter : OpenLessVisualAdapter {
-    const val PINNED_SOURCE_REVISION = "944f888b2a0567a5ad758286e6c94992fd98a67f"
+    const val PINNED_SOURCE_REVISION = "ee54d244b83692ec3f3f26322a9c66a77a9e3fbf"
 
     override fun tokens(appearance: OpenLessAppearance): OpenLessTokens = OpenLessTokens.from(appearance)
 

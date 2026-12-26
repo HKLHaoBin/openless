@@ -5,7 +5,7 @@ Status: production source integration, not binary or distribution acceptance.
 ## Verified pins and compatibility
 
 - Mochi source: `HKLHaoBin/mochi-compose`
-- Verified source SHA: `944f888b2a0567a5ad758286e6c94992fd98a67f`
+- Verified source SHA: `ee54d244b83692ec3f3f26322a9c66a77a9e3fbf`
 - Source revision date: 2026-12-09
 - OpenLess Kotlin: `2.2.10`
 - OpenLess Compose UI: `1.8.3`
