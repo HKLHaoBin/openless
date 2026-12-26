@@ -378,6 +378,7 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun retryAndCompletedNegativeHaveDifferentModelLabels() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
         val model = screen.substringBefore("SettingsSecondarySemantics.MODEL_CHECK")
         assertTrue(model.contains("state.voice.model.retryableFailure -> \"Retry model check\""))
         assertTrue(model.contains("state.voice.model.checked -> \"Model unavailable\""))
@@ -385,6 +386,11 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(model.contains("enabled = enabled && !modelChecking"))
         assertTrue(model.contains("if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
         assertTrue(model.contains("OpenLessActivityIndicator("))
+        // Stale failure feedback must be suppressed while checking: the row subtitle is null under
+        // the busy flag, and the reducer clears the prior message when the check starts.
+        assertTrue(model.contains("val modelSubtitle = if (modelChecking) null else state.voice.model.message"))
+        assertTrue(model.contains("subtitle = modelSubtitle"))
+        assertTrue(models.contains("state.voice.model.copy(checking = true, message = null)"))
     }
 
     @Test

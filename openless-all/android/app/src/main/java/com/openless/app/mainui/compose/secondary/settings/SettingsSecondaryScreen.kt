@@ -252,6 +252,9 @@ private fun VoiceSettingsSection(
         // model (the typed model bridge remains open, see report #66 gaps).
         val modelChecking = state.voice.model.checking
         val modelCheckingLabel = if (chinese) "正在检查模型…" else "Checking model…"
+        // While a retry runs the stale failure message must stay hidden; only the settled terminal
+        // feedback (ready / unavailable / failure) rides the subtitle or screen-reader description.
+        val modelSubtitle = if (modelChecking) null else state.voice.model.message
         OpenLessListRow(
             title = when {
                 modelChecking -> modelCheckingLabel
@@ -263,7 +266,7 @@ private fun VoiceSettingsSection(
             modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK).semantics {
                 if (modelChecking) stateDescription = modelCheckingLabel
             },
-            subtitle = state.voice.model.message,
+            subtitle = modelSubtitle,
             enabled = enabled && !modelChecking,
             trailing = if (modelChecking) {
                 {
