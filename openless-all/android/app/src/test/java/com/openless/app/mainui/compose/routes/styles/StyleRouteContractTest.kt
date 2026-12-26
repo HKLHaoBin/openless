@@ -156,6 +156,80 @@ class StyleRouteContractTest {
         assertTrue(rejected.state.content !is StyleRouteContent.Error)
     }
 
+    @Test
+    fun importRequestPreservesReadyAndEmptyStateWithoutAnEffect() {
+        val readyPage = StyleRoutePage(
+            2,
+            listOf(
+                StyleRouteItem("active.one", "Active", "", enabled = true, active = true),
+                StyleRouteItem("custom.one", "Custom", "", enabled = true),
+            ),
+        )
+        val ready = reduceStyleRoute(
+            StyleRouteState.initial(),
+            StyleRouteIntent.LoadSucceeded(0L, readyPage),
+        ).state
+        val rejectedReady = reduceStyleRoute(ready, StyleRouteIntent.RequestImport)
+        assertEquals(ready.content, rejectedReady.state.content)
+        assertEquals(ready.activeStyleId, rejectedReady.state.activeStyleId)
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, rejectedReady.state.selectionNotice)
+        assertNull(rejectedReady.effect)
+
+        val empty = StyleRouteState(content = StyleRouteContent.Empty(2))
+        val rejectedEmpty = reduceStyleRoute(empty, StyleRouteIntent.RequestImport)
+        assertEquals(empty.content, rejectedEmpty.state.content)
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, rejectedEmpty.state.selectionNotice)
+        assertNull(rejectedEmpty.effect)
+    }
+
+    @Test fun editingOnlyRejectsVisibleUserRowsAndNeverChangesTheNativeSnapshot() {
+        val page = StyleReadProjection.decode(JSONArray()
+            .put(row("builtin.raw", kind = "imported", active = true))
+            .put(row("system", kind = "builtin"))
+            .put(row("builtin.custom")))
+        val loaded = StyleRouteState(content = StyleRouteContent.Ready(page), query = "Name")
+        val notice = reduceStyleRoute(loaded, StyleRouteIntent.RequestImport).state
+        val editing = reduceStyleRoute(notice, StyleRouteIntent.ToggleEdit)
+        assertEquals(StyleRouteReduction(loaded.copy(editMode = true)), editing)
+        for (intent in listOf(
+            StyleRouteIntent.RequestImport, StyleRouteIntent.SelectStyle("builtin.custom"),
+            StyleRouteIntent.RequestRemoveStyle("builtin.raw"), StyleRouteIntent.RequestRemoveStyle("system"),
+            StyleRouteIntent.RequestRemoveStyle("missing"), StyleRouteIntent.RemovalUnavailable("system"),
+        )) assertEquals(editing, reduceStyleRoute(editing.state, intent))
+
+        val remove = StyleRouteIntent.RequestRemoveStyle("builtin.custom")
+        val filtered = editing.state.copy(query = "no match")
+        assertEquals(StyleRouteReduction(filtered), reduceStyleRoute(filtered, remove))
+        assertEquals(StyleRouteReduction(loaded), reduceStyleRoute(loaded, remove))
+        val rejected = reduceStyleRoute(editing.state, remove)
+        assertEquals(StyleRouteReduction(editing.state.copy(selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE)), rejected)
+        assertEquals("builtin.raw", rejected.state.activeStyleId)
+        assertEquals(StyleRouteReduction(loaded), reduceStyleRoute(rejected.state, StyleRouteIntent.ToggleEdit))
+    }
+
+    @Test fun coveredOrUnloadedToolbarCannotEnterEditOrPublishImportFeedback() {
+        val loaded = StyleRouteState(content = StyleRouteContent.Ready(page("one")))
+        val covered = reduceStyleRoute(loaded, StyleRouteIntent.Open("one", loaded.requestGeneration)).state
+        assertEquals("one", covered.detail?.id)
+        for (state in listOf(StyleRouteState.initial(),
+            StyleRouteState(content = StyleRouteContent.Error(StyleReadFailure.TRANSPORT)))) {
+            assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.ToggleEdit))
+            assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.RequestImport))
+        }
+        val restored = StyleRouteState(editMode = true)
+        assertEquals(StyleRouteReduction(StyleRouteState.initial()), reduceStyleRoute(restored, StyleRouteIntent.ToggleEdit))
+    }
+
+    @Test fun toggleEditClosesReaderAndLeavesEditModeTogether() {
+        val editing = StyleRouteState(editMode = true, content = StyleRouteContent.Ready(page("one")))
+        val covered = reduceStyleRoute(editing, StyleRouteIntent.Open("one", editing.requestGeneration)).state
+        assertEquals("one", covered.detail?.id)
+        assertEquals(
+            StyleRouteReduction(editing),
+            reduceStyleRoute(covered, StyleRouteIntent.ToggleEdit),
+        )
+    }
+
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
         assertEquals(
             "当前原生切片无法切换活动风格；未做任何更改。",
@@ -173,6 +247,8 @@ class StyleRouteContractTest {
             STYLE_ROUTE_REMOVAL_UNAVAILABLE,
             styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, false),
         )
+        assertEquals("当前原生切片无法导入风格包；未做任何更改。", styleRouteNoticeCopy(STYLE_ROUTE_IMPORT_UNAVAILABLE, true))
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, styleRouteNoticeCopy(STYLE_ROUTE_IMPORT_UNAVAILABLE, false))
         assertNull(styleRouteNoticeCopy(null, true))
         // Unknown notices and reasons keep their verbatim diagnostic text.
         assertEquals("unknown slice detail", styleRouteNoticeCopy("unknown slice detail", true))
