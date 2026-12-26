@@ -97,6 +97,69 @@ class StyleMarketStateTest {
     }
 
     @Test
+    fun installIsRejectedWhileLoadingSoACachedListCannotStartADroppedPendingInstall() {
+        val item = StyleMarketItem("one", "One", "First", 10)
+        val page = StyleMarketPage(1, listOf(item))
+        val state = StyleMarketState(
+            content = StyleMarketContent.Loading,
+            cachedPage = page,
+        )
+        val result = reduceStyleMarket(state, StyleMarketIntent.Install("one"))
+        assertEquals(state, result.state)
+        assertNull(result.effect)
+    }
+
+    @Test
+    fun installSuccessMergesCachedPageWhenTheLoadReturnsAfterTheInstallation() {
+        val original = StyleMarketItem("one", "One", "First", 10)
+        val page = StyleMarketPage(1, listOf(original))
+        var state = StyleMarketState(content = StyleMarketContent.Ready(page))
+        state = reduceStyleMarket(state, StyleMarketIntent.Install("one")).state
+        val installGeneration = state.installGeneration
+        state = state.copy(content = StyleMarketContent.Loading, cachedPage = page)
+
+        val installed = StyleMarketItem("one", "One", "First", 10, installed = true)
+        val success = reduceStyleMarket(
+            state,
+            StyleMarketIntent.InstallSucceeded(installGeneration, installed),
+        ).state
+        assertTrue(success.content is StyleMarketContent.Loading)
+        assertEquals(installed, success.cachedPage?.items?.first())
+        assertNull(success.pendingInstallStyleId)
+
+        val refreshed = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "Fresh", 12)))
+        val loaded = reduceStyleMarket(
+            success,
+            StyleMarketIntent.LoadSucceeded(success.requestGeneration, refreshed),
+        ).state
+        assertEquals(refreshed, (loaded.content as StyleMarketContent.Ready).page)
+    }
+
+    @Test
+    fun installSuccessMergesTheReadyPageWhenTheLoadReturnsBeforeTheInstallation() {
+        val original = StyleMarketItem("one", "One", "First", 10)
+        var state = StyleMarketState(
+            content = StyleMarketContent.Ready(StyleMarketPage(1, listOf(original))),
+        )
+        state = reduceStyleMarket(state, StyleMarketIntent.Install("one")).state
+        val installGeneration = state.installGeneration
+        val refreshed = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "Fresh", 12)))
+        state = reduceStyleMarket(
+            state,
+            StyleMarketIntent.LoadSucceeded(state.requestGeneration, refreshed),
+        ).state
+
+        val installed = StyleMarketItem("one", "One", "Fresh", 12, installed = true)
+        val success = reduceStyleMarket(
+            state,
+            StyleMarketIntent.InstallSucceeded(installGeneration, installed),
+        ).state
+        val ready = success.content as StyleMarketContent.Ready
+        assertEquals(installed, ready.page.items.first())
+        assertNull(success.pendingInstallStyleId)
+    }
+
+    @Test
     fun refreshFencesInstallAfterTheNewPageHasArrived() {
         val original = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "First", 10)))
         val refreshed = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "Fresh", 12)))
@@ -303,6 +366,8 @@ class StyleMarketStateTest {
         assertEquals("Retry", en.retryLabel())
         assertEquals("重试加载风格市场", zh.retryDescription())
         assertEquals("Retry loading style market", en.retryDescription())
+        assertEquals("安装暂不可用，未做更改。", zh.installUnavailableLabel())
+        assertEquals("Installation unavailable. No changes made.", en.installUnavailableLabel())
     }
 
     @Test
