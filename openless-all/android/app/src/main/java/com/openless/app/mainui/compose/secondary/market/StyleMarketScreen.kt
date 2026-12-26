@@ -366,7 +366,9 @@ private fun MarketLoading() {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         BasicText("Style name", style = tokens.typography.headline)
+                        BasicText("Style author", style = tokens.typography.caption)
                         BasicText("Style description", style = tokens.typography.subhead)
+                        BasicText("Style metadata", style = tokens.typography.caption)
                     }
                 }
             }
