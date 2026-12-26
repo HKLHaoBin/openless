@@ -350,28 +350,38 @@ class SettingsSecondaryStaticContractTest {
         val semantics = root.resolve("SettingsSecondarySemantics.kt").readText()
         val models = root.resolve("SettingsSecondaryModels.kt").readText()
 
-        // DEV-01 item 1: provider grouping never relabels an ASR record as OMNI; the reducer-side
-        // helper returns the frozen kind in both pipelines. The screen filters on that same group.
+        // DEV-01 item 1: the provider's frozen identity (providerGroup -> kind) is never relabeled.
+        // Grouping/empty-state display decisions use the pipeline-scoped displaySection mapping,
+        // which folds ASR into OMNI only inside the MULTIMODAL section.
         assertTrue(models.contains("internal fun ProviderUi.providerGroup("))
         assertTrue(models.contains("internal fun ProviderUi.providerGroup(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
-        assertTrue(screen.contains("val rows = state.providers.filter { it.providerGroup(state.pipeline) == kind }"))
+        assertTrue(models.contains("internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind"))
+        assertTrue(screen.contains("val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }"))
         assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
 
-        // DEV-01 item 2: each pipeline segment has its own stableId locator on top of the shared
-        // PIPELINE control tag; the PROVIDERS container owns the size animation (middle/last row
-        // removal keeps following rows in place), and degrades to a zero-duration spec under
-        // reduced motion. The empty multimodal list still renders its explanatory caption.
-        assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"$PIPELINE.mode.$mode\""))
-        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(modes[0].stableId))"))
-        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(modes[1].stableId))"))
+        // DEV-01 item 2: each pipeline segment owns an independent semantics node (its own Tab role,
+        // selected state and stableId testTag) under the shared PIPELINE control tag. The PROVIDERS
+        // container owns the size animation; rows are keyed by provider id so a middle/last row
+        // removal collapses in place rather than relying only on an outer height change. Under
+        // reduced motion the spec degrades to a zero-duration IntSize tween. The empty multimodal
+        // caption renders against the pipeline-scoped visible list, not the full provider list.
+        assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"\$PIPELINE.mode.\$mode\""))
+        assertTrue(screen.contains("Row(Modifier.matchParentSize().selectableGroup())"))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))"))
+        assertTrue(screen.contains("role = Role.Tab"))
+        assertTrue(screen.contains("selected = index == acceptedModeIndex.value"))
         assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
+        assertTrue(screen.contains("val providersAnimationSpec: AnimationSpec<IntSize>"))
+        assertTrue(screen.contains("tween<IntSize>(durationMillis = 0)"))
         assertTrue(screen.contains("tokens.motion.reduced"))
-        assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && state.providers.isEmpty()"))
+        assertTrue(screen.contains("key(provider.id)"))
+        assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
+        assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()"))
 
         // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row
         // emits no intent, no save and no persisted state. The frozen UiState still has no polish
         // field or switch intent in the models layer.
-        assertTrue(semantics.contains("const val POLISH = \"$DEVELOPER_SECTION.polish\""))
+        assertTrue(semantics.contains("const val POLISH = \"\$DEVELOPER_SECTION.polish\""))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.POLISH)"))
         assertTrue(screen.contains("enabled = false,"))
         assertFalse(models.contains("val polish"))
