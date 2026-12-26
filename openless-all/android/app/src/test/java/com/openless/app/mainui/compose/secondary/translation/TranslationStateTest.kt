@@ -1,5 +1,6 @@
 package com.openless.app.mainui.compose.secondary.translation
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -223,6 +224,46 @@ class TranslationStateTest {
         assertEquals("ja", selected.defaultOutputLanguageId)
         assertTrue(!selected.menuOpen)
         assertEquals(listOf("en", "ja"), selected.menuOptions.map(TranslationLanguage::id))
+    }
+
+    @Test
+    fun emptyListAddLanguageIntentEmitsRequestAddEffect() {
+        // Review 6513785768 (group B): the empty-list Choose menu must reach the add flow.
+        // The reducer publishes RequestAddLanguage for the add entry without requiring any
+        // saved language; the host maps this effect to the add picker.
+        val empty = TranslationState()
+        assertTrue(empty.languages.isEmpty())
+        val add = reduceTranslation(empty, TranslationIntent.RequestAddLanguage)
+        assertEquals(TranslationEffect.RequestAddLanguage, add.effect)
+        assertEquals(empty, add.state)
+
+        // Closing the open empty-list panel still flips the menu flag through the same toggle,
+        // so the exit path works without a language choice being selected.
+        val opened = reduceTranslation(empty, TranslationIntent.ToggleOutputMenu).state
+        assertTrue(opened.menuOpen)
+        val closed = reduceTranslation(opened, TranslationIntent.ToggleOutputMenu).state
+        assertTrue(!closed.menuOpen)
+    }
+
+    @Test
+    fun emptyListMenuSourceWiresAddEntryAndDismissiblePanelWithBilingualContract() {
+        val screen = locateTranslationSource().readText()
+        // The empty-list panel must not gate the host on a missing choice: closing is a plain
+        // navigation exit, so the menu host keeps enabled = true and onExpandedChange reachable.
+        assertTrue(screen.contains("enabled = true,"))
+        // The sole empty-list entry forwards to the add flow instead of a disabled, unreachable
+        // placeholder; a non-empty list still selects the chosen language.
+        assertTrue(screen.contains("onIntent(TranslationIntent.RequestAddLanguage)"))
+        assertTrue(screen.contains("TranslationIntent.SelectDefaultOutput(language.id)"))
+        // Bilingual visible copy and TalkBack state description for the empty choose control.
+        assertTrue(screen.contains("Add target language / 添加目标语言"))
+        assertTrue(screen.contains("stateDescription = selected?.name ?: \"Add a target language first\""))
+    }
+
+    private fun locateTranslationSource(): File {
+        return generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose/secondary/translation/TranslationScreen.kt") }
+            .first { it.isFile }
     }
 
     @Test
