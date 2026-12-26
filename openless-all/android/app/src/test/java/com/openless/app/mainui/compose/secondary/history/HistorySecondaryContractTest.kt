@@ -197,6 +197,18 @@ class HistorySecondaryContractTest {
     }
 
     @Test
+    fun recordReBucketsAsTheCurrentDateAdvancesAcrossMidnight() {
+        val record = fakeRecord("yesterday-record", createdAt = "2026-12-25T19:15:00")
+
+        val onItsOwnDay = groupHistoryRecords(listOf(record), LocalDate.parse("2026-12-25"))
+        assertEquals(listOf(HistoryGroupBucket.TODAY), onItsOwnDay.map { it.bucket })
+
+        val afterMidnight = groupHistoryRecords(listOf(record), LocalDate.parse("2026-12-26"))
+        assertEquals(listOf(HistoryGroupBucket.YESTERDAY), afterMidnight.map { it.bucket })
+        assertEquals(listOf("yesterday-record"), afterMidnight.single().records.map { it.id })
+    }
+
+    @Test
     fun groupLabelsFollowChineseInterface() {
         val today = LocalDate.parse("2026-12-26")
         val groups = groupHistoryRecords(
