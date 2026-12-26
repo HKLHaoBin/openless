@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import com.openless.app.mainui.compose.designsystem.mochi.ActivityIndicator
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -249,18 +250,33 @@ private fun VoiceSettingsSection(
         // Model check row: the busy indicator follows the typed checking flag. Outcome copy and
         // any availability message come from VoiceModelStatus; this seam does not resolve a real
         // model (the typed model bridge remains open, see report #66 gaps).
+        val modelChecking = state.voice.model.checking
+        val modelCheckingLabel = if (chinese) "正在检查模型…" else "Checking model…"
         OpenLessListRow(
             title = when {
-                state.voice.model.checking -> if (chinese) "正在检查模型…" else "Checking model…"
+                modelChecking -> modelCheckingLabel
                 state.voice.model.retryableFailure -> if (chinese) "重试模型检查" else "Retry model check"
                 state.voice.model.available -> if (chinese) "模型就绪" else "Model ready"
                 state.voice.model.checked -> if (chinese) "模型不可用" else "Model unavailable"
                 else -> if (chinese) "检查模型" else "Check model"
             },
-            modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK),
+            modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK).semantics {
+                if (modelChecking) stateDescription = modelCheckingLabel
+            },
             subtitle = state.voice.model.message,
-            enabled = enabled,
-            onClick = { onIntent(SettingsSecondaryIntent.CheckVoiceModel) },
+            enabled = enabled && !modelChecking,
+            trailing = if (modelChecking) {
+                {
+                    ActivityIndicator(
+                        Modifier,
+                        size = OpenLessTheme.tokens.spacing.progress,
+                        color = OpenLessTheme.tokens.colors.accent,
+                    )
+                }
+            } else null,
+            onClick = {
+                if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)
+            },
         )
         // Microphone permission row: the intent only asks the platform to request RECORD_AUDIO.
         // There is no persisted permission readback on this seam; the row never displays granted /
