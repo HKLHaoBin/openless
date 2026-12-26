@@ -13,7 +13,6 @@ import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntryList
 import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
 import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
-import java.util.Locale
 
 enum class SettingsEntry(
     val zhTitle: String,
@@ -40,12 +39,12 @@ enum class SettingsEntry(
         val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
 
         /**
-         * Resolve the row label for the given UI locale. The enum identity (and therefore the
-         * shortcut-to-destination binding) is unchanged; only the displayed and screen-reader
-         * label follows the current language.
+         * Resolve the row label for the current interface language tag. The enum identity
+         * (and therefore the shortcut-to-destination binding) is unchanged; only the displayed
+         * and screen-reader label follows the selected UI language instead of the device Locale.
          */
-        internal fun titleFor(entry: SettingsEntry, locale: Locale): String =
-            if (isChinese(locale)) entry.zhTitle else entry.enTitle
+        internal fun titleFor(entry: SettingsEntry, languageTag: String?): String =
+            if (openlessIsChinese(languageTag)) entry.zhTitle else entry.enTitle
 
         /**
          * Stable query locator for the given entry. Unlike the localized title this token never
@@ -54,23 +53,20 @@ enum class SettingsEntry(
          * only the seed query value is split from the displayed title.
          */
         internal fun locatorFor(entry: SettingsEntry): String = entry.locator
-
-        private fun isChinese(locale: Locale): Boolean =
-            locale.language.equals("zh", ignoreCase = true)
     }
 }
 
-/** Current-locale label for a settings entry; the enum identity keeps the destination binding. */
-internal fun settingsEntryTitle(entry: SettingsEntry): String =
-    SettingsEntry.titleFor(entry, Locale.getDefault())
+/** Current interface-language label for a settings entry; the enum identity keeps the destination binding. */
+internal fun settingsEntryTitle(entry: SettingsEntry, languageTag: String? = null): String =
+    SettingsEntry.titleFor(entry, languageTag)
 
 /** Stable locale-independent locator token used as the initial/restored section-matching query. */
 internal fun settingsEntryLocator(entry: SettingsEntry): String =
     SettingsEntry.locatorFor(entry)
 
 /** History row label resolved by the current UI language; the history destination is unchanged. */
-internal fun settingsHistoryTitle(): String =
-    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) "历史记录" else "History"
+internal fun settingsHistoryTitle(languageTag: String? = null): String =
+    if (openlessIsChinese(languageTag)) "历史记录" else "History"
 
 /** One-to-one typed binding from a P01 shortcut to its own settings destination. */
 internal fun settingsEntryForShortcut(destination: OverviewShortcutDestination): SettingsEntry =
@@ -136,9 +132,9 @@ internal fun SettingsLinks(
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OpenLessTheme.tokens.spacing.card)) {
         SettingsEntry.links.forEach { entry ->
-            OpenLessSemanticButton(settingsEntryTitle(entry), onClick = { open(entry) })
+            OpenLessSemanticButton(settingsEntryTitle(entry, languageTag), onClick = { open(entry) })
         }
-        OpenLessSemanticButton(settingsHistoryTitle(), onClick = history)
+        OpenLessSemanticButton(settingsHistoryTitle(languageTag), onClick = history)
     }
 }
 

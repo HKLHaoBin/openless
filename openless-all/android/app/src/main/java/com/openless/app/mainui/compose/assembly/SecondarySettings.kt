@@ -125,7 +125,8 @@ internal fun previewStatusMessage(status: PreviewStatus, chinese: Boolean): Stri
     PreviewStatus.PermissionUnavailable -> if (chinese) "无法申请麦克风权限，请检查系统设置。" else "Cannot request microphone permission. Check system settings."
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = settingsEntryTitle(entry)
+private fun unavailableDestinationTitle(entry: SettingsEntry, languageTag: String?): String =
+    settingsEntryTitle(entry, languageTag)
 
 /**
  * Saveable identity for a selected license detail: name and license are stable strings.
@@ -438,10 +439,10 @@ internal fun hasPackagedLicenseSource(target: LicenseDetail): Boolean = licenseS
  * gap truthfully instead of showing an empty search result or a fake success state.
  */
 @Composable
-private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit) {
+private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit, languageTag: String? = null) {
     ChildPage(onBack = close, popsPage = true) {
         OpenLessEmptyState(
-            title = unavailableDestinationTitle(entry),
+            title = unavailableDestinationTitle(entry, languageTag),
             message = message,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -455,6 +456,7 @@ internal fun SecondarySettings(
     onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
     accountState: AccountPageState,
     onAccountIntent: (AccountSettingsIntent) -> Unit,
+    onLanguageTagChange: (String?) -> Unit = {},
     returnToViews: () -> Unit,
     close: () -> Unit,
     languageTag: String? = null,
@@ -481,6 +483,7 @@ internal fun SecondarySettings(
     }
     if (entry == SettingsEntry.Account) {
         ChildPage(onBack = close, popsPage = true) {
+            LaunchedEffect(languageTag) { onLanguageTagChange(languageTag) }
             AccountSettingsScreen(
                 state = accountState.copy(interfaceLanguageTag = languageTag),
                 onIntent = onAccountIntent,
@@ -492,7 +495,7 @@ internal fun SecondarySettings(
     }
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
-        UnavailableSettingsDestination(entry, unavailableMessage, close)
+        UnavailableSettingsDestination(entry, unavailableMessage, close, languageTag)
         return
     }
     if (SettingsEntry.aboutLinks.contains(entry)) {
