@@ -94,18 +94,38 @@ internal data class HistoryScrollAnchor(
 /**
  * Extracts the record anchor from the first visible row when that row is a record; returns null
  * when the first visible row is a section header, so a header is never captured as the record
- * anchor.
+ * anchor. When the visible row is a header, the retained anchor on record identity and offset is
+ * preserved untouched rather than overwritten with an empty or stale value.
  */
 internal fun captureHistoryAnchor(
     rows: List<HistoryRow>,
     firstVisibleIndex: Int,
     firstVisibleOffset: Int,
+    retained: HistoryScrollAnchor?,
 ): HistoryScrollAnchor? {
     val row = rows.getOrNull(firstVisibleIndex)
     return if (row is HistoryRow.Record) {
         HistoryScrollAnchor(row.record.id, firstVisibleOffset)
     } else {
-        null
+        retained
+    }
+}
+
+/**
+ * Re-captures the anchor against an already-restored record row in the new list. This runs only
+ * after the retained record id has been resolved to a target index in the rebuilt rows, so the new
+ * rows are never read with a stale index from the previous list.
+ */
+internal fun recaptureHistoryAnchor(
+    rows: List<HistoryRow>,
+    targetIndex: Int,
+    retained: HistoryScrollAnchor,
+): HistoryScrollAnchor? {
+    val row = rows.getOrNull(targetIndex)
+    return if (row is HistoryRow.Record) {
+        HistoryScrollAnchor(row.record.id, retained.offset)
+    } else {
+        retained
     }
 }
 
@@ -129,6 +149,15 @@ internal fun retainedAnchorRecord(
  * foreground resume picks up the current system zone instead of replaying a stale snapshot.
  */
 internal fun currentDateInZone(zone: ZoneId): LocalDate = LocalDate.now(zone)
+
+/**
+ * Next midnight instant for the stored date in the supplied zone. The zone is resolved on every
+ * call so a foreground timezone change (for example UTC to Asia/Shanghai) that leaves the local
+ * date unchanged still schedules the next midnight in the new zone instead of waiting on the old
+ * zone's midnight instant.
+ */
+internal fun nextMidnightInstant(date: LocalDate, zone: ZoneId): java.time.Instant =
+    date.plusDays(1).atStartOfDay(zone).toInstant()
 
 /**
  * Buckets already visible records (query filtering happens upstream) into Today / Yesterday /

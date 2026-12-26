@@ -96,8 +96,11 @@ fun HistorySecondaryScreen(
             if (now != today) {
                 today = correctedToday(today, now, resumed = true)
             }
-            val nextMidnight = today.plusDays(1).atStartOfDay(zone)
-            delay((nextMidnight.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L))
+            // Resolve next midnight in the current zone on every loop iteration: a timezone
+            // change that leaves the local date unchanged must still reschedule against the new
+            // zone's midnight rather than the old zone's frozen instant.
+            val nextMidnight = nextMidnightInstant(today, zone)
+            delay((nextMidnight.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L))
         }
     }
     val groups = remember(visibleRecords, today, chinese) {
@@ -148,21 +151,23 @@ fun HistorySecondaryScreen(
             val listState = rememberLazyListState()
             var anchor by remember { mutableStateOf<HistoryScrollAnchor?>(null) }
             LaunchedEffect(listState, rows) {
+                // Keep the anchor captured from the previous row batch while this collector
+                // restarts on a rebuilt list; `anchor` state holds record id + offset across a
+                // filter change or midnight re-bucket, and a header visible first never clears it.
                 snapshotFlow {
                     listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
                 }.collect { (index, offset) ->
-                    captureHistoryAnchor(rows, index, offset)?.let { captured ->
-                        anchor = captured
-                    }
+                    anchor = captureHistoryAnchor(rows, index, offset, anchor)
                 }
             }
             LaunchedEffect(rows) {
                 val retained = anchor ?: return@LaunchedEffect
+                // Resolve the retained record id against the new rows only; the old visible
+                // index is never reused to read the rebuilt list.
                 val target = anchorRecordRowIndex(rows, retained.recordId) ?: return@LaunchedEffect
                 listState.scrollToItem(target, retained.offset)
-                // Re-capture against the restored record row so the offset reflects the new
-                // row batch instead of a stale snapshot from the previous list.
-                anchor = captureHistoryAnchor(rows, target, retained.offset)
+                // Re-capture after restoration, against the resolved record row in the new list.
+                anchor = recaptureHistoryAnchor(rows, target, retained)
             }
             LazyColumn(
                 state = listState,
@@ -413,16 +418,16 @@ private fun BoxScope.HistorySelectionBar(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HistoryMenuAction("Select all", HistorySecondarySemantics.SELECT_ALL) {
+            HistoryMenuAction(copy.selectAll, HistorySecondarySemantics.SELECT_ALL) {
                 onIntent(HistorySecondaryIntent.SelectAll)
             }
-            HistoryMenuAction("Copy", HistorySelectionOperation.COPY.stableId) {
+            HistoryMenuAction(copy.copyAction, HistorySelectionOperation.COPY.stableId) {
                 onIntent(HistorySecondaryIntent.PerformSelection(HistorySelectionOperation.COPY))
             }
-            HistoryMenuAction("Delete", HistorySelectionOperation.DELETE.stableId) {
+            HistoryMenuAction(copy.deleteAction, HistorySelectionOperation.DELETE.stableId) {
                 onIntent(HistorySecondaryIntent.PerformSelection(HistorySelectionOperation.DELETE))
             }
-            HistoryMenuAction("Done", HistorySecondarySemantics.EXIT_SELECTION) {
+            HistoryMenuAction(copy.doneAction, HistorySecondarySemantics.EXIT_SELECTION) {
                 onIntent(HistorySecondaryIntent.ExitSelection)
             }
         }
@@ -473,6 +478,10 @@ internal data class HistoryMenuCopy(
     val filterDateReason: String,
     val clearHistoryLabel: String,
     val clearHistoryReason: String,
+    val selectAll: String,
+    val copyAction: String,
+    val deleteAction: String,
+    val doneAction: String,
     val selectedCountDescription: (Int) -> String,
 )
 
@@ -484,6 +493,10 @@ internal fun historyMenuCopy(chinese: Boolean): HistoryMenuCopy = if (chinese) {
         filterDateReason = "日期筛选属于后续历史功能",
         clearHistoryLabel = "清空历史（暂不可用）",
         clearHistoryReason = "历史记录的变更与回读契约尚未闭合",
+        selectAll = "全选",
+        copyAction = "复制",
+        deleteAction = "删除",
+        doneAction = "完成",
         selectedCountDescription = { count ->
             if (count == 1) "已选择 1 条记录" else "已选择 $count 条记录"
         },
@@ -496,6 +509,10 @@ internal fun historyMenuCopy(chinese: Boolean): HistoryMenuCopy = if (chinese) {
         filterDateReason = "Date filtering belongs to a later history order",
         clearHistoryLabel = "Clear history (unavailable)",
         clearHistoryReason = "History mutation and readback contract is not closed",
+        selectAll = "Select all",
+        copyAction = "Copy",
+        deleteAction = "Delete",
+        doneAction = "Done",
         selectedCountDescription = { count ->
             if (count == 1) "1 record selected" else "$count records selected"
         },
@@ -508,11 +525,15 @@ private fun HistoryMenuAction(
     tag: String,
     enabled: Boolean = true,
     unavailableReason: String? = null,
+    contentDescription: String? = null,
     onClick: () -> Unit = {},
 ) {
     OpenLessSemanticAction(
         label = label,
-        state = OpenLessComponentState(enabled = enabled, contentDescription = label),
+        state = OpenLessComponentState(
+            enabled = enabled,
+            contentDescription = contentDescription ?: label,
+        ),
         modifier = Modifier
             .testTag(tag)
             .semantics {
