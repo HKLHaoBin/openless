@@ -305,7 +305,7 @@ private fun StyleMarketDetail(
             // so the detail panel never repeats the numeric value (e.g. "1 download 1").
             MarketMetadataRow(copy.downloadsLabel(item.downloads))
             MarketMetadataRow(copy.likesLabel(item.likes))
-            MarketPromptRow(item.prompt)
+            MarketPromptRow(copy, item.prompt)
             OpenLessMarketDownloadButton(
                 state = downloadState(item, busy),
                 label = copy.installLabel(),
@@ -340,10 +340,10 @@ private fun MarketMetadataRow(label: String, value: String) {
 }
 
 @Composable
-private fun MarketPromptRow(prompt: String) {
+private fun MarketPromptRow(copy: StyleMarketCopy, prompt: String) {
     val tokens = OpenLessTheme.tokens
     BasicText(
-        prompt.ifBlank { "Prompt unavailable in market catalog." },
+        copy.promptDisplay(prompt),
         style = tokens.typography.body,
     )
 }
