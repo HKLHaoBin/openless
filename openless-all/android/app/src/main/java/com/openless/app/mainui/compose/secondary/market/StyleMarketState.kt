@@ -22,12 +22,23 @@ data class StyleMarketItem(
     val description: String,
     val downloads: Int,
     val installed: Boolean = false,
+    val author: String = "",
+    val likes: Int = 0,
+    val prompt: String = "",
 ) {
     init {
         require(id.isNotBlank()) { "Market style identity is required" }
         require(name.isNotBlank()) { "Market style name is required" }
         require(downloads >= 0) { "Market download count must be non-negative" }
+        require(likes >= 0) { "Market like count must be non-negative" }
     }
+
+    /**
+     * The card row renders an author caption only when the catalog entry carries a
+     * non-blank author. The loading skeleton must mirror this conditional row so a
+     * no-author card keeps the same vertical footprint as the real card (MKT-01).
+     */
+    val hasAuthorRow: Boolean get() = author.isNotBlank()
 }
 
 @Immutable
@@ -73,6 +84,7 @@ data class StyleMarketState(
     val requestGeneration: Long = 0L,
     val installGeneration: Long = 0L,
     val pendingInstallStyleId: String? = null,
+    val cachedPage: StyleMarketPage? = null,
 ) {
     init {
         require(query.length <= STYLE_MARKET_MAX_QUERY_LENGTH) { "Market query is too long" }
@@ -82,14 +94,27 @@ data class StyleMarketState(
         pendingInstallStyleId?.let { require(it.isNotBlank()) { "Market install identity is required" } }
     }
 
+    /**
+     * The last successfully loaded catalog page, retained across a refresh Loading turn so the
+     * existing cards and their keys stay mounted while the next page arrives. The visible list
+     * and detail resolution fall back to this cached page when the current content is not Ready;
+     * a cold first load (no cache yet) still renders the loading skeleton placeholders.
+     */
+    internal val sourcePage: StyleMarketPage?
+        get() = (content as? StyleMarketContent.Ready)?.page ?: cachedPage
+
     val visibleItems: List<StyleMarketItem>
-        get() = (content as? StyleMarketContent.Ready)?.page?.items.orEmpty().filter { item ->
-            query.isBlank() || item.name.contains(query, ignoreCase = true) ||
-                item.description.contains(query, ignoreCase = true)
+        get() {
+            val normalizedQuery = query.trim()
+            return sourcePage?.items.orEmpty().filter { item ->
+                normalizedQuery.isBlank() || item.name.contains(normalizedQuery, ignoreCase = true) ||
+                    item.description.contains(normalizedQuery, ignoreCase = true) ||
+                    item.author.trim().contains(normalizedQuery, ignoreCase = true)
+            }
         }
 
     val detailItem: StyleMarketItem?
-        get() = (content as? StyleMarketContent.Ready)?.page?.items?.firstOrNull { it.id == detailStyleId }
+        get() = sourcePage?.items?.firstOrNull { it.id == detailStyleId }
 
     companion object {
         fun initial(): StyleMarketState = StyleMarketState()
@@ -114,6 +139,107 @@ sealed interface StyleMarketEffect {
     data class Install(val generation: Long, val styleId: String) : StyleMarketEffect
 }
 
+/**
+ * Pure product copy for the market card and detail surface. The Composable boundary resolves
+ * the active interface language through `openlessIsChinese(languageTag)` and passes the
+ * resulting Boolean here; this formatter never reads the device Locale itself.
+ */
+internal class StyleMarketCopy(private val chinese: Boolean) {
+    /** Request label for the install capsule when the style is not installed. */
+    fun installLabel(): String = if (chinese) "安装" else "Install"
+
+    /** Done label for the install capsule once the style is installed. */
+    fun installedLabel(): String = if (chinese) "已安装" else "Installed"
+
+    /** State description announced for the card/detail surface by installation status. */
+    fun installStateDescription(installed: Boolean): String =
+        if (installed) installedLabel() else if (chinese) "未安装" else "Not installed"
+
+    /** Accessibility description for the install action, qualified by installation status and name. */
+    fun installActionDescription(installed: Boolean, name: String): String =
+        if (installed) {
+            if (chinese) "$name 已安装" else "$name installed"
+        } else {
+            if (chinese) "安装 $name" else "Install $name"
+        }
+
+    fun authorLabel(): String = if (chinese) "作者" else "Author"
+
+    fun downloadsLabel(count: Int): String = if (chinese) {
+        "$count 次下载"
+    } else {
+        if (count == 1) "1 download" else "$count downloads"
+    }
+
+    fun likesLabel(count: Int): String = if (chinese) {
+        "$count 个点赞"
+    } else {
+        if (count == 1) "1 like" else "$count likes"
+    }
+
+    /** Combined card metadata line for downloads and likes. */
+    fun metadataSummary(downloads: Int, likes: Int): String =
+        if (chinese) "$downloads 次下载 · $likes 个点赞"
+        else "${downloadsLabel(downloads)} · ${likesLabel(likes)}"
+
+    /** Placeholder shown in the detail panel when the catalog entry carries no prompt. */
+    fun emptyPromptLabel(): String =
+        if (chinese) "提示词暂未收录于市场目录。" else "Prompt unavailable in market catalog."
+
+    /** Screen title shown above the catalog list. */
+    fun marketTitle(): String = if (chinese) "风格市场" else "Style market"
+
+    /** Toolbar refresh action label and its read-screen description. */
+    fun refreshLabel(): String = if (chinese) "刷新" else "Refresh"
+
+    fun refreshDescription(): String = if (chinese) "刷新风格市场" else "Refresh style market"
+
+    /** Search field placeholder text and its read-screen description. */
+    fun searchPlaceholder(): String = if (chinese) "搜索风格市场…" else "Search style market…"
+
+    fun searchDescription(): String = if (chinese) "搜索风格市场" else "Search style market"
+
+    /** Card row Details action label and its open-details read-screen description. */
+    fun detailsLabel(): String = if (chinese) "详情" else "Details"
+
+    fun openDetailsDescription(name: String): String =
+        if (chinese) "打开 $name 详情" else "Open $name details"
+
+    /** Detail panel close action label and its read-screen description. */
+    fun closeLabel(): String = if (chinese) "关闭" else "Close"
+
+    fun closeDetailsDescription(): String = if (chinese) "关闭风格详情" else "Close style details"
+
+    /** Loading state read-screen description announced for the catalog list. */
+    fun loadingDescription(): String = if (chinese) "正在加载风格市场" else "Loading style market"
+
+    /** Empty catalog, filtered-empty and error fallback visible copy. */
+    fun marketEmptyLabel(): String =
+        if (chinese) "暂无可用风格，请稍后再试。" else "No styles available. Try again later."
+
+    fun filteredEmptyLabel(): String =
+        if (chinese) "没有符合搜索条件的风格。" else "No styles match this search."
+
+    fun unavailableLabel(): String =
+        if (chinese) "风格市场暂不可用。" else "Style market unavailable."
+
+    fun retryLabel(): String = if (chinese) "重试" else "Retry"
+
+    fun retryDescription(): String = if (chinese) "重试加载风格市场" else "Retry loading style market"
+
+    /** Fail-closed install denial shown when the native installation seam is unconnected. */
+    fun installUnavailableLabel(): String =
+        if (chinese) "安装暂不可用，未做更改。" else "Installation unavailable. No changes made."
+
+    /**
+     * Detail prompt display: a blank prompt falls back to the localized placeholder; a non-blank
+     * prompt is passed through unchanged. The Composable row delegates this decision here so the
+     * placeholder language matches the active interface language.
+     */
+    fun promptDisplay(prompt: String): String =
+        if (prompt.isBlank()) emptyPromptLabel() else prompt
+}
+
 @Immutable
 data class StyleMarketReduction(
     val state: StyleMarketState,
@@ -130,9 +256,11 @@ fun reduceStyleMarket(
     StyleMarketIntent.Refresh,
     StyleMarketIntent.Retry -> {
         val generation = state.requestGeneration + 1L
+        val retainedPage = (state.content as? StyleMarketContent.Ready)?.page ?: state.cachedPage
         StyleMarketReduction(
             state.copy(
                 content = StyleMarketContent.Loading,
+                cachedPage = retainedPage,
                 requestGeneration = generation,
                 installGeneration = state.installGeneration + 1L,
                 pendingInstallStyleId = null,
@@ -148,7 +276,7 @@ fun reduceStyleMarket(
         } else {
             StyleMarketContent.Ready(intent.page)
         }
-        StyleMarketReduction(state.copy(content = content))
+        StyleMarketReduction(state.copy(content = content, cachedPage = intent.page))
     }
     is StyleMarketIntent.LoadFailed -> if (intent.generation != state.requestGeneration) {
         StyleMarketReduction(state)
@@ -165,7 +293,10 @@ fun reduceStyleMarket(
     StyleMarketIntent.CloseDetail -> StyleMarketReduction(state.copy(detailStyleId = null))
     is StyleMarketIntent.Install -> {
         val item = marketItem(state, intent.styleId)
-        if (item == null || item.installed || state.pendingInstallStyleId != null) {
+        if (
+            item == null || item.installed || state.pendingInstallStyleId != null ||
+            state.content !is StyleMarketContent.Ready
+        ) {
             StyleMarketReduction(state)
         } else {
             val generation = state.installGeneration + 1L
@@ -183,7 +314,7 @@ fun reduceStyleMarket(
         if (pending == null || pending != intent.item.id || intent.generation != state.installGeneration) {
             StyleMarketReduction(state)
         } else {
-            val page = (state.content as? StyleMarketContent.Ready)?.page
+            val page = state.sourcePage
             if (page == null || page.items.none { it.id == intent.item.id }) {
                 StyleMarketReduction(state.copy(pendingInstallStyleId = null))
             } else {
@@ -191,9 +322,15 @@ fun reduceStyleMarket(
                     total = page.total,
                     values = page.items.map { if (it.id == intent.item.id) intent.item else it },
                 )
+                val content = if (state.content is StyleMarketContent.Ready) {
+                    StyleMarketContent.Ready(updatedPage)
+                } else {
+                    state.content
+                }
                 StyleMarketReduction(
                     state.copy(
-                        content = StyleMarketContent.Ready(updatedPage),
+                        content = content,
+                        cachedPage = updatedPage,
                         pendingInstallStyleId = null,
                     ),
                 )
@@ -210,4 +347,4 @@ fun reduceStyleMarket(
 }
 
 private fun marketItem(state: StyleMarketState, id: String): StyleMarketItem? =
-    (state.content as? StyleMarketContent.Ready)?.page?.items?.firstOrNull { it.id == id }
+    state.sourcePage?.items?.firstOrNull { it.id == id }

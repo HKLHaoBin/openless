@@ -66,6 +66,95 @@ class AssemblyContractTest {
         assertNull(marketStep(settled, StyleMarketIntent.CloseDetail).detailItem)
     }
 
+    @Test fun marketSkeletonReusesTheRealCardRowLayoutForStablePlaceholderFootprint() {
+        val root = generateSequence(Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .first { Files.isDirectory(it) }
+        fun source(path: String) = Files.readString(root.resolve("$path.kt")).replace("\r\n", "\n")
+        fun String.requireParts(vararg parts: String) {
+            parts.forEach { assertTrue("Missing: $it", contains(it)) }
+        }
+        val screen = source("secondary/market/StyleMarketScreen")
+
+        // The real card and the loading placeholder share one card-row body: a weight(1f)
+        // text column followed by the Details and install capsules, so the skeleton keeps
+        // the same text-column width and button reservation as a real card on narrow screens.
+        val body = screen.substringAfter("private fun StyleMarketCardBody(").substringBefore("private fun StyleMarketDetail")
+        body.requireParts(
+            "Row(",
+            "Column(modifier = Modifier.weight(1f)",
+            "if (item.hasAuthorRow)",
+            "OpenLessSemanticButton(",
+            "OpenLessMarketDownloadButton(",
+        )
+
+        // The loading placeholder still goes through the existing skeleton facade, and each
+        // placeholder card hands the shared card body to that skeleton wrapper.
+        val loading = screen.substringAfter("private fun MarketLoading(").substringBefore("private fun marketLoadingPlaceholders")
+        loading.requireParts(
+            "OpenLessMarketSkeleton(",
+            "StyleMarketCardBody(",
+            "marketLoadingPlaceholders()",
+        )
+
+        // Placeholder fixtures cover both card shapes: one without an author row and one
+        // with the author caption, plus a long wrapped description and a short one-line card.
+        val placeholders = screen.substringAfter("private fun marketLoadingPlaceholders()")
+        placeholders.requireParts(
+            "author = \"\"",
+            "author = \"Placeholder author\"",
+            "wraps onto several lines",
+            "Short description.",
+        )
+
+        // The list state is hoisted to the screen and passed into the catalog so a refresh
+        // turn keeps the mounted LazyColumn and its scroll offset instead of resetting to top.
+        screen.requireParts(
+            "val listState = rememberLazyListState()",
+            "listState: LazyListState,",
+            "listState = listState,",
+        )
+
+        // The reducer caches the last Ready page; visible items and detail resolution fall back
+        // to that cache during a Loading turn so prior cards keep their keys and position.
+        val stateSource = source("secondary/market/StyleMarketState")
+        stateSource.requireParts(
+            "val cachedPage: StyleMarketPage? = null",
+            "(content as? StyleMarketContent.Ready)?.page ?: cachedPage",
+            "cachedPage = intent.page",
+            "val hasAuthorRow: Boolean get() = author.isNotBlank()",
+            "state.content !is StyleMarketContent.Ready",
+            "val page = state.sourcePage",
+        )
+
+        // A cached refresh turn keeps the mounted catalog non-interactive behind the skeleton,
+        // and the visible error row always renders the localized unavailable fallback label.
+        screen.requireParts(
+            "interactive = false",
+            "interactive = true",
+            "copy.unavailableLabel()",
+        )
+
+        // Visible and read-screen copy flows through the localized StyleMarketCopy instead of
+        // hard-coded English literals in the card Details, detail close, loading and error rows.
+        screen.requireParts(
+            "copy.detailsLabel()",
+            "copy.openDetailsDescription(item.name)",
+            "copy.closeLabel()",
+            "copy.closeDetailsDescription()",
+            "copy.loadingDescription()",
+            "copy.refreshLabel()",
+            "copy.searchPlaceholder()",
+        )
+
+        val destination = source("assembly/StyleDestinations")
+        destination.requireParts(
+            "StyleMarketIntent.LoadFailed(effect.generation, \"\")",
+            "StyleMarketIntent.InstallFailed(effect.generation, \"\")",
+            "copy.installUnavailableLabel()",
+        )
+    }
+
     @Test fun previewDoesNotBecomeSavedAndRestoredEditorIsEmpty() {
         val session = SettingsSession(0, 0, SettingsSurface.Sections)
         fun send(intent: SettingsSecondaryIntent) = session.dispatch(intent) { fail("Unexpected permission request") }

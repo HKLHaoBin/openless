@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.translation.*
 import java.util.Locale
@@ -15,18 +17,18 @@ internal fun marketStep(state: StyleMarketState, intent: StyleMarketIntent): Sty
     val step = reduceStyleMarket(state, intent)
     val reply = when (val effect = step.effect) {
         null -> return step.state
-        is StyleMarketEffect.Load -> StyleMarketIntent.LoadFailed(
-            effect.generation, "Market catalog unavailable. Installed styles are in My styles.",
-        )
-        is StyleMarketEffect.Install -> StyleMarketIntent.InstallFailed(
-            effect.generation, "Installation unavailable. No changes made.",
-        )
+        // The native market load seam is still unconnected. Keep this fail-closed failure
+        // instead of synthesizing a Ready catalog or a Loading control that has no service.
+        is StyleMarketEffect.Load -> StyleMarketIntent.LoadFailed(effect.generation, "")
+        is StyleMarketEffect.Install -> StyleMarketIntent.InstallFailed(effect.generation, "")
     }
     return reduceStyleMarket(step.state, reply).state
 }
 
 @Composable
 internal fun MarketPage() {
+    val tokens = OpenLessTheme.tokens
+    val copy = StyleMarketCopy(openlessIsChinese(tokens.appearance.languageTag))
     var query by rememberSaveable { mutableStateOf("") }
     var market by remember {
         mutableStateOf(marketStep(StyleMarketState(query = query), StyleMarketIntent.Refresh))
@@ -43,7 +45,7 @@ internal fun MarketPage() {
         else -> null
     }
     ChildPage(onBack = back) {
-        if (denied) Feedback("Installation unavailable. No changes made.")
+        if (denied) Feedback(copy.installUnavailableLabel())
         StyleMarketScreen(state = market, onIntent = ::send, modifier = Modifier.weight(1f))
     }
 }
