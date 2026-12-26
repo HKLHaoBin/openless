@@ -58,7 +58,10 @@ internal fun AccountSettingsScreen(
     // as an additional a11y affordance, but the requester (not focus alone) performs the scroll.
     // Both requesters are remembered across recompositions: recreating them mid-scroll would leave
     // the in-flight focus request bound to a detached node, so the Retry control stays focusable
-    // after a recomposition while the scroll is suspended.
+    // after a recomposition while the scroll is suspended. The focus requester binds to the Retry
+    // button itself (not the sibling error/description row), so after the migration-failure scroll
+    // the keyboard can hand focus directly to the retry action on first and repeated failures,
+    // including a recomposition while the scroll is in flight.
     val feedbackRequester = remember { BringIntoViewRequester() }
     val blockedFocus = remember { FocusRequester() }
     LaunchedEffect(state.failedAction, state.failureSequence) {
@@ -92,7 +95,6 @@ internal fun AccountSettingsScreen(
                     rowId = AccountPageState.ERROR_BLOCKED,
                     enabled = true,
                     modifier = Modifier
-                        .focusRequester(blockedFocus)
                         .testTag(AccountPageState.ERROR_BLOCKED),
                     semanticsModifier = Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
@@ -104,6 +106,7 @@ internal fun AccountSettingsScreen(
                     state = OpenLessComponentState(),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(blockedFocus)
                         .testTag(AccountPageState.ACTION_RETRY),
                     onClick = { onIntent(AccountSettingsIntent.Retry) },
                 )
