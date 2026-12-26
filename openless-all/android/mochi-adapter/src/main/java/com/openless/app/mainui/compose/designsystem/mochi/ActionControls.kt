@@ -714,14 +714,19 @@ fun OpenLessListActionRow(
  * handler is installed.
  *
  * Reveal-state seam note: the pinned `MochiSwipeRow` (vendor `MochiSwipeRow.kt` at the
- * `944f888b` pin) keeps its `opened`/`offset` state internally and exposes no public
- * on-reveal/on-hide callback. The fork-side tap that closes an opened row and the drag snap
- * lifecycle are therefore not observable from this adapter. The reducer-side
- * `RowRevealed`/`RowHidden` intents stay the OpenLess seam: when the pinned fork adds a state
- * callback, wiring it here forwards the real open/close machine to the reducer without any
- * synthesis in the delete path. Until then the reducer guard, Back collapse and TalkBack
- * state description rely on the preview row state supplied by the screen; the missing
- * callback capability is recorded here rather than faked from pointer gestures.
+ * `944f888b` pin) keeps its `opened`/`offset` state internally. Its public parameter list
+ * (`actions`, `modifier`, `leadingActions`, `fullSwipe`, `fullSwipeFraction`, `dividerInset`,
+ * `actionWidth`, `background`, `hapticProfile`, `content`) exposes no callback such as
+ * `onReveal: (rowId: String) -> Unit` or `onHide: (rowId: String) -> Unit`, no open-state or
+ * offset-change lambda, and no expand/collapse listener. The fork-side tap that closes an
+ * opened row and the drag snap lifecycle are therefore not observable from this adapter, and
+ * the adapter must not install a second pointer or long-press handler to derive reveal state.
+ * The reducer-side `RowRevealed`/`RowHidden` intents stay the OpenLess seam: when the pinned
+ * fork adds a state callback, wiring it here forwards the real open/close machine to the
+ * reducer without any synthesis in the delete path. Until then the reducer guard, Back
+ * collapse and TalkBack state description rely on the preview row state supplied by the
+ * screen; the missing callback capability is recorded here rather than faked from pointer
+ * gestures.
  */
 @Composable
 fun OpenLessSwipeRow(
