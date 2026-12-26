@@ -92,10 +92,10 @@ internal data class HistoryScrollAnchor(
 )
 
 /**
- * Extracts the record anchor from the first visible row when that row is a record; returns null
- * when the first visible row is a section header, so a header is never captured as the record
- * anchor. When the visible row is a header, the retained anchor on record identity and offset is
- * preserved untouched rather than overwritten with an empty or stale value.
+ * Extracts the record anchor from the first visible record row. When the visible row is a
+ * section header, the first record row below it is captured instead of leaving the anchor on
+ * the header. The retained anchor is only a fallback when no record row remains in the list;
+ * steady-state scrolling from record A to record B updates the anchor to B here.
  */
 internal fun captureHistoryAnchor(
     rows: List<HistoryRow>,
@@ -103,15 +103,18 @@ internal fun captureHistoryAnchor(
     firstVisibleOffset: Int,
     retained: HistoryScrollAnchor?,
 ): HistoryScrollAnchor? {
-    val row = rows.getOrNull(firstVisibleIndex)
-    if (row is HistoryRow.Record) {
-        // On a rebuilt list the visible index may still carry the previous list's position.
-        // Do not let an unrelated record found at that stale index overwrite the retained
-        // anchor id; the retained anchor is replaced only after the restore effect resolves it.
-        if (retained != null && row.record.id != retained.recordId) return retained
-        return HistoryScrollAnchor(row.record.id, firstVisibleOffset)
+    val visible = rows.getOrNull(firstVisibleIndex)
+    if (visible is HistoryRow.Record) {
+        return HistoryScrollAnchor(visible.record.id, firstVisibleOffset)
     }
-    return retained
+    val nextRecord = rows
+        .drop(firstVisibleIndex.coerceAtLeast(0))
+        .firstOrNull { it is HistoryRow.Record } as? HistoryRow.Record
+    return if (nextRecord != null) {
+        HistoryScrollAnchor(nextRecord.record.id, firstVisibleOffset)
+    } else {
+        retained
+    }
 }
 
 /**
@@ -133,6 +136,19 @@ internal fun recaptureHistoryAnchor(
 }
 
 /**
+ * Clears the retained anchor when its record id no longer resolves among the rebuilt rows; keeps
+ * the anchor untouched while the record still appears. Used by the restore path so a missing
+ * record never leaves a stale id/offset bound to a row that no longer exists.
+ */
+internal fun retainedAnchorOrNull(
+    rows: List<HistoryRow>,
+    anchor: HistoryScrollAnchor?,
+): HistoryScrollAnchor? {
+    if (anchor == null) return null
+    return if (anchorRecordRowIndex(rows, anchor.recordId) != null) anchor else null
+}
+
+/**
  * Re-bucketing / filtering leaves the retained anchor record in place only when it still appears
  * among the visible records. When the record above (or the anchor record itself) is filtered
  * out, the anchor id no longer resolves and the list starts from the top instead of reusing a
@@ -147,11 +163,14 @@ internal fun retainedAnchorRecord(
 }
 
 /**
- * Recomputes the current local date in the supplied zone without freezing the zone at
- * construction time. The zone is read on each call so a background timezone change or a
- * foreground resume picks up the current system zone instead of replaying a stale snapshot.
+ * Recomputes the local date in the supplied zone for the given instant. The instant defaults to
+ * now so production call sites stay unchanged; tests inject a fixed instant to avoid flaking
+ * around midnight. The zone is resolved per call instead of being frozen at construction.
  */
-internal fun currentDateInZone(zone: ZoneId): LocalDate = LocalDate.now(zone)
+internal fun currentDateInZone(
+    zone: ZoneId,
+    instant: java.time.Instant = java.time.Instant.now(),
+): LocalDate = LocalDate.ofInstant(instant, zone)
 
 /**
  * Next midnight instant for the stored date in the supplied zone. The zone is resolved on every
