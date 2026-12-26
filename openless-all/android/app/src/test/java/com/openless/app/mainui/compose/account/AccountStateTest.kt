@@ -10,15 +10,21 @@ class AccountStateTest {
         var state = AccountPageState()
         val blocked = reduceAccountSettings(
             state,
-            AccountSettingsIntent.Blocked("Migration could not be opened", AccountSettingsIntent.OpenMigration),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         assertEquals(AccountSettingsIntent.OpenMigration, blocked.state.failedAction)
-        assertEquals("Migration could not be opened", blocked.state.blockedMessage)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            blocked.state.blockedMessage,
+        )
 
         val retry = reduceAccountSettings(blocked.state, AccountSettingsIntent.Retry)
         assertEquals(AccountSettingsEffect.OpenNativeMigration, retry.effect)
         assertEquals(AccountSettingsIntent.OpenMigration, retry.state.failedAction)
-        assertEquals("Migration could not be opened", retry.state.blockedMessage)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            retry.state.blockedMessage,
+        )
     }
 
     @Test
@@ -32,7 +38,7 @@ class AccountStateTest {
     fun refreshedRecordsRetainBlockedFailureExplanation() {
         val blocked = reduceAccountSettings(
             AccountPageState(),
-            AccountSettingsIntent.Blocked("Migration could not be opened", AccountSettingsIntent.OpenMigration),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         val refreshed = blocked.state.applyRecords(
             AccountAuthState.SignedOut,
@@ -40,17 +46,23 @@ class AccountStateTest {
             MigrationAvailability.NativeSurface,
         )
         assertEquals(AccountSettingsIntent.OpenMigration, refreshed.failedAction)
-        assertEquals("Migration could not be opened", refreshed.blockedMessage)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            refreshed.blockedMessage,
+        )
     }
 
     @Test
     fun migrationOpenedClearsRetainedBlockedMessageAndRetryAction() {
         val blocked = reduceAccountSettings(
             AccountPageState(),
-            AccountSettingsIntent.Blocked("Migration could not be opened", AccountSettingsIntent.OpenMigration),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         assertEquals(AccountSettingsIntent.OpenMigration, blocked.state.failedAction)
-        assertEquals("Migration could not be opened", blocked.state.blockedMessage)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            blocked.state.blockedMessage,
+        )
 
         val opened = reduceAccountSettings(blocked.state, AccountSettingsIntent.MigrationOpened)
         assertNull(opened.state.blockedMessage)
@@ -62,12 +74,15 @@ class AccountStateTest {
     fun failedMigrationOpenRetainsBlockedMessageAndRetryAction() {
         val blocked = reduceAccountSettings(
             AccountPageState(),
-            AccountSettingsIntent.Blocked("Migration could not be opened", AccountSettingsIntent.OpenMigration),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         val retry = reduceAccountSettings(blocked.state, AccountSettingsIntent.Retry)
         assertEquals(AccountSettingsEffect.OpenNativeMigration, retry.effect)
         assertEquals(AccountSettingsIntent.OpenMigration, retry.state.failedAction)
-        assertEquals("Migration could not be opened", retry.state.blockedMessage)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            retry.state.blockedMessage,
+        )
     }
 
     @Test
@@ -92,5 +107,52 @@ class AccountStateTest {
             interfaceLanguageTag = "en-US",
         )
         assertEquals("Signed out", signedOutEn.authLabel)
+    }
+
+    @Test
+    fun blockedFailureCopyProjectsFromCurrentLanguageTagOnRender() {
+        // A migration failure retains the typed action; the subtitle/error copy must be
+        // resolved from the current interface tag at render time. Switching the tag after the
+        // failure changes the projected copy instead of keeping the old-language message.
+        val blockedEn = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "en-US"),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+        ).state
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            blockedEn.blockedMessage,
+        )
+
+        val blockedZh = blockedEn.copy(interfaceLanguageTag = "zh-CN")
+        assertEquals(
+            "原生迁移页面暂时无法打开，请重试",
+            blockedZh.blockedMessage,
+        )
+        // The retained failed action identity is unchanged by the language switch; no replay
+        // intent is produced by the projection itself.
+        assertEquals(AccountSettingsIntent.OpenMigration, blockedZh.failedAction)
+    }
+
+    @Test
+    fun successfulMigrationOpenClearsRetainedBlockedActionAfterLanguageSwitch() {
+        // Contract: failure -> switch language -> re-enter/refresh -> explicit success clears
+        // the retained blocked action and its projected error copy.
+        val blocked = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "en-US"),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+        ).state
+        val afterSwitch = blocked.copy(interfaceLanguageTag = "zh-CN")
+        assertEquals(AccountSettingsIntent.OpenMigration, afterSwitch.failedAction)
+
+        val refreshed = afterSwitch.applyRecords(
+            AccountAuthState.SignedOut,
+            SyncAvailability.Unavailable,
+            MigrationAvailability.NativeSurface,
+        )
+        assertEquals(AccountSettingsIntent.OpenMigration, refreshed.failedAction)
+
+        val opened = reduceAccountSettings(refreshed, AccountSettingsIntent.MigrationOpened)
+        assertNull(opened.state.failedAction)
+        assertNull(opened.state.blockedMessage)
     }
 }

@@ -26,7 +26,6 @@ import com.openless.app.mainui.compose.account.AccountCapabilityPort
 import com.openless.app.mainui.compose.account.AndroidAccountCapabilityPort
 import com.openless.app.mainui.compose.account.applyRecords
 import com.openless.app.mainui.compose.account.reduceAccountSettings
-import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
@@ -143,20 +142,6 @@ private fun keyboardLaunchFailureMessage(action: KeyboardSettingsIntent): String
         KeyboardSettingsIntent.OpenKeyboardSettings ->
             "键盘设置页面暂时无法打开，请重试" to "Keyboard settings page could not be opened; please retry"
         else -> "页面暂时无法打开，请重试" to "Page could not be opened; please retry"
-    }
-    return if (zh) zhText else enText
-}
-
-private fun accountBlockedMessage(action: AccountSettingsIntent, languageTag: String?): String {
-    val zh = openlessIsChinese(languageTag)
-    val (zhText, enText) = when (action) {
-        AccountSettingsIntent.SignIn ->
-            "当前没有可用的账户登录服务，登录暂不可用" to "No account sign-in service is available; sign in is unavailable"
-        AccountSettingsIntent.SyncNow ->
-            "当前没有连接的同步服务，同步暂不可用" to "No sync service is connected; sync is unavailable"
-        AccountSettingsIntent.OpenMigration ->
-            "原生迁移页面暂时无法打开，请重试" to "The native migration page could not be opened; please retry"
-        else -> "操作暂不可用" to "Action unavailable"
     }
     return if (zh) zhText else enText
 }
@@ -645,41 +630,31 @@ class ComposeMainHost(
                     }
                     AccountSettingsEffect.SignInUnavailable -> {
                         // No backend session seam ships with the Compose candidate: keep the
-                        // signed-out/unknown record and retain an accessible blocked message.
-                        val message = accountBlockedMessage(
-                            AccountSettingsIntent.SignIn,
-                            state.interfaceLanguageTag,
-                        )
+                        // signed-out/unknown record and retain the typed blocked action. The
+                        // failure copy is projected from the current interface tag at render
+                        // time, so it must not be translated and cached here.
                         stateHolder.value = stateHolder.value.copy(
                             account = reduceAccountSettings(
                                 stateHolder.value.account,
-                                AccountSettingsIntent.Blocked(message, AccountSettingsIntent.SignIn),
+                                AccountSettingsIntent.Blocked(AccountSettingsIntent.SignIn),
                             ).state,
                         )
                     }
                     AccountSettingsEffect.SyncUnavailable -> {
-                        val message = accountBlockedMessage(
-                            AccountSettingsIntent.SyncNow,
-                            state.interfaceLanguageTag,
-                        )
                         stateHolder.value = stateHolder.value.copy(
                             account = reduceAccountSettings(
                                 stateHolder.value.account,
-                                AccountSettingsIntent.Blocked(message, AccountSettingsIntent.SyncNow),
+                                AccountSettingsIntent.Blocked(AccountSettingsIntent.SyncNow),
                             ).state,
                         )
                     }
                     AccountSettingsEffect.OpenNativeMigration -> {
                         val opened = accountPort.openMigrationActivity()
                         if (!opened) {
-                            val message = accountBlockedMessage(
-                                AccountSettingsIntent.OpenMigration,
-                                state.interfaceLanguageTag,
-                            )
                             stateHolder.value = stateHolder.value.copy(
                                 account = reduceAccountSettings(
                                     stateHolder.value.account,
-                                    AccountSettingsIntent.Blocked(message, AccountSettingsIntent.OpenMigration),
+                                    AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
                                 ).state,
                             )
                         } else {
