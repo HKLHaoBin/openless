@@ -87,10 +87,13 @@ data class StyleMarketState(
     }
 
     val visibleItems: List<StyleMarketItem>
-        get() = (content as? StyleMarketContent.Ready)?.page?.items.orEmpty().filter { item ->
-            query.isBlank() || item.name.contains(query, ignoreCase = true) ||
-                item.description.contains(query, ignoreCase = true) ||
-                item.author.contains(query, ignoreCase = true)
+        get() {
+            val normalizedQuery = query.trim()
+            return (content as? StyleMarketContent.Ready)?.page?.items.orEmpty().filter { item ->
+                normalizedQuery.isBlank() || item.name.contains(normalizedQuery, ignoreCase = true) ||
+                    item.description.contains(normalizedQuery, ignoreCase = true) ||
+                    item.author.trim().contains(normalizedQuery, ignoreCase = true)
+            }
         }
 
     val detailItem: StyleMarketItem?

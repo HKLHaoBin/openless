@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,7 +164,7 @@ fun StyleMarketScreen(
 }
 
 @Composable
-private fun MarketCatalog(
+private fun ColumnScope.MarketCatalog(
     state: StyleMarketState,
     visibleItems: List<StyleMarketItem>,
     onIntent: (StyleMarketIntent) -> Unit,
@@ -173,11 +176,10 @@ private fun MarketCatalog(
         onRefresh = { onIntent(StyleMarketIntent.Refresh) },
         modifier = Modifier
             .weight(1f)
-            .fillMaxWidth()
-            .testTag(StyleMarketSemantics.LIST),
+            .fillMaxWidth(),
     ) { holdModifier, overscroll ->
         LazyColumn(
-            modifier = holdModifier.fillMaxWidth(),
+            modifier = holdModifier.fillMaxWidth().testTag(StyleMarketSemantics.LIST),
             state = listState,
             overscrollEffect = overscroll,
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
@@ -248,7 +250,9 @@ private fun StyleMarketCard(
                 doneLabel = "Installed",
                 enabled = !item.installed,
                 onClick = onInstall,
-                modifier = Modifier.testTag(StyleMarketSemantics.install(item.id)),
+                modifier = Modifier
+                    .testTag(StyleMarketSemantics.install(item.id))
+                    .semantics { contentDescription = "Install ${item.name}" },
             )
         }
     }
@@ -270,7 +274,9 @@ private fun StyleMarketDetail(
         contentDescription = "${item.name} details",
     ) {
         Column(
-            modifier = Modifier.padding(tokens.spacing.card),
+            modifier = Modifier
+                .padding(tokens.spacing.card)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -295,7 +301,9 @@ private fun StyleMarketDetail(
                 doneLabel = "Installed",
                 enabled = !item.installed,
                 onClick = onInstall,
-                modifier = Modifier.testTag(StyleMarketSemantics.DETAIL_INSTALL),
+                modifier = Modifier
+                    .testTag(StyleMarketSemantics.DETAIL_INSTALL)
+                    .semantics { contentDescription = "Install ${item.name}" },
             )
         }
     }
@@ -326,15 +334,18 @@ private fun MarketPromptRow(prompt: String) {
 @Composable
 private fun MarketLoading() {
     val tokens = OpenLessTheme.tokens
-    OpenLessMarketSkeleton(
-        loading = true,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(StyleMarketSemantics.LIST)
             .semantics { contentDescription = "Loading style market" },
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-            repeat(6) {
+        repeat(6) {
+            OpenLessMarketSkeleton(
+                loading = true,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
