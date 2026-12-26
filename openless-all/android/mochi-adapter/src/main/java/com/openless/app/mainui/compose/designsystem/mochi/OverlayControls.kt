@@ -105,8 +105,11 @@ fun OverlayDropdown(
     val items = remember(choices) {
         choices.map { MochiItem(label = it.title, destructive = it.destructive, divider = it.destructive, checked = it.checked) }.toImmutableList()
     }
+    // MenuList marks both selectedIndex and checked items. Moving the keyboard cursor
+    // must not check a second output language before the user confirms it.
+    val selected = choices.indexOfFirst { it.checked }.takeIf { it >= 0 } ?: highlighted
     MochiDropdown(
-        expanded = expanded, enabled = enabled, items = items, selectedIndex = highlighted,
+        expanded = expanded, enabled = enabled, items = items, selectedIndex = selected,
         modifier = modifier, menuWidth = width, buttonPadding = PaddingValues(0.dp),
         colors = colors, behavior = behavior,
         onExpandedChange = onExpandedChange,

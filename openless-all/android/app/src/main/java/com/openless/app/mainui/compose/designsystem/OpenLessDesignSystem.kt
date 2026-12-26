@@ -70,6 +70,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as Pin
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwipeRow as PinnedOpenLessSwipeRow
+import com.openless.app.mainui.compose.designsystem.mochi.TranslationSearchBar as PinnedTranslationSearchBar
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionToolbar as PinnedOpenLessSelectionToolbar
@@ -1020,6 +1021,29 @@ fun OpenLessListSection(
         modifier = modifier,
         footer = footer,
         content = content,
+    )
+}
+
+/** P12's full-width, controlled search. This pin has no disabled editor contract. */
+@Composable
+internal fun OpenLessTranslationSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String,
+    modifier: Modifier = Modifier,
+) {
+    PinnedTranslationSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        placeholder = placeholder,
+        cancelText = cancelText,
+        height = OpenLessTheme.tokens.spacing.searchBar,
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = placeholder },
     )
 }
 

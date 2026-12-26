@@ -1,11 +1,11 @@
 package com.openless.app.mainui.compose.assembly
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.translation.*
@@ -68,75 +68,70 @@ internal fun MarketPage() {
     }
 }
 
-/** Device locale names are choices for a local preview, not a list of supported engines. */
+/** Local display names, not a catalog of languages supported by a translation engine. */
+internal fun translationChoices(chinese: Boolean): List<TranslationLanguage> {
+    val display = if (chinese) Locale.CHINESE else Locale.ENGLISH
+    return Locale.getISOLanguages().map { code ->
+        val locale = Locale.forLanguageTag(code)
+        TranslationLanguage(locale.language.ifBlank { code }, locale.getDisplayLanguage(display).ifBlank { code },
+            locale.getDisplayLanguage(locale))
+    }.distinctBy { it.id }.sortedBy { it.name }
+}
+
 @Composable
-internal fun TranslationPage(languageTag: String? = null) {
+internal fun TranslationPage(languageTag: String? = null, developer: @Composable (() -> Unit) -> Unit) {
+    val labels = TranslationLabels(languageTag)
     var preview by remember { mutableStateOf(TranslationState.initial()) }
-    var rejection by remember { mutableStateOf<String?>(null) }
-    var picking by rememberSaveable { mutableStateOf(false) }
+    var rejected by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var modelSettings by remember { mutableStateOf(false) }
     fun send(intent: TranslationIntent) {
-        rejection = null
+        if (modelSettings || picking != (intent is TranslationIntent.LanguageAdded)) return
+        if (preview.menuOpen && intent !is TranslationIntent.SelectDefaultOutput &&
+            intent != TranslationIntent.DismissOutputMenu && intent != TranslationIntent.RequestAddLanguage) return
+        if (intent is TranslationIntent.LanguageAdded) picking = false
+        // A swipe action may arrive without an observable reveal. Report refusal, never infer Open.
+        rejected = intent is TranslationIntent.DeleteLanguage
         val step = reduceTranslation(preview, intent)
         preview = step.state
         when (val effect = step.effect) {
             null -> Unit
             TranslationEffect.RequestAddLanguage -> picking = true
+            TranslationEffect.RequestModelSettings -> modelSettings = true
             is TranslationEffect.DeleteLanguage -> {
-                // Only the preview exists. No delete endpoint or authoritative acknowledgement.
-                val failure = TranslationIntent.DeleteFailed(effect.languageId, "Target deletion unavailable. Reset the preview instead.")
+                val failure = TranslationIntent.DeleteFailed(effect.languageId, labels.deleteUnavailable)
                 preview = reduceTranslation(preview, failure).state
-                rejection = failure.message
             }
         }
     }
-    val back: (() -> Unit)? = when {
-        picking -> ({ picking = false })
-        preview.menuOpen -> ({ send(TranslationIntent.ToggleOutputMenu) })
-        // Collapse the expanded row through the reducer: an opened row publishes RowHidden for
-        // its matching id; a row still being dragged cancels the swipe. The preview must not be
-        // overwritten with a cleared swipe state directly, so Back and the screen reader keep
-        // the row's expanded/collapsed state in one place.
-        preview.swipe is TranslationSwipeState.Open -> ({
-            send(TranslationIntent.RowHidden(preview.activeRowLanguageId!!))
-        })
-        preview.swipe is TranslationSwipeState.Dragging -> ({
-            send(TranslationIntent.CancelSwipe(preview.activeRowLanguageId!!))
-        })
-        preview.query.isNotEmpty() -> ({ send(TranslationIntent.SearchChanged("")) })
-        else -> null
-    }
-    ChildPage(onBack = back, actions = {
-        if (!picking && !preview.menuOpen && preview.languages.size in 1 until TRANSLATION_MAX_LANGUAGES) {
-            OpenLessSemanticButton(label = "Add language", onClick = { send(TranslationIntent.RequestAddLanguage) })
+    ShellLevel(open = modelSettings, push = true, source = {
+        val front = LocalFront.current
+        val covered = !front || picking || preview.menuOpen
+        val back: (() -> Unit)? = if (picking) ({ picking = false }) else preview.backIntent?.let { intent ->
+            { send(intent) }
         }
-        if (!picking && !preview.menuOpen && preview.languages.isNotEmpty()) {
-            OpenLessSemanticButton(label = "Reset preview", onClick = {
-                preview = TranslationState.initial()
-                rejection = null
-            })
-        }
-    }) {
-        Feedback("Local preview only. Translation targets cannot be applied or saved.")
-        rejection?.let { Feedback(it) }
-        if (picking) {
-            val choices = remember(preview.languages) {
-                Locale.getISOLanguages().distinct().filterNot { code -> preview.languages.any { it.id == code } }
-                    .map { code ->
-                        val locale = Locale.forLanguageTag(code)
-                        TranslationLanguage(code, locale.displayLanguage.ifBlank { code }, locale.getDisplayLanguage(locale))
-                    }.sortedBy { it.name }
-            }
-            LazyColumn(Modifier.weight(1f)) {
-                items(choices, key = { it.id }) { language ->
-                    OpenLessSemanticButton(label = language.name, onClick = {
-                        picking = false
-                        send(TranslationIntent.SearchChanged(""))
-                        send(TranslationIntent.LanguageAdded(language))
+        val mask = if (covered) Modifier.clearAndSetSemantics { invisibleToUser() } else Modifier
+        Box(mask.fillMaxSize()) {
+            ChildPage(onBack = back, actions = {
+                if (!covered && preview.languages.isNotEmpty()) {
+                    OpenLessSemanticButton(label = labels.reset, onClick = {
+                        if (!picking && !preview.menuOpen && !modelSettings) {
+                            preview = TranslationState.initial()
+                            rejected = false
+                        }
                     })
                 }
+            }) {
+                Feedback(labels.preview)
+                if (rejected) Feedback(labels.deleteUnavailable)
+                val choices = if (picking) remember(labels.chinese) { translationChoices(labels.chinese) } else null
+                TranslationScreen(
+                    state = preview, onIntent = ::send, languageTag = languageTag, foreground = front,
+                    pickerChoices = choices, onDismissPicker = { picking = false },
+                )
             }
-        } else {
-            TranslationScreen(state = preview, onIntent = ::send, modifier = Modifier.weight(1f), languageTag = languageTag)
         }
+    }) {
+        developer { modelSettings = false }
     }
 }

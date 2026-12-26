@@ -46,6 +46,7 @@ import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
+import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSegmentSelectionSource
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -705,6 +706,31 @@ fun OpenLessListActionRow(
             leadingStyle = MochiListLeadingStyle.Symbol,
         )
     }
+}
+
+/** P12 keeps the editor mounted at rest. The fork owns focus, clear, cancel and all pointer input. */
+@Composable
+fun TranslationSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String,
+    height: Dp,
+    modifier: Modifier,
+) {
+    MochiSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        collapseToIcon = false,
+        placeholder = placeholder,
+        cancelText = cancelText,
+        height = height,
+        modifier = modifier,
+    )
 }
 
 /**

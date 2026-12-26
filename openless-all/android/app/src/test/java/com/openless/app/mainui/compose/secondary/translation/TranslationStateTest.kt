@@ -57,7 +57,7 @@ class TranslationStateTest {
     @Test
     fun rowRevealedAndHiddenPairTheMatchingIdOnly() {
         var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
-        // A reveal publishes the matching row as Open; another row's reveal cannot move it.
+        // A second reveal transfers ownership; a stale hide must not follow it.
         state = reduceTranslation(state, TranslationIntent.RowRevealed("ja")).state
         assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
         state = reduceTranslation(state, TranslationIntent.RowRevealed("en")).state
@@ -93,13 +93,73 @@ class TranslationStateTest {
     }
 
     @Test
-    fun deleteAndChooseLabelsFollowLocaleInProductionSource() {
-        // Static contract: the delete-action label and the Choose button label are resolved by
-        // the production locale branch for both English and Chinese. The test reads the source
-        // labels instead of concatenating an expected English string inside the assertion.
-        val screen = locateTranslationSource().readText()
-        assertTrue(screen.contains("deleteLabel = (if (chinese) \"删除 \${language.name}\" else \"Delete \${language.name}\").trim()"))
-        assertTrue(screen.contains("label = if (chinese) \"选择\" else \"Choose\""))
+    fun localizedOutputAndSwipeUseProductionLabels() {
+        val zh = TranslationLabels("zh-CN")
+        val en = TranslationLabels("en")
+        assertEquals("选择", zh.choose)
+        assertEquals("选择默认输出语言", zh.chooseOutput)
+        assertEquals("删除 Japanese", zh.delete(japanese))
+        assertEquals("日本語 Japanese", zh.describe(japanese))
+        assertEquals("请先添加目标语言", zh.emptyOutput)
+        assertEquals("添加目标语言", zh.addTarget)
+        assertEquals("Choose", en.choose)
+        assertEquals("Choose default output language", en.chooseOutput)
+        assertEquals("Delete Japanese", en.delete(japanese))
+        assertEquals("Japanese 日本語", en.describe(japanese))
+        assertEquals("Add a target language first", en.emptyOutput)
+        assertEquals("Add target language", en.addTarget)
+        assertEquals("English", en.describe(english.copy(nativeName = "English")))
+    }
+
+    @Test
+    fun filteredTargetsNeverReplaceTheOutputOptionsOrAuthorizeHiddenDeletes() {
+        val state = TranslationState(listOf(english, japanese), swipe = TranslationSwipeState.Open("en"))
+        assertEquals("en", state.defaultOutputLanguageId)
+        for (term in listOf(" JA ", "日本語", "japanese")) {
+            val filtered = reduceTranslation(state, TranslationIntent.SearchChanged(term)).state
+            assertEquals(listOf(japanese), filtered.visibleLanguages)
+            assertEquals(state.languages, filtered.menuOptions)
+            assertEquals("en", filtered.defaultOutputLanguageId)
+            assertEquals(TranslationSwipeState.Idle, filtered.swipe)
+            val late = reduceTranslation(filtered, TranslationIntent.RowRevealed("en")).state
+            assertNull(reduceTranslation(late, TranslationIntent.DeleteLanguage("en")).effect)
+        }
+        val noMatch = reduceTranslation(state, TranslationIntent.SearchChanged("missing")).state
+        assertTrue(noMatch.visibleLanguages.isEmpty())
+        assertTrue(!noMatch.emptyGuidanceVisible)
+        assertEquals(state.languages, reduceTranslation(noMatch, requireNotNull(noMatch.backIntent)).state.visibleLanguages)
+    }
+
+    @Test
+    fun menuDismissIsIdempotentAndLateChoicesCannotChangeDefault() {
+        val state = TranslationState(listOf(english, japanese), searchExpanded = true)
+        val open = reduceTranslation(state, state.outputAction).state
+        assertTrue(open.menuOpen && !open.searchExpanded)
+        assertEquals(TranslationIntent.DismissOutputMenu, open.backIntent)
+        assertEquals(open, reduceTranslation(open, TranslationIntent.SearchChanged("ignored")).state)
+        val closed = reduceTranslation(open, requireNotNull(open.backIntent)).state
+        assertTrue(!closed.menuOpen)
+        assertEquals(closed, reduceTranslation(closed, TranslationIntent.DismissOutputMenu).state)
+        assertEquals(closed, reduceTranslation(closed, TranslationIntent.SelectDefaultOutput("ja")).state)
+        assertEquals(TranslationEffect.RequestModelSettings, reduceTranslation(closed, TranslationIntent.RequestModelSettings).effect)
+        assertNull(reduceTranslation(open, TranslationIntent.RequestModelSettings).effect)
+    }
+
+    @Test
+    fun deletionRequiresConfirmationAndReadditionAppendsExactlyOnce() {
+        val start = TranslationState(listOf(english, japanese), swipe = TranslationSwipeState.Open("en"))
+        val pending = reduceTranslation(start, TranslationIntent.DeleteLanguage("en")).state
+        assertEquals(start.languages, pending.languages)
+        val failed = reduceTranslation(pending, TranslationIntent.DeleteFailed("en", "Unavailable")).state
+        assertEquals(start.languages, failed.menuOptions)
+        assertEquals("en", failed.defaultOutputLanguageId)
+        assertNull(failed.pendingDeleteLanguageId)
+        val removed = reduceTranslation(pending, TranslationIntent.DeleteSucceeded("en")).state
+        assertEquals("ja", removed.defaultOutputLanguageId)
+        val added = reduceTranslation(removed, TranslationIntent.LanguageAdded(english)).state
+        assertEquals(listOf(japanese, english), added.menuOptions)
+        assertEquals("ja", added.defaultOutputLanguageId)
+        assertEquals(added, reduceTranslation(added, TranslationIntent.LanguageAdded(english.copy(name = "英语"))).state)
     }
 
     @Test
@@ -115,10 +175,8 @@ class TranslationStateTest {
     }
 
     @Test
-    fun realGestureSequenceOpensTheRowWithoutAnInjectedRevealIntent() {
-        // Regression for review 6513531070: the opened row must be reachable through the real
-        // drag lifecycle (Start, Update, Commit) rather than relying on a hand-injected
-        // RowRevealed intent to publish the open state.
+    fun reducerDragSequenceOpensOnlyAfterCommit() {
+        // Reducer contract only; the pinned component does not publish these transitions.
         var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
         state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
         assertEquals(TranslationSwipeState.Dragging("ja", 0f), state.swipe)
@@ -138,16 +196,15 @@ class TranslationStateTest {
 
     @Test
     fun firstBackCollapsesOpenedRowThroughMatchingRowHiddenIntent() {
-        // The host maps Back on an opened row to RowHidden; the reducer closes only the same-id
-        // Open row and leaves the pending delete untouched. This mirrors the real collapse path
-        // the screen reader observes after the row is expanded.
+        // Exercise the decision used by the host, not a claim of fork gesture delivery.
         var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
         state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
         state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -100f)).state
         state = reduceTranslation(state, TranslationIntent.CommitSwipe("ja")).state
         assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
 
-        val back = reduceTranslation(state, TranslationIntent.RowHidden("ja"))
+        assertEquals(TranslationIntent.RowHidden("ja"), state.backIntent)
+        val back = reduceTranslation(state, requireNotNull(state.backIntent))
         assertEquals(TranslationSwipeState.Idle, back.state.swipe)
         assertNull(back.state.pendingDeleteLanguageId)
         assertNull(back.effect)
@@ -167,7 +224,8 @@ class TranslationStateTest {
         state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -40f)).state
         assertEquals(TranslationSwipeState.Dragging("ja", -40f), state.swipe)
 
-        val cancel = reduceTranslation(state, TranslationIntent.CancelSwipe("ja"))
+        assertEquals(TranslationIntent.CancelSwipe("ja"), state.backIntent)
+        val cancel = reduceTranslation(state, requireNotNull(state.backIntent))
         assertEquals(TranslationSwipeState.Idle, cancel.state.swipe)
         assertNull(cancel.state.pendingDeleteLanguageId)
         assertNull(cancel.effect)
@@ -211,6 +269,12 @@ class TranslationStateTest {
         assertTrue(state.emptyGuidanceVisible)
         assertNull(state.defaultOutputLanguageId)
         assertTrue(state.menuOptions.isEmpty())
+        val request = reduceTranslation(state, state.outputAction)
+        assertEquals(TranslationEffect.RequestAddLanguage, request.effect)
+        assertTrue(!request.state.menuOpen)
+        val restored = reduceTranslation(request.state, TranslationIntent.LanguageAdded(japanese)).state
+        assertEquals(listOf(japanese), restored.menuOptions)
+        assertEquals("ja", restored.defaultOutputLanguageId)
     }
 
     @Test
@@ -259,13 +323,15 @@ class TranslationStateTest {
         // placeholder; a non-empty list still selects the chosen language.
         assertTrue(screen.contains("onIntent(TranslationIntent.RequestAddLanguage)"))
         assertTrue(screen.contains("TranslationIntent.SelectDefaultOutput(language.id)"))
-        // Visible copy and TalkBack labels switch between English and Chinese by locale; the
-        // row name/native-name concatenation order follows the same locale branch.
-        assertTrue(screen.contains("if (chinese) \"添加目标语言\" else \"Add target language\""))
-        assertTrue(screen.contains("if (chinese) \"选择默认输出语言\" else \"Choose default output language\""))
-        assertTrue(screen.contains("\${language.nativeName} \${language.name}\".trim()"))
-        assertTrue(screen.contains("\${language.name} \${language.nativeName}\".trim()"))
-        assertTrue(screen.contains("stateDescription = selected?.name ?: emptyFallback"))
+        assertTrue(screen.contains("if (overlay == OpenLessOverlay.Menu && anchorSnapshot != null)"))
+        assertTrue(screen.contains("OpenLessSheet(overlay"))
+        assertTrue(screen.contains("OpenLessTranslationSearchBar("))
+        assertTrue(screen.contains("onClick = { onIntent(state.outputAction) }"))
+        assertTrue(screen.contains("BasicText(labels.choose,"))
+        assertTrue(screen.contains("deleteLabel = labels.delete(language)"))
+        assertTrue(screen.contains("contentDescription = labels.describe(language)"))
+        assertTrue(!screen.contains("onIntent(TranslationIntent.RowRevealed"))
+        assertTrue(!screen.contains("pointerInput"))
         assertTrue(screen.contains("languageTag: String? = null"))
     }
 

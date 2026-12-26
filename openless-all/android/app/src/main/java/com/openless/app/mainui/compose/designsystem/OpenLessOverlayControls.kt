@@ -52,6 +52,7 @@ internal fun OpenLessCornerMenu(
     actions: List<MenuAction>,
     onExpandedChange: (Boolean) -> Unit,
     onChoice: (Int) -> Unit,
+    anchorGlyph: String? = null,
 ) {
     val t = OpenLessTheme.tokens
     val target = remember { FocusRequester() }
@@ -98,8 +99,12 @@ internal fun OpenLessCornerMenu(
         onExpandedChange = ::change,
         onChoice = ::choose,
     ) {
-        BasicText("⋯", Modifier.clearAndSetSemantics {}, style = t.typography.title.copy(
-            color = if (enabled) t.colors.contentPrimary else t.colors.disabledContent))
+        if (anchorGlyph != null) {
+            OpenLessFixedGlyph(anchorGlyph, 14.dp, t.colors.accent)
+        } else {
+            BasicText("⋯", Modifier.clearAndSetSemantics {}, style = t.typography.title.copy(
+                color = if (enabled) t.colors.contentPrimary else t.colors.disabledContent))
+        }
     }
     // Restore the anchor after a cancelled Clear prompt, but never steal initial page focus.
     var restore by remember { mutableStateOf(false) }
