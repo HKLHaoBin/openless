@@ -520,6 +520,42 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun displaySectionFoldsAsrIntoOmniOnlyWithinMultimodalPipeline() {
+        // DEV-01: providerGroup keeps the frozen real identity unchanged in both pipelines;
+        // displaySection is the presentation-only grouping mapping. MULTIMODAL folds a standalone
+        // ASR record into the OMNI/multimodal section; TRADITIONAL keeps the original kind sections.
+        val asr = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        val omni = ProviderUi("omni:one", "One", ProviderKind.OMNI)
+        val llm = ProviderUi("llm:one", "One", ProviderKind.LLM)
+
+        assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.ASR, asr.displaySection(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.OMNI, asr.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.MULTIMODAL))
+
+        // Mixed ASR + OMNI list: under MULTIMODAL the OMNI section holds both the folded ASR row
+        // and the native OMNI row; no standalone ASR section row survives the pipeline grouping.
+        val mixed = listOf(asr, omni, llm)
+        val multimodalOmniRows = mixed.filter {
+            it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI
+        }
+        assertEquals(2, multimodalOmniRows.size)
+        assertTrue(multimodalOmniRows.contains(asr))
+        assertTrue(multimodalOmniRows.contains(omni))
+        assertFalse(mixed.any { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
+
+        // No-OMNI record case: a list with only ASR and LLM still resolves ASR into the OMNI
+        // section under MULTIMODAL, and LLM keeps its own section; no OMNI-kind provider is invented.
+        val noOmni = listOf(asr, llm)
+        assertTrue(noOmni.none { it.kind == ProviderKind.OMNI })
+        assertEquals(ProviderKind.OMNI, asr.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.MULTIMODAL))
+    }
+
+    @Test
     fun changingEngineOnlyExpiresItsOwnModelNotification() {
         val switch = SettingsSecondaryIntent.SelectVoiceEngine(VoiceEngine.WHISPER)
         val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
