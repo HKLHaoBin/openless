@@ -236,12 +236,17 @@ private fun TranslationLanguageRow(
         is TranslationSwipeState.Open -> swipe.languageId == language.id
         TranslationSwipeState.Idle -> false
     }
+    // The pinned MochiSwipeRow exposes no public on-reveal/on-hide callback, so the adapter
+    // seam remains unwired (see the note on OpenLessSwipeRow in the mochi-adapter module). The
+    // reducer exposes RowRevealed/RowHidden to mirror the real row machine as soon as the fork
+    // publishes one; the delete callback itself never synthesises an open transition.
     OpenLessSwipeRow(
         title = language.name,
         rowId = language.id,
         subtitle = language.nativeName.ifBlank { null },
         enabled = true,
         deleteEnabled = !busy,
+        deleteLabel = "Delete ${language.name}".trim(),
         semanticsModifier = Modifier
             .testTag(TranslationSemantics.language(language.id))
             .semantics {

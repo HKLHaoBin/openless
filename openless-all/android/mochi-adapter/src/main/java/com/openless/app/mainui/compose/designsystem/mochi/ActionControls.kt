@@ -710,7 +710,18 @@ fun OpenLessListActionRow(
 /**
  * OpenLess-owned boundary over the pinned fork's real swipe row. The fork owns the drag
  * gesture, snap state machine and one-open-row grouping; this adapter only resolves the
- * destructive delete action's colors and glyph. No second pointer/click handler is installed.
+ * destructive delete action's colors, glyph and per-row label. No second pointer/click
+ * handler is installed.
+ *
+ * Reveal-state seam note: the pinned `MochiSwipeRow` (vendor `MochiSwipeRow.kt` at the
+ * `944f888b` pin) keeps its `opened`/`offset` state internally and exposes no public
+ * on-reveal/on-hide callback. The fork-side tap that closes an opened row and the drag snap
+ * lifecycle are therefore not observable from this adapter. The reducer-side
+ * `RowRevealed`/`RowHidden` intents stay the OpenLess seam: when the pinned fork adds a state
+ * callback, wiring it here forwards the real open/close machine to the reducer without any
+ * synthesis in the delete path. Until then the reducer guard, Back collapse and TalkBack
+ * state description rely on the preview row state supplied by the screen; the missing
+ * callback capability is recorded here rather than faked from pointer gestures.
  */
 @Composable
 fun OpenLessSwipeRow(
@@ -720,6 +731,7 @@ fun OpenLessSwipeRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     deleteEnabled: Boolean = true,
+    deleteLabel: String? = null,
     semanticsModifier: Modifier = Modifier,
     fullSwipe: Boolean = true,
     onDelete: (() -> Unit)? = null,
@@ -727,7 +739,7 @@ fun OpenLessSwipeRow(
     val scheme = MochiTheme.colorScheme
     val action = if (deleteEnabled && onDelete != null) {
         MochiSwipeAction(
-            label = "Delete",
+            label = deleteLabel?.takeIf { it.isNotBlank() } ?: "Delete",
             color = scheme.error,
             contentColor = scheme.onError,
             removesRow = false,
