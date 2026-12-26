@@ -69,9 +69,10 @@ fun TranslationScreen(
         kind = if (state.menuOpen) OpenLessOverlay.Menu else OpenLessOverlay.None,
         modifier = Modifier.background(tokens.colors.canvas),
         floating = {
-            if (anchor != null) {
+            val anchorSnapshot = anchor
+            if (anchorSnapshot != null) {
                 TranslationOutputMenu(
-                    anchor = anchor,
+                    anchor = anchorSnapshot,
                     options = state.menuOptions,
                     selectedId = state.defaultOutputLanguageId,
                     onIntent = onIntent,
@@ -247,12 +248,10 @@ private fun TranslationLanguageRow(
                 contentDescription = "${language.name} ${language.nativeName}".trim()
                 stateDescription = if (active) "Delete actions revealed" else "Target language"
             },
+        fullSwipe = false,
         onDelete = {
-            // The pinned fork owns the reveal gesture; drive the existing reducer row through its
-            // public open transition before the typed delete effect so the open-row guard holds.
-            onIntent(TranslationIntent.StartSwipe(language.id))
-            onIntent(TranslationIntent.UpdateSwipe(language.id, -100f))
-            onIntent(TranslationIntent.CommitSwipe(language.id))
+            // The reducer guard only accepts DeleteLanguage from the already-open row. The fork
+            // owns the reveal gesture; this callback must not synthesize an open transition.
             onIntent(TranslationIntent.DeleteLanguage(language.id))
         },
     )
