@@ -2,9 +2,17 @@ package com.openless.app.mainui.compose.secondary.history
 
 import androidx.compose.runtime.Immutable
 import com.openless.app.mainui.compose.history.HistoryRecordUi
+import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.util.Collections
 import java.util.LinkedHashMap
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /**
  * Date buckets for the P08 history list. The buckets are presentation-only: the bounded
@@ -21,11 +29,12 @@ enum class HistoryGroupBucket(val stableId: String) {
  * only buckets them, it never re-sorts records or invents timestamps.
  */
 @Immutable
-data class HistoryGroup(
+class HistoryGroup(
     val bucket: HistoryGroupBucket,
     val label: String,
-    val records: List<HistoryRecordUi>,
+    records: List<HistoryRecordUi>,
 ) {
+    val records: List<HistoryRecordUi> = Collections.unmodifiableList(records.toList())
     val count: Int get() = records.size
 }
 
@@ -42,12 +51,12 @@ private val groupOrder = listOf(
  */
 internal sealed interface HistoryRow {
     data class GroupHeader(val group: HistoryGroup) : HistoryRow
-    data class Record(val group: HistoryGroup, val record: HistoryRecordUi) : HistoryRow
+    data class Record(val record: HistoryRecordUi) : HistoryRow
 }
 
 internal fun historyRows(groups: List<HistoryGroup>): List<HistoryRow> = groups.flatMap { group ->
     listOf(HistoryRow.GroupHeader(group)) + group.records.map { record ->
-        HistoryRow.Record(group, record)
+        HistoryRow.Record(record)
     }
 }
 
@@ -60,6 +69,11 @@ internal fun historyRows(groups: List<HistoryGroup>): List<HistoryRow> = groups.
 internal fun sectionRowKey(bucket: HistoryGroupBucket): String = "section:${bucket.stableId}"
 
 internal fun recordRowKey(record: HistoryRecordUi): String = "record:${record.id}"
+
+internal fun historyRowKey(row: HistoryRow): String = when (row) {
+    is HistoryRow.GroupHeader -> sectionRowKey(row.group.bucket)
+    is HistoryRow.Record -> recordRowKey(row.record)
+}
 
 /**
  * Index of the row carrying the retained record anchor, or null when that record id is no longer
@@ -91,59 +105,39 @@ internal data class HistoryScrollAnchor(
     val offset: Int,
 )
 
-/**
- * Extracts the record anchor from the first visible record row. When the visible row is a
- * section header, the first record row below it is captured instead of leaving the anchor on
- * the header. The captured offset belongs to that record row, not to the header: a header that
- * occupies the first visible row (fully or partially visible) must not hand its scroll offset
- * to the next record. The retained anchor is only a fallback when no record row remains in the
- * list; steady-state scrolling from record A to record B updates the anchor to B here.
- */
+/** Measured item coordinates, not the scroll offset of the first item in the list. */
+internal data class HistoryRowPosition(val index: Int, val key: Any, val top: Int)
+
 internal fun captureHistoryAnchor(
     rows: List<HistoryRow>,
-    firstVisibleIndex: Int,
-    firstVisibleOffset: Int,
-    retained: HistoryScrollAnchor?,
-): HistoryScrollAnchor? {
-    val visible = rows.getOrNull(firstVisibleIndex)
-    if (visible is HistoryRow.Record) {
-        return HistoryScrollAnchor(visible.record.id, firstVisibleOffset)
-    }
-    if (visible is HistoryRow.GroupHeader) {
-        val recordIndex = rows.indexOfFirst { it is HistoryRow.Record }
-        val nextRecord = rows.getOrNull(recordIndex) as? HistoryRow.Record
-        return if (nextRecord != null) {
-            // Record-local offset: the header's own offset is discarded rather than copied onto
-            // the record. The record's retained relative viewport offset stays bound to the
-            // record across a cross-midnight re-bucket, covering both a fully visible and a
-            // partially visible header; the header offset must never move the record to the top
-            // or drop header/spacing.
-            HistoryScrollAnchor(nextRecord.record.id, retained?.offset ?: firstVisibleOffset)
-        } else {
-            retained
-        }
-    }
-    return retained
+    visible: Sequence<HistoryRowPosition>,
+): HistoryScrollAnchor? = visible.firstNotNullOfOrNull { item ->
+    val row = rows.getOrNull(item.index) as? HistoryRow.Record ?: return@firstNotNullOfOrNull null
+    // During remeasurement an old layout can still report this index for a different key.
+    if (item.key != recordRowKey(row.record)) return@firstNotNullOfOrNull null
+    // scrollToItem scrolls *forward* for a positive offset. A record below a visible
+    // header needs a negative offset, including the actual remaining header and gap.
+    HistoryScrollAnchor(row.record.id, -item.top)
 }
 
 /**
- * Re-captures the anchor against an already-restored record row in the new list. This runs only
- * after the retained record id has been resolved to a target index in the rebuilt rows, so the new
- * rows are never read with a stale index from the previous list. The restored offset is the
- * record's retained relative viewport offset; a cross-midnight re-bucket never substitutes a
- * header offset for it.
+ * Only the child competes with drag for the scroll mutex. Cancelling that child releases
+ * join and starts a fresh viewport observation, even if the drag has already stopped.
+ * Replacing the entire rows effect cancels both, so an old restore cannot write back.
  */
-internal fun recaptureHistoryAnchor(
+internal suspend fun trackHistoryAnchor(
     rows: List<HistoryRow>,
-    targetIndex: Int,
-    retained: HistoryScrollAnchor,
-): HistoryScrollAnchor? {
-    val row = rows.getOrNull(targetIndex)
-    return if (row is HistoryRow.Record) {
-        HistoryScrollAnchor(row.record.id, retained.offset)
-    } else {
-        retained
+    retained: HistoryScrollAnchor?,
+    scrollToItem: suspend (Int, Int) -> Unit,
+    viewport: Flow<HistoryScrollAnchor?>,
+    onChanged: (HistoryScrollAnchor?) -> Unit,
+) {
+    if (retained != null) {
+        val target = anchorRecordRowIndex(rows, retained.recordId)
+        if (target == null) onChanged(null)
+        else coroutineScope { launch { scrollToItem(target, retained.offset) }.join() }
     }
+    viewport.collect { measured -> if (measured != null) onChanged(measured) }
 }
 
 /**
@@ -181,7 +175,7 @@ internal fun retainedAnchorRecord(
 internal fun currentDateInZone(
     zone: ZoneId,
     instant: java.time.Instant = java.time.Instant.now(),
-): LocalDate = LocalDate.ofInstant(instant, zone)
+): LocalDate = instant.atZone(zone).toLocalDate()
 
 /**
  * Next midnight instant for the stored date in the supplied zone. The zone is resolved on every
@@ -191,6 +185,21 @@ internal fun currentDateInZone(
  */
 internal fun nextMidnightInstant(date: LocalDate, zone: ZoneId): java.time.Instant =
     date.plusDays(1).atStartOfDay(zone).toInstant()
+
+/** Native sessions use RFC 3339. Only a timestamp without an offset is already local. */
+private fun historyDate(value: String, zone: ZoneId): LocalDate? {
+    if (value.length !in 10..64) return null
+    return try {
+        when {
+            value.length == 10 -> LocalDate.parse(value)
+            value.endsWith('Z') || value.indexOfAny(charArrayOf('+', '-'), startIndex = 10) >= 0 ->
+                OffsetDateTime.parse(value).atZoneSameInstant(zone).toLocalDate()
+            else -> LocalDateTime.parse(value).toLocalDate()
+        }
+    } catch (_: DateTimeException) {
+        null
+    }
+}
 
 /**
  * Buckets already visible records (query filtering happens upstream) into Today / Yesterday /
@@ -202,10 +211,11 @@ internal fun groupHistoryRecords(
     records: List<HistoryRecordUi>,
     today: LocalDate = LocalDate.now(),
     chinese: Boolean = false,
+    zone: ZoneId = ZoneId.systemDefault(),
 ): List<HistoryGroup> {
     val byBucket = LinkedHashMap<HistoryGroupBucket, MutableList<HistoryRecordUi>>()
     records.forEach { record ->
-        val date = runCatching { LocalDate.parse(record.createdAt.take(10)) }.getOrNull()
+        val date = historyDate(record.createdAt, zone)
         val bucket = when {
             date == null -> HistoryGroupBucket.EARLIER
             date == today -> HistoryGroupBucket.TODAY
@@ -219,7 +229,7 @@ internal fun groupHistoryRecords(
         if (items.isNullOrEmpty()) {
             null
         } else {
-            HistoryGroup(bucket, groupLabel(bucket, chinese), items.toList())
+            HistoryGroup(bucket, groupLabel(bucket, chinese), items)
         }
     }
 }

@@ -65,7 +65,6 @@ import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.history.HistoryDetailPhase
 import com.openless.app.mainui.compose.history.HistoryIntent
-import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryScreen
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.navigation.FabRoute
@@ -86,6 +85,7 @@ import com.openless.app.mainui.compose.routes.styles.StyleRoute
 import com.openless.app.mainui.compose.routes.vocab.VocabularyRoute
 import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
+import com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryScreen
 
 internal object ComposeHostGlobalNavigationContract {
@@ -301,14 +301,20 @@ private fun ComposeMochiShellContent(
                         Modifier.fillMaxSize(),
                         languageTag = appearancePreview.value.languageTag,
                     ) {
-                        val tokens = OpenLessTheme.tokens
+                        val started = state.bridge.lifecycle == LifecycleState.STARTED
+                        val clockRevision = rememberHistoryClockRevision(started)
                         HistoryFrame(
                             allowPageDrag = hierarchy || returnOnly,
                             state = state.historySecondary,
                             items = state.history.items,
                             detailMounted = detail,
                             clearQuery = { onIntent(ComposeHostIntent.HistoryQueryChanged("")) },
-                            dispatch = { onIntent(ComposeHostIntent.HistorySecondary(it)) },
+                            dispatch = { action ->
+                                // The frame's Dates button asks to close an already open menu.
+                                val intent = if (action == HistorySecondaryIntent.ToggleMenu && state.historySecondary.menuOpen)
+                                    HistorySecondaryIntent.DismissMenu else action
+                                onIntent(ComposeHostIntent.HistorySecondary(intent))
+                            },
                         ) { records, dispatch ->
                         val secondaryDetailOpen = state.historySecondary.detailOpen
                         val detailMounted = state.history.detail != HistoryDetailPhase.Closed
@@ -318,6 +324,9 @@ private fun ComposeMochiShellContent(
                             records = records,
                             onQueryChange = { value -> onIntent(ComposeHostIntent.HistoryQueryChanged(value)) },
                             onRetry = { onIntent(ComposeHostIntent.History(HistoryIntent.Retry)) },
+                            onLoadMore = { onIntent(ComposeHostIntent.History(HistoryIntent.LoadMore)) },
+                            canRequestPage = !detailMounted && !secondaryDetailOpen && started &&
+                                state.bridge.connection == ConnectionState.READY,
                             onIntent = dispatch,
                             onOpenRecord = { value -> onIntent(ComposeHostIntent.HistoryRecordOpened(value)) },
                             modifier = when {
@@ -329,21 +338,9 @@ private fun ComposeMochiShellContent(
                                 else -> Modifier.fillMaxSize()
                             },
                             languageTag = appearancePreview.value.languageTag,
-                            lifecycleStarted = state.bridge.lifecycle == LifecycleState.STARTED,
+                            lifecycleStarted = started,
+                            clockRevision = clockRevision,
                         )
-                        if (state.history.listPhase == HistoryListPhase.Ready && state.history.hasMore &&
-                            !detailMounted && !secondaryDetailOpen && !state.historySecondary.menuOpen &&
-                            state.historySecondary.liftedRecordId == null && !state.historySecondary.selection.isSelecting
-                        ) {
-                            OpenLessSemanticButton(
-                                label = "Load more",
-                                state = OpenLessComponentState(),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = tokens.spacing.dockClearance),
-                                onClick = { onIntent(ComposeHostIntent.History(HistoryIntent.LoadMore)) },
-                            )
-                        }
                         if (detailMounted) {
                             HistoryScreen(
                                 state = state.history,
@@ -401,6 +398,34 @@ private fun ComposeMochiShellContent(
             }
         }
     }
+}
+
+// The host owns the system registration. History only receives a clock invalidation,
+// including same-date time-zone changes which must replace the old midnight deadline.
+private class HistoryClockSignals(private val changed: () -> Unit) : android.content.BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) = changed()
+
+    fun subscribe(context: android.content.Context): () -> Unit {
+        val filter = android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED).apply {
+            addAction(android.content.Intent.ACTION_TIME_CHANGED)
+            addAction(android.content.Intent.ACTION_DATE_CHANGED)
+        }
+        context.registerReceiver(this, filter)
+        return { context.unregisterReceiver(this) }
+    }
+}
+
+@Composable
+private fun rememberHistoryClockRevision(started: Boolean): Int {
+    val context = LocalView.current.context.applicationContext
+    val revision = remember { mutableStateOf(0) }
+    if (started) {
+        androidx.compose.runtime.DisposableEffect(context) {
+            val unsubscribe = HistoryClockSignals { revision.value++ }.subscribe(context)
+            onDispose { unsubscribe() }
+        }
+    }
+    return revision.value
 }
 
 // A Home shortcut covers the source without changing the host route. Read its live slot

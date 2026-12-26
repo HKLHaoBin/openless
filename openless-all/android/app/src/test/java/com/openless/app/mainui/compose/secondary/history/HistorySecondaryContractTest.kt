@@ -2,7 +2,12 @@ package com.openless.app.mainui.compose.secondary.history
 
 import com.openless.app.mainui.compose.host.ComposeHostHistoryEffect
 import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
+import com.openless.app.mainui.compose.history.HistoryListPhase
+import com.openless.app.mainui.compose.history.HistoryUiState
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -160,7 +165,61 @@ class HistorySecondaryContractTest {
     }
 
     @Test
-    fun menuToggleAndPeelDismissalAreIdempotentOnRepeatedClose() {
+    fun menuDismissalDoesNotReopenOrRevokeSelectionOnRepeatedClose() {
+        val records = listOf(fakeRecord("visible"))
+        fun send(state: HistorySecondaryUiState, intent: HistorySecondaryIntent) =
+            reduceHistorySecondary(state, intent, records).also { assertNull(it.effect) }.state
+        val open = send(HistorySecondaryUiState(), HistorySecondaryIntent.OpenMenu)
+        assertTrue(open.menuOpen)
+        assertEquals(open, send(open, HistorySecondaryIntent.OpenMenu))
+        val closed = send(open, HistorySecondaryIntent.DismissMenu)
+        assertFalse(closed.menuOpen)
+        assertEquals(closed, send(closed, HistorySecondaryIntent.DismissMenu))
+        val selecting = send(open, HistorySecondaryIntent.EnterSelection)
+        assertTrue(selecting.selection.isSelecting)
+        assertFalse(selecting.menuOpen)
+        assertEquals(selecting, send(selecting, HistorySecondaryIntent.DismissMenu))
+        assertEquals(selecting, send(selecting, HistorySecondaryIntent.OpenMenu))
+        val all = send(selecting, HistorySecondaryIntent.SelectAll)
+        assertEquals(setOf("visible"), all.selection.selectedIds)
+        assertEquals(selecting, send(all, HistorySecondaryIntent.SelectAll))
+        assertEquals(closed, send(all, HistorySecondaryIntent.ExitSelection))
+    }
+
+    @Test
+    fun pagedSearchOnlyReportsNoResultsAfterTerminalAdmission() {
+        val page = HistoryUiState(listPhase = HistoryListPhase.Ready, items = listOf(fakeRecord("first")),
+            total = 2, loaded = 1, hasMore = true)
+        fun status(phase: HistoryListPhase) = historyFooter(page.copy(listPhase = phase), false, true)
+        assertEquals(HistoryFooter.LOADING, status(HistoryListPhase.InitialLoading))
+        assertEquals(HistoryFooter.SEARCH_MORE, status(HistoryListPhase.Ready))
+        assertEquals(HistoryFooter.LOADING, status(HistoryListPhase.PageLoading(1)))
+        assertEquals(HistoryFooter.RETRY, status(HistoryListPhase.Error(1, "offline")))
+        assertEquals(HistoryFooter.RETRYING, status(HistoryListPhase.Retrying(1)))
+        assertEquals(HistoryFooter.REJECTED, status(HistoryListPhase.Error(1, "invalid", false)))
+        val last = page.copy(items = page.items + fakeRecord("second", "Needle"), loaded = 2, hasMore = false)
+        val matches = historyVisibleRecords(HistorySecondaryUiState(query = " needle "), last.items)
+        assertEquals(listOf("second"), matches.map { it.id })
+        assertEquals(HistoryFooter.NONE, historyFooter(last, matches.isNotEmpty(), true))
+        assertEquals(HistoryFooter.NO_RESULTS, historyFooter(last, false, true))
+        assertEquals(HistoryFooter.EMPTY, historyFooter(HistoryUiState(listPhase = HistoryListPhase.Empty), false, false))
+    }
+
+    @Test
+    fun staleOrPartiallyHiddenSelectionDoesNotDispatchAnOperation() {
+        val records = listOf(fakeRecord("a", "needle"), fakeRecord("b", "other"))
+        val both = HistorySecondaryUiState(query = "needle", selection = HistorySelectionState(setOf("a", "b"), true))
+        val current = both.copy(selection = HistorySelectionState(setOf("a"), true))
+        for (operation in HistorySelectionOperation.entries) {
+            val action = HistorySecondaryIntent.PerformSelection(operation, setOf("a", "b"))
+            assertNull(reduceHistorySecondary(both, action, records).effect)
+            assertNull(reduceHistorySecondary(current, action, records).effect)
+            assertNull(reduceHistorySecondary(HistorySecondaryUiState(), action, records).effect)
+        }
+    }
+
+    @Test
+    fun activeToggleInvertsMenuAndPeelDismissalIsIndependent() {
         // The active menu toggle and the peel close are distinct intents: ToggleMenu inverts
         // menuOpen, while DismissPeel only clears the lifted surface and never touches the menu
         // flag. Reverse close: opening then toggling again returns to the closed menu without
@@ -427,25 +486,12 @@ class HistorySecondaryContractTest {
     }
 
     @Test
-    fun headerAtTopCrossDayRecoveryKeepsAnchorRecordInYesterdayGroup() {
-        // Header-at-top cross-day recovery: before midnight the record sits in Today; after the
-        // recovered date rolls over it re-buckets into Yesterday while the retained record id
-        // still resolves to a record row (never to a header row).
+    fun headerAtTopCrossDayRecoveryKeepsAnchorRecordInYesterdayGroup() = runBlocking {
         val beforeMidnight = LocalDate.parse("2026-12-25")
         val record = fakeRecord("kept", createdAt = "2026-12-25T19:15:00")
         val preGroups = groupHistoryRecords(listOf(record), beforeMidnight)
         val preRows = historyRows(preGroups)
         assertEquals(HistoryRow.GroupHeader::class, preRows.first()::class)
-        // Capture the anchor from the record row; a header at index 0 does not clear an
-        // existing retained anchor.
-        val retained = HistoryScrollAnchor(recordId = "kept", offset = 42)
-        val headerOnlyCapture = captureHistoryAnchor(preRows, 0, 42, retained)
-        assertEquals("kept", headerOnlyCapture?.recordId)
-        assertEquals(42, headerOnlyCapture?.offset)
-        val preAnchor = captureHistoryAnchor(preRows, 1, 42, retained)
-        assertEquals("kept", preAnchor?.recordId)
-        assertEquals(42, preAnchor?.offset)
-
         val afterSleep = LocalDate.parse("2026-12-26")
         val postGroups = groupHistoryRecords(listOf(record), afterSleep)
         val postRows = historyRows(postGroups)
@@ -453,13 +499,16 @@ class HistorySecondaryContractTest {
         val postIndex = anchorRecordRowIndex(postRows, "kept")
         assertNotNull(postIndex)
         assertEquals(HistoryRow.Record::class, postRows[postIndex!!]::class)
-        // Re-capture against the restored record row in the rebuilt list; record id and offset
-        // both survive the cross-day re-bucket, not merely the record's presence.
-        val postAnchor = recaptureHistoryAnchor(postRows, postIndex, preAnchor!!)
-        assertEquals("kept", postAnchor?.recordId)
-        assertEquals(42, postAnchor?.offset)
-        // The retained record still appears among the visible records after re-bucketing.
-        assertNotNull(retainedAnchorRecord(postGroups.single().records, preAnchor))
+        for ((headerTop, recordTop) in listOf(0 to 64, -19 to 45)) {
+            val before = captureHistoryAnchor(preRows, sequenceOf(
+                HistoryRowPosition(0, historyRowKey(preRows[0]), headerTop),
+                HistoryRowPosition(1, recordRowKey(record), recordTop),
+            ))
+            assertEquals(HistoryScrollAnchor("kept", -recordTop), before)
+            val requests = mutableListOf<Pair<Int, Int>>()
+            trackHistoryAnchor(postRows, before, { index, offset -> requests.add(index to offset) }, flowOf(before)) {}
+            assertEquals(listOf(1 to -recordTop), requests)
+        }
     }
 
     @Test
@@ -492,7 +541,7 @@ class HistorySecondaryContractTest {
     }
 
     @Test
-    fun steadyScrollUpdatesAnchorFromRecordAToRecordB() {
+    fun interruptedRestoreStillCapturesBForTheNextFilter() = runBlocking {
         // After a rebuild has settled, normal scrolling from record A to record B updates the
         // anchor to B with B's relative offset; the retained id is not frozen outside restore.
         val today = LocalDate.parse("2026-12-26")
@@ -508,9 +557,16 @@ class HistorySecondaryContractTest {
 
         // Row order: header(0), a(1), header-yesterday absent, b(2). Capturing at b's row
         // replaces the retained anchor with b and its own offset.
-        val captured = captureHistoryAnchor(rows, 2, 30, retained)
-        assertEquals("b", captured?.recordId)
-        assertEquals(30, captured?.offset)
+        val captured = captureHistoryAnchor(rows, sequenceOf(HistoryRowPosition(2, "record:b", -30)))
+        var latest: HistoryScrollAnchor? = retained
+        trackHistoryAnchor(rows, retained, { _, _ -> throw CancellationException("drag") },
+            flowOf(null, retained, captured)) { latest = it }
+        assertEquals(HistoryScrollAnchor("b", 30), latest)
+        val filtered = historyRows(groupHistoryRecords(listOf(groups.single().records.last()), today))
+        val requests = mutableListOf<Pair<Int, Int>>()
+        trackHistoryAnchor(filtered, latest, { index, offset -> requests.add(index to offset) }, flowOf(captured)) {}
+        assertEquals(listOf(1 to 30), requests)
+        assertNull(captureHistoryAnchor(filtered, sequenceOf(HistoryRowPosition(1, "record:a", -30))))
     }
 
     @Test
@@ -531,21 +587,27 @@ class HistorySecondaryContractTest {
     }
 
     @Test
-    fun headerAtVisiblePositionCapturesNextRecordRow() {
+    fun secondHeaderNeverCapturesTheFirstRecordInTheList() {
         val today = LocalDate.parse("2026-12-26")
         val groups = groupHistoryRecords(
-            listOf(fakeRecord("kept", createdAt = "2026-12-26T09:00:00")),
+            listOf(fakeRecord("first", createdAt = "2026-12-26T09:00:00"),
+                fakeRecord("kept", createdAt = "2026-12-25T09:00:00")),
             today,
         )
         val rows = historyRows(groups)
-        assertEquals(HistoryRow.GroupHeader::class, rows[0]::class)
-        val retained = HistoryScrollAnchor(recordId = "kept", offset = 42)
+        val header = HistoryRowPosition(2, historyRowKey(rows[2]), -7)
+        assertNull(captureHistoryAnchor(rows, sequenceOf(header)))
+        assertEquals(HistoryScrollAnchor("kept", -42), captureHistoryAnchor(rows, sequenceOf(
+            header, HistoryRowPosition(3, historyRowKey(rows[3]), 42),
+        )))
+    }
 
-        // The visible row at index 0 is a header; capture advances to the first record below it
-        // instead of leaving the anchor on the section header.
-        val captured = captureHistoryAnchor(rows, 0, 42, retained)
-        assertEquals("kept", captured?.recordId)
-        assertEquals(42, captured?.offset)
+    @Test
+    fun offsetTimestampMovesBucketsOnSameDateZoneChange() {
+        val date = LocalDate.parse("2026-12-26")
+        val records = listOf(fakeRecord("night", createdAt = "2026-12-25T18:00:00+00:00"))
+        assertEquals(HistoryGroupBucket.YESTERDAY, groupHistoryRecords(records, date, zone = java.time.ZoneId.of("UTC")).single().bucket)
+        assertEquals(HistoryGroupBucket.TODAY, groupHistoryRecords(records, date, zone = java.time.ZoneId.of("Asia/Shanghai")).single().bucket)
     }
 
     @Test

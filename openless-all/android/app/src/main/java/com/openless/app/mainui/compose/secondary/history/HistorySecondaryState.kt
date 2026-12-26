@@ -1,11 +1,15 @@
 package com.openless.app.mainui.compose.secondary.history
 
 import androidx.compose.runtime.Immutable
+import com.openless.app.mainui.compose.history.HistoryListPhase
+import com.openless.app.mainui.compose.history.HistoryUiState
 
 /** Stable product-owned semantics identifiers for P08-P10. */
 object HistorySecondarySemantics {
     const val ROOT = "openless.history.secondary"
     const val SEARCH = "$ROOT.search"
+    const val CLEAR_QUERY = "$SEARCH.clear"
+    const val LOAD_MORE = "$ROOT.load_more"
     const val MENU = "$ROOT.menu"
     const val MENU_PANEL = "$MENU.panel"
     const val OPEN_DETAIL = "$ROOT.open_detail"
@@ -37,7 +41,7 @@ data class HistorySecondaryUiState(
     val detailOpen: Boolean = false,
 ) {
     init {
-        require(query.codePointCount(0, query.length) <= QUERY_CODE_POINT_LIMIT) {
+        require(query.length <= QUERY_CODE_POINT_LIMIT * 2 && query.codePointCount(0, query.length) <= QUERY_CODE_POINT_LIMIT) {
             "History search query exceeds the presentation bound"
         }
         liftedRecordId?.let { require(it.isNotBlank()) { "Lifted history identity must not be blank" } }
@@ -50,3 +54,19 @@ data class HistorySecondaryUiState(
 }
 
 const val QUERY_CODE_POINT_LIMIT: Int = 200
+
+internal enum class HistoryFooter { NONE, LOADING, MORE, SEARCH_MORE, EMPTY, NO_RESULTS, RETRYING, RETRY, REJECTED }
+
+/** Only terminal admission can establish emptiness. A failed page is not a search result. */
+internal fun historyFooter(history: HistoryUiState, hasMatches: Boolean, searching: Boolean): HistoryFooter =
+    when (val phase = history.listPhase) {
+        HistoryListPhase.InitialLoading, is HistoryListPhase.PageLoading -> HistoryFooter.LOADING
+        is HistoryListPhase.Retrying -> HistoryFooter.RETRYING
+        is HistoryListPhase.Error -> if (phase.retryable) HistoryFooter.RETRY else HistoryFooter.REJECTED
+        HistoryListPhase.Empty, HistoryListPhase.Ready -> when {
+            history.hasMore -> if (searching) HistoryFooter.SEARCH_MORE else HistoryFooter.MORE
+            hasMatches -> HistoryFooter.NONE
+            searching || history.items.isNotEmpty() -> HistoryFooter.NO_RESULTS
+            else -> HistoryFooter.EMPTY
+        }
+    }
