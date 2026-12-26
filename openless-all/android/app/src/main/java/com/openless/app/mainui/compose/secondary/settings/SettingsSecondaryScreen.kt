@@ -22,10 +22,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.tween
 import com.openless.app.mainui.compose.designsystem.OpenLessActionSheet
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.DestructivePrompt
@@ -922,11 +925,13 @@ private fun DeveloperSettingsSection(
     // DEV-01 collapse transition: the PROVIDERS container owns the size animation so that inserting
     // or removing a middle/last row keeps the following rows in place instead of jumping. Under
     // reduced motion the spec degrades to an immediate swap; animateContentSize then has a zero
-    // duration spec (same fallback the rest of this seam uses for motion).
-    val providersAnimationSpec = if (tokens.motion.reduced) {
-        androidx.compose.animation.core.tween(durationMillis = 0)
+    // duration spec (same fallback the rest of this seam uses for motion). The animation value is
+    // sized for IntSize (the layout size animateContentSize animates); the explicit type lets both
+    // tween branches infer their generic type instead of leaving T unresolved.
+    val providersAnimationSpec: AnimationSpec<IntSize> = if (tokens.motion.reduced) {
+        tween<IntSize>(durationMillis = 0)
     } else {
-        tween(durationMillis = tokens.motion.panelMillis)
+        tween<IntSize>(durationMillis = tokens.motion.panelMillis)
     }
     SettingsSecondarySection(
         if (chinese) "开发者" else "Developer",
@@ -943,54 +948,75 @@ private fun DeveloperSettingsSection(
             header = if (chinese) "管线" else "Pipeline",
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OpenLessSegmentedControl(
-                selectedIndex = acceptedModeIndex.value,
-                labels = modes.map { it.localizedLabel(chinese) },
-                modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
-                enabled = enabled,
-                chinese = chinese,
-                // DEV-01: each pipeline segment keeps its own stableId locator as a semantic
-                // descendant of the shared control tag, so Assistive Technology and Compose
-                // test traversal can address TRADITIONAL / MULTIMODAL independently. The pinned
-                // control exposes one Modifier; the per-mode locators ride on semanticsModifier.
-                semanticsModifier = Modifier
-                    .testTag(SettingsSecondarySemantics.pipelineMode(modes[0].stableId))
-                    .testTag(SettingsSecondarySemantics.pipelineMode(modes[1].stableId)),
-                onSelect = { index ->
-                    val target = modes.getOrNull(index) ?: return@OpenLessSegmentedControl
-                    if (target == state.pipeline || index == acceptedModeIndex.value) return@OpenLessSegmentedControl
-                    acceptedModeIndex.value = index
-                    onIntent(SettingsSecondaryIntent.SelectPipeline(target))
-                },
-            )
+            Box(Modifier.fillMaxWidth()) {
+                OpenLessSegmentedControl(
+                    selectedIndex = acceptedModeIndex.value,
+                    labels = modes.map { it.localizedLabel(chinese) },
+                    modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
+                    enabled = enabled,
+                    chinese = chinese,
+                    onSelect = { index ->
+                        val target = modes.getOrNull(index) ?: return@OpenLessSegmentedControl
+                        if (target == state.pipeline || index == acceptedModeIndex.value) return@OpenLessSegmentedControl
+                        acceptedModeIndex.value = index
+                        onIntent(SettingsSecondaryIntent.SelectPipeline(target))
+                    },
+                )
+                // DEV-01: each pipeline segment owns an independent semantics node underneath the
+                // shared PIPELINE control tag, so Assistive Technology and Compose test traversal
+                // can address TRADITIONAL / MULTIMODAL separately. Each option gets its own testTag
+                // on its own node; the shared root modifier no longer merges two tags onto one node.
+                Row(Modifier.matchParentSize().selectableGroup()) {
+                    modes.forEachIndexed { index, mode ->
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = index == acceptedModeIndex.value
+                                    contentDescription = mode.localizedLabel(chinese)
+                                },
+                        )
+                    }
+                }
+            }
         }
-        // Provider sections follow the typed ProviderKind. DEV-01: collapsing the standalone
-        // recognition (ASR) group into the multimodal pipeline does not relabel an ASR record as
-        // OMNI; providerGroup returns the frozen kind in both pipelines. The frozen ProviderUi
-        // contract exposes enabled and configured only: a single-select active badge and a built-in
-        // marker are not modeled yet, so this seam renders the typed on/off switch and does not
-        // invent those fields.
+        // Provider sections are driven by the active pipeline, not by iterating every kind against
+        // the full list. DEV-01: the provider's real frozen identity (`kind`, exposed through
+        // `providerGroup`) is never rewritten; `displaySection` only folds standalone ASR records
+        // into the OMNI/multimodal section for MULTIMODAL. The frozen ProviderUi contract exposes
+        // enabled and configured only: a single-select active badge and a built-in marker are not
+        // modeled yet, so this seam renders the typed on/off switch and does not invent those fields.
         Column(
             Modifier.fillMaxWidth()
                 .testTag(SettingsSecondarySemantics.PROVIDERS)
                 .animateContentSize(animationSpec = providersAnimationSpec),
         ) {
             ProviderKind.entries.forEach { kind ->
-                val rows = state.providers.filter { it.providerGroup(state.pipeline) == kind }
+                val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }
                 if (rows.isNotEmpty()) {
                     OpenLessListSection(
                         header = kind.localizedLabel(chinese),
                         modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
                     ) {
                         rows.forEach { provider ->
-                            ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                            // Stable per-row keys keep item identities in place when a middle or last
+                            // row is removed; the animated container owns the size change, while the
+                            // keyed row itself supplies the in-place collapse target.
+                            key(provider.id) {
+                                ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                            }
                         }
                     }
                 }
             }
-            // The multimodal pipeline keeps its explanatory caption even when no provider row
-            // exists, so the empty group never silently disappears (DEV-01 empty-list rule).
-            if (state.pipeline == PipelineMode.MULTIMODAL && state.providers.isEmpty()) {
+            // Empty state is evaluated against the rows visible for the active pipeline section, not
+            // the unfiltered full provider list. The multimodal pipeline keeps its explanatory caption
+            // even when its scoped list has no row, so the empty group never silently disappears.
+            val multimodalRows = state.providers.filter {
+                it.displaySection(state.pipeline) == ProviderKind.OMNI
+            }
+            if (state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()) {
                 BasicText(
                     if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
                     style = tokens.typography.footnote,
