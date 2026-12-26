@@ -301,8 +301,10 @@ private fun StyleMarketDetail(
                 MarketMetadataRow(copy.authorLabel(), item.author)
             }
             BasicText(item.description, style = tokens.typography.body)
-            MarketMetadataRow(copy.downloadsLabel(item.downloads), item.downloads.toString())
-            MarketMetadataRow(copy.likesLabel(item.likes), item.likes.toString())
+            // The formatter label already owns the count number; the row renders the label alone
+            // so the detail panel never repeats the numeric value (e.g. "1 download 1").
+            MarketMetadataRow(copy.downloadsLabel(item.downloads))
+            MarketMetadataRow(copy.likesLabel(item.likes))
             MarketPromptRow(item.prompt)
             OpenLessMarketDownloadButton(
                 state = downloadState(item, busy),
@@ -316,6 +318,12 @@ private fun StyleMarketDetail(
             )
         }
     }
+}
+
+@Composable
+private fun MarketMetadataRow(label: String) {
+    val tokens = OpenLessTheme.tokens
+    BasicText(label, style = tokens.typography.body)
 }
 
 @Composable
