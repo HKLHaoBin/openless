@@ -32,6 +32,13 @@ data class StyleMarketItem(
         require(downloads >= 0) { "Market download count must be non-negative" }
         require(likes >= 0) { "Market like count must be non-negative" }
     }
+
+    /**
+     * The card row renders an author caption only when the catalog entry carries a
+     * non-blank author. The loading skeleton must mirror this conditional row so a
+     * no-author card keeps the same vertical footprint as the real card (MKT-01).
+     */
+    val hasAuthorRow: Boolean get() = author.isNotBlank()
 }
 
 @Immutable

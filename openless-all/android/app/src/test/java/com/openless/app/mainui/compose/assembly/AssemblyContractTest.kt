@@ -66,6 +66,52 @@ class AssemblyContractTest {
         assertNull(marketStep(settled, StyleMarketIntent.CloseDetail).detailItem)
     }
 
+    @Test fun marketSkeletonReusesTheRealCardRowLayoutForStablePlaceholderFootprint() {
+        val root = generateSequence(Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app/mainui/compose") }
+            .first { Files.isDirectory(it) }
+        fun source(path: String) = Files.readString(root.resolve("$path.kt")).replace("\r\n", "\n")
+        fun String.requireParts(vararg parts: String) {
+            parts.forEach { assertTrue("Missing: $it", contains(it)) }
+        }
+        val screen = source("secondary/market/StyleMarketScreen")
+
+        // The real card and the loading placeholder share one card-row body: a weight(1f)
+        // text column followed by the Details and install capsules, so the skeleton keeps
+        // the same text-column width and button reservation as a real card on narrow screens.
+        val body = screen.substringAfter("private fun StyleMarketCardBody(").substringBefore("private fun StyleMarketDetail")
+        body.requireParts(
+            "Row(",
+            "Column(modifier = Modifier.weight(1f)",
+            "if (item.hasAuthorRow)",
+            "OpenLessSemanticButton(",
+            "OpenLessMarketDownloadButton(",
+        )
+
+        // The loading placeholder still goes through the existing skeleton facade, and each
+        // placeholder card hands the shared card body to that skeleton wrapper.
+        val loading = screen.substringAfter("private fun MarketLoading(").substringBefore("private fun marketLoadingPlaceholders")
+        loading.requireParts(
+            "OpenLessMarketSkeleton(",
+            "StyleMarketCardBody(",
+            "marketLoadingPlaceholders()",
+        )
+
+        // Placeholder fixtures cover both card shapes: one without an author row and one
+        // with the author caption, plus a long description that wraps onto multiple lines.
+        val placeholders = screen.substringAfter("private fun marketLoadingPlaceholders()")
+        placeholders.requireParts(
+            "author = \"\"",
+            "author = \"Placeholder author\"",
+            "wraps onto several lines",
+        )
+
+        // The catalog keys cards by id; the reducer keeps ids/order across a refresh so the
+        // LazyColumn keys stay put and cards do not jump position or height between states.
+        val stateSource = source("secondary/market/StyleMarketState")
+        assertTrue(stateSource.contains("val hasAuthorRow: Boolean get() = author.isNotBlank()"))
+    }
+
     @Test fun previewDoesNotBecomeSavedAndRestoredEditorIsEmpty() {
         val session = SettingsSession(0, 0, SettingsSurface.Sections)
         fun send(intent: SettingsSecondaryIntent) = session.dispatch(intent) { fail("Unexpected permission request") }
