@@ -3,6 +3,7 @@ package com.openless.app.mainui.compose.secondary.history
 import androidx.compose.runtime.Immutable
 import com.openless.app.mainui.compose.history.HistoryRecordUi
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.LinkedHashMap
 
 /**
@@ -79,6 +80,55 @@ internal fun anchorRecordRowIndex(rows: List<HistoryRow>, recordId: String): Int
  */
 internal fun correctedToday(stored: LocalDate, now: LocalDate, resumed: Boolean): LocalDate =
     if (resumed || now != stored) now else stored
+
+/**
+ * Scroll anchor retained across a filter query change or a midnight re-bucket. The anchor
+ * captures the first visible record row's id together with its actual relative scroll offset;
+ * a header row can never produce an anchor because [HistoryRow.GroupHeader] carries no record id.
+ */
+internal data class HistoryScrollAnchor(
+    val recordId: String,
+    val offset: Int,
+)
+
+/**
+ * Extracts the record anchor from the first visible row when that row is a record; returns null
+ * when the first visible row is a section header, so a header is never captured as the record
+ * anchor.
+ */
+internal fun captureHistoryAnchor(
+    rows: List<HistoryRow>,
+    firstVisibleIndex: Int,
+    firstVisibleOffset: Int,
+): HistoryScrollAnchor? {
+    val row = rows.getOrNull(firstVisibleIndex)
+    return if (row is HistoryRow.Record) {
+        HistoryScrollAnchor(row.record.id, firstVisibleOffset)
+    } else {
+        null
+    }
+}
+
+/**
+ * Re-bucketing / filtering leaves the retained anchor record in place only when it still appears
+ * among the visible records. When the record above (or the anchor record itself) is filtered
+ * out, the anchor id no longer resolves and the list starts from the top instead of reusing a
+ * stale offset against a new row batch.
+ */
+internal fun retainedAnchorRecord(
+    records: List<HistoryRecordUi>,
+    anchor: HistoryScrollAnchor?,
+): HistoryRecordUi? {
+    if (anchor == null) return null
+    return records.firstOrNull { record -> record.id == anchor.recordId }
+}
+
+/**
+ * Recomputes the current local date in the supplied zone without freezing the zone at
+ * construction time. The zone is read on each call so a background timezone change or a
+ * foreground resume picks up the current system zone instead of replaying a stale snapshot.
+ */
+internal fun currentDateInZone(zone: ZoneId): LocalDate = LocalDate.now(zone)
 
 /**
  * Buckets already visible records (query filtering happens upstream) into Today / Yesterday /
