@@ -102,7 +102,7 @@ fun StyleMarketScreen(
                 )
             }
             when (val content = state.content) {
-                StyleMarketContent.Loading -> MarketLoading()
+                StyleMarketContent.Loading -> MarketLoading(copy = copy)
                 is StyleMarketContent.Error -> MarketError(content.message) {
                     onIntent(StyleMarketIntent.Retry)
                 }
@@ -231,38 +231,74 @@ private fun StyleMarketCard(
             }
             .padding(tokens.spacing.card),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BasicText(item.name, style = tokens.typography.headline)
-                if (item.author.isNotBlank()) {
-                    BasicText(item.author, style = tokens.typography.caption)
-                }
-                BasicText(item.description, style = tokens.typography.subhead)
-                BasicText(
-                    copy.metadataSummary(item.downloads, item.likes),
-                    style = tokens.typography.caption,
-                )
+        StyleMarketCardBody(
+            item = item,
+            copy = copy,
+            busy = busy,
+            interactive = true,
+            onOpen = onOpen,
+            onInstall = onInstall,
+        )
+    }
+}
+
+/**
+ * Shared card row so the real catalog card and the loading placeholder skeleton keep
+ * the identical footprint: a `weight(1f)` text column (name, conditional author row,
+ * wrapped description, metadata) followed by the Details and install capsules. The
+ * skeleton hands this same body to [OpenLessMarketSkeleton]; mirroring the row layout
+ * — rather than a fixed six-card × four-row strip — keeps card position and height stable
+ * across a refresh even when an author row is absent or the description wraps to
+ * multiple lines on a narrow screen (MKT-01 in-place equal-height layout).
+ */
+@Composable
+private fun StyleMarketCardBody(
+    item: StyleMarketItem,
+    copy: StyleMarketCopy,
+    busy: Boolean,
+    interactive: Boolean,
+    onOpen: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val tokens = OpenLessTheme.tokens
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            BasicText(item.name, style = tokens.typography.headline)
+            if (item.hasAuthorRow) {
+                BasicText(item.author, style = tokens.typography.caption)
             }
-            OpenLessSemanticButton(
-                label = "Details",
-                state = OpenLessComponentState(contentDescription = "Open ${item.name} details"),
-                onClick = onOpen,
-            )
-            OpenLessMarketDownloadButton(
-                state = downloadState(item, busy),
-                label = copy.installLabel(),
-                doneLabel = copy.installedLabel(),
-                enabled = !item.installed,
-                onClick = onInstall,
-                modifier = Modifier
-                    .testTag(StyleMarketSemantics.install(item.id))
-                    .semantics { contentDescription = copy.installActionDescription(item.installed, item.name) },
+            BasicText(item.description, style = tokens.typography.subhead)
+            BasicText(
+                copy.metadataSummary(item.downloads, item.likes),
+                style = tokens.typography.caption,
             )
         }
+        OpenLessSemanticButton(
+            label = "Details",
+            state = OpenLessComponentState(
+                enabled = interactive,
+                contentDescription = if (interactive) "Open ${item.name} details" else null,
+            ),
+            onClick = onOpen,
+        )
+        OpenLessMarketDownloadButton(
+            state = downloadState(item, busy),
+            label = copy.installLabel(),
+            doneLabel = copy.installedLabel(),
+            enabled = interactive && !item.installed,
+            onClick = onInstall,
+            modifier = if (interactive) {
+                Modifier
+                    .testTag(StyleMarketSemantics.install(item.id))
+                    .semantics { contentDescription = copy.installActionDescription(item.installed, item.name) }
+            } else {
+                Modifier
+            },
+        )
     }
 }
 
@@ -348,8 +384,18 @@ private fun MarketPromptRow(copy: StyleMarketCopy, prompt: String) {
     )
 }
 
+/**
+ * Placeholder catalog rendered while [StyleMarketContent.Loading] is active. Each
+ * placeholder card reuses [StyleMarketCardBody] inside the [OpenLessMarketSkeleton]
+ * wrapper, so the skeleton row, text-column weight, conditional author caption,
+ * multi-line wrapped description and Details/install capsule widths match a real card.
+ * The placeholder fixtures alternate a no-author entry with an author-present entry and
+ * carry a long description that wraps onto several lines on narrow screens; this keeps
+ * the placeholder footprint representative instead of the previous fixed six-card ×
+ * four-row strip that jumped position when a real card omitted the author or wrapped.
+ */
 @Composable
-private fun MarketLoading() {
+private fun MarketLoading(copy: StyleMarketCopy) {
     val tokens = OpenLessTheme.tokens
     Column(
         modifier = Modifier
@@ -358,31 +404,54 @@ private fun MarketLoading() {
             .semantics { contentDescription = "Loading style market" },
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        repeat(6) {
+        marketLoadingPlaceholders().forEach { item ->
             OpenLessMarketSkeleton(
                 loading = true,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(tokens.spacing.card),
-                    horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+                OpenLessGlassSurface(
+                    modifier = Modifier.padding(tokens.spacing.card),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        BasicText("Style name", style = tokens.typography.headline)
-                        BasicText("Style author", style = tokens.typography.caption)
-                        BasicText("Style description", style = tokens.typography.subhead)
-                        BasicText("Style metadata", style = tokens.typography.caption)
-                    }
+                    StyleMarketCardBody(
+                        item = item,
+                        copy = copy,
+                        busy = false,
+                        interactive = false,
+                        onOpen = {},
+                        onInstall = {},
+                    )
                 }
             }
         }
     }
 }
+
+/**
+ * Placeholder entries for the loading skeleton. The no-author fixture exercises the
+ * omitted author row; the author-present fixture exercises the reserved author caption.
+ * The description length mirrors a catalog entry that wraps onto multiple lines on a
+ * narrow screen so the placeholder description height matches a wrapped real entry.
+ */
+private fun marketLoadingPlaceholders(): List<StyleMarketItem> = listOf(
+    StyleMarketItem(
+        id = "skeleton-no-author",
+        name = "Style name",
+        description = "Placeholder description that wraps onto several lines so the " +
+            "placeholder card keeps the same multi-line height as a real wrapped entry.",
+        downloads = 0,
+        author = "",
+        likes = 0,
+    ),
+    StyleMarketItem(
+        id = "skeleton-with-author",
+        name = "Style name",
+        description = "Placeholder description that wraps onto several lines so the " +
+            "placeholder card keeps the same multi-line height as a real wrapped entry.",
+        downloads = 0,
+        author = "Placeholder author",
+        likes = 0,
+    ),
+)
 
 @Composable
 private fun MarketEmpty() {
