@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +73,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSelectionCheckbox
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessSlider
@@ -235,19 +238,44 @@ private fun VoiceSettingsSection(
             val engines = VoiceEngine.entries
             val engineIndex = engines.indexOf(state.voice.engine).coerceAtLeast(0)
             val engineAcceptedIndex = remember(engines.size, state.voice.engine) { mutableIntStateOf(engineIndex) }
-            OpenLessSegmentedControl(
-                selectedIndex = engineAcceptedIndex.value,
-                labels = engines.map { it.localizedLabel(chinese) },
-                modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.ENGINE),
-                enabled = enabled,
-                chinese = chinese,
-                onSelect = { index ->
-                    val target = engines.getOrNull(index) ?: return@OpenLessSegmentedControl
-                    if (target == state.voice.engine || index == engineAcceptedIndex.value) return@OpenLessSegmentedControl
-                    engineAcceptedIndex.value = index
-                    onIntent(SettingsSecondaryIntent.SelectVoiceEngine(target))
-                },
-            )
+            // SET-03 engine selection: each choice renders as an authorized list row whose trailing
+            // checkmark shows the committed selected row. The check fades in place via the DS
+            // motion value; under reduced motion the value snaps so the check state still settles
+            // instantly. Typed selection and single dispatch stay behind the existing intent contract.
+            val engineReducedMotion = tokens.motion.reduced
+            engines.forEachIndexed { index, engine ->
+                val selected = index == engineAcceptedIndex.value
+                val checkAlpha by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = tween(
+                        durationMillis = if (engineReducedMotion) 0 else tokens.motion.controlMillis,
+                        easing = CubicBezierEasing(.32f, .72f, 0f, 1f),
+                    ),
+                    label = "engine-check-alpha",
+                )
+                OpenLessListRow(
+                    title = engine.localizedLabel(chinese),
+                    modifier = Modifier.fillMaxWidth().testTag(
+                        SettingsSecondarySemantics.ENGINE,
+                    ).semantics { selected = selected },
+                    subtitle = null,
+                    enabled = enabled,
+                    trailing = {
+                        if (checkAlpha > 0f) {
+                            OpenLessSelectionCheckbox(
+                                checked = selected,
+                                enabled = enabled,
+                                modifier = Modifier.graphicsLayer { alpha = checkAlpha },
+                            )
+                        }
+                    },
+                    onClick = {
+                        if (index == engineAcceptedIndex.value) return@OpenLessListRow
+                        engineAcceptedIndex.value = index
+                        onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine))
+                    },
+                )
+            }
         }
         // Model check row: the busy indicator follows the typed checking flag. Outcome copy and
         // any availability message come from VoiceModelStatus; this seam does not resolve a real

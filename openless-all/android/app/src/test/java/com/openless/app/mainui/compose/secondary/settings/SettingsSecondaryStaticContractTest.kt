@@ -571,6 +571,27 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
+    fun engineRowsRenderAuthorizedCheckmarkWithTypedSingleDispatch() {
+        val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        val enginesBlock = screen.substringAfter("header = if (chinese) \"语音引擎\" else \"Voice engine\"", "")
+            .substringBefore("// Model check row")
+        // Each engine choice uses the authorized list row; the committed row shows its trailing
+        // checkmark, and the check alpha fades in place through the DS motion value.
+        assertTrue(enginesBlock.contains("engines.forEachIndexed { index, engine ->"))
+        assertTrue(enginesBlock.contains("val selected = index == engineAcceptedIndex.value"))
+        assertTrue(enginesBlock.contains("OpenLessListRow("))
+        assertTrue(enginesBlock.contains("OpenLessSelectionCheckbox("))
+        assertTrue(enginesBlock.contains("graphicsLayer { alpha = checkAlpha }"))
+        assertTrue(enginesBlock.contains("animateFloatAsState("))
+        assertTrue(enginesBlock.contains("durationMillis = if (engineReducedMotion) 0 else tokens.motion.controlMillis"))
+        // Dedup guard: a repeated tap on the committed engine does not re-emit the typed intent;
+        // only a different engine dispatches SelectVoiceEngine once.
+        assertTrue(enginesBlock.contains("if (index == engineAcceptedIndex.value) return@OpenLessListRow"))
+        assertTrue(enginesBlock.contains("onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine))"))
+        assertTrue(enginesBlock.contains("semantics { selected = selected }"))
+    }
+
+    @Test
     fun echoAndRejectionChecksShareFullCaseMappingsAndClosedRetryGrammar() {
         val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
         assertTrue(models.contains("internal fun revealForCredentialAdapter(): String = value"))
