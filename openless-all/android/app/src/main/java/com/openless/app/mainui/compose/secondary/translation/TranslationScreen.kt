@@ -179,7 +179,7 @@ private fun TranslationOutputSelector(
                 BasicText(selected?.name ?: emptyFallback, style = tokens.typography.subhead)
             }
             OpenLessSemanticButton(
-                label = "Choose",
+                label = if (chinese) "选择" else "Choose",
                 state = OpenLessComponentState(
                     contentDescription = if (chinese) "选择默认输出语言" else "Choose default output language",
                 ),
@@ -280,7 +280,7 @@ private fun TranslationLanguageRow(
         subtitle = language.nativeName.ifBlank { null },
         enabled = true,
         deleteEnabled = !busy,
-        deleteLabel = "Delete ${language.name}".trim(),
+        deleteLabel = (if (chinese) "删除 ${language.name}" else "Delete ${language.name}").trim(),
         semanticsModifier = Modifier
             .testTag(TranslationSemantics.language(language.id))
             .semantics {
