@@ -241,6 +241,16 @@ data class ProviderUi(
 // the section, never a rewritten OMNI capability.
 internal fun ProviderUi.providerGroup(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
 
+// DEV-01: presentation-only section mapping for grouping. The frozen [ProviderUi.kind] (the real
+// provider identity) is never rewritten here; in MULTIMODAL a standalone ASR record is folded
+// into the OMNI/multimodal section for display only, while TRADITIONAL keeps the original kind
+// sections. Empty-state and grouping decisions in the Compose seam drive off this pipeline-scoped
+// section rather than the unfiltered full provider list.
+internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind = when (pipeline) {
+    PipelineMode.TRADITIONAL -> kind
+    PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) ProviderKind.OMNI else kind
+}
+
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
     fun isAcceptable(): Boolean = value.codePointCount(0, value.length) >= MIN_LENGTH && value.none(Char::isWhitespace)
