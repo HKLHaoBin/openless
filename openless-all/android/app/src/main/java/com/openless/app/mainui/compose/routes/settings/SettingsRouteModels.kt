@@ -101,7 +101,7 @@ data class SettingsRouteSearchRow(
 
 enum class SettingsRowDestination {
     Keyboard, Installation, Voice, Typing, Appearance, Retention, DebugAudio,
-    Help, ReleaseNotes, Privacy, Licenses,
+    Help, ReleaseNotes, Privacy, Licenses, Account,
 }
 
 /**
@@ -134,6 +134,7 @@ internal fun settingsRouteRowDestinationSuffix(destination: SettingsRowDestinati
         SettingsRowDestination.Appearance -> "appearance"
         SettingsRowDestination.Retention -> "retention"
         SettingsRowDestination.DebugAudio -> "debug-audio"
+        SettingsRowDestination.Account -> "account"
         SettingsRowDestination.Help -> "help"
         SettingsRowDestination.ReleaseNotes -> "release-notes"
         SettingsRowDestination.Privacy -> "privacy"
@@ -145,10 +146,12 @@ data class SettingsRouteSearchSections(
     val input: List<SettingsRouteSearchRow>,
     val appearance: List<SettingsRouteSearchRow>,
     val retention: List<SettingsRouteSearchRow>,
+    val account: List<SettingsRouteSearchRow>,
     val about: List<SettingsRouteSearchRow>,
 ) {
     val hasVisibleSections: Boolean
-        get() = input.isNotEmpty() || appearance.isNotEmpty() || retention.isNotEmpty() || about.isNotEmpty()
+        get() = input.isNotEmpty() || appearance.isNotEmpty() || retention.isNotEmpty() ||
+            account.isNotEmpty() || about.isNotEmpty()
 }
 
 fun settingsRouteSearchSections(
@@ -250,11 +253,23 @@ fun settingsRouteSearchSections(
                 ),
             ),
         ),
+        account = accountSearchRows(query, zh),
         // Help & about destinations appear in the same shared search as the snapshot rows, so the
         // about list visibility and the empty "no match" state stay consistent (Issue #74, review 3).
         about = aboutSearchRows(query),
     )
 }
+
+/** #71 Account & sync search row, kept separate from the snapshot retention/debug-audio rows. */
+internal fun accountSearchRows(query: String, chinese: Boolean): List<SettingsRouteSearchRow> = listOf(
+    SettingsRouteSearchRow(
+        id = "account",
+        title = "Account & sync",
+        localizedTitle = if (chinese) "账户与同步" else "Account & sync",
+        keywords = "account sign-in login sync migration backup export import 账户 登录 同步 备份 迁移 导出 导入",
+        destination = SettingsRowDestination.Account,
+    ),
+).filter { it.matches(query) }
 
 /**
  * Static about destination rows, independent of the loaded snapshot. Shared by the Ready snapshot

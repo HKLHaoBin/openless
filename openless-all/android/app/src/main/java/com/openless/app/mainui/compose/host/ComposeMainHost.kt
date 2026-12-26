@@ -19,6 +19,13 @@ import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
 import com.openless.app.mainui.compose.history.HistoryUiState
+import com.openless.app.mainui.compose.account.AccountPageState
+import com.openless.app.mainui.compose.account.AccountSettingsEffect
+import com.openless.app.mainui.compose.account.AccountSettingsIntent
+import com.openless.app.mainui.compose.account.AccountCapabilityPort
+import com.openless.app.mainui.compose.account.AndroidAccountCapabilityPort
+import com.openless.app.mainui.compose.account.applyRecords
+import com.openless.app.mainui.compose.account.reduceAccountSettings
 import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
@@ -73,6 +80,9 @@ sealed interface ComposeHostIntent {
     data class HistoryRecordOpened(val recordId: String) : ComposeHostIntent
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
     data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
+    data class Account(val value: AccountSettingsIntent) : ComposeHostIntent
+    /** Update the selected interface preview tag; presentation copy and a11y labels resolve through it instead of the device Locale. */
+    data class AccountLanguageTag(val languageTag: String?) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -148,6 +158,9 @@ data class ComposeHostState(
     val style: StyleRouteState = StyleRouteState.initial(),
     val settings: SettingsRouteState = SettingsRouteState.initial(),
     val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
+    val account: AccountPageState = AccountPageState(),
+    /** Selected interface preview tag for the shell; device Locale must not decide this presentation copy. */
+    val interfaceLanguageTag: String? = null,
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -236,6 +249,7 @@ class ComposeMainHost(
         effectSink = { effect -> onHistoryEffect(ComposeHostHistoryEffect.History(effect)) },
     )
     private val keyboardPort: KeyboardCapabilityPort = keyboardPortOverride ?: AndroidKeyboardCapabilityPort(context.applicationContext)
+    private val accountPort: AccountCapabilityPort = AndroidAccountCapabilityPort(context.applicationContext)
     private val restorationLedger = ComposeHostRestorationLedger(
         initial = normalizedInitialRestoration,
         initialHistory = initialHistoryRestoration,
@@ -599,6 +613,70 @@ class ComposeMainHost(
                     }
                     null -> Unit
                 }
+            }
+            is ComposeHostIntent.Account -> {
+                val reduction = reduceAccountSettings(state.account, intent.value)
+                stateHolder.value = stateHolder.value.copy(
+                    account = reduction.state.copy(interfaceLanguageTag = state.interfaceLanguageTag),
+                )
+                when (reduction.effect) {
+                    AccountSettingsEffect.QueryState -> {
+                        val auth = accountPort.queryAuth()
+                        val sync = accountPort.querySync()
+                        val migration = accountPort.queryMigration()
+                        stateHolder.value = stateHolder.value.copy(
+                            account = stateHolder.value.account.applyRecords(auth, sync, migration),
+                        )
+                    }
+                    AccountSettingsEffect.SignInUnavailable -> {
+                        // No backend session seam ships with the Compose candidate: keep the
+                        // signed-out/unknown record and retain the typed blocked action. The
+                        // failure copy is projected from the current interface tag at render
+                        // time, so it must not be translated and cached here.
+                        stateHolder.value = stateHolder.value.copy(
+                            account = reduceAccountSettings(
+                                stateHolder.value.account,
+                                AccountSettingsIntent.Blocked(AccountSettingsIntent.SignIn),
+                            ).state,
+                        )
+                    }
+                    AccountSettingsEffect.SyncUnavailable -> {
+                        stateHolder.value = stateHolder.value.copy(
+                            account = reduceAccountSettings(
+                                stateHolder.value.account,
+                                AccountSettingsIntent.Blocked(AccountSettingsIntent.SyncNow),
+                            ).state,
+                        )
+                    }
+                    AccountSettingsEffect.OpenNativeMigration -> {
+                        val opened = accountPort.openMigrationActivity()
+                        if (!opened) {
+                            stateHolder.value = stateHolder.value.copy(
+                                account = reduceAccountSettings(
+                                    stateHolder.value.account,
+                                    AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+                                ).state,
+                            )
+                        } else {
+                            // Explicit successful launch: clear the retained blocked message and its
+                            // retry entry for this action. A failure above keeps them; no success
+                            // state is written and the blocked action is not replayed here.
+                            stateHolder.value = stateHolder.value.copy(
+                                account = reduceAccountSettings(
+                                    stateHolder.value.account,
+                                    AccountSettingsIntent.MigrationOpened,
+                                ).state.copy(interfaceLanguageTag = state.interfaceLanguageTag),
+                            )
+                        }
+                    }
+                    null -> Unit
+                }
+            }
+            is ComposeHostIntent.AccountLanguageTag -> {
+                stateHolder.value = stateHolder.value.copy(
+                    interfaceLanguageTag = intent.languageTag,
+                    account = state.account.copy(interfaceLanguageTag = intent.languageTag),
+                )
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(

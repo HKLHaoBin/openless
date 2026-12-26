@@ -15,6 +15,9 @@ import com.openless.app.OpenLessAppContext
 import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
+import com.openless.app.mainui.compose.account.AccountSettingsIntent
+import com.openless.app.mainui.compose.account.AccountSettingsScreen
+import com.openless.app.mainui.compose.account.AccountPageState
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsScreen
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsState
@@ -122,7 +125,8 @@ internal fun previewStatusMessage(status: PreviewStatus, chinese: Boolean): Stri
     PreviewStatus.PermissionUnavailable -> if (chinese) "无法申请麦克风权限，请检查系统设置。" else "Cannot request microphone permission. Check system settings."
 }
 
-private fun unavailableDestinationTitle(entry: SettingsEntry): String = settingsEntryTitle(entry)
+private fun unavailableDestinationTitle(entry: SettingsEntry, languageTag: String?): String =
+    settingsEntryTitle(entry, languageTag)
 
 /**
  * Saveable identity for a selected license detail: name and license are stable strings.
@@ -435,10 +439,10 @@ internal fun hasPackagedLicenseSource(target: LicenseDetail): Boolean = licenseS
  * gap truthfully instead of showing an empty search result or a fake success state.
  */
 @Composable
-private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit) {
+private fun UnavailableSettingsDestination(entry: SettingsEntry, message: String, close: () -> Unit, languageTag: String? = null) {
     ChildPage(onBack = close, popsPage = true) {
         OpenLessEmptyState(
-            title = unavailableDestinationTitle(entry),
+            title = unavailableDestinationTitle(entry, languageTag),
             message = message,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -450,6 +454,9 @@ internal fun SecondarySettings(
     entry: SettingsEntry,
     keyboardState: KeyboardSettingsState,
     onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
+    accountState: AccountPageState,
+    onAccountIntent: (AccountSettingsIntent) -> Unit,
+    onLanguageTagChange: (String?) -> Unit = {},
     returnToViews: () -> Unit,
     close: () -> Unit,
     languageTag: String? = null,
@@ -462,7 +469,7 @@ internal fun SecondarySettings(
         SettingsEntry.Voice -> SettingsSecondarySectionGroup.VOICE
         SettingsEntry.Keyboard -> SettingsSecondarySectionGroup.KEYBOARD
         SettingsEntry.Developer -> SettingsSecondarySectionGroup.DEVELOPER
-        SettingsEntry.Typing, SettingsEntry.Installation -> SettingsSecondarySectionGroup.OTHER
+        SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Account -> SettingsSecondarySectionGroup.OTHER
     }
     if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
         ChildPage(onBack = close, popsPage = true) {
@@ -474,9 +481,21 @@ internal fun SecondarySettings(
         }
         return
     }
+    if (entry == SettingsEntry.Account) {
+        ChildPage(onBack = close, popsPage = true) {
+            LaunchedEffect(languageTag) { onLanguageTagChange(languageTag) }
+            AccountSettingsScreen(
+                state = accountState.copy(interfaceLanguageTag = languageTag),
+                onIntent = onAccountIntent,
+                modifier = Modifier.weight(1f),
+                languageTag = languageTag,
+            )
+        }
+        return
+    }
     val unavailableMessage = settingsDestinationUnavailableMessage(entry)
     if (unavailableMessage != null) {
-        UnavailableSettingsDestination(entry, unavailableMessage, close)
+        UnavailableSettingsDestination(entry, unavailableMessage, close, languageTag)
         return
     }
     if (SettingsEntry.aboutLinks.contains(entry)) {

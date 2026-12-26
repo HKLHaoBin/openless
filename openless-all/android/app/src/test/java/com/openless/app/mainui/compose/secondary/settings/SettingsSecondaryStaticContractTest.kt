@@ -5,7 +5,6 @@ import com.openless.app.mainui.compose.assembly.settingsEntryLocator
 import com.openless.app.mainui.compose.designsystem.OpenLessMochiAdapter
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Locale
 import kotlin.io.path.readText
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
@@ -476,8 +475,8 @@ class SettingsSecondaryStaticContractTest {
             // The localized title must not be used as the seed query: it differs from the
             // stable locator under zh and en, and a title-seeded match would depend on the
             // translated label appearing in the stable keyword list.
-            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("zh", "CN")))
-            assertNotEquals(locator, SettingsEntry.titleFor(entry, Locale("en", "US")))
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, "zh-CN"))
+            assertNotEquals(locator, SettingsEntry.titleFor(entry, "en-US"))
         }
 
         // Canonical English tier labels remain pinned; display labels switch by interface language.
@@ -694,11 +693,11 @@ class SettingsSecondaryStaticContractTest {
             SettingsEntry.Developer to listOf("developer"),
         ).forEach { (entry, keywords) ->
             val locator = settingsEntryLocator(entry)
-            listOf(Locale("zh", "CN"), Locale("en", "US")).forEach { locale ->
+            listOf("zh-CN", "en-US").forEach { tag ->
                 // The localized title must not be used as the seed query: it differs from the
                 // stable locator under zh and en, and a title-seeded match would depend on the
                 // translated label appearing in the stable keyword list.
-                assertNotEquals(locator, SettingsEntry.titleFor(entry, locale))
+                assertNotEquals(locator, SettingsEntry.titleFor(entry, tag))
             }
             // Initial seed, blank clear, typed prefix, and the return-restored locator all match
             // the entry's own section through the shared production matcher.

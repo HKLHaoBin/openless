@@ -42,7 +42,6 @@ import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.designsystem.openlessLanguageAvailable
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
-import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -205,6 +204,7 @@ private fun SettingsReadyContent(
             lightCanvas = lightCanvas,
         )
         SettingsRetentionSection(state, draft, onIntent, visible = matchedSections.retention.isNotEmpty(), chinese = chinese)
+        if (matchedSections.account.isNotEmpty()) SettingsSection("account", copy.account, matchedSections.account, chinese, onDestination)
         if (matchedSections.about.isNotEmpty()) SettingsSection("about", copy.helpAbout, matchedSections.about, chinese, onDestination)
         if (!matchedSections.hasVisibleSections) {
             BasicText(copy.noMatches, style = tokens.typography.body)
@@ -332,6 +332,7 @@ private fun settingsDestinationLabel(destination: SettingsRowDestination, chines
     SettingsRowDestination.ReleaseNotes -> if (chinese) "版本说明" else "Release notes"
     SettingsRowDestination.Privacy -> if (chinese) "隐私" else "Privacy"
     SettingsRowDestination.Licenses -> if (chinese) "开源许可" else "Licenses"
+    SettingsRowDestination.Account -> if (chinese) "账户与同步" else "Account & sync"
 }
 
 private fun accentDisplayLabel(option: OpenLessAccentOption, chinese: Boolean): String =
@@ -573,6 +574,7 @@ private data class SettingsRouteCopy(
     val languageDefault: String,
     val languageUnavailableSuffix: String,
     val inputVoice: String,
+    val account: String,
     val helpAbout: String,
     val noMatches: String,
     val previewNote: String,
@@ -633,6 +635,7 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     languageDefault = "跟随系统",
     languageUnavailableSuffix = "未提供",
     inputVoice = "输入与语音",
+    account = "账户与同步",
     helpAbout = "帮助与关于",
     noMatches = "没有匹配的设置。",
     previewNote = "强调色、底布和语言在当前会话内即时生效；未保存的选择不会持久化，重启后恢复为默认值。",
@@ -691,6 +694,7 @@ private fun settingsRouteCopy(chinese: Boolean): SettingsRouteCopy = if (chinese
     languageDefault = "System",
     languageUnavailableSuffix = "not available",
     inputVoice = "Input & voice",
+    account = "Account & sync",
     helpAbout = "Help & about",
     noMatches = "No settings match this search.",
     previewNote = "Accent color, background and language apply immediately within the current session. Unsaved choices are not persisted and return to the defaults after a restart.",
@@ -795,7 +799,7 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
-                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+                val zh = chinese
                 rows.forEachIndexed { index, row ->
                     // Localized row title + accessible name (no English locator suffix);
                     // rows the host cannot open keep no Button role and no click.
@@ -808,6 +812,7 @@ private fun SettingsSection(
                     val navigates = rowEntry != null || row.destination in listOf(
                         SettingsRowDestination.Help, SettingsRowDestination.ReleaseNotes,
                         SettingsRowDestination.Privacy, SettingsRowDestination.Licenses,
+                        SettingsRowDestination.Account,
                     )
                     val destination = if (navigates) onDestination else null
                     key(row.id) {
