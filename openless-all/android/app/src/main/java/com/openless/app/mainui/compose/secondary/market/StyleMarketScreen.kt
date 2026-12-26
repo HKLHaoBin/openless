@@ -45,6 +45,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessMarketSkeleton
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 
 object StyleMarketSemantics {
     const val ROOT = "openless.market.secondary"
@@ -71,6 +72,7 @@ fun StyleMarketScreen(
 ) {
     val tokens = OpenLessTheme.tokens
     val motionMillis = tokens.motion.screenMillis
+    val copy = StyleMarketCopy(openlessIsChinese(tokens.appearance.languageTag))
     val visibleItems = state.visibleItems
     Box(
         modifier = modifier
@@ -109,6 +111,7 @@ fun StyleMarketScreen(
                     state = state,
                     visibleItems = visibleItems,
                     onIntent = onIntent,
+                    copy = copy,
                 )
             }
             Spacer(Modifier.height(StyleMarketRouteContract.SEARCH_CLEARANCE_DP.dp))
@@ -156,6 +159,7 @@ fun StyleMarketScreen(
                 StyleMarketDetail(
                     item = item,
                     busy = state.pendingInstallStyleId == item.id,
+                    copy = copy,
                     onClose = { onIntent(StyleMarketIntent.CloseDetail) },
                     onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
                 )
@@ -169,6 +173,7 @@ private fun ColumnScope.MarketCatalog(
     state: StyleMarketState,
     visibleItems: List<StyleMarketItem>,
     onIntent: (StyleMarketIntent) -> Unit,
+    copy: StyleMarketCopy,
 ) {
     val tokens = OpenLessTheme.tokens
     val listState = rememberLazyListState()
@@ -190,6 +195,7 @@ private fun ColumnScope.MarketCatalog(
                 StyleMarketCard(
                     item = item,
                     busy = state.pendingInstallStyleId == item.id,
+                    copy = copy,
                     onOpen = { onIntent(StyleMarketIntent.OpenDetail(item.id)) },
                     onInstall = { onIntent(StyleMarketIntent.Install(item.id)) },
                 )
@@ -210,6 +216,7 @@ private fun downloadState(item: StyleMarketItem, busy: Boolean): OpenLessMarketD
 private fun StyleMarketCard(
     item: StyleMarketItem,
     busy: Boolean,
+    copy: StyleMarketCopy,
     onOpen: () -> Unit,
     onInstall: () -> Unit,
 ) {
@@ -220,7 +227,7 @@ private fun StyleMarketCard(
             .testTag(StyleMarketSemantics.card(item.id))
             .semantics {
                 contentDescription = "${item.name}, ${item.description}"
-                stateDescription = if (item.installed) "Installed" else "Not installed"
+                stateDescription = copy.installStateDescription(item.installed)
             }
             .padding(tokens.spacing.card),
     ) {
@@ -236,7 +243,7 @@ private fun StyleMarketCard(
                 }
                 BasicText(item.description, style = tokens.typography.subhead)
                 BasicText(
-                    "${item.downloads} downloads · ${item.likes} likes",
+                    copy.metadataSummary(item.downloads, item.likes),
                     style = tokens.typography.caption,
                 )
             }
@@ -247,13 +254,13 @@ private fun StyleMarketCard(
             )
             OpenLessMarketDownloadButton(
                 state = downloadState(item, busy),
-                label = "Install",
-                doneLabel = "Installed",
+                label = copy.installLabel(),
+                doneLabel = copy.installedLabel(),
                 enabled = !item.installed,
                 onClick = onInstall,
                 modifier = Modifier
                     .testTag(StyleMarketSemantics.install(item.id))
-                    .semantics { contentDescription = "Install ${item.name}" },
+                    .semantics { contentDescription = copy.installActionDescription(item.installed, item.name) },
             )
         }
     }
@@ -263,6 +270,7 @@ private fun StyleMarketCard(
 private fun StyleMarketDetail(
     item: StyleMarketItem,
     busy: Boolean,
+    copy: StyleMarketCopy,
     onClose: () -> Unit,
     onInstall: () -> Unit,
 ) {
@@ -290,21 +298,21 @@ private fun StyleMarketDetail(
                 )
             }
             if (item.author.isNotBlank()) {
-                MarketMetadataRow("Author", item.author)
+                MarketMetadataRow(copy.authorLabel(), item.author)
             }
             BasicText(item.description, style = tokens.typography.body)
-            MarketMetadataRow("Downloads", item.downloads.toString())
-            MarketMetadataRow("Likes", item.likes.toString())
+            MarketMetadataRow(copy.downloadsLabel(item.downloads), item.downloads.toString())
+            MarketMetadataRow(copy.likesLabel(item.likes), item.likes.toString())
             MarketPromptRow(item.prompt)
             OpenLessMarketDownloadButton(
                 state = downloadState(item, busy),
-                label = "Install",
-                doneLabel = "Installed",
+                label = copy.installLabel(),
+                doneLabel = copy.installedLabel(),
                 enabled = !item.installed,
                 onClick = onInstall,
                 modifier = Modifier
                     .testTag(StyleMarketSemantics.DETAIL_INSTALL)
-                    .semantics { contentDescription = "Install ${item.name}" },
+                    .semantics { contentDescription = copy.installActionDescription(item.installed, item.name) },
             )
         }
     }
