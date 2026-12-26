@@ -438,6 +438,36 @@ class HistorySecondaryContractTest {
     }
 
     @Test
+    fun staleVisibleIndexDoesNotOverwriteRetainedRecordAnchor() {
+        // Rebuilt list: the collector's visible index still points at the previous list's
+        // position, but the row there in the new list is an unrelated record. The retained
+        // anchor id must survive that stale-index read instead of being replaced.
+        val today = LocalDate.parse("2026-12-26")
+        val rebuiltGroups = groupHistoryRecords(
+            listOf(
+                fakeRecord("other", createdAt = "2026-12-26T10:00:00"),
+                fakeRecord("kept", createdAt = "2026-12-26T09:00:00"),
+            ),
+            today,
+        )
+        val rebuiltRows = historyRows(rebuiltGroups)
+        val retained = HistoryScrollAnchor(recordId = "kept", offset = 12)
+
+        // Index 1 in the rebuilt rows holds "other"; capturing there with the retained anchor
+        // must keep "kept" rather than adopt the unrelated record id.
+        val captured = captureHistoryAnchor(rebuiltRows, 1, 30, retained)
+        assertEquals("kept", captured?.recordId)
+        assertEquals(12, captured?.offset)
+
+        // Once the retained record resolves to its own row, re-capture keeps id and offset.
+        val target = anchorRecordRowIndex(rebuiltRows, "kept")
+        assertNotNull(target)
+        val recaptured = recaptureHistoryAnchor(rebuiltRows, target!!, retained)
+        assertEquals("kept", recaptured?.recordId)
+        assertEquals(12, recaptured?.offset)
+    }
+
+    @Test
     fun backgroundTimezoneChangeRecomputesDateFromCurrentZone() {
         // The date helper reads the supplied zone on each call and does not freeze a zone at
         // construction; two distinct zones produce the expected local date for the same instant
@@ -469,9 +499,10 @@ class HistorySecondaryContractTest {
 
         val midnightUtc = nextMidnightInstant(date, utc)
         val midnightShanghai = nextMidnightInstant(date, shanghai)
-        // Shanghai midnight (UTC+8) occurs 8 hours later than UTC midnight on the same date.
+        // Shanghai is UTC+8: its local midnight on the same date happens 8 hours *earlier* in
+        // absolute time, so Shanghai midnight minus UTC midnight is −28,800,000 ms.
         val diffMillis = midnightShanghai.toEpochMilli() - midnightUtc.toEpochMilli()
-        assertEquals(8L * 60L * 60L * 1000L, diffMillis)
+        assertEquals(-8L * 60L * 60L * 1000L, diffMillis)
         // The helper resolves the supplied zone on each call, so switching zones changes the
         // scheduled instant even when `date` itself is identical.
         assertNotEquals(midnightUtc, midnightShanghai)
