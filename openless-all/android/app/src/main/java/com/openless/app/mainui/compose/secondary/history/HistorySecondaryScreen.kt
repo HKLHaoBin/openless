@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,23 +75,29 @@ fun HistorySecondaryScreen(
     // after the local calendar date rolls over. On resume (foreground) or whenever the wall
     // clock has already advanced past the stored date, the date is corrected immediately; the
     // pending midnight delay loop is kept for overnight idle sessions but is not the only
-    // correction path.
-    val zone = ZoneId.systemDefault()
-    var today by remember { mutableStateOf(LocalDate.now(zone)) }
+    // correction path. The zone is read fresh on every date computation instead of being frozen
+    // at construction, so a background timezone change or a resume picks up the current zone.
+    var today by remember { mutableStateOf(currentDateInZone(ZoneId.systemDefault())) }
     LaunchedEffect(lifecycleStarted) {
-        today = correctedToday(today, LocalDate.now(zone), resumed = lifecycleStarted)
+        val zone = ZoneId.systemDefault()
+        today = correctedToday(today, currentDateInZone(zone), resumed = lifecycleStarted)
     }
     LaunchedEffect(today) {
-        val now = LocalDate.now(zone)
+        val zone = ZoneId.systemDefault()
+        val now = currentDateInZone(zone)
         if (now != today) {
             today = correctedToday(today, now, resumed = false)
         }
     }
     LaunchedEffect(Unit) {
         while (true) {
+            val zone = ZoneId.systemDefault()
+            val now = currentDateInZone(zone)
+            if (now != today) {
+                today = correctedToday(today, now, resumed = true)
+            }
             val nextMidnight = today.plusDays(1).atStartOfDay(zone)
             delay((nextMidnight.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L))
-            today = correctedToday(today, LocalDate.now(zone), resumed = true)
         }
     }
     val groups = remember(visibleRecords, today, chinese) {
@@ -136,25 +141,28 @@ fun HistorySecondaryScreen(
             // The retained scroll anchor follows the visible record row (record id + its scroll
             // offset), not the section header. Header keys live in the `section:` domain and
             // record keys in the `record:` domain, so a re-bucket after midnight can never make
-            // the list jump onto a header and a different record batch.
+            // the list jump onto a header and a different record batch. Before a filter/rebuild
+            // the first visible record id and its actual relative offset are retained; after the
+            // new rows are restored the anchor is re-captured from the record row, and a header
+            // row is never captured as a record anchor.
             val listState = rememberLazyListState()
-            var anchorRecordId by remember { mutableStateOf<String?>(null) }
-            var anchorOffset by remember { mutableIntStateOf(0) }
+            var anchor by remember { mutableStateOf<HistoryScrollAnchor?>(null) }
             LaunchedEffect(listState, rows) {
                 snapshotFlow {
                     listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
                 }.collect { (index, offset) ->
-                    val row = rows.getOrNull(index)
-                    if (row is HistoryRow.Record) {
-                        anchorRecordId = row.record.id
-                        anchorOffset = offset
+                    captureHistoryAnchor(rows, index, offset)?.let { captured ->
+                        anchor = captured
                     }
                 }
             }
             LaunchedEffect(rows) {
-                val anchorId = anchorRecordId ?: return@LaunchedEffect
-                val target = anchorRecordRowIndex(rows, anchorId) ?: return@LaunchedEffect
-                listState.scrollToItem(target, anchorOffset)
+                val retained = anchor ?: return@LaunchedEffect
+                val target = anchorRecordRowIndex(rows, retained.recordId) ?: return@LaunchedEffect
+                listState.scrollToItem(target, retained.offset)
+                // Re-capture against the restored record row so the offset reflects the new
+                // row batch instead of a stale snapshot from the previous list.
+                anchor = captureHistoryAnchor(rows, target, retained.offset)
             }
             LazyColumn(
                 state = listState,
