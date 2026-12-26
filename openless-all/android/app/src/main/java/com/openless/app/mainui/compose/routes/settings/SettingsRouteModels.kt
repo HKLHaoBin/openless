@@ -264,9 +264,9 @@ fun settingsRouteSearchSections(
 internal fun accountSearchRows(query: String, chinese: Boolean): List<SettingsRouteSearchRow> = listOf(
     SettingsRouteSearchRow(
         id = "account",
-        title = "Account & sync",
-        localizedTitle = if (chinese) "账户与同步" else "Account & sync",
-        keywords = "account sign-in login sync migration backup export import 账户 登录 同步 备份 迁移 导出 导入",
+        title = "Account & Cloud Sync",
+        localizedTitle = if (chinese) "账户与云同步" else "Account & Cloud Sync",
+        keywords = "github 登录 账户 云同步 e2ee account & sync sign-in sign in login local migration backup export import 账户与同步 账号 备份 本地迁移 导出 导入",
         destination = SettingsRowDestination.Account,
     ),
 ).filter { it.matches(query) }

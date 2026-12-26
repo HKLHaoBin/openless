@@ -1,11 +1,84 @@
 package com.openless.app.mainui.compose.account
 
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
+import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+private class MigrationPort : AccountCapabilityPort {
+    var available = true
+    var launches = 0
+    var opens = false
+    override fun queryAuth() = AccountAuthState.Unknown
+    override fun querySync() = SyncAvailability.Unavailable
+    override fun queryMigration() = if (available) MigrationAvailability.NativeSurface else MigrationAvailability.Unknown
+    override fun openMigrationActivity(): Boolean {
+        launches++
+        return available && opens
+    }
+}
 
 class AccountStateTest {
+    @Test
+    fun resolutionDismissalAndForegroundReturnNeverDispatchOrCompleteAMigration() {
+        val port = MigrationPort()
+        var state = AccountPageState()
+        fun send(intent: AccountSettingsIntent) { state = port.handleAccountIntent(state, intent) }
+        port.available = false
+        send(AccountSettingsIntent.Refresh)
+        assertFalse(state.canOpenMigration)
+        send(AccountSettingsIntent.OpenMigration)
+        assertEquals(0, port.launches)
+        port.available = true
+        send(AccountSettingsIntent.Refresh)
+        assertTrue(state.canOpenMigration)
+        send(AccountSettingsIntent.OpenMigration)
+        assertEquals(1L, state.failureSequence)
+        send(AccountSettingsIntent.DismissFailure)
+        assertNull(state.blockedMessage)
+        assertEquals(0L, state.failureSequence)
+        send(AccountSettingsIntent.Retry)
+        assertEquals(1, port.launches)
+        port.opens = true
+        send(AccountSettingsIntent.OpenMigration)
+        assertTrue(state.openingMigration)
+        send(AccountSettingsIntent.OpenMigration)
+        send(AccountSettingsIntent.Refresh)
+        assertFalse(state.canOpenMigration)
+        send(AccountSettingsIntent.MigrationReturned)
+        assertTrue(state.canOpenMigration)
+        assertEquals(2, port.launches)
+        assertEquals(AccountAuthState.Unknown, state.auth)
+        assertEquals(SyncAvailability.Unavailable, state.sync)
+        assertNull(state.failedAction)
+    }
+
     @Test
     fun retryReplaysBlockedMigrationActionInsteadOfOnlyQueryingState() {
         // The English fixture carries an explicit "en" tag: an empty tag defers to the system
@@ -18,7 +91,7 @@ class AccountStateTest {
         )
         assertEquals(AccountSettingsIntent.OpenMigration, blocked.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             blocked.state.blockedMessage,
         )
 
@@ -26,7 +99,7 @@ class AccountStateTest {
         assertEquals(AccountSettingsEffect.OpenNativeMigration, retry.effect)
         assertEquals(AccountSettingsIntent.OpenMigration, retry.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             retry.state.blockedMessage,
         )
     }
@@ -54,7 +127,7 @@ class AccountStateTest {
         )
         assertEquals(AccountSettingsIntent.OpenMigration, refreshed.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             refreshed.blockedMessage,
         )
     }
@@ -72,7 +145,7 @@ class AccountStateTest {
         )
         assertEquals(AccountSettingsIntent.OpenMigration, refreshed.failedAction)
         assertEquals(
-            "原生迁移页面暂时无法打开，请重试",
+            "无法打开迁移页面，请重试",
             refreshed.blockedMessage,
         )
     }
@@ -85,7 +158,7 @@ class AccountStateTest {
         )
         assertEquals(AccountSettingsIntent.OpenMigration, blocked.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             blocked.state.blockedMessage,
         )
 
@@ -105,7 +178,7 @@ class AccountStateTest {
         assertEquals(AccountSettingsEffect.OpenNativeMigration, retry.effect)
         assertEquals(AccountSettingsIntent.OpenMigration, retry.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             retry.state.blockedMessage,
         )
     }
@@ -145,7 +218,7 @@ class AccountStateTest {
         assertEquals(AccountSettingsIntent.OpenMigration, first.state.failedAction)
         assertEquals(1L, first.state.failureSequence)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             first.state.blockedMessage,
         )
 
@@ -160,7 +233,7 @@ class AccountStateTest {
         assertEquals(2L, second.state.failureSequence)
         assertEquals(AccountSettingsIntent.OpenMigration, second.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened (attempt 2); please retry",
+            "Could not open migration (attempt 2). Try again.",
             second.state.blockedMessage,
         )
         // The two consecutive failures must project different message text and error semantics.
@@ -196,7 +269,7 @@ class AccountStateTest {
         assertEquals(AccountSettingsIntent.OpenMigration, afterSwitch.failedAction)
         // Chinese projection keeps the first-attempt plain copy after a tag switch; the attempt
         // number only differentiates consecutive failures within the same language.
-        assertEquals("原生迁移页面暂时无法打开，请重试", afterSwitch.blockedMessage)
+        assertEquals("无法打开迁移页面，请重试", afterSwitch.blockedMessage)
 
         val refresh = reduceAccountSettings(afterSwitch, AccountSettingsIntent.Refresh)
         assertEquals(AccountSettingsEffect.QueryState, refresh.effect)
@@ -237,13 +310,13 @@ class AccountStateTest {
             AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         ).state
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "Could not open migration. Try again.",
             blockedEn.blockedMessage,
         )
 
         val blockedZh = blockedEn.copy(interfaceLanguageTag = "zh-CN")
         assertEquals(
-            "原生迁移页面暂时无法打开，请重试",
+            "无法打开迁移页面，请重试",
             blockedZh.blockedMessage,
         )
         // The retained failed action identity is unchanged by the language switch; no replay
@@ -272,5 +345,79 @@ class AccountStateTest {
         val opened = reduceAccountSettings(refreshed, AccountSettingsIntent.MigrationOpened)
         assertNull(opened.state.failedAction)
         assertNull(opened.state.blockedMessage)
+    }
+}
+
+/** Use the real feedback block and design-system key handler, not a call to the Retry lambda. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], application = android.app.Application::class, manifest = Config.NONE)
+@LooperMode(LooperMode.Mode.PAUSED)
+class AccountRetryFocusTest {
+    @Test
+    fun enterRetriesAfterScrollRecompositionAndRefocusesAfterAnotherFailure() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().windowFocusChanged(true)
+        val view = ComposeView(controller.get())
+        val main = shadowOf(Looper.getMainLooper())
+        val port = MigrationPort()
+        val initial = port.handleAccountIntent(AccountPageState(interfaceLanguageTag = "en"), AccountSettingsIntent.Refresh)
+        val page = mutableStateOf(initial)
+        val origin = FocusRequester()
+        val scroll = ScrollState(10_000)
+        val events = mutableListOf<AccountSettingsIntent>()
+        var recomposedDuringScroll = false
+        fun enter(cancelled: Boolean = false) {
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+            view.dispatchKeyEvent(if (cancelled) KeyEvent.changeFlags(up, KeyEvent.FLAG_CANCELED) else up)
+        }
+        try {
+            controller.get().setContentView(view)
+            view.setContent {
+                OpenLessTheme {
+                    Column {
+                        OpenLessSemanticButton("Other", modifier = Modifier.focusRequester(origin), onClick = { error("Wrong focus") })
+                        Column(Modifier.height(320.dp).verticalScroll(scroll)) {
+                            val current = page.value
+                            SideEffect {
+                                if (current.interfaceLanguageTag == "zh" && scroll.isScrollInProgress) recomposedDuringScroll = true
+                            }
+                            AccountFailureFeedback(current, active = true) { intent ->
+                                events += intent
+                                page.value = port.handleAccountIntent(page.value, intent)
+                            }
+                            Spacer(Modifier.height(1600.dp))
+                        }
+                    }
+                }
+            }
+            main.idleFor(250, TimeUnit.MILLISECONDS)
+            origin.requestFocus()
+            val bottom = scroll.value
+            assertTrue(bottom > 0)
+            page.value = port.handleAccountIntent(page.value, AccountSettingsIntent.OpenMigration)
+            for (frame in 1..60) {
+                main.idleFor(16, TimeUnit.MILLISECONDS)
+                if (scroll.value in 1 until bottom) break
+            }
+            assertTrue(scroll.isScrollInProgress)
+            page.value = page.value.copy(interfaceLanguageTag = "zh")
+            main.idleFor(2, TimeUnit.SECONDS)
+            assertTrue(recomposedDuringScroll)
+            assertTrue(scroll.value <= 1)
+            assertEquals(1, port.launches)
+            enter(cancelled = true)
+            assertTrue(events.isEmpty())
+            enter()
+            assertEquals(2L, page.value.failureSequence)
+            // Take focus away before the second failure is composed. A one-shot effect fails here.
+            origin.requestFocus()
+            main.idleFor(2, TimeUnit.SECONDS)
+            enter()
+            assertEquals(listOf(AccountSettingsIntent.Retry, AccountSettingsIntent.Retry), events)
+            assertEquals(3, port.launches)
+            assertEquals(3L, page.value.failureSequence)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 }

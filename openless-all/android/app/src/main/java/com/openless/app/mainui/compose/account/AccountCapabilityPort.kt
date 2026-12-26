@@ -29,6 +29,26 @@ interface AccountCapabilityPort {
     fun openMigrationActivity(): Boolean
 }
 
+/** Resolve the synchronous effect once, publishing only its final presentation state. */
+internal fun AccountCapabilityPort.handleAccountIntent(
+    state: AccountPageState,
+    intent: AccountSettingsIntent,
+): AccountPageState {
+    val reduction = reduceAccountSettings(state, intent)
+    val result = when (reduction.effect) {
+        null -> return reduction.state
+        AccountSettingsEffect.QueryState -> return reduction.state.applyRecords(queryAuth(), querySync(), queryMigration())
+        AccountSettingsEffect.SignInUnavailable -> AccountSettingsIntent.Blocked(AccountSettingsIntent.SignIn)
+        AccountSettingsEffect.SyncUnavailable -> AccountSettingsIntent.Blocked(AccountSettingsIntent.SyncNow)
+        AccountSettingsEffect.OpenNativeMigration -> if (openMigrationActivity()) {
+            AccountSettingsIntent.MigrationOpened
+        } else {
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration)
+        }
+    }
+    return reduceAccountSettings(reduction.state, result).state
+}
+
 /**
  * Production adapter. Auth and sync queries return the closed Unknown/unavailable
  * records because no backend or service seam ships with the Compose candidate;

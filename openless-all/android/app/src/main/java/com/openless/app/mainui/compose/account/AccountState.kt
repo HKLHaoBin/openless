@@ -49,7 +49,9 @@ enum class MigrationAvailability {
 data class AccountPageState(
     val auth: AccountAuthState = AccountAuthState.Unknown,
     val sync: SyncAvailability = SyncAvailability.Unknown,
-    val migration: MigrationAvailability = MigrationAvailability.NativeSurface,
+    val migration: MigrationAvailability = MigrationAvailability.Unknown,
+    /** A successful launch is not a migration result. Never restore or replay this flag. */
+    val openingMigration: Boolean = false,
     /**
      * The typed blocked action whose failure the page retains; null when the last record was a
      * plain refresh. The failure copy itself is projected from [interfaceLanguageTag] at render
@@ -78,10 +80,14 @@ data class AccountPageState(
             SyncAvailability.Unknown -> stateText("未知", "Unknown")
         }
 
+    val canOpenMigration: Boolean
+        get() = migration == MigrationAvailability.NativeSurface && !openingMigration
+
     val migrationLabel: String
-        get() = when (migration) {
-            MigrationAvailability.NativeSurface -> stateText("由原生页面提供", "Native page provided")
-            MigrationAvailability.Unknown -> stateText("未知", "Unknown")
+        get() = when {
+            openingMigration -> stateText("正在打开…", "Opening…")
+            canOpenMigration -> stateText("打开迁移选项", "Open migration options")
+            else -> stateText("迁移页面暂不可用", "Migration unavailable")
         }
 
     /**
@@ -93,14 +99,8 @@ data class AccountPageState(
      */
     val blockedMessage: String?
         get() = when (failedAction) {
-            AccountSettingsIntent.SignIn -> stateText(
-                "当前没有可用的账户登录服务，登录暂不可用",
-                "No account sign-in service is available; sign in is unavailable",
-            )
-            AccountSettingsIntent.SyncNow -> stateText(
-                "当前没有连接的同步服务，同步暂不可用",
-                "No sync service is connected; sync is unavailable",
-            )
+            AccountSettingsIntent.SignIn -> stateText("暂不支持 GitHub 登录", "GitHub sign-in is unavailable")
+            AccountSettingsIntent.SyncNow -> stateText("云同步暂不可用", "Cloud sync is unavailable")
             AccountSettingsIntent.OpenMigration -> migrationRetryCopy(failureSequence)
             else -> null
         }
@@ -117,12 +117,12 @@ data class AccountPageState(
      */
     private fun migrationRetryCopy(attempt: Long): String {
         val en = when {
-            attempt <= 1L -> "The native migration page could not be opened; please retry"
-            else -> "The native migration page could not be opened (attempt $attempt); please retry"
+            attempt <= 1L -> "Could not open migration. Try again."
+            else -> "Could not open migration (attempt $attempt). Try again."
         }
         val zh = when {
-            attempt <= 1L -> "原生迁移页面暂时无法打开，请重试"
-            else -> "原生迁移页面暂时无法打开（第 $attempt 次尝试），请重试"
+            attempt <= 1L -> "无法打开迁移页面，请重试"
+            else -> "第 $attempt 次打开迁移页面失败，请重试"
         }
         return stateText(zh, en)
     }
@@ -136,7 +136,8 @@ data class AccountPageState(
         const val ROW_MIGRATION = "account.row.migration"
         const val ACTION_SIGN_IN = "account.action.signIn"
         const val ACTION_SYNC = "account.action.sync"
-        const val ACTION_OPEN_MIGRATION = "account.action.openMigration"
+        const val ACTION_REFRESH = "account.action.refresh"
+        const val ACTION_DISMISS = "account.action.dismiss"
         const val ACTION_RETRY = "account.action.retry"
         const val ERROR_BLOCKED = "account.error.blocked"
     }
@@ -164,11 +165,17 @@ sealed interface AccountSettingsIntent {
     /** Re-query the closed seam after a blocked failure; the port still returns Unknown/unavailable, so retry never writes a success state. */
     data object Retry : AccountSettingsIntent
 
+    /** Cancel retry, not a transfer: no data operation was started on this page. */
+    data object DismissFailure : AccountSettingsIntent
+
     /** A requested action has no fulfillable seam; retain the typed failed action for retry. */
     data class Blocked(val failedAction: AccountSettingsIntent) : AccountSettingsIntent
 
     /** The migration surface opened successfully; the retained blocked message and retry entry are cleared on this explicit success. */
     data object MigrationOpened : AccountSettingsIntent
+
+    /** No result is supplied by the Activity. Only release the launch guard. */
+    data object MigrationReturned : AccountSettingsIntent
 }
 
 sealed interface AccountSettingsEffect {
@@ -213,19 +220,25 @@ fun reduceAccountSettings(
     )
 
     AccountSettingsIntent.OpenMigration -> AccountSettingsReduction(
-        state.copy(failedAction = null),
-        AccountSettingsEffect.OpenNativeMigration,
+        state,
+        if (state.canOpenMigration) AccountSettingsEffect.OpenNativeMigration else null,
     )
 
     AccountSettingsIntent.Retry -> {
         val effect = when (state.failedAction) {
             AccountSettingsIntent.SignIn -> AccountSettingsEffect.SignInUnavailable
             AccountSettingsIntent.SyncNow -> AccountSettingsEffect.SyncUnavailable
-            AccountSettingsIntent.OpenMigration -> AccountSettingsEffect.OpenNativeMigration
+            // The port resolves the Activity again on each explicit retry.
+            AccountSettingsIntent.OpenMigration -> if (!state.openingMigration) AccountSettingsEffect.OpenNativeMigration else null
             else -> AccountSettingsEffect.QueryState
         }
         AccountSettingsReduction(state, effect)
     }
+
+    AccountSettingsIntent.DismissFailure -> AccountSettingsReduction(
+        state.copy(failedAction = null, failureSequence = 0),
+        null,
+    )
 
     is AccountSettingsIntent.Blocked -> AccountSettingsReduction(
         state.copy(
@@ -242,7 +255,12 @@ fun reduceAccountSettings(
      * the blocked action is not auto-replayed.
      */
     AccountSettingsIntent.MigrationOpened -> AccountSettingsReduction(
-        state.copy(failedAction = null, failureSequence = 0),
+        state.copy(failedAction = null, failureSequence = 0, openingMigration = true),
+        null,
+    )
+
+    AccountSettingsIntent.MigrationReturned -> AccountSettingsReduction(
+        state.copy(openingMigration = false),
         null,
     )
 }

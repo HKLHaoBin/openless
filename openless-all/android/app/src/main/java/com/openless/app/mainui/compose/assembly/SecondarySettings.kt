@@ -16,6 +16,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessEmptyState
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.account.AccountSettingsIntent
+import com.openless.app.mainui.compose.account.AccountPageActions
 import com.openless.app.mainui.compose.account.AccountSettingsScreen
 import com.openless.app.mainui.compose.account.AccountPageState
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsIntent
@@ -455,8 +456,8 @@ internal fun SecondarySettings(
     keyboardState: KeyboardSettingsState,
     onKeyboardIntent: (KeyboardSettingsIntent) -> Unit,
     accountState: AccountPageState,
+    accountActive: Boolean,
     onAccountIntent: (AccountSettingsIntent) -> Unit,
-    onLanguageTagChange: (String?) -> Unit = {},
     returnToViews: () -> Unit,
     close: () -> Unit,
     languageTag: String? = null,
@@ -469,7 +470,9 @@ internal fun SecondarySettings(
         SettingsEntry.Voice -> SettingsSecondarySectionGroup.VOICE
         SettingsEntry.Keyboard -> SettingsSecondarySectionGroup.KEYBOARD
         SettingsEntry.Developer -> SettingsSecondarySectionGroup.DEVELOPER
-        SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Account -> SettingsSecondarySectionGroup.OTHER
+        SettingsEntry.Typing, SettingsEntry.Installation, SettingsEntry.Account,
+        SettingsEntry.Help, SettingsEntry.ReleaseNotes, SettingsEntry.Privacy, SettingsEntry.Licenses ->
+            SettingsSecondarySectionGroup.OTHER
     }
     if (entry == SettingsEntry.Typing || entry == SettingsEntry.Installation) {
         ChildPage(onBack = close, popsPage = true) {
@@ -482,13 +485,22 @@ internal fun SecondarySettings(
         return
     }
     if (entry == SettingsEntry.Account) {
-        ChildPage(onBack = close, popsPage = true) {
-            LaunchedEffect(languageTag) { onLanguageTagChange(languageTag) }
+        val page = accountState.copy(interfaceLanguageTag = languageTag)
+        val active = accountActive && LocalFront.current
+        ChildPage(
+            onBack = close,
+            popsPage = true,
+            actions = {
+                AccountPageActions(settingsEntryTitle(entry, languageTag), chinese, active && !page.openingMigration) {
+                    onAccountIntent(AccountSettingsIntent.Refresh)
+                }
+            },
+        ) {
             AccountSettingsScreen(
-                state = accountState.copy(interfaceLanguageTag = languageTag),
+                state = page,
+                active = active,
                 onIntent = onAccountIntent,
                 modifier = Modifier.weight(1f),
-                languageTag = languageTag,
             )
         }
         return

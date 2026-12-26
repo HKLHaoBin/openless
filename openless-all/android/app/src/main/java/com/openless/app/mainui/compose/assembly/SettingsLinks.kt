@@ -25,15 +25,15 @@ enum class SettingsEntry(
     Developer("开发者", "Developer", "developer"),
     Typing("打字设置", "Typing settings", "typing"),
     Installation("添加键盘", "Add keyboard", "installation"),
-    Account("账户与同步", "Account & sync", "account"),
+    Account("账户与云同步", "Account & Cloud Sync", "account"),
     Help("帮助中心", "Help center", "help"),
     ReleaseNotes("发布日志", "Release notes", "release-notes"),
     Privacy("权限与数据", "Privacy & data", "privacy"),
     Licenses("开源许可", "Open source licenses", "licenses");
 
     companion object {
-        /** Settings-root link row. Typing and Installation share the #72 keyboard destination; #71 Account & sync opens the account destination. */
-        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Account, Developer)
+        /** Account has its own searchable row, not a second unfiltered shortcut. */
+        val links: List<SettingsEntry> = listOf(Voice, Keyboard, Typing, Installation, Developer)
 
         /** Help & about group destinations owned by Issue #74. */
         val aboutLinks: List<SettingsEntry> = listOf(Help, ReleaseNotes, Privacy, Licenses)
