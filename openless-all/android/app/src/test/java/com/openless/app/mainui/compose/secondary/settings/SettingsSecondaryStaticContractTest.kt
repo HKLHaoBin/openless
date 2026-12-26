@@ -340,10 +340,10 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(guard.contains("pending.credential.isEchoedIn(draft.name)"))
         assertTrue(guard.contains("return rejectProviderIdentity("))
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        // Provider rows render inside the grouped per-kind loop (rows.forEach), not a flat
-        // state.providers.forEach; the real call passes the five ProviderRow arguments.
-        assertTrue(screen.contains("rows.forEach { provider ->"))
-        assertTrue(screen.substringAfter("rows.forEach { provider ->", "").contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
+        // Provider rows render inside the grouped per-kind retained-row loop (retainedRows.forEach),
+        // not a flat state.providers.forEach; the real call passes the five ProviderRow arguments.
+        assertTrue(screen.contains("retainedRows.forEach { provider ->"))
+        assertTrue(screen.substringAfter("retainedRows.forEach { provider ->", "").contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.provider(provider.id))"))
         assertFalse(beforeRow.contains("SettingsSecondaryEffect.AutoSave("))
     }
@@ -409,7 +409,7 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("key(provider.id)"))
         assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
         assertTrue(screen.contains("it.displaySection(state.pipeline) == ProviderKind.OMNI"))
-        assertTrue(screen.contains("if (visibleProviders.isEmpty()) {"))
+        assertTrue(screen.contains("if (searchActive && visibleProviders.isEmpty()) {"))
         assertTrue(screen.contains("No providers match this search."))
         assertTrue(screen.contains("Multimodal providers process speech input directly."))
 

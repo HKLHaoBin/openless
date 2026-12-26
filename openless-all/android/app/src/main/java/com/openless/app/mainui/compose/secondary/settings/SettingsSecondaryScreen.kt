@@ -957,9 +957,17 @@ private fun DeveloperSettingsSection(
     val providerEnter = fadeIn(tween(durationMillis = providerMotionMillis))
     val providerExit = fadeOut(tween(durationMillis = providerMotionMillis))
     var retainedProviders by remember { mutableStateOf<List<ProviderUi>>(emptyList()) }
+    // Retained rows keep the previous list through the exit transition so a middle/last row
+    // removal or pipeline switch does not make later rows jump. Exited rows are dropped once
+    // they are no longer referenced by any visible section: retained order follows the visible
+    // list, and records filtered out by the active pipeline (displaySection == null) are not
+    // kept around after their exit. The AnimatedVisibility exit, stable keys, reduced-motion
+    // zero duration and the onRequestDelete/onIntent contract are unchanged.
     LaunchedEffect(visibleProviders) {
         val currentIds = visibleProviders.map { it.id }.toSet()
-        retainedProviders = visibleProviders + retainedProviders.filter { it.id !in currentIds }
+        val retainedOrder = retainedProviders.filter { it.id in currentIds }
+        val exited = retainedProviders.filter { it.id !in currentIds }
+        retainedProviders = retainedOrder + exited.filter { it.displaySection(state.pipeline) != null }
     }
     SettingsSecondarySection(
         if (chinese) "开发者" else "Developer",
@@ -1088,23 +1096,25 @@ private fun DeveloperSettingsSection(
                 }
             }
             // Captions keep configured state, visible list and pipeline explanation separate. The
-            // full provider records in `state.providers` decide whether an OMNI row is configured;
-            // `visibleProviders` only decides the search no-match branch. With the query cleared the
-            // multimodal pipeline shows either the configured-empty caption or, when an OMNI row is
-            // present, the independent direct-audio explanation.
+            // pipeline-applicable records decide emptiness: a search that only matches a kind the
+            // active pipeline excludes (ASR under MULTIMODAL, OMNI under TRADITIONAL) still leaves
+            // an empty applicable list, while the pipeline-specific direct-processing note renders
+            // independently of the no-match/empty-config state. Existing strings and localization
+            // are preserved.
+            val applicableProviders = state.providers.filter {
+                it.displaySection(state.pipeline) != null
+            }
             val multimodalRows = state.providers.filter {
                 it.displaySection(state.pipeline) == ProviderKind.OMNI
             }
-            if (searchActive) {
-                if (visibleProviders.isEmpty()) {
-                    BasicText(
-                        if (chinese) "未找到匹配的提供商" else "No providers match this search.",
-                        style = tokens.typography.footnote,
-                        modifier = Modifier.semantics {
-                            contentDescription = if (chinese) "搜索无匹配说明" else "Provider search no-match caption"
-                        },
-                    )
-                }
+            if (searchActive && visibleProviders.isEmpty()) {
+                BasicText(
+                    if (chinese) "未找到匹配的提供商" else "No providers match this search.",
+                    style = tokens.typography.footnote,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (chinese) "搜索无匹配说明" else "Provider search no-match caption"
+                    },
+                )
             } else if (state.pipeline == PipelineMode.MULTIMODAL) {
                 if (multimodalRows.isEmpty()) {
                     BasicText(
@@ -1123,6 +1133,14 @@ private fun DeveloperSettingsSection(
                         },
                     )
                 }
+            } else if (applicableProviders.isEmpty()) {
+                BasicText(
+                    if (chinese) "传统流程提供商列表为空" else "No traditional providers configured",
+                    style = tokens.typography.footnote,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (chinese) "传统流程提供商说明" else "Traditional provider caption"
+                    },
+                )
             }
         }
         // DEV boundary: auto-polish has no typed state field or switch intent in the frozen
