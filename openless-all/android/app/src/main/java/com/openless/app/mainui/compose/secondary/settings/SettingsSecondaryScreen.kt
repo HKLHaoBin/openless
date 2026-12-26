@@ -50,7 +50,7 @@ import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import com.openless.app.mainui.compose.designsystem.mochi.ActivityIndicator
+import com.openless.app.mainui.compose.designsystem.OpenLessActivityIndicator
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -267,7 +267,7 @@ private fun VoiceSettingsSection(
             enabled = enabled && !modelChecking,
             trailing = if (modelChecking) {
                 {
-                    ActivityIndicator(
+                    OpenLessActivityIndicator(
                         Modifier,
                         size = OpenLessTheme.tokens.spacing.progress,
                         color = OpenLessTheme.tokens.colors.accent,

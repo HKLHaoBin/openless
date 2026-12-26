@@ -384,7 +384,7 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(model.contains("state.voice.model.available -> \"Model ready\""))
         assertTrue(model.contains("enabled = enabled && !modelChecking"))
         assertTrue(model.contains("if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
-        assertTrue(model.contains("ActivityIndicator("))
+        assertTrue(model.contains("OpenLessActivityIndicator("))
     }
 
     @Test
