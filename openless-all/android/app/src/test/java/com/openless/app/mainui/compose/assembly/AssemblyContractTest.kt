@@ -18,10 +18,14 @@ import com.openless.app.mainui.compose.secondary.settings.*
 import com.openless.app.mainui.compose.secondary.vocabulary.*
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.vocab.VocabularyFilter
+import com.openless.app.mainui.compose.routes.settings.SettingsRouteSnapshot
+import com.openless.app.mainui.compose.routes.settings.SettingsRouteTheme
+import com.openless.app.mainui.compose.routes.settings.SettingsRowDestination
+import com.openless.app.mainui.compose.routes.settings.accountSearchRows
+import com.openless.app.mainui.compose.routes.settings.settingsRouteSearchSections
 import com.openless.app.mainui.screens.NativeVocabulary
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -696,7 +700,8 @@ class AssemblyContractTest {
         assertFalse(source("assembly/SettingsLinks").contains("OverviewShortcuts("))
         listOf("HistoryFrame(", "HistorySecondaryScreen(",
             "VocabularyRouteIntent.Add -> openWords", "VocabularyRouteIntent.Menu -> openWords",
-            "VocabularyPage(state", "SettingsLinks(openSettings)", "SecondarySettings(",
+            "VocabularyPage(state", "SettingsLinks(", "SecondarySettings(",
+            "SettingsRowDestination.Account -> openSettings(SettingsEntry.Account)",
             "keyboardState = state.keyboard,", "onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },",
             "returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },",
             "onDestination = { destination ->",
@@ -708,7 +713,7 @@ class AssemblyContractTest {
         // (`section`) as its first positional argument. A fixed SettingsEntry literal in that
         // slot would route both the home shortcut and the settings row into the wrong preview;
         // both entries feed the same openSettings(entry) -> section argument.
-        val secondaryCall = shell.substringAfter("SecondarySettings(").substringBefore(") { preferences = null }")
+        val secondaryCall = callArguments(shell, "SecondarySettings(")
         val firstArg = secondaryCall.lineSequence().firstOrNull { it.trim().isNotBlank() }?.trim()?.removeSuffix(",")
         assertEquals("section", firstArg)
         assertFalse(secondaryCall.contains("SettingsEntry.Keyboard"))
@@ -721,7 +726,9 @@ class AssemblyContractTest {
         // preview language tag by name; parse the balanced call argument block instead
         // of a newline-paren cut that can run past an indented closing paren and match
         // the following ComposeHostChrome call.
-        val settingsSectionCall = callArguments(shell, "SecondarySettings(")
+        val settingsSectionCall = secondaryCall
+        assertTrue(settingsSectionCall.contains("accountState = state.account,"))
+        assertTrue(settingsSectionCall.contains("onIntent(ComposeHostIntent.Account(it))"))
         assertTrue(settingsSectionCall.contains("section,"))
         assertTrue(settingsSectionCall.contains("{ onIntent(ComposeHostIntent.ReturnToViews) }"))
         assertTrue(settingsSectionCall.contains("close = { preferences = null }"))
@@ -798,20 +805,37 @@ class AssemblyContractTest {
         assertNotNull(day("2024-02-29"))
     }
 
+    @Test fun accountRowUsesOneSearchAndDestinationWithOrWithoutASnapshot() {
+        val snapshot = SettingsRouteSnapshot(SettingsRouteTheme.SYSTEM, 30, false, 1L)
+        assertFalse(SettingsEntry.Account in SettingsEntry.links)
+        for (chinese in listOf(false, true)) {
+            for (query in listOf(" GitHub ", "云同步", "E2EE", "migration", "本地迁移", "sign in")) {
+                val row = accountSearchRows(query, chinese).single()
+                val ready = settingsRouteSearchSections(snapshot, query, chinese = chinese)
+                assertEquals(row, ready.account.single())
+                assertTrue(ready.hasVisibleSections)
+                assertEquals(SettingsRowDestination.Account, row.destination)
+                assertEquals(SettingsEntry.Account, settingsEntryForRowDestination(row.destination))
+                assertEquals(settingsEntryTitle(SettingsEntry.Account, if (chinese) "zh" else "en"), row.displayTitle(chinese))
+            }
+            assertTrue(accountSearchRows("keyboard", chinese).isEmpty())
+        }
+    }
+
     @Test fun settingsEntryLabelsFollowUiLocaleWhileShortcutDestinationsStayBound() {
-        val zh = Locale("zh", "CN")
-        val en = Locale("en", "US")
+        val zhTag = "zh-CN"
+        val enTag = "en-US"
         SettingsEntry.entries.forEach { entry ->
-            assertEquals(entry.zhTitle, SettingsEntry.titleFor(entry, zh))
-            assertEquals(entry.enTitle, SettingsEntry.titleFor(entry, en))
+            assertEquals(entry.zhTitle, SettingsEntry.titleFor(entry, zhTag))
+            assertEquals(entry.enTitle, SettingsEntry.titleFor(entry, enTag))
             // The English label must not leak into the Chinese row and vice versa.
-            assertNotEquals(entry.enTitle, SettingsEntry.titleFor(entry, zh))
-            assertNotEquals(entry.zhTitle, SettingsEntry.titleFor(entry, en))
+            assertNotEquals(entry.enTitle, SettingsEntry.titleFor(entry, zhTag))
+            assertNotEquals(entry.zhTitle, SettingsEntry.titleFor(entry, enTag))
             // The locator is stable across locales: the seed query used for section matching
             // must not be the localized title, which would drop the target group under en.
             assertEquals(entry.locator, SettingsEntry.locatorFor(entry))
-            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, zh))
-            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, en))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, zhTag))
+            assertNotEquals(entry.locator, SettingsEntry.titleFor(entry, enTag))
         }
         // Destination binding is locale-independent: the same shortcut resolves to the same entry.
         assertEquals(SettingsEntry.Voice, settingsEntryForShortcut(OverviewShortcutDestination.SpeechMethod))
@@ -819,15 +843,9 @@ class AssemblyContractTest {
         assertEquals(SettingsEntry.Typing, settingsEntryForShortcut(OverviewShortcutDestination.TypingPrefs))
         assertEquals(SettingsEntry.Installation, settingsEntryForShortcut(OverviewShortcutDestination.Installation))
 
-        val previousDefault = Locale.getDefault()
-        try {
-            Locale.setDefault(en)
-            assertEquals("History", settingsHistoryTitle())
-            Locale.setDefault(zh)
-            assertEquals("历史记录", settingsHistoryTitle())
-        } finally {
-            Locale.setDefault(previousDefault)
-        }
+        // History title follows the selected interface tag, not the device Locale default.
+        assertEquals("History", settingsHistoryTitle(enTag))
+        assertEquals("历史记录", settingsHistoryTitle(zhTag))
     }
 
     private fun callArguments(source: String, marker: String): String {

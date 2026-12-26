@@ -372,6 +372,13 @@ private fun ComposeMochiShellContent(
                             section,
                             keyboardState = state.keyboard,
                             onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
+                            accountState = state.account,
+                            accountActive = settings && state.bridge.lifecycle == LifecycleState.STARTED,
+                            onAccountIntent = {
+                                if (preferencesState === latestPreferences && preferences == SettingsEntry.Account) {
+                                    onIntent(ComposeHostIntent.Account(it))
+                                }
+                            },
                             returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
                             close = { preferences = null },
                             languageTag = appearancePreview.value.languageTag,
@@ -472,6 +479,7 @@ private fun PrimaryContent(
                             SettingsRowDestination.Keyboard -> openSettings(SettingsEntry.Installation)
                             SettingsRowDestination.Voice -> openSettings(SettingsEntry.Voice)
                             SettingsRowDestination.Typing -> openSettings(SettingsEntry.Typing)
+                            SettingsRowDestination.Account -> openSettings(SettingsEntry.Account)
                             in aboutDestinations -> openAbout(destination)
                             else -> Unit // Appearance and retention controls edit in place.
                         }

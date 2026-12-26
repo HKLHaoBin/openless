@@ -32,6 +32,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessLargeTitlePage
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessNavigationRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSeedSwatch
@@ -42,7 +43,6 @@ import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.designsystem.openlessLanguageAvailable
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
-import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -120,6 +120,21 @@ private fun SettingsRouteContent(
     val tokens = OpenLessTheme.tokens
     val chinese = openlessIsChinese(preview.languageTag)
     val copy = settingsRouteCopy(chinese)
+    // The local migration Activity does not depend on a settings snapshot. Keep the
+    // same filtered row mounted through loading, read failure and recovery.
+    accountSearchRows(state.query, chinese).singleOrNull()?.let { row ->
+        OpenLessListSection(header = null, modifier = Modifier.testTag(SettingsRouteSemantics.section(row.id))) {
+            OpenLessListActionRow(
+                title = row.displayTitle(chinese),
+                subtitle = if (chinese) "本地迁移" else "Local migration",
+                rowId = row.id,
+                modifier = Modifier.testTag(SettingsRouteSemantics.row(row.id)),
+                enabled = onDestination != null,
+                chevron = onDestination != null,
+                onClick = onDestination?.let { open -> { open(row.destination) } },
+            )
+        }
+    }
     when (val load = state.load) {
         SettingsRouteLoad.Loading -> BasicText(
             text = copy.loadingSettings,
@@ -323,6 +338,7 @@ private fun SettingsRouteTheme.themeLabel(chinese: Boolean): String = when (this
 
 private fun settingsDestinationLabel(destination: SettingsRowDestination, chinese: Boolean): String = when (destination) {
     SettingsRowDestination.Keyboard -> if (chinese) "键盘" else "Keyboard"
+    SettingsRowDestination.Installation -> if (chinese) "添加键盘" else "Add keyboard"
     SettingsRowDestination.Voice -> if (chinese) "语音" else "Voice"
     SettingsRowDestination.Typing -> if (chinese) "打字" else "Typing"
     SettingsRowDestination.Appearance -> if (chinese) "外观" else "Appearance"
@@ -332,6 +348,7 @@ private fun settingsDestinationLabel(destination: SettingsRowDestination, chines
     SettingsRowDestination.ReleaseNotes -> if (chinese) "版本说明" else "Release notes"
     SettingsRowDestination.Privacy -> if (chinese) "隐私" else "Privacy"
     SettingsRowDestination.Licenses -> if (chinese) "开源许可" else "Licenses"
+    SettingsRowDestination.Account -> if (chinese) SettingsEntry.Account.zhTitle else SettingsEntry.Account.enTitle
 }
 
 private fun accentDisplayLabel(option: OpenLessAccentOption, chinese: Boolean): String =
@@ -795,7 +812,7 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
-                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+                val zh = chinese
                 rows.forEachIndexed { index, row ->
                     // Localized row title + accessible name (no English locator suffix);
                     // rows the host cannot open keep no Button role and no click.

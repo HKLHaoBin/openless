@@ -19,6 +19,11 @@ import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryRestoration
 import com.openless.app.mainui.compose.history.HistoryStateHolder
 import com.openless.app.mainui.compose.history.HistoryUiState
+import com.openless.app.mainui.compose.account.AccountPageState
+import com.openless.app.mainui.compose.account.AccountSettingsIntent
+import com.openless.app.mainui.compose.account.AccountCapabilityPort
+import com.openless.app.mainui.compose.account.AndroidAccountCapabilityPort
+import com.openless.app.mainui.compose.account.handleAccountIntent
 import com.openless.app.mainui.compose.keyboard.AndroidKeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardCapabilityPort
 import com.openless.app.mainui.compose.keyboard.KeyboardSettingsEffect
@@ -31,6 +36,7 @@ import com.openless.app.mainui.compose.secondary.history.QUERY_CODE_POINT_LIMIT
 import com.openless.app.mainui.compose.navigation.FabRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationIntent
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
+import com.openless.app.mainui.compose.navigation.PrimaryRouteId
 import com.openless.app.mainui.compose.navigation.toFabRouteOrNull
 import com.openless.app.mainui.compose.overview.OverviewIntent
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteEffect
@@ -73,6 +79,7 @@ sealed interface ComposeHostIntent {
     data class HistoryRecordOpened(val recordId: String) : ComposeHostIntent
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
     data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
+    data class Account(val value: AccountSettingsIntent) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -148,6 +155,7 @@ data class ComposeHostState(
     val style: StyleRouteState = StyleRouteState.initial(),
     val settings: SettingsRouteState = SettingsRouteState.initial(),
     val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
+    val account: AccountPageState = AccountPageState(),
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -236,6 +244,7 @@ class ComposeMainHost(
         effectSink = { effect -> onHistoryEffect(ComposeHostHistoryEffect.History(effect)) },
     )
     private val keyboardPort: KeyboardCapabilityPort = keyboardPortOverride ?: AndroidKeyboardCapabilityPort(context.applicationContext)
+    private val accountPort: AccountCapabilityPort = AndroidAccountCapabilityPort(context.applicationContext)
     private val restorationLedger = ComposeHostRestorationLedger(
         initial = normalizedInitialRestoration,
         initialHistory = initialHistoryRestoration,
@@ -318,6 +327,7 @@ class ComposeMainHost(
      */
     fun onReturnToForeground() {
         if (closed) return
+        releaseMigrationLaunch()
         if (pendingPortalReturn) {
             pendingPortalReturn = false
             portalReturnFocusHandled = false
@@ -339,10 +349,17 @@ class ComposeMainHost(
      * focus-only wake must not repeat the resume-time requery.
      */
     fun onWindowFocusReturned() {
+        releaseMigrationLaunch()
         if (closed || !pendingPortalReturn) return
         pendingPortalReturn = false
         portalReturnFocusHandled = true
         dispatch(ComposeHostIntent.Keyboard(KeyboardSettingsIntent.SystemSettingsReturned))
+    }
+
+    private fun releaseMigrationLaunch() {
+        if (!started || closed || !state.account.openingMigration) return
+        val returned = accountPort.handleAccountIntent(state.account, AccountSettingsIntent.MigrationReturned)
+        stateHolder.value = stateHolder.value.copy(account = returned)
     }
 
     fun onStop() {
@@ -599,6 +616,12 @@ class ComposeMainHost(
                     }
                     null -> Unit
                 }
+            }
+            is ComposeHostIntent.Account -> {
+                if (!started || state.primaryNavigation.route.id != PrimaryRouteId.SETTINGS ||
+                    state.historySecondary != null || state.primaryNavigation.fabMenuOpen) return
+                val next = accountPort.handleAccountIntent(state.account, intent.value)
+                stateHolder.value = stateHolder.value.copy(account = next)
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(
