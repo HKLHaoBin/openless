@@ -389,7 +389,7 @@ class SettingsSecondaryStaticContractTest {
         // Stale failure feedback must be suppressed while checking: the row subtitle is null under
         // the busy flag, and the reducer clears the prior message when the check starts.
         assertTrue(model.contains("val modelSubtitle = if (modelChecking) null else state.voice.model.message"))
-        assertTrue(model.contains("subtitle = modelSubtitle"))
+        assertTrue(screen.contains("subtitle = modelSubtitle"))
         assertTrue(models.contains("state.voice.model.copy(checking = true, message = null)"))
     }
 
