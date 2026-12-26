@@ -1,7 +1,7 @@
 package com.openless.app.mainui.compose.account
 
 import androidx.compose.runtime.Immutable
-import java.util.Locale
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 
 /**
  * #71 Account, sync and migration presentation state.
@@ -52,6 +52,10 @@ data class AccountPageState(
     val migration: MigrationAvailability = MigrationAvailability.NativeSurface,
     /** Non-null when an account or sync action was requested but no backend seam can fulfill it. */
     val blockedMessage: String? = null,
+    /** The blocked action that a Retry intent should replay; null when the last record was a plain refresh. */
+    val failedAction: AccountSettingsIntent? = null,
+    /** Current Compose interface preview tag; device Locale must not determine this page's copy. */
+    val interfaceLanguageTag: String? = null,
 ) {
     val authLabel: String
         get() = when (auth) {
@@ -72,7 +76,7 @@ data class AccountPageState(
         }
 
     private fun stateText(zh: String, en: String): String =
-        if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en
+        if (openlessIsChinese(interfaceLanguageTag)) zh else en
 
     companion object {
         internal val INITIAL = AccountPageState()
@@ -147,27 +151,35 @@ fun reduceAccountSettings(
     AccountSettingsIntent.Refresh -> AccountSettingsReduction(state, AccountSettingsEffect.QueryState)
 
     AccountSettingsIntent.SignIn -> AccountSettingsReduction(
-        state.copy(blockedMessage = null),
+        state.copy(blockedMessage = null, failedAction = null),
         AccountSettingsEffect.SignInUnavailable,
     )
 
     AccountSettingsIntent.SyncNow -> AccountSettingsReduction(
-        state.copy(blockedMessage = null),
+        state.copy(blockedMessage = null, failedAction = null),
         AccountSettingsEffect.SyncUnavailable,
     )
 
     AccountSettingsIntent.OpenMigration -> AccountSettingsReduction(
-        state.copy(blockedMessage = null),
+        state.copy(blockedMessage = null, failedAction = null),
         AccountSettingsEffect.OpenNativeMigration,
     )
 
-    AccountSettingsIntent.Retry -> AccountSettingsReduction(
-        state,
-        AccountSettingsEffect.QueryState,
-    )
+    AccountSettingsIntent.Retry -> {
+        val effect = when (state.failedAction) {
+            AccountSettingsIntent.SignIn -> AccountSettingsEffect.SignInUnavailable
+            AccountSettingsIntent.SyncNow -> AccountSettingsEffect.SyncUnavailable
+            AccountSettingsIntent.OpenMigration -> AccountSettingsEffect.OpenNativeMigration
+            else -> AccountSettingsEffect.QueryState
+        }
+        AccountSettingsReduction(state, effect)
+    }
 
     is AccountSettingsIntent.Blocked -> AccountSettingsReduction(
-        state.copy(blockedMessage = intent.message),
+        state.copy(
+            blockedMessage = intent.message,
+            failedAction = intent.failedAction,
+        ),
         null,
     )
 }
@@ -181,5 +193,4 @@ fun AccountPageState.applyRecords(
     auth = auth,
     sync = sync,
     migration = migration,
-    blockedMessage = null,
 )
