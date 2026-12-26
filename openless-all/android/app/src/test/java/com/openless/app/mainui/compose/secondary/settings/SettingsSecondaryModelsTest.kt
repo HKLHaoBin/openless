@@ -1,5 +1,8 @@
 package com.openless.app.mainui.compose.secondary.settings
 
+import com.openless.app.mainui.compose.assembly.PreviewStatus
+import com.openless.app.mainui.compose.assembly.SettingsSession
+import com.openless.app.mainui.compose.assembly.SettingsSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -776,6 +779,75 @@ class SettingsSecondaryModelsTest {
         expectedRowHeight.forEach { percent, height ->
             assertEquals(height, KeyboardHeight.previewRowHeightDp(percent))
         }
+    }
+
+    @Test
+    fun engineRowsFollowOnlyTheAcceptedSelectionAcrossSwitchesAndRestore() {
+        fun assertSelection(voice: VoiceSettingsState, expected: VoiceEngine) {
+            val rows = voice.engineRows
+            assertEquals(VoiceEngine.entries, rows.map { it.engine })
+            assertEquals(listOf(expected), rows.filter { it.isSelected }.map { it.engine })
+        }
+        val session = SettingsSession(0, 0, SettingsSurface.Sections)
+        fun send(intent: SettingsSecondaryIntent) = session.dispatch(intent) { error("Unexpected permission request") }
+        assertSelection(session.state.voice, VoiceEngine.SYSTEM)
+        for (target in listOf(VoiceEngine.DICTUS, VoiceEngine.WHISPER, VoiceEngine.SYSTEM)) {
+            val before = session.state
+            val select = SettingsSecondaryIntent.SelectVoiceEngine(target)
+            send(SettingsSecondaryIntent.OpenCaptureMethodPortal)
+            send(select)
+            assertSelection(session.state.voice, before.voice.engine)
+            send(SettingsSecondaryIntent.CloseOverlay)
+            send(select)
+            assertSelection(session.state.voice, target)
+            assertSelection(restoreSettingsSecondary(session.state.persisted()).voice, target)
+            assertEquals(SettingsSecondaryReduction(session.state), reduceSettingsSecondary(session.state, select))
+            assertEquals(PreviewStatus.Preview, session.status)
+            assertNull(session.state.toast)
+        }
+    }
+
+    @Test
+    fun captureOnlyCommitsAnOpenChoiceOnceAndNeverRequestsAudio() {
+        val initial = SettingsSecondaryUiState()
+        assertEquals(3, CaptureMethod.entries.size)
+        for (method in CaptureMethod.entries) {
+            val select = SettingsSecondaryIntent.SelectCaptureMethod(method)
+            val open = reduceSettingsSecondary(initial, SettingsSecondaryIntent.OpenCaptureMethodPortal)
+            assertNull(open.effect)
+            val cancelled = reduceSettingsSecondary(open.state, SettingsSecondaryIntent.CloseOverlay)
+            assertEquals(SettingsSecondaryReduction(initial), reduceSettingsSecondary(cancelled.state, select))
+            val result = reduceSettingsSecondary(open.state, select)
+            assertEquals(SettingsSecondaryOverlay.None, result.state.overlay)
+            assertEquals(method, result.state.voice.captureMethod)
+            if (method == initial.voice.captureMethod) assertNull(result.effect)
+            else assertEquals(SettingsSecondaryEffect.AutoSave(result.state.persisted()), result.effect)
+            assertNull(result.state.toast)
+            assertEquals(SettingsSecondaryReduction(result.state), reduceSettingsSecondary(result.state, select))
+        }
+    }
+
+    @Test
+    fun busyCheckRejectsDuplicatesAndThePreviewHostNeverConfirmsAModelOrSave() {
+        val checking = reduceSettingsSecondary(SettingsSecondaryUiState(), SettingsSecondaryIntent.CheckVoiceModel).state
+        assertEquals(SettingsSecondaryReduction(checking), reduceSettingsSecondary(checking, SettingsSecondaryIntent.CheckVoiceModel))
+        val session = SettingsSession(0, 0, SettingsSurface.Sections)
+        var requests = 0
+        fun send(intent: SettingsSecondaryIntent) = session.dispatch(intent) { requests++ }
+        repeat(2) {
+            send(SettingsSecondaryIntent.CheckVoiceModel)
+            assertEquals(PreviewStatus.ModelUnavailable, session.status)
+            assertTrue(session.state.voice.model.retryableFailure)
+            assertFalse(session.state.voice.model.available)
+            assertNull(session.state.toast)
+        }
+        send(SettingsSecondaryIntent.OpenCaptureMethodPortal)
+        send(SettingsSecondaryIntent.RequestMicrophonePermission)
+        send(SettingsSecondaryIntent.SelectCaptureMethod(CaptureMethod.AUTOMATIC))
+        assertEquals(0, requests)
+        assertNull(session.state.toast)
+        send(SettingsSecondaryIntent.RequestMicrophonePermission)
+        assertEquals(1, requests)
     }
 
     @Test

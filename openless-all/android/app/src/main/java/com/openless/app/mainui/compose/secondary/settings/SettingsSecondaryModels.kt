@@ -63,7 +63,14 @@ data class VoiceSettingsState(
     val engine: VoiceEngine = VoiceEngine.SYSTEM,
     val model: VoiceModelStatus = VoiceModelStatus(),
     val captureMethod: CaptureMethod = CaptureMethod.HOLD_TO_SPEAK,
-)
+) {
+    // One projection for the visible check and the row's selection semantics. A tap is
+    // only an intent: it must not move the check independently of the host's state.
+    internal val engineRows: List<VoiceEngineRow>
+        get() = VoiceEngine.entries.map { VoiceEngineRow(it, it == engine) }
+}
+
+internal data class VoiceEngineRow(val engine: VoiceEngine, val isSelected: Boolean)
 
 internal const val VOICE_BUTTON_POSITION_LABEL = "Voice button position"
 internal const val VOICE_BUTTON_POSITION_LABEL_ZH = "语音按键位置"
@@ -183,18 +190,6 @@ internal fun CaptureMethod.localizedLabel(chinese: Boolean): String = if (chines
     CaptureMethod.HOLD_TO_SPEAK -> "按住说话"
     CaptureMethod.TAP_TO_TOGGLE -> "点按切换"
     CaptureMethod.AUTOMATIC -> "自动"
-} else label
-
-internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
-    DictusVoiceButtonPosition.LEFT -> "左"
-    DictusVoiceButtonPosition.RIGHT -> "右"
-} else label
-
-internal fun DictusSnapLevel.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
-    DictusSnapLevel.LOW -> "低"
-    DictusSnapLevel.MEDIUM_LOW -> "中"
-    DictusSnapLevel.MEDIUM_HIGH -> "高"
-    DictusSnapLevel.HIGH -> "最高"
 } else label
 
 internal fun PipelineMode.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
@@ -920,19 +915,19 @@ private fun reduceAdmittedIntent(
     intent: SettingsSecondaryIntent,
 ): SettingsSecondaryReduction = when (intent) {
     is SettingsSecondaryIntent.SelectVoiceEngine -> {
-        val engineChanged = state.voice.engine != intent.engine
-        val current = if (engineChanged && state.modelToast) state.copy(toast = null) else state
-        state.changeAndSave(
-            current.copy(
-                voice = state.voice.copy(
-                    engine = intent.engine,
-                    model = if (engineChanged) VoiceModelStatus() else state.voice.model,
+        if (state.voice.engine == intent.engine) {
+            SettingsSecondaryReduction(state)
+        } else {
+            val current = if (state.modelToast) state.copy(toast = null) else state
+            state.changeAndSave(
+                current.copy(
+                    voice = state.voice.copy(engine = intent.engine, model = VoiceModelStatus()),
+                    pendingModelCheckRequestId = null,
+                    pendingModelCheckEngine = null,
+                    pendingModelCheckDeleteGeneration = null,
                 ),
-                pendingModelCheckRequestId = if (engineChanged) null else state.pendingModelCheckRequestId,
-                pendingModelCheckEngine = if (engineChanged) null else state.pendingModelCheckEngine,
-                pendingModelCheckDeleteGeneration = if (engineChanged) null else state.pendingModelCheckDeleteGeneration,
-            ),
-        )
+            )
+        }
     }
     SettingsSecondaryIntent.CheckVoiceModel -> {
         if (state.voice.model.checking) {
@@ -966,12 +961,17 @@ private fun reduceAdmittedIntent(
     SettingsSecondaryIntent.OpenCaptureMethodPortal -> SettingsSecondaryReduction(
         state.copy(overlay = SettingsSecondaryOverlay.CaptureMethodPortal),
     )
-    is SettingsSecondaryIntent.SelectCaptureMethod -> state.changeAndSave(
-        state.copy(
-            voice = state.voice.copy(captureMethod = intent.method),
-            overlay = SettingsSecondaryOverlay.None,
-        ),
-    )
+    is SettingsSecondaryIntent.SelectCaptureMethod -> when {
+        state.overlay != SettingsSecondaryOverlay.CaptureMethodPortal -> SettingsSecondaryReduction(state)
+        state.voice.captureMethod == intent.method ->
+            SettingsSecondaryReduction(state.copy(overlay = SettingsSecondaryOverlay.None))
+        else -> state.changeAndSave(
+            state.copy(
+                voice = state.voice.copy(captureMethod = intent.method),
+                overlay = SettingsSecondaryOverlay.None,
+            ),
+        )
+    }
 
     is SettingsSecondaryIntent.SetKeyboardHeight -> state.changeAndSave(
         state.copy(keyboard = state.keyboard.copy(heightPercent = KeyboardHeight.clamp(intent.percent))),
