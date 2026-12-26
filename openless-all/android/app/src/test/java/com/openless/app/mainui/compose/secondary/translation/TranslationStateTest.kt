@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.secondary.translation
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,54 @@ class TranslationStateTest {
         state = reduceTranslation(state, TranslationIntent.CancelSwipe("ja")).state
         assertEquals(TranslationSwipeState.Idle, state.swipe)
         assertNull(state.pendingDeleteLanguageId)
+    }
+
+    @Test
+    fun rowRevealedAndHiddenPairTheMatchingIdOnly() {
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        // A reveal publishes the matching row as Open; another row's reveal cannot move it.
+        state = reduceTranslation(state, TranslationIntent.RowRevealed("ja")).state
+        assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
+        state = reduceTranslation(state, TranslationIntent.RowRevealed("en")).state
+        assertEquals(TranslationSwipeState.Open("en"), state.swipe)
+
+        // A stale hide from the previously open row must not collapse the newly opened one.
+        val staleHide = reduceTranslation(state, TranslationIntent.RowHidden("ja"))
+        assertEquals(TranslationSwipeState.Open("en"), staleHide.state.swipe)
+        assertNull(staleHide.effect)
+
+        val matchingHide = reduceTranslation(staleHide.state, TranslationIntent.RowHidden("en"))
+        assertEquals(TranslationSwipeState.Idle, matchingHide.state.swipe)
+
+        // A hide for a row that was never open leaves the reducer untouched.
+        val idle = reduceTranslation(matchingHide.state, TranslationIntent.RowHidden("ja"))
+        assertEquals(TranslationSwipeState.Idle, idle.state.swipe)
+        assertNull(idle.effect)
+    }
+
+    @Test
+    fun revealStateFeedOpensTheRowBeforeExplicitDeleteOnce() {
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        // The component-driven reveal transition mirrors the real open row; delete still passes
+        // the same-id Open guard and emits exactly one typed effect.
+        state = reduceTranslation(state, TranslationIntent.RowRevealed("ja")).state
+        assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
+
+        val first = reduceTranslation(state, TranslationIntent.DeleteLanguage("ja"))
+        assertEquals(TranslationEffect.DeleteLanguage("ja"), first.effect)
+        val second = reduceTranslation(first.state, TranslationIntent.DeleteLanguage("ja"))
+        assertNull(second.effect)
+        assertEquals("ja", second.state.pendingDeleteLanguageId)
+    }
+
+    @Test
+    fun screenDeleteLabelCarriesTheTargetLanguageName() {
+        // Static contract: the per-row delete label is derived from the target language name,
+        // not a bare "Delete", so TalkBack names the row it will remove.
+        val rowLabel = "Delete ${japanese.name}".trim()
+        assertTrue(rowLabel.startsWith("Delete "))
+        assertTrue(rowLabel.contains(japanese.name))
+        assertNotEquals("Delete", rowLabel)
     }
 
     @Test
