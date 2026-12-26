@@ -382,7 +382,13 @@ class HistorySecondaryContractTest {
         val preGroups = groupHistoryRecords(listOf(record), beforeMidnight)
         val preRows = historyRows(preGroups)
         assertEquals(HistoryRow.GroupHeader::class, preRows.first()::class)
-        val preAnchor = captureHistoryAnchor(preRows, 1, 42)
+        // Capture the anchor from the record row; a header at index 0 does not clear an
+        // existing retained anchor.
+        val retained = HistoryScrollAnchor(recordId = "kept", offset = 42)
+        val headerOnlyCapture = captureHistoryAnchor(preRows, 0, 42, retained)
+        assertEquals("kept", headerOnlyCapture?.recordId)
+        assertEquals(42, headerOnlyCapture?.offset)
+        val preAnchor = captureHistoryAnchor(preRows, 1, 42, retained)
         assertEquals("kept", preAnchor?.recordId)
         assertEquals(42, preAnchor?.offset)
 
@@ -393,6 +399,11 @@ class HistorySecondaryContractTest {
         val postIndex = anchorRecordRowIndex(postRows, "kept")
         assertNotNull(postIndex)
         assertEquals(HistoryRow.Record::class, postRows[postIndex!!]::class)
+        // Re-capture against the restored record row in the rebuilt list; record id and offset
+        // both survive the cross-day re-bucket, not merely the record's presence.
+        val postAnchor = recaptureHistoryAnchor(postRows, postIndex, preAnchor!!)
+        assertEquals("kept", postAnchor?.recordId)
+        assertEquals(42, postAnchor?.offset)
         // The retained record still appears among the visible records after re-bucketing.
         assertNotNull(retainedAnchorRecord(postGroups.single().records, preAnchor))
     }
@@ -412,10 +423,13 @@ class HistorySecondaryContractTest {
         assertEquals(2, anchorRecordRowIndex(rows, "kept"))
         assertNotNull(retainedAnchorRecord(records, anchor))
 
-        // Filtering drops the record above the retained record; the retained record itself still
-        // resolves against the filtered visible slice.
+        // Filtering drops the record above the retained record; the retained record id and its
+        // relative offset both survive against the filtered visible slice, not just presence.
         val filteredAbove = listOf(fakeRecord("kept", createdAt = "2026-12-26T09:00:00"))
-        assertNotNull(retainedAnchorRecord(filteredAbove, anchor))
+        val retainedAbove = retainedAnchorRecord(filteredAbove, anchor)
+        assertNotNull(retainedAbove)
+        assertEquals("kept", retainedAbove?.id)
+        assertEquals(12, anchor.offset)
 
         // Filtering that removes the retained record itself leaves no retained record, so the
         // anchor must fall back to the top instead of reusing a stale offset against a new batch.
@@ -443,6 +457,44 @@ class HistorySecondaryContractTest {
         val current = LocalDate.parse("2026-12-26")
         // On resume the stored date is corrected to the current zone-derived date immediately.
         assertEquals(current, correctedToday(stored, current, resumed = true))
+    }
+
+    @Test
+    fun nextMidnightIsRecomputedOnZoneChangeEvenWhenLocalDateIsUnchanged() {
+        // UTC -> Asia/Shanghai: the local date may stay the same across the switch, yet the next
+        // midnight must be scheduled in the new zone rather than the old zone's frozen instant.
+        val utc = java.time.ZoneId.of("UTC")
+        val shanghai = java.time.ZoneId.of("Asia/Shanghai")
+        val date = LocalDate.parse("2026-12-26")
+
+        val midnightUtc = nextMidnightInstant(date, utc)
+        val midnightShanghai = nextMidnightInstant(date, shanghai)
+        // Shanghai midnight (UTC+8) occurs 8 hours later than UTC midnight on the same date.
+        val diffMillis = midnightShanghai.toEpochMilli() - midnightUtc.toEpochMilli()
+        assertEquals(8L * 60L * 60L * 1000L, diffMillis)
+        // The helper resolves the supplied zone on each call, so switching zones changes the
+        // scheduled instant even when `date` itself is identical.
+        assertNotEquals(midnightUtc, midnightShanghai)
+    }
+
+    @Test
+    fun selectionBarActionsAreLocalizedForChineseAndEnglishSemantics() {
+        val zh = historyMenuCopy(chinese = true)
+        val en = historyMenuCopy(chinese = false)
+
+        assertEquals("全选", zh.selectAll)
+        assertEquals("复制", zh.copyAction)
+        assertEquals("删除", zh.deleteAction)
+        assertEquals("完成", zh.doneAction)
+        assertEquals("Select all", en.selectAll)
+        assertEquals("Copy", en.copyAction)
+        assertEquals("Delete", en.deleteAction)
+        assertEquals("Done", en.doneAction)
+        // Chinese action labels must not keep the English baseline strings.
+        assertNotEquals("Select all", zh.selectAll)
+        assertNotEquals("Copy", zh.copyAction)
+        assertNotEquals("Delete", zh.deleteAction)
+        assertNotEquals("Done", zh.doneAction)
     }
 
     private fun fakeRecord(
