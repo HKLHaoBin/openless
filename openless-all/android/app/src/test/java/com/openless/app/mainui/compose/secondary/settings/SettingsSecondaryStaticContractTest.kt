@@ -578,7 +578,7 @@ class SettingsSecondaryStaticContractTest {
         // Each engine choice uses the authorized list row; the committed row shows its trailing
         // checkmark, and the check alpha fades in place through the DS motion value.
         assertTrue(enginesBlock.contains("engines.forEachIndexed { index, engine ->"))
-        assertTrue(enginesBlock.contains("val selected = index == engineAcceptedIndex.value"))
+        assertTrue(enginesBlock.contains("val engineSelected = index == engineAcceptedIndex.value"))
         assertTrue(enginesBlock.contains("OpenLessListRow("))
         assertTrue(enginesBlock.contains("OpenLessSelectionCheckbox("))
         assertTrue(enginesBlock.contains("graphicsLayer { alpha = checkAlpha }"))
@@ -588,7 +588,11 @@ class SettingsSecondaryStaticContractTest {
         // only a different engine dispatches SelectVoiceEngine once.
         assertTrue(enginesBlock.contains("if (index == engineAcceptedIndex.value) return@OpenLessListRow"))
         assertTrue(enginesBlock.contains("onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine))"))
-        assertTrue(enginesBlock.contains("semantics { selected = selected }"))
+        // The semantics selected property receives the renamed local; the local must not shadow
+        // the property name. Exactly one row carries the committed selected state at a time.
+        assertTrue(enginesBlock.contains("semantics { selected = engineSelected }"))
+        assertTrue(enginesBlock.contains("checked = engineSelected"))
+        assertEquals(1, enginesBlock.count("semantics { selected = engineSelected }"))
     }
 
     @Test

@@ -244,9 +244,9 @@ private fun VoiceSettingsSection(
             // instantly. Typed selection and single dispatch stay behind the existing intent contract.
             val engineReducedMotion = tokens.motion.reduced
             engines.forEachIndexed { index, engine ->
-                val selected = index == engineAcceptedIndex.value
+                val engineSelected = index == engineAcceptedIndex.value
                 val checkAlpha by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
+                    targetValue = if (engineSelected) 1f else 0f,
                     animationSpec = tween(
                         durationMillis = if (engineReducedMotion) 0 else tokens.motion.controlMillis,
                         easing = CubicBezierEasing(.32f, .72f, 0f, 1f),
@@ -257,13 +257,13 @@ private fun VoiceSettingsSection(
                     title = engine.localizedLabel(chinese),
                     modifier = Modifier.fillMaxWidth().testTag(
                         SettingsSecondarySemantics.ENGINE,
-                    ).semantics { selected = selected },
+                    ).semantics { selected = engineSelected },
                     subtitle = null,
                     enabled = enabled,
                     trailing = {
                         if (checkAlpha > 0f) {
                             OpenLessSelectionCheckbox(
-                                checked = selected,
+                                checked = engineSelected,
                                 enabled = enabled,
                                 modifier = Modifier.graphicsLayer { alpha = checkAlpha },
                             )
