@@ -35,6 +35,52 @@ private val groupOrder = listOf(
 )
 
 /**
+ * Flat render row for the secondary history list. A row is either a section header (carrying a
+ * date group) or one retained record. The row model is shared by the Compose screen and the
+ * source-level contract tests so anchor resolution and key domains stay defined in one place.
+ */
+internal sealed interface HistoryRow {
+    data class GroupHeader(val group: HistoryGroup) : HistoryRow
+    data class Record(val group: HistoryGroup, val record: HistoryRecordUi) : HistoryRow
+}
+
+internal fun historyRows(groups: List<HistoryGroup>): List<HistoryRow> = groups.flatMap { group ->
+    listOf(HistoryRow.GroupHeader(group)) + group.records.map { record ->
+        HistoryRow.Record(group, record)
+    }
+}
+
+/**
+ * LazyColumn row keys live in two disjoint domains: section/header keys are prefixed `section:`
+ * and record keys are prefixed `record:`. Keeping the title/section key out of the record-key
+ * domain means a header can never be mistaken for a retained record anchor, and two buckets can
+ * never collide on an identifier that also names a record.
+ */
+internal fun sectionRowKey(bucket: HistoryGroupBucket): String = "section:${bucket.stableId}"
+
+internal fun recordRowKey(record: HistoryRecordUi): String = "record:${record.id}"
+
+/**
+ * Index of the row carrying the retained record anchor, or null when that record id is no longer
+ * present in the visible rows. Only [HistoryRow.Record] rows can report an anchor; a header row
+ * is never returned as a record anchor even when its section key matches.
+ */
+internal fun anchorRecordRowIndex(rows: List<HistoryRow>, recordId: String): Int? {
+    val index = rows.indexOfFirst { row ->
+        row is HistoryRow.Record && row.record.id == recordId
+    }
+    return if (index >= 0) index else null
+}
+
+/**
+ * Sleep cross-day date recovery. The retained stored date is corrected to `now` immediately when
+ * the screen resumes (foreground) or whenever the wall clock has already advanced past the
+ * stored date; the pending midnight delay loop alone is not the only correction path.
+ */
+internal fun correctedToday(stored: LocalDate, now: LocalDate, resumed: Boolean): LocalDate =
+    if (resumed || now != stored) now else stored
+
+/**
  * Buckets already visible records (query filtering happens upstream) into Today / Yesterday /
  * Earlier. A record whose `createdAt` cannot be parsed as an ISO date falls back to Earlier
  * instead of being dropped; the fallback keeps an unparseable wire value visible rather than
