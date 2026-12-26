@@ -603,7 +603,7 @@ class AssemblyContractTest {
             "returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },",
             "onDestination = { destination ->",
             "SettingsRowDestination.Keyboard -> openSettings(SettingsEntry.Installation)",
-            "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage()")
+            "FabPortal(", "FabRoute.MARKET -> MarketPage()", "FabRoute.TRANSLATION -> TranslationPage(languageTag = appearancePreview.value.languageTag)")
             .forEach { assertTrue(it, shell.contains(it)) }
 
         // Review 6470236728 item 5: SecondarySettings receives the actual selected destination
