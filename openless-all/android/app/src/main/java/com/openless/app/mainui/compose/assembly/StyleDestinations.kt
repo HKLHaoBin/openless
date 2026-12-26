@@ -15,6 +15,8 @@ internal fun marketStep(state: StyleMarketState, intent: StyleMarketIntent): Sty
     val step = reduceStyleMarket(state, intent)
     val reply = when (val effect = step.effect) {
         null -> return step.state
+        // The native market load seam is still unconnected. Keep this fail-closed failure
+        // instead of synthesizing a Ready catalog or a Loading control that has no service.
         is StyleMarketEffect.Load -> StyleMarketIntent.LoadFailed(
             effect.generation, "Market catalog unavailable. Installed styles are in My styles.",
         )

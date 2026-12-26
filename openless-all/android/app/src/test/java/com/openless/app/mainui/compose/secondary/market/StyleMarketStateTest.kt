@@ -45,6 +45,18 @@ class StyleMarketStateTest {
     }
 
     @Test
+    fun authorSearchMatchesWhitespacePaddedNames() {
+        val page = StyleMarketPage(
+            total = 1,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 10, author = "  Ada Lovelace "),
+            ),
+        )
+        val state = StyleMarketState(content = StyleMarketContent.Ready(page), query = " Ada ")
+        assertEquals(listOf("one"), state.visibleItems.map(StyleMarketItem::id))
+    }
+
+    @Test
     fun staleInstallCompletionCannotReplaceARefreshedList() {
         val page = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "First", 10)))
         var state = StyleMarketState(content = StyleMarketContent.Ready(page))
