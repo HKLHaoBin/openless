@@ -25,7 +25,7 @@ const val STYLE_ROUTE_IMPORT_UNAVAILABLE =
     "Importing style packs is unavailable in this native slice; nothing was changed."
 
 /**
- * Presentation-layer translation for the two fail-closed slice notices. The reducer
+ * Presentation-layer translation for the fail-closed slice notices. The reducer
  * keeps the typed English constants so reducer equality and contract tests stay
  * unchanged; only the rendered notice follows the effective interface language.
  * Unknown notices pass through verbatim so an unreleased diagnostic is not swallowed.
@@ -108,6 +108,10 @@ data class StyleRouteItem(
         require((prompt?.length ?: 0) <= MAX_STYLE_BODY)
     }
 
+    // A conflicting imported kind must not expose a reserved built-in ID to removal.
+    // Keep the native kind and active flag intact for the reader and the use state.
+    internal val removalProtected: Boolean get() = !removable || id in BUILT_IN_STYLE_IDS
+
     override fun toString() = "StyleRouteItem(redacted)"
 }
 
@@ -179,6 +183,9 @@ data class StyleRouteState(
         }
     }
 
+    internal val hasSnapshot: Boolean
+        get() = content is StyleRouteContent.Ready || content is StyleRouteContent.Empty
+
     val activeStyleId: String?
         get() = (content as? StyleRouteContent.Ready)?.page?.items?.singleOrNull { it.active }?.id
 
@@ -241,6 +248,11 @@ data class StyleRouteReduction(
 
 private fun StyleRouteState.closeReader() = copy(reader = null, pendingCopy = null, copyNotice = null)
 
+private fun StyleRouteState.visibleTarget(id: String): StyleRouteItem? {
+    if (reader != null || id.length !in 1..MAX_STYLE_ID) return null
+    return visibleItems.firstOrNull { it.id == id }
+}
+
 // Never use the preview, description or a default prompt as a clipboard payload.
 private fun StyleRouteItem.copyText(part: StylePart): String = when (part) {
     StylePart.PROMPT -> prompt.orEmpty()
@@ -294,7 +306,11 @@ fun reduceStyleRoute(
         val query = intent.value.take(STYLE_ROUTE_MAX_QUERY_LENGTH)
         StyleRouteReduction(if (query == state.query) state else state.closeReader().copy(query = query))
     }
-    StyleRouteIntent.ToggleEdit -> StyleRouteReduction(state.closeReader().copy(editMode = !state.editMode))
+    StyleRouteIntent.ToggleEdit -> StyleRouteReduction(
+        // A covered toolbar cannot dismiss the reader. Always allow leaving restored edit mode.
+        if (state.reader != null || (!state.editMode && !state.hasSnapshot)) state
+        else state.copy(editMode = !state.editMode, selectionNotice = null),
+    )
     is StyleRouteIntent.Open -> {
         val admitted = state.reader == null && intent.generation == state.requestGeneration &&
             intent.id.length <= MAX_STYLE_ID && state.visibleItems.any { it.id == intent.id }
@@ -322,10 +338,8 @@ fun reduceStyleRoute(
         ))
     }
     is StyleRouteIntent.SelectStyle -> {
-        val item = (state.content as? StyleRouteContent.Ready)?.page?.items?.firstOrNull { it.id == intent.id }
         when {
-            // Unknown identities stay a silent no-op, as before.
-            item == null -> StyleRouteReduction(state)
+            state.editMode || state.visibleTarget(intent.id) == null -> StyleRouteReduction(state)
             /*
              * Activation has no verified native command in this slice, so a local
              * selection would only fabricate an "In use" state. Reject it visibly and
@@ -337,26 +351,24 @@ fun reduceStyleRoute(
         }
     }
     is StyleRouteIntent.RequestRemoveStyle -> {
-        val removable = (state.content as? StyleRouteContent.Ready)?.page?.items
-            ?.firstOrNull { it.id == intent.id }?.removable == true
-        if (state.editMode && removable) {
+        if (state.editMode && state.visibleTarget(intent.id)?.removalProtected == false) {
             StyleRouteReduction(state.copy(selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE))
         } else {
             StyleRouteReduction(state)
         }
     }
     is StyleRouteIntent.RemovalUnavailable -> StyleRouteReduction(
-        state.copy(
-            selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE.take(STYLE_ROUTE_MAX_ERROR_LENGTH),
-        ),
+        if (state.visibleTarget(intent.id)?.removalProtected == false) {
+            state.copy(selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE)
+        } else state,
     )
     // Import has no verified native command or SAF read-back in this slice. Reject
     // visibly and leave the loaded page, query and active identity untouched; no
     // effect leaves the reducer, so nothing can fabricate an imported pack.
     StyleRouteIntent.RequestImport -> StyleRouteReduction(
-        state.copy(
-            selectionNotice = STYLE_ROUTE_IMPORT_UNAVAILABLE.take(STYLE_ROUTE_MAX_ERROR_LENGTH),
-        ),
+        if (state.reader == null && !state.editMode && state.hasSnapshot) {
+            state.copy(selectionNotice = STYLE_ROUTE_IMPORT_UNAVAILABLE)
+        } else state,
     )
     StyleRouteIntent.Retry -> if ((state.content as? StyleRouteContent.Error)?.retryable == true) {
         reduceStyleRoute(state, StyleRouteIntent.Refresh)

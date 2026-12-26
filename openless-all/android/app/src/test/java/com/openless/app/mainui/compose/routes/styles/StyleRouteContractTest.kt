@@ -182,6 +182,44 @@ class StyleRouteContractTest {
         assertNull(rejectedEmpty.effect)
     }
 
+    @Test fun editingOnlyRejectsVisibleUserRowsAndNeverChangesTheNativeSnapshot() {
+        val page = StyleReadProjection.decode(JSONArray()
+            .put(row("builtin.raw", kind = "imported", active = true))
+            .put(row("system", kind = "builtin"))
+            .put(row("builtin.custom")))
+        val loaded = StyleRouteState(content = StyleRouteContent.Ready(page), query = "Name")
+        val notice = reduceStyleRoute(loaded, StyleRouteIntent.RequestImport).state
+        val editing = reduceStyleRoute(notice, StyleRouteIntent.ToggleEdit)
+        assertEquals(StyleRouteReduction(loaded.copy(editMode = true)), editing)
+        for (intent in listOf(
+            StyleRouteIntent.RequestImport, StyleRouteIntent.SelectStyle("builtin.custom"),
+            StyleRouteIntent.RequestRemoveStyle("builtin.raw"), StyleRouteIntent.RequestRemoveStyle("system"),
+            StyleRouteIntent.RequestRemoveStyle("missing"), StyleRouteIntent.RemovalUnavailable("system"),
+        )) assertEquals(editing, reduceStyleRoute(editing.state, intent))
+
+        val remove = StyleRouteIntent.RequestRemoveStyle("builtin.custom")
+        val filtered = editing.state.copy(query = "no match")
+        assertEquals(StyleRouteReduction(filtered), reduceStyleRoute(filtered, remove))
+        assertEquals(StyleRouteReduction(loaded), reduceStyleRoute(loaded, remove))
+        val rejected = reduceStyleRoute(editing.state, remove)
+        assertEquals(StyleRouteReduction(editing.state.copy(selectionNotice = STYLE_ROUTE_REMOVAL_UNAVAILABLE)), rejected)
+        assertEquals("builtin.raw", rejected.state.activeStyleId)
+        assertEquals(StyleRouteReduction(loaded), reduceStyleRoute(rejected.state, StyleRouteIntent.ToggleEdit))
+    }
+
+    @Test fun coveredOrUnloadedToolbarCannotEnterEditOrPublishImportFeedback() {
+        val loaded = StyleRouteState(content = StyleRouteContent.Ready(page("one")))
+        val covered = reduceStyleRoute(loaded, StyleRouteIntent.Open("one", loaded.requestGeneration)).state
+        assertEquals("one", covered.detail?.id)
+        for (state in listOf(covered, StyleRouteState.initial(),
+            StyleRouteState(content = StyleRouteContent.Error(StyleReadFailure.TRANSPORT)))) {
+            assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.ToggleEdit))
+            assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.RequestImport))
+        }
+        val restored = StyleRouteState(editMode = true)
+        assertEquals(StyleRouteReduction(StyleRouteState.initial()), reduceStyleRoute(restored, StyleRouteIntent.ToggleEdit))
+    }
+
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
         assertEquals(
             "当前原生切片无法切换活动风格；未做任何更改。",
@@ -199,6 +237,8 @@ class StyleRouteContractTest {
             STYLE_ROUTE_REMOVAL_UNAVAILABLE,
             styleRouteNoticeCopy(STYLE_ROUTE_REMOVAL_UNAVAILABLE, false),
         )
+        assertEquals("当前原生切片无法导入风格包；未做任何更改。", styleRouteNoticeCopy(STYLE_ROUTE_IMPORT_UNAVAILABLE, true))
+        assertEquals(STYLE_ROUTE_IMPORT_UNAVAILABLE, styleRouteNoticeCopy(STYLE_ROUTE_IMPORT_UNAVAILABLE, false))
         assertNull(styleRouteNoticeCopy(null, true))
         // Unknown notices and reasons keep their verbatim diagnostic text.
         assertEquals("unknown slice detail", styleRouteNoticeCopy("unknown slice detail", true))

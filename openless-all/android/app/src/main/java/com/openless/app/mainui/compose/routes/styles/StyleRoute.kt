@@ -95,26 +95,31 @@ fun StyleRoute(
                     horizontalArrangement = Arrangement.spacedBy(styleCardGap)) {
                     BasicText(if (chinese) state.route.chineseTitle else state.route.title, Modifier.weight(1f).semantics { heading() },
                         style = tokens.typography.largeTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (state.content is StyleRouteContent.Ready || state.content is StyleRouteContent.Empty) {
-                        // Import entry remains visible but fail-closed: no SAF result
-                        // channel or native import read-back exists in this slice, so the
-                        // reducer rejects the tap without changing the loaded list.
+                    val browsing = state.hasSnapshot && !state.editMode
+                    if (browsing) {
+                        OpenLessIconButton(t("刷新风格", "Refresh styles"), { onIntent(StyleRouteIntent.Refresh) },
+                            state = OpenLessComponentState(enabled = available)) {
+                            OpenLessGlyph("refresh-cw", 18.dp, it)
+                        }
+                    } else if (state.hasSnapshot) {
+                        // Keep the title's wrapping and the first card's position stable. Neither
+                        // auxiliary button remains composed behind the single trailing Done action.
+                        Spacer(Modifier.width(tokens.spacing.touchTarget * 2 + styleCardGap))
+                    }
+                    OpenLessIconButton(
+                        if (state.editMode) t("完成编辑", "Done editing") else t("编辑风格", "Edit styles"),
+                        { onIntent(StyleRouteIntent.ToggleEdit) }, Modifier.testTag(StyleRouteSemantics.EDIT),
+                        OpenLessComponentState(enabled = available && (state.editMode || state.hasSnapshot), selected = state.editMode),
+                    ) { OpenLessGlyph(if (state.editMode) "x" else "pencil", 18.dp, it) }
+                    if (browsing) {
+                        // Only local rejection feedback until SAF and native read-back are available.
                         OpenLessIconButton(
                             t("导入风格包", "Import style pack"),
                             { onIntent(StyleRouteIntent.RequestImport) },
                             Modifier.testTag(StyleRouteSemantics.IMPORT),
                             OpenLessComponentState(enabled = available),
-                        ) { OpenLessGlyph("file-up", 18.dp, it) }
-                        OpenLessIconButton(t("刷新风格", "Refresh styles"), { onIntent(StyleRouteIntent.Refresh) },
-                            state = OpenLessComponentState(enabled = available)) {
-                            OpenLessGlyph("refresh-cw", 18.dp, it)
-                        }
+                        ) { OpenLessGlyph("plus", 19.dp, it) }
                     }
-                    OpenLessIconButton(
-                        if (state.editMode) t("完成编辑", "Done editing") else t("编辑风格", "Edit styles"),
-                        { onIntent(StyleRouteIntent.ToggleEdit) }, Modifier.testTag(StyleRouteSemantics.EDIT),
-                        OpenLessComponentState(enabled = available, selected = state.editMode),
-                    ) { OpenLessGlyph(if (state.editMode) "x" else "pencil", 18.dp, it) }
                 }
             }
             item(key = "search") {
@@ -189,6 +194,7 @@ private fun StyleCard(item: StyleRouteItem, state: StyleRouteState, t: StyleLabe
     val editing = state.editMode
     val label = when {
         editing && !item.removable -> t("内置", "Built-in")
+        editing && item.removalProtected -> t("受保护", "Protected")
         editing -> t("移除", "Remove")
         item.active -> t("使用中", "In use")
         else -> t("使用", "Use")
@@ -196,8 +202,12 @@ private fun StyleCard(item: StyleRouteItem, state: StyleRouteState, t: StyleLabe
     val summary = if (item.enabled) item.description else t("已停用 · ", "Disabled · ") + item.description
     OpenLessStyleCard(
         name = item.name, summary = summary, status = t.status(item), current = item.active,
-        editing = editing, builtIn = !item.removable, actionLabel = label,
-        unavailable = t.rejection(if (editing) STYLE_ROUTE_REMOVAL_UNAVAILABLE else STYLE_ROUTE_SELECTION_UNAVAILABLE),
+        editing = editing, builtIn = item.removalProtected, actionLabel = label,
+        unavailable = when {
+            !editing -> t.rejection(STYLE_ROUTE_SELECTION_UNAVAILABLE)
+            item.removalProtected -> t("此风格受保护，不能移除。", "This style is protected and cannot be removed.")
+            else -> t.rejection(STYLE_ROUTE_REMOVAL_UNAVAILABLE)
+        },
         actionTag = if (editing) StyleRouteSemantics.remove(item.id) else StyleRouteSemantics.use(item.id),
         openLabel = t("查看风格详情", "View style details"), enabled = available,
         body = Modifier.testTag(StyleRouteSemantics.card(item.id)).focusRequester(focus)
