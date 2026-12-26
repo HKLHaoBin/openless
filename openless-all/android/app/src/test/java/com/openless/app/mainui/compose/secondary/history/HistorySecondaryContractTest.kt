@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -369,6 +370,79 @@ class HistorySecondaryContractTest {
         assertNull(anchorRecordRowIndex(rows, "absent"))
         // The header row at index 0 must never be reported as a record anchor.
         assertNull(anchorRecordRowIndex(rows, HistoryGroupBucket.TODAY.stableId))
+    }
+
+    @Test
+    fun headerAtTopCrossDayRecoveryKeepsAnchorRecordInYesterdayGroup() {
+        // Header-at-top cross-day recovery: before midnight the record sits in Today; after the
+        // recovered date rolls over it re-buckets into Yesterday while the retained record id
+        // still resolves to a record row (never to a header row).
+        val beforeMidnight = LocalDate.parse("2026-12-25")
+        val record = fakeRecord("kept", createdAt = "2026-12-25T19:15:00")
+        val preGroups = groupHistoryRecords(listOf(record), beforeMidnight)
+        val preRows = historyRows(preGroups)
+        assertEquals(HistoryRow.GroupHeader::class, preRows.first()::class)
+        val preAnchor = captureHistoryAnchor(preRows, 1, 42)
+        assertEquals("kept", preAnchor?.recordId)
+        assertEquals(42, preAnchor?.offset)
+
+        val afterSleep = LocalDate.parse("2026-12-26")
+        val postGroups = groupHistoryRecords(listOf(record), afterSleep)
+        val postRows = historyRows(postGroups)
+        assertEquals(listOf(HistoryGroupBucket.YESTERDAY), postGroups.map { it.bucket })
+        val postIndex = anchorRecordRowIndex(postRows, "kept")
+        assertNotNull(postIndex)
+        assertEquals(HistoryRow.Record::class, postRows[postIndex!!]::class)
+        // The retained record still appears among the visible records after re-bucketing.
+        assertNotNull(retainedAnchorRecord(postGroups.single().records, preAnchor))
+    }
+
+    @Test
+    fun filteringRemovesRecordsAboveRetainedRecordAndAnchorFallsBackToTop() {
+        val today = LocalDate.parse("2026-12-26")
+        val records = listOf(
+            fakeRecord("above", createdAt = "2026-12-26T08:00:00"),
+            fakeRecord("kept", createdAt = "2026-12-26T09:00:00"),
+        )
+        val groups = groupHistoryRecords(records, today)
+        val rows = historyRows(groups)
+        val anchor = HistoryScrollAnchor(recordId = "kept", offset = 12)
+
+        // The anchor record resolves while it remains visible.
+        assertEquals(2, anchorRecordRowIndex(rows, "kept"))
+        assertNotNull(retainedAnchorRecord(records, anchor))
+
+        // Filtering drops the record above the retained record; the retained record itself still
+        // resolves against the filtered visible slice.
+        val filteredAbove = listOf(fakeRecord("kept", createdAt = "2026-12-26T09:00:00"))
+        assertNotNull(retainedAnchorRecord(filteredAbove, anchor))
+
+        // Filtering that removes the retained record itself leaves no retained record, so the
+        // anchor must fall back to the top instead of reusing a stale offset against a new batch.
+        val filteredAll = listOf(fakeRecord("other", createdAt = "2026-12-26T10:00:00"))
+        assertNull(retainedAnchorRecord(filteredAll, anchor))
+    }
+
+    @Test
+    fun backgroundTimezoneChangeRecomputesDateFromCurrentZone() {
+        // The date helper reads the supplied zone on each call and does not freeze a zone at
+        // construction; two distinct zones produce the expected local date for the same instant
+        // boundary, and the resumed correction path still returns the current date.
+        val shanghai = java.time.ZoneId.of("Asia/Shanghai")
+        val utc = java.time.ZoneId.of("UTC")
+        val nowMillis = System.currentTimeMillis()
+        val dateShanghai = LocalDate.ofInstant(
+            java.time.Instant.ofEpochMilli(nowMillis),
+            shanghai,
+        )
+        val dateUtc = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), utc)
+        assertEquals(dateShanghai, currentDateInZone(shanghai))
+        assertEquals(dateUtc, currentDateInZone(utc))
+
+        val stored = LocalDate.parse("2026-12-25")
+        val current = LocalDate.parse("2026-12-26")
+        // On resume the stored date is corrected to the current zone-derived date immediately.
+        assertEquals(current, correctedToday(stored, current, resumed = true))
     }
 
     private fun fakeRecord(
