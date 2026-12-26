@@ -227,26 +227,31 @@ class TranslationStateTest {
     }
 
     @Test
-    fun emptyListAddLanguageIntentEmitsRequestAddEffect() {
-        // Review 6513785768 (group B): the empty-list Choose menu must reach the add flow.
-        // The reducer publishes RequestAddLanguage for the add entry without requiring any
-        // saved language; the host maps this effect to the add picker.
+    fun requestAddLanguageClosesMenuBeforeOpeningPicker() {
+        // Review 6513896099: choosing add from the open empty-list menu must collapse the panel
+        // before the picker opens; the menu must not stay mounted behind it or reappear on cancel
+        // or a successful add.
         val empty = TranslationState()
-        assertTrue(empty.languages.isEmpty())
-        val add = reduceTranslation(empty, TranslationIntent.RequestAddLanguage)
-        assertEquals(TranslationEffect.RequestAddLanguage, add.effect)
-        assertEquals(empty, add.state)
-
-        // Closing the open empty-list panel still flips the menu flag through the same toggle,
-        // so the exit path works without a language choice being selected.
         val opened = reduceTranslation(empty, TranslationIntent.ToggleOutputMenu).state
         assertTrue(opened.menuOpen)
-        val closed = reduceTranslation(opened, TranslationIntent.ToggleOutputMenu).state
+
+        val add = reduceTranslation(opened, TranslationIntent.RequestAddLanguage)
+        assertEquals(TranslationEffect.RequestAddLanguage, add.effect)
+        assertTrue(!add.state.menuOpen)
+
+        // A successful add keeps the menu closed; it does not reopen the output panel.
+        val added = reduceTranslation(add.state, TranslationIntent.LanguageAdded(english))
+        assertTrue(!added.state.menuOpen)
+
+        // The menu Back path still toggles the panel open and closed on its own.
+        val reopened = reduceTranslation(added.state, TranslationIntent.ToggleOutputMenu).state
+        assertTrue(reopened.menuOpen)
+        val closed = reduceTranslation(reopened, TranslationIntent.ToggleOutputMenu).state
         assertTrue(!closed.menuOpen)
     }
 
     @Test
-    fun emptyListMenuSourceWiresAddEntryAndDismissiblePanelWithBilingualContract() {
+    fun emptyListMenuSourceWiresAddEntryAndDismissiblePanelWithLocalizedContract() {
         val screen = locateTranslationSource().readText()
         // The empty-list panel must not gate the host on a missing choice: closing is a plain
         // navigation exit, so the menu host keeps enabled = true and onExpandedChange reachable.
@@ -255,9 +260,14 @@ class TranslationStateTest {
         // placeholder; a non-empty list still selects the chosen language.
         assertTrue(screen.contains("onIntent(TranslationIntent.RequestAddLanguage)"))
         assertTrue(screen.contains("TranslationIntent.SelectDefaultOutput(language.id)"))
-        // Bilingual visible copy and TalkBack state description for the empty choose control.
-        assertTrue(screen.contains("Add target language / 添加目标语言"))
-        assertTrue(screen.contains("stateDescription = selected?.name ?: \"Add a target language first\""))
+        // Visible copy and TalkBack labels switch between English and Chinese by locale; the
+        // row name/native-name concatenation order follows the same locale branch.
+        assertTrue(screen.contains("if (chinese) \"添加目标语言\" else \"Add target language\""))
+        assertTrue(screen.contains("if (chinese) \"选择默认输出语言\" else \"Choose default output language\""))
+        assertTrue(screen.contains("\${language.nativeName} \${language.name}\".trim()"))
+        assertTrue(screen.contains("\${language.name} \${language.nativeName}\".trim()"))
+        assertTrue(screen.contains("stateDescription = selected?.name ?: emptyFallback"))
+        assertTrue(screen.contains("languageTag: String? = null"))
     }
 
     private fun locateTranslationSource(): File {

@@ -42,6 +42,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessSwipeRow
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 
 object TranslationSemantics {
     const val ROOT = "openless.translation.secondary"
@@ -62,8 +63,10 @@ fun TranslationScreen(
     state: TranslationState,
     onIntent: (TranslationIntent) -> Unit,
     modifier: Modifier = Modifier,
+    languageTag: String? = null,
 ) {
     val tokens = OpenLessTheme.tokens
+    val chinese = openlessIsChinese(languageTag)
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
     OpenLessOverlayPage(
         kind = if (state.menuOpen) OpenLessOverlay.Menu else OpenLessOverlay.None,
@@ -75,6 +78,7 @@ fun TranslationScreen(
                     anchor = anchorSnapshot,
                     options = state.menuOptions,
                     selectedId = state.defaultOutputLanguageId,
+                    chinese = chinese,
                     onIntent = onIntent,
                 )
             }
@@ -101,6 +105,7 @@ fun TranslationScreen(
                     state = state,
                     onIntent = onIntent,
                     onAnchor = { anchor = it },
+                    chinese = chinese,
                 )
                 if (state.emptyGuidanceVisible) {
                     TranslationEmpty(onAdd = { onIntent(TranslationIntent.RequestAddLanguage) })
@@ -114,6 +119,7 @@ fun TranslationScreen(
                                 language = language,
                                 swipe = state.swipe,
                                 busy = state.pendingDeleteLanguageId == language.id,
+                                chinese = chinese,
                                 onIntent = onIntent,
                             )
                         }
@@ -150,29 +156,32 @@ private fun TranslationOutputSelector(
     state: TranslationState,
     onIntent: (TranslationIntent) -> Unit,
     onAnchor: (IntOffset) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
     val selected = state.languages.firstOrNull { it.id == state.defaultOutputLanguageId }
+    val emptyFallback = if (chinese) "请先添加目标语言" else "Add a target language first"
+    val outputLabel = if (chinese) "默认输出语言" else "Default output language"
     OpenLessGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(TranslationSemantics.OUTPUT)
             .semantics {
-                contentDescription = "Default output language"
-                stateDescription = selected?.name ?: "Add a target language first"
+                contentDescription = outputLabel
+                stateDescription = selected?.name ?: emptyFallback
             }
             .padding(tokens.spacing.card),
-        contentDescription = "Default output language",
+        contentDescription = outputLabel,
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                BasicText("Default output language", style = tokens.typography.headline)
-                BasicText(selected?.name ?: "Add a target language first", style = tokens.typography.subhead)
+                BasicText(outputLabel, style = tokens.typography.headline)
+                BasicText(selected?.name ?: emptyFallback, style = tokens.typography.subhead)
             }
             OpenLessSemanticButton(
                 label = "Choose",
                 state = OpenLessComponentState(
-                    contentDescription = "Choose default output language",
+                    contentDescription = if (chinese) "选择默认输出语言" else "Choose default output language",
                 ),
                 onClick = { onIntent(TranslationIntent.ToggleOutputMenu) },
             )
@@ -190,9 +199,11 @@ private fun TranslationOutputMenu(
     anchor: IntOffset,
     options: List<TranslationLanguage>,
     selectedId: String?,
+    chinese: Boolean,
     onIntent: (TranslationIntent) -> Unit,
 ) {
     val empty = options.isEmpty()
+    val outputLabel = if (chinese) "默认输出语言" else "Default output language"
     Box(
         Modifier
             .fillMaxSize()
@@ -201,7 +212,7 @@ private fun TranslationOutputMenu(
     ) {
         OpenLessCornerMenu(
             anchor = anchor,
-            label = "Default output language",
+            label = outputLabel,
             expanded = true,
             // The empty-list panel stays open and dismissible: closing is a plain navigation
             // exit, not a language choice, so the menu host must not gate on whether any
@@ -210,7 +221,7 @@ private fun TranslationOutputMenu(
             actions = if (empty) {
                 listOf(
                     MenuAction(
-                        label = "Add target language / 添加目标语言",
+                        label = if (chinese) "添加目标语言" else "Add target language",
                         enabled = true,
                     ),
                 )
@@ -244,6 +255,7 @@ private fun TranslationLanguageRow(
     language: TranslationLanguage,
     swipe: TranslationSwipeState,
     busy: Boolean,
+    chinese: Boolean,
     onIntent: (TranslationIntent) -> Unit,
 ) {
     val active = when (swipe) {
@@ -251,6 +263,13 @@ private fun TranslationLanguageRow(
         is TranslationSwipeState.Open -> swipe.languageId == language.id
         TranslationSwipeState.Idle -> false
     }
+    val rowDescription = if (chinese) {
+        "${language.nativeName} ${language.name}".trim()
+    } else {
+        "${language.name} ${language.nativeName}".trim()
+    }
+    val revealState = if (chinese) "删除操作已展开" else "Delete actions revealed"
+    val idleState = if (chinese) "目标语言" else "Target language"
     // The pinned MochiSwipeRow exposes no public on-reveal/on-hide callback, so the adapter
     // seam remains unwired (see the note on OpenLessSwipeRow in the mochi-adapter module). The
     // reducer exposes RowRevealed/RowHidden to mirror the real row machine as soon as the fork
@@ -265,8 +284,8 @@ private fun TranslationLanguageRow(
         semanticsModifier = Modifier
             .testTag(TranslationSemantics.language(language.id))
             .semantics {
-                contentDescription = "${language.name} ${language.nativeName}".trim()
-                stateDescription = if (active) "Delete actions revealed" else "Target language"
+                contentDescription = rowDescription
+                stateDescription = if (active) revealState else idleState
             },
         fullSwipe = false,
         onDelete = {

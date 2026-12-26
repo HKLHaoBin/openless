@@ -288,7 +288,9 @@ fun reduceTranslation(
         TranslationReduction(state.copy(pendingDeleteLanguageId = null, swipe = TranslationSwipeState.Idle))
     }
     TranslationIntent.RequestAddLanguage -> TranslationReduction(
-        state,
+        // Collapse the output menu before opening the add picker: the panel must not stay
+        // mounted behind the picker or reappear after a cancel or successful add.
+        state.copy(menuOpen = false),
         TranslationEffect.RequestAddLanguage,
     )
     is TranslationIntent.LanguageAdded -> if (
