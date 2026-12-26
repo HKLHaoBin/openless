@@ -20,6 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -43,6 +48,9 @@ import com.openless.app.mainui.compose.foundation.OpenLessTheme
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryRecordUi
 import com.openless.app.mainui.compose.history.HistoryUiState
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,6 +68,22 @@ fun HistorySecondaryScreen(
     val tokens = OpenLessTheme.tokens
     val chinese = openlessIsChinese(languageTag)
     val visibleRecords = historyVisibleRecords(state, records)
+    // The bucket date lives in composition state so an idle screen still re-buckets records
+    // after the local calendar date rolls over: the date refreshes at the next midnight and
+    // groups are derived from that remembered date instead of being frozen at first entry.
+    // Record rows keep their stable record-id anchors below; only the bucket grouping recomputes.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        val zone = ZoneId.systemDefault()
+        while (true) {
+            val nextMidnight = today.plusDays(1).atStartOfDay(zone)
+            delay((nextMidnight.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L))
+            today = LocalDate.now(zone)
+        }
+    }
+    val groups = remember(visibleRecords, today, chinese) {
+        groupHistoryRecords(visibleRecords, today, chinese = chinese)
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -101,7 +125,6 @@ fun HistorySecondaryScreen(
                     .testTag(HistorySecondarySemantics.REORDER_LAYER),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.control),
             ) {
-                val groups = groupHistoryRecords(visibleRecords, chinese = chinese)
                 val rows = historyRows(groups)
                 items(rows, key = { row ->
                     when (row) {
