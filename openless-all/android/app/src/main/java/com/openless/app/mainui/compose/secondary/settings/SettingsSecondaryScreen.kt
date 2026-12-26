@@ -948,19 +948,26 @@ private fun DeveloperSettingsSection(
                 },
             )
         }
-        // Provider groups follow the typed ProviderKind. ASR and LLM are the P15 list groups; OMNI
-        // entries render only when present. The frozen ProviderUi contract exposes enabled and
-        // configured only: a single-select active badge and a built-in marker are not modeled yet,
-        // so this seam renders the typed on/off switch and does not invent those fields.
-        ProviderKind.entries.forEach { kind ->
-            val rows = state.providers.filter { it.kind == kind }
-            if (rows.isNotEmpty()) {
-                OpenLessListSection(
-                    header = kind.localizedLabel(chinese),
-                    modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
-                ) {
-                    rows.forEach { provider ->
-                        ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+        // Provider groups follow the active pipeline. In MULTIMODAL, ASR records belong to the
+        // multimodal group; otherwise the typed ProviderKind owns its group. The frozen ProviderUi
+        // contract exposes enabled and configured only: a single-select active badge and a built-in
+        // marker are not modeled yet, so this seam renders the typed on/off switch and does not
+        // invent those fields.
+        Column(
+            Modifier.fillMaxWidth()
+                .testTag(SettingsSecondarySemantics.PROVIDERS)
+                .animateContentSize(),
+        ) {
+            ProviderKind.entries.forEach { kind ->
+                val rows = state.providers.filter { it.providerGroup(state.pipeline) == kind }
+                if (rows.isNotEmpty()) {
+                    OpenLessListSection(
+                        header = kind.localizedLabel(chinese),
+                        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
+                    ) {
+                        rows.forEach { provider ->
+                            ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                        }
                     }
                 }
             }

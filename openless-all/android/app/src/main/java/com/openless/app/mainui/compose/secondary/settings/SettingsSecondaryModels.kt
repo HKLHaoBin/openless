@@ -234,6 +234,11 @@ data class ProviderUi(
     }
 }
 
+internal fun ProviderUi.providerGroup(pipeline: PipelineMode): ProviderKind = when {
+    kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI
+    else -> kind
+}
+
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
     fun isAcceptable(): Boolean = value.codePointCount(0, value.length) >= MIN_LENGTH && value.none(Char::isWhitespace)

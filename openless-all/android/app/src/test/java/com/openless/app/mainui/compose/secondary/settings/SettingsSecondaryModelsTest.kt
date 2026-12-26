@@ -504,6 +504,13 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun asrProviderJoinsOmniGroupOnlyInMultimodalPipeline() {
+        val asr = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.OMNI, asr.providerGroup(PipelineMode.MULTIMODAL))
+    }
+
+    @Test
     fun changingEngineOnlyExpiresItsOwnModelNotification() {
         val switch = SettingsSecondaryIntent.SelectVoiceEngine(VoiceEngine.WHISPER)
         val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
