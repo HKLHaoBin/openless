@@ -38,6 +38,8 @@ object SettingsSecondarySemantics {
     fun providerToggle(id: String): String = "${provider(id)}.toggle"
     fun providerDelete(id: String): String = "${provider(id)}.delete"
     fun providerGroup(kind: String): String = "$PROVIDERS.group.$kind"
+    /** Stable per-pipeline-mode locator (DEV-01 segmented control semantic identity). */
+    fun pipelineMode(mode: String): String = "$PIPELINE.mode.$mode"
 }
 
 @Immutable

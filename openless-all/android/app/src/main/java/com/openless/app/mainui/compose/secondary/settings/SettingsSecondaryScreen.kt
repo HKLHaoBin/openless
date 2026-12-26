@@ -919,6 +919,15 @@ private fun DeveloperSettingsSection(
 ) {
     val tokens = OpenLessTheme.tokens
     val enabled = !state.isOverlayOpen
+    // DEV-01 collapse transition: the PROVIDERS container owns the size animation so that inserting
+    // or removing a middle/last row keeps the following rows in place instead of jumping. Under
+    // reduced motion the spec degrades to an immediate swap; animateContentSize then has a zero
+    // duration spec (same fallback the rest of this seam uses for motion).
+    val providersAnimationSpec = if (tokens.motion.reduced) {
+        androidx.compose.animation.core.tween(durationMillis = 0)
+    } else {
+        tween(durationMillis = tokens.motion.panelMillis)
+    }
     SettingsSecondarySection(
         if (chinese) "开发者" else "Developer",
         SettingsSecondarySemantics.DEVELOPER_SECTION,
@@ -940,6 +949,13 @@ private fun DeveloperSettingsSection(
                 modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
                 enabled = enabled,
                 chinese = chinese,
+                // DEV-01: each pipeline segment keeps its own stableId locator as a semantic
+                // descendant of the shared control tag, so Assistive Technology and Compose
+                // test traversal can address TRADITIONAL / MULTIMODAL independently. The pinned
+                // control exposes one Modifier; the per-mode locators ride on semanticsModifier.
+                semanticsModifier = Modifier
+                    .testTag(SettingsSecondarySemantics.pipelineMode(modes[0].stableId))
+                    .testTag(SettingsSecondarySemantics.pipelineMode(modes[1].stableId)),
                 onSelect = { index ->
                     val target = modes.getOrNull(index) ?: return@OpenLessSegmentedControl
                     if (target == state.pipeline || index == acceptedModeIndex.value) return@OpenLessSegmentedControl
@@ -948,15 +964,16 @@ private fun DeveloperSettingsSection(
                 },
             )
         }
-        // Provider groups follow the active pipeline. In MULTIMODAL, ASR records belong to the
-        // multimodal group; otherwise the typed ProviderKind owns its group. The frozen ProviderUi
+        // Provider sections follow the typed ProviderKind. DEV-01: collapsing the standalone
+        // recognition (ASR) group into the multimodal pipeline does not relabel an ASR record as
+        // OMNI; providerGroup returns the frozen kind in both pipelines. The frozen ProviderUi
         // contract exposes enabled and configured only: a single-select active badge and a built-in
         // marker are not modeled yet, so this seam renders the typed on/off switch and does not
         // invent those fields.
         Column(
             Modifier.fillMaxWidth()
                 .testTag(SettingsSecondarySemantics.PROVIDERS)
-                .animateContentSize(),
+                .animateContentSize(animationSpec = providersAnimationSpec),
         ) {
             ProviderKind.entries.forEach { kind ->
                 val rows = state.providers.filter { it.providerGroup(state.pipeline) == kind }
@@ -970,6 +987,17 @@ private fun DeveloperSettingsSection(
                         }
                     }
                 }
+            }
+            // The multimodal pipeline keeps its explanatory caption even when no provider row
+            // exists, so the empty group never silently disappears (DEV-01 empty-list rule).
+            if (state.pipeline == PipelineMode.MULTIMODAL && state.providers.isEmpty()) {
+                BasicText(
+                    if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
+                    style = tokens.typography.footnote,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (chinese) "多模态提供商说明" else "Multimodal provider caption"
+                    },
+                )
             }
         }
         // Add-provider entry row only opens the existing configuration sheet; the high provider

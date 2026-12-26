@@ -344,6 +344,32 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
+    fun developerPipelineKeepsPerModeStableIdsProviderContainerAnimationAndPolishBoundary() {
+        val root = locateSettingsRoot()
+        val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
+        val semantics = root.resolve("SettingsSecondarySemantics.kt").readText()
+        val models = root.resolve("SettingsSecondaryModels.kt").readText()
+
+        // DEV-01 item 1: provider grouping never relabels an ASR record as OMNI; the reducer-side
+        // helper returns the frozen kind in both pipelines. The screen filters on that same group.
+        assertTrue(models.contains("internal fun ProviderUi.providerGroup("))
+        assertTrue(models.contains("internal fun ProviderUi.providerGroup(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
+        assertTrue(screen.contains("val rows = state.providers.filter { it.providerGroup(state.pipeline) == kind }"))
+        assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
+
+        // DEV-01 item 2: each pipeline segment has its own stableId locator on top of the shared
+        // PIPELINE control tag; the PROVIDERS container owns the size animation (middle/last row
+        // removal keeps following rows in place), and degrades to a zero-duration spec under
+        // reduced motion. The empty multimodal list still renders its explanatory caption.
+        assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"$PIPELINE.mode.$mode\""))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(modes[0].stableId))"))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(modes[1].stableId))"))
+        assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
+        assertTrue(screen.contains("tokens.motion.reduced"))
+        assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && state.providers.isEmpty()"))
+    }
+
+    @Test
     fun configurationActionsShareTheScrollableImeSafeViewport() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val sheet = screen.substringAfter("private fun BoxScope.ProviderConfigurationSheet(", "")
