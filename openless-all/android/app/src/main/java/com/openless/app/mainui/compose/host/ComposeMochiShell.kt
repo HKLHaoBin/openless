@@ -377,7 +377,7 @@ private fun ComposeMochiShellContent(
                             languageTag = appearancePreview.value.languageTag,
                         )
                     route.toFabRouteOrNull() == FabRoute.MARKET -> MarketPage()
-                    route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage()
+                    route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage(languageTag = appearancePreview.value.languageTag)
                     else -> Unit
                 }
             }

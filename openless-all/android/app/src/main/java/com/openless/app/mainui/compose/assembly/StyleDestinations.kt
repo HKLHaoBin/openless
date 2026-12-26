@@ -50,7 +50,7 @@ internal fun MarketPage() {
 
 /** Device locale names are choices for a local preview, not a list of supported engines. */
 @Composable
-internal fun TranslationPage() {
+internal fun TranslationPage(languageTag: String? = null) {
     var preview by remember { mutableStateOf(TranslationState.initial()) }
     var rejection by remember { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -116,7 +116,7 @@ internal fun TranslationPage() {
                 }
             }
         } else {
-            TranslationScreen(state = preview, onIntent = ::send, modifier = Modifier.weight(1f))
+            TranslationScreen(state = preview, onIntent = ::send, modifier = Modifier.weight(1f), languageTag = languageTag)
         }
     }
 }
