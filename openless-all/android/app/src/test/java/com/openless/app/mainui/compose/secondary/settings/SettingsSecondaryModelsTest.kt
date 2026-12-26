@@ -504,10 +504,19 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun asrProviderJoinsOmniGroupOnlyInMultimodalPipeline() {
+    fun providerGroupKeepsTypedKindAcrossPipelinesWithoutRelabelingAsOmni() {
+        // DEV-01: collapsing the standalone recognition section into the multimodal pipeline must
+        // not rewrite the provider's own capability. ASR stays ASR in both pipelines; an OMNI
+        // record stays OMNI. The frozen kind contract is the group identity used for sectioning.
         val asr = ProviderUi("asr:one", "One", ProviderKind.ASR)
         assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.TRADITIONAL))
-        assertEquals(ProviderKind.OMNI, asr.providerGroup(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.MULTIMODAL))
+        val omni = ProviderUi("omni:one", "One", ProviderKind.OMNI)
+        assertEquals(ProviderKind.OMNI, omni.providerGroup(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.OMNI, omni.providerGroup(PipelineMode.MULTIMODAL))
+        val llm = ProviderUi("llm:one", "One", ProviderKind.LLM)
+        assertEquals(ProviderKind.LLM, llm.providerGroup(PipelineMode.TRADITIONAL))
+        assertEquals(ProviderKind.LLM, llm.providerGroup(PipelineMode.MULTIMODAL))
     }
 
     @Test

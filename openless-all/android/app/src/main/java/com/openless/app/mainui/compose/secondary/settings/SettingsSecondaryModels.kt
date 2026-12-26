@@ -234,10 +234,12 @@ data class ProviderUi(
     }
 }
 
-internal fun ProviderUi.providerGroup(pipeline: PipelineMode): ProviderKind = when {
-    kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI
-    else -> kind
-}
+// DEV-01: collapsing the standalone recognition (ASR) section into the multimodal pipeline never
+// relabels the provider's own capability. The typed `kind` stays unchanged; the pipeline only
+// selects which section caption/collapse track applies, so an ASR record remains ASR in both
+// TRADITIONAL and MULTIMODAL. The returned value is the frozen ProviderKind identity used to pick
+// the section, never a rewritten OMNI capability.
+internal fun ProviderUi.providerGroup(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
 
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
