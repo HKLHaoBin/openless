@@ -622,7 +622,21 @@ class SettingsSecondaryModelsTest {
         val retry = reduceSettingsSecondary(failed, SettingsSecondaryIntent.CheckVoiceModel)
         assertTrue(retry.state.voice.model.checking)
         assertFalse(retry.state.voice.model.retryableFailure)
+        // While checking the stale failure feedback must be cleared from state; it must not ride
+        // the row subtitle or screen-reader description beside the busy indicator.
+        assertNull(retry.state.voice.model.message)
         assertTrue(retry.effect is SettingsSecondaryEffect.CheckVoiceModel)
+        val retryRequest = (retry.effect as SettingsSecondaryEffect.CheckVoiceModel).request
+        val settled = reduceSettingsSecondary(
+            retry.state,
+            SettingsSecondaryIntent.ModelCheckCompleted(
+                retryRequest.requestId,
+                retryRequest.engine,
+                SettingsSecondaryModelCheckOutcome.Completed(false, "Result"),
+            ),
+        )
+        assertFalse(settled.state.voice.model.checking)
+        assertFalse(settled.state.voice.model.message.isNullOrBlank())
         listOf(false, true).forEach { available ->
             val completed = roundTrip(SettingsSecondaryModelCheckOutcome.Completed(available, "Result"))
             assertTrue(completed.voice.model.checked)
