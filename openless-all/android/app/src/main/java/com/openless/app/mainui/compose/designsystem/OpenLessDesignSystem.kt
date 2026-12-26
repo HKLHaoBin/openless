@@ -1033,6 +1033,7 @@ fun OpenLessSwipeRow(
     enabled: Boolean = true,
     deleteEnabled: Boolean = true,
     semanticsModifier: Modifier = Modifier,
+    fullSwipe: Boolean = true,
     onDelete: (() -> Unit)? = null,
 ) {
     PinnedOpenLessSwipeRow(
@@ -1043,6 +1044,7 @@ fun OpenLessSwipeRow(
         enabled = enabled,
         deleteEnabled = deleteEnabled,
         semanticsModifier = semanticsModifier,
+        fullSwipe = fullSwipe,
         onDelete = onDelete,
     )
 }

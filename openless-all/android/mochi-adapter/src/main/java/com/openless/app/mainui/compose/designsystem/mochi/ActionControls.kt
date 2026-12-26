@@ -721,6 +721,7 @@ fun OpenLessSwipeRow(
     enabled: Boolean = true,
     deleteEnabled: Boolean = true,
     semanticsModifier: Modifier = Modifier,
+    fullSwipe: Boolean = true,
     onDelete: (() -> Unit)? = null,
 ) {
     val scheme = MochiTheme.colorScheme
@@ -742,6 +743,7 @@ fun OpenLessSwipeRow(
         MochiSwipeRow(
             actions = listOfNotNull(action),
             modifier = modifier.then(semanticsModifier),
+            fullSwipe = fullSwipe,
             hapticProfile = MochiHapticProfile.Inherit,
         ) {
             OpenLessListRow(

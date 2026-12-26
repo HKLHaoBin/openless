@@ -43,6 +43,29 @@ class TranslationStateTest {
     }
 
     @Test
+    fun cancelSwipeAlsoClosesAnOpenedRow() {
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
+        state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -100f)).state
+        state = reduceTranslation(state, TranslationIntent.CommitSwipe("ja")).state
+        state = reduceTranslation(state, TranslationIntent.CancelSwipe("ja")).state
+        assertEquals(TranslationSwipeState.Idle, state.swipe)
+        assertNull(state.pendingDeleteLanguageId)
+    }
+
+    @Test
+    fun secondDeleteRejectedWhileFirstRowDeleteIsPending() {
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
+        state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -100f)).state
+        state = reduceTranslation(state, TranslationIntent.CommitSwipe("ja")).state
+        val first = reduceTranslation(state, TranslationIntent.DeleteLanguage("ja"))
+        val second = reduceTranslation(first.state, TranslationIntent.DeleteLanguage("ja"))
+        assertNull(second.effect)
+        assertEquals("ja", second.state.pendingDeleteLanguageId)
+    }
+
+    @Test
     fun deleteRequiresTheMatchingRowToBeOpen() {
         val state = TranslationState(languages = listOf(english, japanese))
         val closed = reduceTranslation(state, TranslationIntent.DeleteLanguage("ja"))
