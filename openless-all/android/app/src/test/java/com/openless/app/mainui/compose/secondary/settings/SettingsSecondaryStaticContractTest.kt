@@ -365,7 +365,7 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(models.contains("internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind?"))
         assertTrue(models.contains("PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind"))
         assertTrue(models.contains("PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind"))
-        assertTrue(screen.contains("val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }"))
+        assertTrue(screen.contains("val rows = visibleProviders.filter { it.displaySection(state.pipeline) == kind }"))
         assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
         assertFalse(models.contains("if (kind == ProviderKind.ASR) ProviderKind.OMNI else kind"))
 
@@ -374,11 +374,10 @@ class SettingsSecondaryStaticContractTest {
         // the shared PIPELINE control tag. The node's onClick commits the same mode the control's
         // pointer selection commits; keyboard activation (Enter, NumPadEnter, Spacebar, D-pad center)
         // reuses that same commit path, and a disabled segment never commits. No second gesture source
-        // is attached to the overlay Row. The PROVIDERS container and each keyed row own a size
-        // animation, so a middle/last row removal collapses in place rather than relying only on an
-        // outer height change. Under reduced motion the spec degrades to a zero-duration IntSize tween.
-        // The empty multimodal caption renders against the OMNI-scoped visible list and stays
-        // suppressed while an active search has no match.
+        // is attached to the overlay Row. Rows are retained through an AnimatedVisibility exit so a
+        // middle/last row removal or pipeline-switch change settles after the exit; reduced motion
+        // zeroes the enter/exit duration. Captions split the search no-match hint, the configured-
+        // empty multimodal state and the independent OMNI direct-audio note.
         assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"\$PIPELINE.mode.\$mode\""))
         assertTrue(screen.contains("Row(Modifier.matchParentSize().selectableGroup())"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))"))
@@ -393,16 +392,26 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter ->"))
         assertTrue(screen.contains("armed = null"))
         assertTrue(screen.contains("if (!event.nativeKeyEvent.isCanceled) commitMode(index)"))
+        assertTrue(screen.contains("visibleProviders: List<ProviderUi>,"))
         assertTrue(screen.contains("searchActive: Boolean,"))
         assertTrue(screen.contains("searchActive,"))
+        assertFalse(screen.contains("state.copy(providers = visibleProviders)"))
         assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
         assertTrue(screen.contains("val providersAnimationSpec: FiniteAnimationSpec<IntSize>"))
         assertTrue(screen.contains("tween<IntSize>(durationMillis = 0)"))
         assertTrue(screen.contains("tokens.motion.reduced"))
+        assertTrue(screen.contains("val providerMotionMillis = if (tokens.motion.reduced) 0 else tokens.motion.panelMillis"))
+        assertTrue(screen.contains("val providerEnter = fadeIn(tween(durationMillis = providerMotionMillis))"))
+        assertTrue(screen.contains("val providerExit = fadeOut(tween(durationMillis = providerMotionMillis))"))
+        assertTrue(screen.contains("var retainedProviders by remember { mutableStateOf<List<ProviderUi>>(emptyList()) }"))
+        assertTrue(screen.contains("AnimatedVisibility("))
+        assertTrue(screen.contains("visible = rows.any { it.id == provider.id }"))
         assertTrue(screen.contains("key(provider.id)"))
         assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
         assertTrue(screen.contains("it.displaySection(state.pipeline) == ProviderKind.OMNI"))
-        assertTrue(screen.contains("!searchActive && state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()"))
+        assertTrue(screen.contains("if (visibleProviders.isEmpty()) {"))
+        assertTrue(screen.contains("No providers match this search."))
+        assertTrue(screen.contains("Multimodal providers process speech input directly."))
 
         // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row
         // emits no intent, no save and no persisted state. The frozen UiState still has no polish

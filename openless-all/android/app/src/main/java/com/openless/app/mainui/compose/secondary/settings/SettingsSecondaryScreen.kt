@@ -21,12 +21,16 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -204,7 +208,8 @@ fun SettingsSecondaryScreen(
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
                     DeveloperSettingsSection(
-                        state.copy(providers = visibleProviders),
+                        state,
+                        visibleProviders,
                         onIntent,
                         chinese,
                         searchActive,
@@ -924,6 +929,7 @@ private fun KeySoundRow(
 @Composable
 private fun DeveloperSettingsSection(
     state: SettingsSecondaryUiState,
+    visibleProviders: List<ProviderUi>,
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
     searchActive: Boolean,
@@ -942,6 +948,18 @@ private fun DeveloperSettingsSection(
         tween<IntSize>(durationMillis = 0)
     } else {
         tween<IntSize>(durationMillis = tokens.motion.panelMillis)
+    }
+    // Per-row enter/exit lifecycle: an exiting row stays composed through its exit transition
+    // instead of disappearing together with its Box. The retained union keeps the previous rows
+    // around; AnimatedVisibility marks them not visible, and the container size animation settles
+    // after the exit finishes. Reduced motion collapses the duration to zero on both sides.
+    val providerMotionMillis = if (tokens.motion.reduced) 0 else tokens.motion.panelMillis
+    val providerEnter = fadeIn(tween(durationMillis = providerMotionMillis))
+    val providerExit = fadeOut(tween(durationMillis = providerMotionMillis))
+    var retainedProviders by remember { mutableStateOf<List<ProviderUi>>(emptyList()) }
+    LaunchedEffect(visibleProviders) {
+        val currentIds = visibleProviders.map { it.id }.toSet()
+        retainedProviders = visibleProviders + retainedProviders.filter { it.id !in currentIds }
     }
     SettingsSecondarySection(
         if (chinese) "开发者" else "Developer",
@@ -1042,21 +1060,25 @@ private fun DeveloperSettingsSection(
                 .animateContentSize(animationSpec = providersAnimationSpec),
         ) {
             ProviderKind.entries.forEach { kind ->
-                val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }
-                if (rows.isNotEmpty()) {
+                val rows = visibleProviders.filter { it.displaySection(state.pipeline) == kind }
+                val retainedRows = retainedProviders.filter { it.displaySection(state.pipeline) == kind }
+                if (retainedRows.isNotEmpty()) {
                     OpenLessListSection(
                         header = kind.localizedLabel(chinese),
                         modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
                     ) {
-                        rows.forEach { provider ->
+                        retainedRows.forEach { provider ->
                             // Stable per-row keys keep item identities in place when a middle or last
-                            // row is removed. Each row owns its own size animation alongside the outer
-                            // container, so the removed row collapses before the following rows move;
-                            // no second pointer or gesture source is attached to a row.
+                            // row is removed. AnimatedVisibility keeps the exiting row composed until
+                            // its exit transition finishes, so the following rows settle after the
+                            // collapse instead of jumping; no second pointer or gesture source is
+                            // attached to a row.
                             key(provider.id) {
-                                Box(
-                                    Modifier.fillMaxWidth()
-                                        .animateContentSize(animationSpec = providersAnimationSpec),
+                                AnimatedVisibility(
+                                    visible = rows.any { it.id == provider.id },
+                                    enter = providerEnter,
+                                    exit = providerExit,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
                                 }
@@ -1065,22 +1087,42 @@ private fun DeveloperSettingsSection(
                     }
                 }
             }
-            // Empty state is evaluated against the rows visible for the active pipeline section, not
-            // the unfiltered full provider list. The multimodal pipeline keeps its explanatory caption
-            // even when its scoped list has no row, so the empty group never silently disappears.
-            // Under an active search an empty visible subset means "no match", not "unconfigured", so
-            // the configured-provider caption stays suppressed until the query is cleared.
+            // Captions keep configured state, visible list and pipeline explanation separate. The
+            // full provider records in `state.providers` decide whether an OMNI row is configured;
+            // `visibleProviders` only decides the search no-match branch. With the query cleared the
+            // multimodal pipeline shows either the configured-empty caption or, when an OMNI row is
+            // present, the independent direct-audio explanation.
             val multimodalRows = state.providers.filter {
                 it.displaySection(state.pipeline) == ProviderKind.OMNI
             }
-            if (!searchActive && state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()) {
-                BasicText(
-                    if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
-                    style = tokens.typography.footnote,
-                    modifier = Modifier.semantics {
-                        contentDescription = if (chinese) "多模态提供商说明" else "Multimodal provider caption"
-                    },
-                )
+            if (searchActive) {
+                if (visibleProviders.isEmpty()) {
+                    BasicText(
+                        if (chinese) "未找到匹配的提供商" else "No providers match this search.",
+                        style = tokens.typography.footnote,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (chinese) "搜索无匹配说明" else "Provider search no-match caption"
+                        },
+                    )
+                }
+            } else if (state.pipeline == PipelineMode.MULTIMODAL) {
+                if (multimodalRows.isEmpty()) {
+                    BasicText(
+                        if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
+                        style = tokens.typography.footnote,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (chinese) "多模态提供商说明" else "Multimodal provider caption"
+                        },
+                    )
+                } else {
+                    BasicText(
+                        if (chinese) "多模态提供商可直接处理语音输入" else "Multimodal providers process speech input directly.",
+                        style = tokens.typography.footnote,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (chinese) "多模态语音处理说明" else "Multimodal direct-audio caption"
+                        },
+                    )
+                }
             }
         }
         // DEV boundary: auto-polish has no typed state field or switch intent in the frozen
