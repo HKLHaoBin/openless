@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +51,7 @@ object StyleMarketSemantics {
     const val ROOT = "openless.market.secondary"
     const val TITLE = "$ROOT.title"
     const val LIST = "$ROOT.list"
+    const val SKELETON = "$ROOT.skeleton"
     const val SEARCH = "$ROOT.search"
     const val REFRESH = "$ROOT.refresh"
     const val EMPTY = "$ROOT.empty"
@@ -105,7 +105,7 @@ fun StyleMarketScreen(
             }
             when (val content = state.content) {
                 StyleMarketContent.Loading -> if (visibleItems.isEmpty()) {
-                    MarketLoading(copy = copy)
+                    MarketLoading(visibleItems = visibleItems, copy = copy)
                 } else {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         MarketCatalog(
@@ -115,8 +115,12 @@ fun StyleMarketScreen(
                             copy = copy,
                             listState = listState,
                             interactive = false,
+                            catalogModifier = Modifier.fillMaxSize(),
                         )
-                        MarketLoading(copy = copy)
+                        MarketLoading(
+                            visibleItems = visibleItems,
+                            copy = copy,
+                        )
                     }
                 }
                 is StyleMarketContent.Error -> MarketError(copy = copy) {
@@ -130,6 +134,7 @@ fun StyleMarketScreen(
                     copy = copy,
                     listState = listState,
                     interactive = true,
+                    catalogModifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
             Spacer(Modifier.height(StyleMarketRouteContract.SEARCH_CLEARANCE_DP.dp))
@@ -187,21 +192,20 @@ fun StyleMarketScreen(
 }
 
 @Composable
-private fun ColumnScope.MarketCatalog(
+private fun MarketCatalog(
     state: StyleMarketState,
     visibleItems: List<StyleMarketItem>,
     onIntent: (StyleMarketIntent) -> Unit,
     copy: StyleMarketCopy,
     listState: LazyListState,
     interactive: Boolean,
+    catalogModifier: Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
     OpenLessMarketPullRefresh(
         listState = listState,
         onRefresh = { onIntent(StyleMarketIntent.Refresh) },
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
+        modifier = catalogModifier,
     ) { holdModifier, overscroll ->
         LazyColumn(
             modifier = holdModifier.fillMaxWidth().testTag(StyleMarketSemantics.LIST),
@@ -407,23 +411,35 @@ private fun MarketPromptRow(copy: StyleMarketCopy, prompt: String) {
 
 /**
  * Placeholder catalog rendered on a cold first load while [StyleMarketContent.Loading]
- * is active. Each placeholder card reuses [StyleMarketCardBody] inside the
- * [OpenLessMarketSkeleton] wrapper, so the skeleton row, text-column weight, conditional
- * author caption, wrapped/short description height and Details/install capsule widths
- * match a real card. A refresh turn with a cached prior page keeps the real catalog
- * mounted behind this state instead of swapping in placeholder cards.
+ * is active. When a cached prior page exists, the skeleton mirrors those same visible
+ * entries so row count, position, conditional author caption and wrapped/short description
+ * height match the mounted real cards behind it; on a cold first load (no cache) the
+ * built-in fixtures cover both card shapes instead. Each placeholder card reuses
+ * [StyleMarketCardBody] inside the [OpenLessMarketSkeleton] wrapper. The skeleton keeps a
+ * dedicated [StyleMarketSemantics.SKELETON] tag; the [StyleMarketSemantics.LIST] tag stays
+ * on the real scrollable list so semantics scroll targeting never resolves to the placeholder.
  */
 @Composable
-private fun MarketLoading(copy: StyleMarketCopy) {
+private fun MarketLoading(
+    visibleItems: List<StyleMarketItem>,
+    copy: StyleMarketCopy,
+) {
     val tokens = OpenLessTheme.tokens
+    val placeholders = if (visibleItems.isNotEmpty()) {
+        visibleItems.map { cached ->
+            cached.copy(installed = false, prompt = "")
+        }
+    } else {
+        marketLoadingPlaceholders()
+    }
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag(StyleMarketSemantics.LIST)
+            .fillMaxSize()
+            .testTag(StyleMarketSemantics.SKELETON)
             .semantics { contentDescription = copy.loadingDescription() },
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
-        marketLoadingPlaceholders().forEach { item ->
+        placeholders.forEach { item ->
             OpenLessMarketSkeleton(
                 loading = true,
                 modifier = Modifier.fillMaxWidth(),
