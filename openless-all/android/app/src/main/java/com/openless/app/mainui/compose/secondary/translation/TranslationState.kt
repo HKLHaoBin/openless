@@ -86,6 +86,18 @@ class TranslationState(
     val emptyGuidanceVisible: Boolean get() = languages.isEmpty()
     val menuOptions: List<TranslationLanguage> get() = languages
 
+    /**
+     * Identity of the row currently being dragged or opened, or null when idle. Exposed so the
+     * host Back handler can collapse the expanded row through the reducer instead of copying a
+     * cleared swipe state directly over the preview.
+     */
+    val activeRowLanguageId: String?
+        get() = when (val active = swipe) {
+            TranslationSwipeState.Idle -> null
+            is TranslationSwipeState.Dragging -> active.languageId
+            is TranslationSwipeState.Open -> active.languageId
+        }
+
     operator fun component1(): List<TranslationLanguage> = languages
     operator fun component2(): String? = defaultOutputLanguageId
     operator fun component3(): String = query
@@ -212,7 +224,7 @@ fun reduceTranslation(
             TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
         }
     }
-    is TranslationIntent.CancelSwipe -> if (state.swipeLanguageId() == intent.languageId) {
+    is TranslationIntent.CancelSwipe -> if (state.activeRowLanguageId == intent.languageId) {
         TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
     } else {
         TranslationReduction(state)
@@ -291,10 +303,4 @@ fun reduceTranslation(
             ),
         )
     }
-}
-
-private fun TranslationState.swipeLanguageId(): String? = when (val value = swipe) {
-    TranslationSwipeState.Idle -> null
-    is TranslationSwipeState.Dragging -> value.languageId
-    is TranslationSwipeState.Open -> value.languageId
 }
