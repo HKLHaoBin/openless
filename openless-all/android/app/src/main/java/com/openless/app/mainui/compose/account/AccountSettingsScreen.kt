@@ -6,12 +6,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.BringIntoViewRequester
-import androidx.compose.ui.layout.bringIntoViewRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
@@ -55,8 +56,11 @@ internal fun AccountSettingsScreen(
     // feedback block explicitly scrolls both the message row and the Retry control into the visible
     // viewport whenever the feedback appears or the failure attempt advances; focus is requested
     // as an additional a11y affordance, but the requester (not focus alone) performs the scroll.
-    val feedbackRequester = BringIntoViewRequester()
-    val blockedFocus = FocusRequester()
+    // Both requesters are remembered across recompositions: recreating them mid-scroll would leave
+    // the in-flight focus request bound to a detached node, so the Retry control stays focusable
+    // after a recomposition while the scroll is suspended.
+    val feedbackRequester = remember { BringIntoViewRequester() }
+    val blockedFocus = remember { FocusRequester() }
     LaunchedEffect(state.failedAction, state.failureSequence) {
         if (state.blockedMessage != null) {
             feedbackRequester.bringIntoView()
