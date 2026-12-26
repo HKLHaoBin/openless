@@ -6,10 +6,18 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import com.openless.app.mainui.compose.designsystem.mochi.ActivityIndicator
+
+/** Bare indeterminate progress indicator exposed through the design-system root facade. */
+@Composable
+internal fun OpenLessActivityIndicator(modifier: Modifier = Modifier, size: Dp, color: Color) {
+    ActivityIndicator(modifier, size = size, color = color)
+}
 
 /** One announcement for the visible label and indeterminate progress, never a second action. */
 @Composable

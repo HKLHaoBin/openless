@@ -941,7 +941,9 @@ private fun reduceAdmittedIntent(
             val requestId = state.nextModelCheckRequestId + 1
             val request = SettingsSecondaryModelCheckRequest(requestId, state.voice.engine)
             val next = state.copy(
-                voice = state.voice.copy(model = state.voice.model.copy(checking = true),),
+                // Entering the check clears the prior failure feedback; the stale result must not
+                // linger beside the busy indicator. Terminal feedback is restored on settle.
+                voice = state.voice.copy(model = state.voice.model.copy(checking = true, message = null)),
                 toast = null,
                 pendingModelCheckRequestId = requestId,
                 nextModelCheckRequestId = requestId,

@@ -378,11 +378,31 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun retryAndCompletedNegativeHaveDifferentModelLabels() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val model = screen.substringBefore("SettingsSecondarySemantics.MODEL_CHECK")
-        assertTrue(model.contains("state.voice.model.retryableFailure -> \"Retry model check\""))
-        assertTrue(model.contains("state.voice.model.checked -> \"Model unavailable\""))
-        assertTrue(model.contains("state.voice.model.available -> \"Model ready\""))
-        assertTrue(model.contains("busy = state.voice.model.checking"))
+        val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
+        // Slice the complete model-check row: the local subtitle declaration precedes the row,
+        // and the enabled guard, tap protection and busy indicator sit after the marker, so a
+        // substringBefore(marker) slice drops those assertions' targets.
+        val subtitleDecl = "val modelSubtitle = if (modelChecking) null else state.voice.model.message"
+        val rowStart = screen.indexOf(subtitleDecl)
+        val marker = "SettingsSecondarySemantics.MODEL_CHECK"
+        val markerIndex = screen.indexOf(marker)
+        assertTrue(markerIndex > rowStart)
+        val rowEnd = screen.indexOf("\n        )", markerIndex)
+        assertTrue(rowEnd > markerIndex)
+        val model = screen.substring(rowStart, rowEnd)
+        // Bilingual title branches: both the zh and en arms must match the retry / unavailable /
+        // ready conditions; the plain English-only source would miss the Chinese condition.
+        assertTrue(model.contains("state.voice.model.retryableFailure -> if (chinese) \"重试模型检查\" else \"Retry model check\""))
+        assertTrue(model.contains("state.voice.model.checked -> if (chinese) \"模型不可用\" else \"Model unavailable\""))
+        assertTrue(model.contains("state.voice.model.available -> if (chinese) \"模型就绪\" else \"Model ready\""))
+        assertTrue(model.contains("enabled = enabled && !modelChecking"))
+        assertTrue(model.contains("if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
+        assertTrue(model.contains("OpenLessActivityIndicator("))
+        // Stale failure feedback must be suppressed while checking: the row subtitle is null under
+        // the busy flag, and the reducer clears the prior message when the check starts.
+        assertTrue(model.contains("val modelSubtitle = if (modelChecking) null else state.voice.model.message"))
+        assertTrue(model.contains("subtitle = modelSubtitle"))
+        assertTrue(models.contains("state.voice.model.copy(checking = true, message = null)"))
     }
 
     @Test
@@ -551,6 +571,31 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
+    fun engineRowsRenderAuthorizedCheckmarkWithTypedSingleDispatch() {
+        val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        val enginesBlock = screen.substringAfter("header = if (chinese) \"语音引擎\" else \"Voice engine\"", "")
+            .substringBefore("// Model check row")
+        // Each engine choice uses the authorized list row; the committed row shows its trailing
+        // checkmark, and the check alpha fades in place through the DS motion value.
+        assertTrue(enginesBlock.contains("engines.forEachIndexed { index, engine ->"))
+        assertTrue(enginesBlock.contains("val engineSelected = index == engineAcceptedIndex.value"))
+        assertTrue(enginesBlock.contains("OpenLessListRow("))
+        assertTrue(enginesBlock.contains("OpenLessSelectionCheckbox("))
+        assertTrue(enginesBlock.contains("graphicsLayer { alpha = checkAlpha }"))
+        assertTrue(enginesBlock.contains("animateFloatAsState("))
+        assertTrue(enginesBlock.contains("durationMillis = if (engineReducedMotion) 0 else tokens.motion.controlMillis"))
+        // Dedup guard: a repeated tap on the committed engine does not re-emit the typed intent;
+        // only a different engine dispatches SelectVoiceEngine once.
+        assertTrue(enginesBlock.contains("if (index == engineAcceptedIndex.value) return@OpenLessListRow"))
+        assertTrue(enginesBlock.contains("onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine))"))
+        // The semantics selected property receives the renamed local; the local must not shadow
+        // the property name. Exactly one row carries the committed selected state at a time.
+        assertTrue(enginesBlock.contains("semantics { selected = engineSelected }"))
+        assertTrue(enginesBlock.contains("checked = engineSelected"))
+        assertEquals(1, Regex("semantics \\{ selected = engineSelected \\}").findAll(enginesBlock).count())
+    }
+
+    @Test
     fun echoAndRejectionChecksShareFullCaseMappingsAndClosedRetryGrammar() {
         val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
         assertTrue(models.contains("internal fun revealForCredentialAdapter(): String = value"))
@@ -650,11 +695,15 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("if (chinese) \"搜索设置\" else \"Search settings\""))
 
         // Voice section: section title, engine, model, microphone and capture labels
-        // together with their accessibility descriptions.
+        // together with their accessibility descriptions. The model row renders the
+        // bilingual model-check / retry / ready / unavailable copy; the capture row
+        // renders the bilingual capture-method title without a legacy colon prefix.
         listOf(
             "语音", "语音引擎",
             "正在检查模型…", "重试模型检查", "模型就绪", "模型不可用", "检查模型",
-            "检查语音模型", "麦克风权限", "请求麦克风权限", "采集：", "采集方式",
+            "Check model", "Retry model check", "Model ready", "Model unavailable",
+            "麦克风权限", "Microphone permission", "请求麦克风权限", "Request microphone permission",
+            "采集方式", "Capture method",
         ).forEach { assertTrue("Voice copy missing: $it", screen.contains(it)) }
 
         // Keyboard section: title, height, button position, vibration, volume and reset.
