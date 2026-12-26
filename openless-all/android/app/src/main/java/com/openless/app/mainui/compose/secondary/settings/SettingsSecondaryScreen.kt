@@ -1000,6 +1000,18 @@ private fun DeveloperSettingsSection(
                 )
             }
         }
+        // DEV boundary: auto-polish has no typed state field or switch intent in the frozen
+        // SettingsSecondaryUiState contract yet. The entry is rendered as a disabled marker so the
+        // capability gap stays explicit in the UI; it emits no intent, no save and no persisted
+        // state. No on/off badge or "saved" copy is invented here.
+        OpenLessListRow(
+            title = if (chinese) "自动润色" else "Auto polish",
+            subtitle = if (chinese) "暂不可用：尚未接入状态与开关" else "Unavailable: state and switch not wired yet",
+            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.POLISH),
+            enabled = false,
+            chevron = false,
+            onClick = {},
+        )
         // Add-provider entry row only opens the existing configuration sheet; the high provider
         // configuration panel itself belongs to #70 and is not implemented here.
         OpenLessListRow(

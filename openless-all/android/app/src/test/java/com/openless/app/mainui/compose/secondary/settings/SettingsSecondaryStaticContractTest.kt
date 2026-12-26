@@ -367,6 +367,17 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
         assertTrue(screen.contains("tokens.motion.reduced"))
         assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && state.providers.isEmpty()"))
+
+        // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row
+        // emits no intent, no save and no persisted state. The frozen UiState still has no polish
+        // field or switch intent in the models layer.
+        assertTrue(semantics.contains("const val POLISH = \"$DEVELOPER_SECTION.polish\""))
+        assertTrue(screen.contains("testTag(SettingsSecondarySemantics.POLISH)"))
+        assertTrue(screen.contains("enabled = false,"))
+        assertFalse(models.contains("val polish"))
+        assertFalse(models.contains("Polish"))
+        assertFalse(screen.contains("SettingsSecondaryIntent.SetPolish"))
+        assertFalse(screen.contains("SettingsSecondaryIntent.TogglePolish"))
     }
 
     @Test
