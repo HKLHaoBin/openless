@@ -161,8 +161,10 @@ class HistorySecondaryContractTest {
 
     @Test
     fun menuToggleAndPeelDismissalAreIdempotentOnRepeatedClose() {
-        // Reverse close: opening then toggling again returns to the closed menu without touching
-        // selection or the lifted surface.
+        // The active menu toggle and the peel close are distinct intents: ToggleMenu inverts
+        // menuOpen, while DismissPeel only clears the lifted surface and never touches the menu
+        // flag. Reverse close: opening then toggling again returns to the closed menu without
+        // touching selection or the lifted surface.
         val opened = reduceHistorySecondary(
             HistorySecondaryUiState(),
             HistorySecondaryIntent.ToggleMenu,
@@ -177,7 +179,9 @@ class HistorySecondaryContractTest {
         assertFalse(closed.state.menuOpen)
         assertEquals(HistorySecondaryUiState(), closed.state)
 
-        // Repeated close: dismissing an already-cleared peel leaves the state unchanged.
+        // Repeated close: two consecutive DismissPeel intents keep the peel closed. The first
+        // clears the lifted record; the second on an already-closed peel leaves the state
+        // unchanged (no new lifted record, no effect), and the menu flag stays untouched.
         val lifted = reduceHistorySecondary(
             HistorySecondaryUiState(),
             HistorySecondaryIntent.LiftRecord("known"),
@@ -188,13 +192,25 @@ class HistorySecondaryContractTest {
             HistorySecondaryIntent.DismissPeel,
             listOf(fakeRecord("known")),
         )
+        assertNull(firstDismiss.state.liftedRecordId)
         val secondDismiss = reduceHistorySecondary(
             firstDismiss.state,
             HistorySecondaryIntent.DismissPeel,
             listOf(fakeRecord("known")),
         )
         assertEquals(firstDismiss.state, secondDismiss.state)
+        assertNull(secondDismiss.state.liftedRecordId)
+        assertFalse(secondDismiss.state.menuOpen)
         assertNull(secondDismiss.effect)
+
+        // A third close on the already-closed peel still leaves the state unchanged.
+        val thirdDismiss = reduceHistorySecondary(
+            secondDismiss.state,
+            HistorySecondaryIntent.DismissPeel,
+            listOf(fakeRecord("known")),
+        )
+        assertEquals(secondDismiss.state, thirdDismiss.state)
+        assertNull(thirdDismiss.effect)
     }
 
     @Test

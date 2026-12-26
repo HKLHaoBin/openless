@@ -196,10 +196,16 @@ fun HistorySecondaryScreen(
                     restorePending = false
                     return@LaunchedEffect
                 }
-                listState.scrollToItem(target, retained.offset)
-                // Re-capture after restoration, against the resolved record row in the new list.
-                anchor = recaptureHistoryAnchor(rows, target, retained)
-                restorePending = false
+                try {
+                    listState.scrollToItem(target, retained.offset)
+                } finally {
+                    // A cancelled scrollToItem (for example an interrupted drag/recomposition)
+                    // must still unfreeze the anchor and let the collector re-collect on the
+                    // next scroll; leaving restorePending set here would otherwise keep the
+                    // anchor frozen and stop later scrolling from being captured.
+                    anchor = recaptureHistoryAnchor(rows, target, retained)
+                    restorePending = false
+                }
             }
             LaunchedEffect(listState, rows) {
                 snapshotFlow {
