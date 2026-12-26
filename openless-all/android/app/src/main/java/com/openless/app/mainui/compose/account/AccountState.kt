@@ -50,9 +50,11 @@ data class AccountPageState(
     val auth: AccountAuthState = AccountAuthState.Unknown,
     val sync: SyncAvailability = SyncAvailability.Unknown,
     val migration: MigrationAvailability = MigrationAvailability.NativeSurface,
-    /** Non-null when an account or sync action was requested but no backend seam can fulfill it. */
-    val blockedMessage: String? = null,
-    /** The blocked action that a Retry intent should replay; null when the last record was a plain refresh. */
+    /**
+     * The typed blocked action whose failure the page retains; null when the last record was a
+     * plain refresh. The failure copy itself is projected from [interfaceLanguageTag] at render
+     * time, so no translated message string is frozen against an earlier language choice.
+     */
     val failedAction: AccountSettingsIntent? = null,
     /** Current Compose interface preview tag; device Locale must not determine this page's copy. */
     val interfaceLanguageTag: String? = null,
@@ -73,6 +75,30 @@ data class AccountPageState(
         get() = when (migration) {
             MigrationAvailability.NativeSurface -> stateText("由原生页面提供", "Native page provided")
             MigrationAvailability.Unknown -> stateText("未知", "Unknown")
+        }
+
+    /**
+     * Accessible blocked-failure subtitle and screen-reader error for the retained [failedAction].
+     * Resolved from the current [interfaceLanguageTag] on every render: switching the interface
+     * language updates this copy instead of leaving the old-language subtitle/error in place. The
+     * failed action identity stays typed, so Retry still replays the original entry; this getter
+     * never re-dispatches or auto-replays the operation.
+     */
+    val blockedMessage: String?
+        get() = when (failedAction) {
+            AccountSettingsIntent.SignIn -> stateText(
+                "当前没有可用的账户登录服务，登录暂不可用",
+                "No account sign-in service is available; sign in is unavailable",
+            )
+            AccountSettingsIntent.SyncNow -> stateText(
+                "当前没有连接的同步服务，同步暂不可用",
+                "No sync service is connected; sync is unavailable",
+            )
+            AccountSettingsIntent.OpenMigration -> stateText(
+                "原生迁移页面暂时无法打开，请重试",
+                "The native migration page could not be opened; please retry",
+            )
+            else -> null
         }
 
     private fun stateText(zh: String, en: String): String =
@@ -115,8 +141,8 @@ sealed interface AccountSettingsIntent {
     /** Re-query the closed seam after a blocked failure; the port still returns Unknown/unavailable, so retry never writes a success state. */
     data object Retry : AccountSettingsIntent
 
-    /** A requested action has no fulfillable seam; retain an accessible blocked-failure message. */
-    data class Blocked(val message: String, val failedAction: AccountSettingsIntent) : AccountSettingsIntent
+    /** A requested action has no fulfillable seam; retain the typed failed action for retry. */
+    data class Blocked(val failedAction: AccountSettingsIntent) : AccountSettingsIntent
 
     /** The migration surface opened successfully; the retained blocked message and retry entry are cleared on this explicit success. */
     data object MigrationOpened : AccountSettingsIntent
@@ -154,17 +180,17 @@ fun reduceAccountSettings(
     AccountSettingsIntent.Refresh -> AccountSettingsReduction(state, AccountSettingsEffect.QueryState)
 
     AccountSettingsIntent.SignIn -> AccountSettingsReduction(
-        state.copy(blockedMessage = null, failedAction = null),
+        state.copy(failedAction = null),
         AccountSettingsEffect.SignInUnavailable,
     )
 
     AccountSettingsIntent.SyncNow -> AccountSettingsReduction(
-        state.copy(blockedMessage = null, failedAction = null),
+        state.copy(failedAction = null),
         AccountSettingsEffect.SyncUnavailable,
     )
 
     AccountSettingsIntent.OpenMigration -> AccountSettingsReduction(
-        state.copy(blockedMessage = null, failedAction = null),
+        state.copy(failedAction = null),
         AccountSettingsEffect.OpenNativeMigration,
     )
 
@@ -179,21 +205,18 @@ fun reduceAccountSettings(
     }
 
     is AccountSettingsIntent.Blocked -> AccountSettingsReduction(
-        state.copy(
-            blockedMessage = intent.message,
-            failedAction = intent.failedAction,
-        ),
+        state.copy(failedAction = intent.failedAction),
         null,
     )
 
     /**
-     * The native migration surface opened successfully. The retained blocked message and its
+     * The native migration surface opened successfully. The retained blocked action and its
      * retry entry for that action are cleared on this explicit success; a failed open keeps
      * them. No success state (signed-in, synced or migration-complete) is written here, and
      * the blocked action is not auto-replayed.
      */
     AccountSettingsIntent.MigrationOpened -> AccountSettingsReduction(
-        state.copy(blockedMessage = null, failedAction = null),
+        state.copy(failedAction = null),
         null,
     )
 }
