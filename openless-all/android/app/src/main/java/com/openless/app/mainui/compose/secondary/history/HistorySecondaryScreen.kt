@@ -17,14 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -64,21 +67,32 @@ fun HistorySecondaryScreen(
     onOpenRecord: (String) -> Unit,
     modifier: Modifier = Modifier,
     languageTag: String? = null,
+    lifecycleStarted: Boolean = true,
 ) {
     val tokens = OpenLessTheme.tokens
     val chinese = openlessIsChinese(languageTag)
     val visibleRecords = historyVisibleRecords(state, records)
     // The bucket date lives in composition state so an idle screen still re-buckets records
-    // after the local calendar date rolls over: the date refreshes at the next midnight and
-    // groups are derived from that remembered date instead of being frozen at first entry.
-    // Record rows keep their stable record-id anchors below; only the bucket grouping recomputes.
-    var today by remember { mutableStateOf(LocalDate.now()) }
+    // after the local calendar date rolls over. On resume (foreground) or whenever the wall
+    // clock has already advanced past the stored date, the date is corrected immediately; the
+    // pending midnight delay loop is kept for overnight idle sessions but is not the only
+    // correction path.
+    val zone = ZoneId.systemDefault()
+    var today by remember { mutableStateOf(LocalDate.now(zone)) }
+    LaunchedEffect(lifecycleStarted) {
+        today = correctedToday(today, LocalDate.now(zone), resumed = lifecycleStarted)
+    }
+    LaunchedEffect(today) {
+        val now = LocalDate.now(zone)
+        if (now != today) {
+            today = correctedToday(today, now, resumed = false)
+        }
+    }
     LaunchedEffect(Unit) {
-        val zone = ZoneId.systemDefault()
         while (true) {
             val nextMidnight = today.plusDays(1).atStartOfDay(zone)
             delay((nextMidnight.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L))
-            today = LocalDate.now(zone)
+            today = correctedToday(today, LocalDate.now(zone), resumed = true)
         }
     }
     val groups = remember(visibleRecords, today, chinese) {
@@ -118,18 +132,42 @@ fun HistorySecondaryScreen(
                 history = history,
                 onRetry = onRetry,
             )
+            val rows = historyRows(groups)
+            // The retained scroll anchor follows the visible record row (record id + its scroll
+            // offset), not the section header. Header keys live in the `section:` domain and
+            // record keys in the `record:` domain, so a re-bucket after midnight can never make
+            // the list jump onto a header and a different record batch.
+            val listState = rememberLazyListState()
+            var anchorRecordId by remember { mutableStateOf<String?>(null) }
+            var anchorOffset by remember { mutableIntStateOf(0) }
+            LaunchedEffect(listState, rows) {
+                snapshotFlow {
+                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                }.collect { (index, offset) ->
+                    val row = rows.getOrNull(index)
+                    if (row is HistoryRow.Record) {
+                        anchorRecordId = row.record.id
+                        anchorOffset = offset
+                    }
+                }
+            }
+            LaunchedEffect(rows) {
+                val anchorId = anchorRecordId ?: return@LaunchedEffect
+                val target = anchorRecordRowIndex(rows, anchorId) ?: return@LaunchedEffect
+                listState.scrollToItem(target, anchorOffset)
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag(HistorySecondarySemantics.REORDER_LAYER),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.control),
             ) {
-                val rows = historyRows(groups)
                 items(rows, key = { row ->
                     when (row) {
-                        is HistoryRow.GroupHeader -> row.group.bucket.stableId
-                        is HistoryRow.Record -> row.record.id
+                        is HistoryRow.GroupHeader -> sectionRowKey(row.group.bucket)
+                        is HistoryRow.Record -> recordRowKey(row.record)
                     }
                 }) { row ->
                     when (row) {
@@ -208,17 +246,6 @@ sealed interface HistorySecondaryIntent {
     data class PerformPeel(val recordId: String, val operation: HistoryPeelOperation) : HistorySecondaryIntent
     data object DismissPeel : HistorySecondaryIntent
     data object CloseDetail : HistorySecondaryIntent
-}
-
-private sealed interface HistoryRow {
-    data class GroupHeader(val group: HistoryGroup) : HistoryRow
-    data class Record(val group: HistoryGroup, val record: HistoryRecordUi) : HistoryRow
-}
-
-private fun historyRows(groups: List<HistoryGroup>): List<HistoryRow> = groups.flatMap { group ->
-    listOf(HistoryRow.GroupHeader(group)) + group.records.map { record ->
-        HistoryRow.Record(group, record)
-    }
 }
 
 @Composable
