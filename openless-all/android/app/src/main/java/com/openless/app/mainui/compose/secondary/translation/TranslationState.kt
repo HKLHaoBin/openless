@@ -144,6 +144,14 @@ sealed interface TranslationIntent {
     data class UpdateSwipe(val languageId: String, val deltaPx: Float) : TranslationIntent
     data class CommitSwipe(val languageId: String) : TranslationIntent
     data class CancelSwipe(val languageId: String) : TranslationIntent
+    /**
+     * Publish the pinned row's real reveal state to the reducer for one matching row. The row
+     * component owns the drag, snap and open/close machine; this intent mirrors that state
+     * instead of synthesising an open transition inside the delete callback.
+     */
+    data class RowRevealed(val languageId: String) : TranslationIntent
+    /** Publish that the pinned row's real reveal state collapsed back to idle for one row. */
+    data class RowHidden(val languageId: String) : TranslationIntent
     data class DeleteLanguage(val languageId: String) : TranslationIntent
     data class DeleteSucceeded(val languageId: String) : TranslationIntent
     data class DeleteFailed(val languageId: String, val message: String) : TranslationIntent
@@ -205,6 +213,26 @@ fun reduceTranslation(
         }
     }
     is TranslationIntent.CancelSwipe -> if (state.swipeLanguageId() == intent.languageId) {
+        TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
+    } else {
+        TranslationReduction(state)
+    }
+    // Mirror the component's real open/close machine for the matching row. A reveal is accepted
+    // only while idle or on another row; a hide applies only to the same row already open, so a
+    // stale close from a previous row cannot collapse the newly opened one.
+    is TranslationIntent.RowRevealed -> if (
+        state.pendingDeleteLanguageId == null &&
+            state.languages.any { it.id == intent.languageId } &&
+            (state.swipe == TranslationSwipeState.Idle ||
+                (state.swipe as? TranslationSwipeState.Open)?.languageId != intent.languageId)
+    ) {
+        TranslationReduction(state.copy(swipe = TranslationSwipeState.Open(intent.languageId)))
+    } else {
+        TranslationReduction(state)
+    }
+    is TranslationIntent.RowHidden -> if (
+        (state.swipe as? TranslationSwipeState.Open)?.languageId == intent.languageId
+    ) {
         TranslationReduction(state.copy(swipe = TranslationSwipeState.Idle))
     } else {
         TranslationReduction(state)
