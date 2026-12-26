@@ -89,7 +89,11 @@ fun HistorySecondaryScreen(
             today = correctedToday(today, now, resumed = false)
         }
     }
-    LaunchedEffect(Unit) {
+    // The scheduler restarts when the foreground resumes or the system zone changes, so a pending
+    // delay is cancelled and the next midnight is rescheduled in the current zone instead of
+    // waiting on the previous zone's frozen instant.
+    val compositionZone = ZoneId.systemDefault()
+    LaunchedEffect(compositionZone, lifecycleStarted) {
         while (true) {
             val zone = ZoneId.systemDefault()
             val now = currentDateInZone(zone)
@@ -150,6 +154,19 @@ fun HistorySecondaryScreen(
             // row is never captured as a record anchor.
             val listState = rememberLazyListState()
             var anchor by remember { mutableStateOf<HistoryScrollAnchor?>(null) }
+            // Snapshot the retained anchor before this composition rebuilds the rows list, so the
+            // restore effect resolves the retained record id against the new rows instead of the
+            // collector reading the rebuilt list at the pre-restart visible index.
+            val retainedBeforeRows = remember(rows) { anchor }
+            LaunchedEffect(rows) {
+                val retained = retainedBeforeRows ?: anchor ?: return@LaunchedEffect
+                // Resolve the retained record id against the new rows only; the old visible
+                // index is never reused to read the rebuilt list.
+                val target = anchorRecordRowIndex(rows, retained.recordId) ?: return@LaunchedEffect
+                listState.scrollToItem(target, retained.offset)
+                // Re-capture after restoration, against the resolved record row in the new list.
+                anchor = recaptureHistoryAnchor(rows, target, retained)
+            }
             LaunchedEffect(listState, rows) {
                 // Keep the anchor captured from the previous row batch while this collector
                 // restarts on a rebuilt list; `anchor` state holds record id + offset across a
@@ -159,15 +176,6 @@ fun HistorySecondaryScreen(
                 }.collect { (index, offset) ->
                     anchor = captureHistoryAnchor(rows, index, offset, anchor)
                 }
-            }
-            LaunchedEffect(rows) {
-                val retained = anchor ?: return@LaunchedEffect
-                // Resolve the retained record id against the new rows only; the old visible
-                // index is never reused to read the rebuilt list.
-                val target = anchorRecordRowIndex(rows, retained.recordId) ?: return@LaunchedEffect
-                listState.scrollToItem(target, retained.offset)
-                // Re-capture after restoration, against the resolved record row in the new list.
-                anchor = recaptureHistoryAnchor(rows, target, retained)
             }
             LazyColumn(
                 state = listState,

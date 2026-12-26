@@ -104,11 +104,14 @@ internal fun captureHistoryAnchor(
     retained: HistoryScrollAnchor?,
 ): HistoryScrollAnchor? {
     val row = rows.getOrNull(firstVisibleIndex)
-    return if (row is HistoryRow.Record) {
-        HistoryScrollAnchor(row.record.id, firstVisibleOffset)
-    } else {
-        retained
+    if (row is HistoryRow.Record) {
+        // On a rebuilt list the visible index may still carry the previous list's position.
+        // Do not let an unrelated record found at that stale index overwrite the retained
+        // anchor id; the retained anchor is replaced only after the restore effect resolves it.
+        if (retained != null && row.record.id != retained.recordId) return retained
+        return HistoryScrollAnchor(row.record.id, firstVisibleOffset)
     }
+    return retained
 }
 
 /**
