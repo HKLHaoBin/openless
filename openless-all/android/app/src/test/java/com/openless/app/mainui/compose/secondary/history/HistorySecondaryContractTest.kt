@@ -5,6 +5,7 @@ import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -217,6 +218,24 @@ class HistorySecondaryContractTest {
             chinese = true,
         )
         assertEquals("今天", groups.single().label)
+    }
+
+    @Test
+    fun menuCopyFollowsInterfaceLanguageAndHandlesCountPlurals() {
+        val zh = historyMenuCopy(chinese = true)
+        val en = historyMenuCopy(chinese = false)
+
+        assertNotEquals(zh.panelDescription, en.panelDescription)
+        assertNotEquals(zh.selectRecords, en.selectRecords)
+        assertNotEquals(zh.filterDateLabel, en.filterDateLabel)
+        assertNotEquals(zh.clearHistoryLabel, en.clearHistoryLabel)
+        assertTrue(zh.filterDateReason.isNotBlank())
+        assertTrue(zh.clearHistoryReason.isNotBlank())
+
+        assertEquals("1 record selected", en.selectedCountDescription(1))
+        assertEquals("2 records selected", en.selectedCountDescription(2))
+        assertEquals("已选择 1 条记录", zh.selectedCountDescription(1))
+        assertEquals("已选择 2 条记录", zh.selectedCountDescription(2))
     }
 
     @Test
