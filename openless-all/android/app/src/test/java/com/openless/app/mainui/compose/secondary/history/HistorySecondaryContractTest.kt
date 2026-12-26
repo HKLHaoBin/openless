@@ -358,7 +358,14 @@ class HistorySecondaryContractTest {
         )
         val rows = historyRows(groups)
 
-        assertEquals(1, anchorRecordRowIndex(rows, "yesterday"))
+        // Two groups, one record per group, each group carries a header: the row order is
+        // [0] Today header, [1] today record, [2] Yesterday header, [3] yesterday record,
+        // so the yesterday record anchor sits at index 3, not 1.
+        assertEquals(HistoryRow.GroupHeader::class, rows[0]::class)
+        assertEquals(HistoryRow.Record::class, rows[1]::class)
+        assertEquals(HistoryRow.GroupHeader::class, rows[2]::class)
+        assertEquals(3, anchorRecordRowIndex(rows, "yesterday"))
+        assertEquals(1, anchorRecordRowIndex(rows, "today-a"))
         assertNull(anchorRecordRowIndex(rows, "absent"))
         // The header row at index 0 must never be reported as a record anchor.
         assertNull(anchorRecordRowIndex(rows, HistoryGroupBucket.TODAY.stableId))
