@@ -7,7 +7,30 @@ import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.mochi.MarketDownloadButton
 import com.openless.app.mainui.compose.designsystem.mochi.MarketDownloadState
 import com.openless.app.mainui.compose.designsystem.mochi.MarketPullRefresh
+import com.openless.app.mainui.compose.designsystem.mochi.MarketSearchBar
 import com.openless.app.mainui.compose.designsystem.mochi.MarketSkeleton
+
+@Composable
+internal fun OpenLessMarketSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String,
+    modifier: Modifier = Modifier,
+) {
+    MarketSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        placeholder = placeholder,
+        cancelText = cancelText,
+        height = OpenLessTheme.tokens.spacing.searchBar,
+        modifier = modifier,
+    )
+}
 
 /** Product-facing install/download button state; fork download types remain adapter-internal. */
 typealias OpenLessMarketDownloadState = MarketDownloadState
@@ -38,13 +61,25 @@ fun OpenLessMarketDownloadButton(
     doneLabel: String = label,
     enabled: Boolean = true,
 ) {
+    // The fork handles pointer cancellation and TalkBack. Add only the product's
+    // keyboard/focus target; the native contract has no cancel or open action.
+    val actionable = enabled && state == MarketDownloadState.Idle
+    val activate = { if (actionable) onClick() }
     MarketDownloadButton(
         state = state,
         label = label,
-        onClick = onClick,
-        modifier = modifier,
+        onClick = activate,
+        modifier = modifier.actionTarget(
+            state = OpenLessComponentState(
+                enabled = actionable,
+                busy = state == MarketDownloadState.Waiting || state is MarketDownloadState.Loading,
+            ),
+            description = null,
+            shape = OpenLessTheme.tokens.shapes.pill,
+            onClick = activate,
+        ),
         doneLabel = doneLabel,
-        enabled = enabled,
+        enabled = actionable,
     )
 }
 
@@ -65,7 +100,7 @@ fun OpenLessMarketSkeleton(
 @Composable
 fun OpenLessMarketPullRefresh(
     listState: LazyListState,
-    onRefresh: () -> Unit,
+    onRefresh: (suspend () -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable (Modifier, OverscrollEffect) -> Unit,
 ) {

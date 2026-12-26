@@ -13,7 +13,7 @@ class StyleMarketStateTest {
     fun routeContractKeepsDockHiddenAndBottomSearchAtFortyEightDp() {
         assertTrue(!StyleMarketRouteContract.DOCK_IS_VISIBLE)
         assertEquals(48, StyleMarketRouteContract.SEARCH_CLEARANCE_DP)
-        assertTrue(StyleMarketRouteContract.USES_CONTAINER_TRANSFORM)
+        assertTrue(StyleMarketRouteContract.REQUIRES_CONTAINER_TRANSFORM)
     }
 
     @Test
@@ -22,13 +22,14 @@ class StyleMarketStateTest {
             total = 2,
             values = listOf(
                 StyleMarketItem("one", "One", "First", 10),
-                StyleMarketItem("two", "Two", "Second", 20),
+                StyleMarketItem("two", "Two", "Second", 20, author = "needle", prompt = "Keep", likes = 7),
             ),
         )
         var state = StyleMarketState(
             content = StyleMarketContent.Ready(page),
             query = "needle",
         )
+        state = reduceStyleMarket(state, StyleMarketIntent.OpenDetail("two")).state
         state = reduceStyleMarket(state, StyleMarketIntent.Install("two")).state
         val generation = state.installGeneration
         val result = reduceStyleMarket(
@@ -44,6 +45,12 @@ class StyleMarketStateTest {
         assertEquals(10, ready.page.items.first().downloads)
         assertTrue(ready.page.items[1].installed)
         assertNull(result.state.pendingInstallStyleId)
+        assertTrue(ready.page.items.first() === page.items.first())
+        assertEquals(page.items.last().copy(downloads = 21, installed = true), result.state.detailItem)
+        val back = reduceStyleMarket(result.state, StyleMarketIntent.CloseDetail)
+        assertNull(back.effect)
+        assertEquals("needle", back.state.query)
+        assertEquals(ready.page.items.last(), back.state.visibleItems.single())
     }
 
     @Test
@@ -110,20 +117,20 @@ class StyleMarketStateTest {
     }
 
     @Test
-    fun installSuccessMergesCachedPageWhenTheLoadReturnsAfterTheInstallation() {
+    fun lateLoadCannotUndoAnAcknowledgedInstall() {
         val original = StyleMarketItem("one", "One", "First", 10)
         val page = StyleMarketPage(1, listOf(original))
-        var state = StyleMarketState(content = StyleMarketContent.Ready(page))
-        state = reduceStyleMarket(state, StyleMarketIntent.Install("one")).state
+        val loading = reduceStyleMarket(StyleMarketState(), StyleMarketIntent.Refresh).state
+        val ready = reduceStyleMarket(loading, StyleMarketIntent.LoadSucceeded(loading.requestGeneration, page)).state
+        val state = reduceStyleMarket(ready, StyleMarketIntent.Install("one")).state
         val installGeneration = state.installGeneration
-        state = state.copy(content = StyleMarketContent.Loading, cachedPage = page)
 
         val installed = StyleMarketItem("one", "One", "First", 10, installed = true)
         val success = reduceStyleMarket(
             state,
             StyleMarketIntent.InstallSucceeded(installGeneration, installed),
         ).state
-        assertTrue(success.content is StyleMarketContent.Loading)
+        assertTrue(success.content is StyleMarketContent.Ready)
         assertEquals(installed, success.cachedPage?.items?.first())
         assertNull(success.pendingInstallStyleId)
 
@@ -132,11 +139,12 @@ class StyleMarketStateTest {
             success,
             StyleMarketIntent.LoadSucceeded(success.requestGeneration, refreshed),
         ).state
-        assertEquals(refreshed, (loaded.content as StyleMarketContent.Ready).page)
+        assertEquals(success, loaded)
+        assertEquals(success, reduceStyleMarket(success, StyleMarketIntent.LoadFailed(success.requestGeneration, "late")).state)
     }
 
     @Test
-    fun installSuccessMergesTheReadyPageWhenTheLoadReturnsBeforeTheInstallation() {
+    fun unsolicitedLoadCannotChangeAnInstallTarget() {
         val original = StyleMarketItem("one", "One", "First", 10)
         var state = StyleMarketState(
             content = StyleMarketContent.Ready(StyleMarketPage(1, listOf(original))),
@@ -155,7 +163,7 @@ class StyleMarketStateTest {
             StyleMarketIntent.InstallSucceeded(installGeneration, installed),
         ).state
         val ready = success.content as StyleMarketContent.Ready
-        assertEquals(installed, ready.page.items.first())
+        assertEquals(original.copy(downloads = 12, installed = true), ready.page.items.first())
         assertNull(success.pendingInstallStyleId)
     }
 
@@ -187,7 +195,7 @@ class StyleMarketStateTest {
     fun screenExposesTypedSemanticsAndDoesNotOwnPlatformCapabilities() {
         assertEquals("openless.market.secondary.search", StyleMarketSemantics.SEARCH)
         assertEquals("openless.market.secondary.detail.install", StyleMarketSemantics.DETAIL_INSTALL)
-        assertEquals(3f, StyleMarketSemantics.DETAIL_MODAL_BARRIER_Z_INDEX)
+        assertNotEquals(StyleMarketSemantics.LIST, StyleMarketSemantics.SKELETON)
     }
 
     @Test
@@ -252,7 +260,7 @@ class StyleMarketStateTest {
     }
 
     @Test
-    fun refreshRetainsCachedPageSoCatalogCardsAndDetailResolveDuringLoading() {
+    fun refreshRetainsCachedPageButRejectsHiddenCardActions() {
         val originalPage = StyleMarketPage(
             total = 2,
             values = listOf(
@@ -263,15 +271,48 @@ class StyleMarketStateTest {
         var state = StyleMarketState(content = StyleMarketContent.Ready(originalPage))
         val refresh = reduceStyleMarket(state, StyleMarketIntent.Refresh).state
 
-        // The turn enters Loading, but the prior page stays cached so the mounted cards and
-        // their LazyColumn keys remain in place; visible items and the open detail resolve from
-        // the cache instead of an empty list.
+        // Cached entries supply geometry, not permission to open a disabled row.
         assertTrue(refresh.content is StyleMarketContent.Loading)
         assertEquals(originalPage, refresh.cachedPage)
         assertEquals(listOf("one", "two"), refresh.visibleItems.map(StyleMarketItem::id))
         val detailOpened = reduceStyleMarket(refresh, StyleMarketIntent.OpenDetail("two")).state
-        assertEquals("two", detailOpened.detailItem?.id)
-        assertEquals("Ada", detailOpened.detailItem?.author)
+        assertEquals(refresh, detailOpened)
+    }
+
+    @Test
+    fun middleOfFilteredCatalogRetainsMixedHeightRowsAcrossFailureAndRetry() {
+        val rows = List(40) { i ->
+            StyleMarketItem("id$i", "Style $i", if (i % 2 == 0) "Short" else "Long description ".repeat(8),
+                i, installed = i == 21, author = if (i < 5) "Other" else "Ada")
+        }
+        val page = StyleMarketPage(rows.size, rows)
+        val start = StyleMarketState(content = StyleMarketContent.Ready(page), query = "Ada")
+        val middle = start.visibleItems.subList(15, 18)
+        val loading = reduceStyleMarket(start, StyleMarketIntent.Refresh).state
+        val failed = reduceStyleMarket(loading, StyleMarketIntent.LoadFailed(loading.requestGeneration, "offline")).state
+        val retry = reduceStyleMarket(failed, StyleMarketIntent.Retry).state
+        for (turn in listOf(loading, retry)) {
+            assertEquals(middle, turn.visibleItems.subList(15, 18))
+            assertTrue(turn.visibleItems[16].installed)
+            assertEquals("Ada", turn.query)
+            assertTrue(middle.all { StyleMarketSemantics.skeleton(it.id) != StyleMarketSemantics.LIST })
+        }
+        assertEquals(retry, reduceStyleMarket(retry, StyleMarketIntent.LoadSucceeded(loading.requestGeneration, page)).state)
+        val done = reduceStyleMarket(retry, StyleMarketIntent.LoadSucceeded(retry.requestGeneration, page)).state
+        assertEquals(start.visibleItems, done.visibleItems)
+    }
+
+    @Test
+    fun wrongItemAndUnconfirmedInstallNeverPublishChanges() {
+        val item = StyleMarketItem("one", "Name", "Description", 10)
+        val ready = StyleMarketState(content = StyleMarketContent.Ready(StyleMarketPage(1, listOf(item))))
+        val pending = reduceStyleMarket(ready, StyleMarketIntent.Install(item.id)).state
+        fun reply(row: StyleMarketItem) = reduceStyleMarket(pending,
+            StyleMarketIntent.InstallSucceeded(pending.installGeneration, row)).state
+        assertEquals(pending, reply(item.copy(id = "other", installed = true)))
+        val rejected = reply(item.copy(downloads = 99))
+        assertNull(rejected.pendingInstallStyleId)
+        assertEquals(ready.content, rejected.content)
     }
 
     @Test
@@ -292,8 +333,10 @@ class StyleMarketStateTest {
         val zh = StyleMarketCopy(chinese = true)
         val en = StyleMarketCopy(chinese = false)
 
-        assertEquals("安装", zh.installLabel())
-        assertEquals("Install", en.installLabel())
+        assertEquals("获取", zh.getLabel())
+        assertEquals("Get", en.getLabel())
+        assertEquals("下载并安装", zh.installLabel())
+        assertEquals("Download and install", en.installLabel())
         assertEquals("已安装", zh.installedLabel())
         assertEquals("Installed", en.installedLabel())
 
@@ -320,9 +363,9 @@ class StyleMarketStateTest {
         assertEquals("1 like", en.likesLabel(1))
         assertEquals("7 likes", en.likesLabel(7))
 
-        assertEquals("1 次下载 · 7 个点赞", zh.metadataSummary(1, 7))
-        assertEquals("1 download · 7 likes", en.metadataSummary(1, 7))
-        assertEquals("21 downloads · 2 likes", en.metadataSummary(21, 2))
+        assertEquals("Ada · 1 次下载", zh.metadataSummary(" Ada ", 1))
+        assertEquals("1 download", en.metadataSummary(" ", 1))
+        assertEquals("Ada · 21 downloads", en.metadataSummary("Ada", 21))
     }
 
     @Test
@@ -333,8 +376,8 @@ class StyleMarketStateTest {
         assertEquals("风格市场", zh.marketTitle())
         assertEquals("Style market", en.marketTitle())
 
-        assertEquals("刷新", zh.refreshLabel())
-        assertEquals("Refresh", en.refreshLabel())
+        assertEquals("清空搜索", zh.clearSearchLabel())
+        assertEquals("Clear search", en.clearSearchLabel())
         assertEquals("刷新风格市场", zh.refreshDescription())
         assertEquals("Refresh style market", en.refreshDescription())
 
@@ -343,8 +386,8 @@ class StyleMarketStateTest {
         assertEquals("搜索风格市场", zh.searchDescription())
         assertEquals("Search style market", en.searchDescription())
 
-        assertEquals("详情", zh.detailsLabel())
-        assertEquals("Details", en.detailsLabel())
+        assertEquals("语音提示词", zh.promptLabel())
+        assertEquals("Voice prompt", en.promptLabel())
         assertEquals("打开 Alpha 详情", zh.openDetailsDescription("Alpha"))
         assertEquals("Open Alpha details", en.openDetailsDescription("Alpha"))
 
@@ -364,8 +407,8 @@ class StyleMarketStateTest {
         assertEquals("Style market unavailable.", en.unavailableLabel())
         assertEquals("重试", zh.retryLabel())
         assertEquals("Retry", en.retryLabel())
-        assertEquals("重试加载风格市场", zh.retryDescription())
-        assertEquals("Retry loading style market", en.retryDescription())
+        assertEquals("取消搜索", zh.cancelSearchLabel())
+        assertEquals("Cancel search", en.cancelSearchLabel())
         assertEquals("安装暂不可用，未做更改。", zh.installUnavailableLabel())
         assertEquals("Installation unavailable. No changes made.", en.installUnavailableLabel())
     }

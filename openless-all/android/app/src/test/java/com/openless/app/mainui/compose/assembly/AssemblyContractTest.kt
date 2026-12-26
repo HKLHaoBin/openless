@@ -56,14 +56,19 @@ class AssemblyContractTest {
         assertTrue(retry.content is StyleMarketContent.Error)
         assertEquals(2L, retry.requestGeneration)
         assertEquals("q", retry.query)
-        val item = StyleMarketItem("fixture", "Fixture", "", 0)
+        val item = StyleMarketItem("fixture", "Fixture", "query", 0)
         val ready = retry.copy(content = StyleMarketContent.Ready(StyleMarketPage(1, listOf(item))))
         val detail = marketStep(ready, StyleMarketIntent.OpenDetail(item.id))
         val settled = marketStep(detail, StyleMarketIntent.Install(item.id))
         assertNull(settled.pendingInstallStyleId)
         assertEquals(detail.installGeneration + 1, settled.installGeneration)
         assertEquals(item, settled.detailItem)
-        assertNull(marketStep(settled, StyleMarketIntent.CloseDetail).detailItem)
+        assertEquals(StyleMarketIntent.CloseDetail, marketBackIntent(settled))
+        val back = marketStep(settled, checkNotNull(marketBackIntent(settled)))
+        assertNull(back.detailItem)
+        assertEquals("q", back.query)
+        assertEquals(StyleMarketIntent.SearchChanged(""), marketBackIntent(back))
+        assertNull(marketBackIntent(marketStep(back, checkNotNull(marketBackIntent(back)))))
     }
 
     @Test fun marketSkeletonReusesTheRealCardRowLayoutForStablePlaceholderFootprint() {
@@ -76,36 +81,37 @@ class AssemblyContractTest {
         }
         val screen = source("secondary/market/StyleMarketScreen")
 
-        // The real card and the loading placeholder share one card-row body: a weight(1f)
-        // text column followed by the Details and install capsules, so the skeleton keeps
-        // the same text-column width and button reservation as a real card on narrow screens.
+        // One stable call site for Ready and cached Loading. The only scroll target
+        // is the genuine lazy list; loading does not disable its scroll semantics.
+        val route = screen.substringBefore("private fun MarketCatalog(")
+        assertEquals(1, route.split("MarketCatalog(").size - 1)
+        assertFalse(screen.contains("ColumnScope.MarketCatalog"))
+        assertEquals(1, screen.split(".testTag(StyleMarketSemantics.LIST)").size - 1)
+        route.requireParts("val body = Modifier.weight(1f)", "catalogModifier = body",
+            "loading && visibleItems.isEmpty() -> MarketLoading(copy, body)")
+        val catalog = screen.substringAfter("private fun MarketCatalog(").substringBefore("private fun downloadState")
+        val lazy = callArguments(catalog, "LazyColumn(")
+        lazy.requireParts("testTag(StyleMarketSemantics.LIST)", "state = listState", "userScrollEnabled = !covered",
+            "overscrollEffect = overscroll")
+        val keyed = catalog.substringAfter("items(visibleItems, key = { it.id }) { item ->", "")
+            .substringBefore("if (visibleItems.isEmpty())")
+        keyed.requireParts("Box(Modifier.fillMaxWidth())", "OpenLessStyleSurface(mask)", "StyleMarketCardBody(",
+            "item = item,", "if (refreshing)", "OpenLessMarketSkeleton(",
+            "Modifier.matchParentSize().testTag(StyleMarketSemantics.skeleton(item.id))")
+        assertFalse(keyed.contains(".height(") || keyed.contains("item.copy("))
+        assertFalse(catalog.contains("scrollToItem(") || catalog.contains("MarketLoading("))
         val body = screen.substringAfter("private fun StyleMarketCardBody(").substringBefore("private fun StyleMarketDetail")
         body.requireParts(
-            "Row(",
-            "Column(modifier = Modifier.weight(1f)",
-            "if (item.hasAuthorRow)",
-            "OpenLessSemanticButton(",
+            "leading(Modifier.weight(1f))",
+            "BasicText(item.description,",
+            "copy.metadataSummary(item.author, item.downloads)",
+            "clickable(enabled = interactive",
             "OpenLessMarketDownloadButton(",
+            "enabled = installAvailable && canInstall && !item.installed && !busy",
         )
-
-        // The loading placeholder still goes through the existing skeleton facade, and each
-        // placeholder card hands the shared card body to that skeleton wrapper.
-        val loading = screen.substringAfter("private fun MarketLoading(").substringBefore("private fun marketLoadingPlaceholders")
-        loading.requireParts(
-            "OpenLessMarketSkeleton(",
-            "StyleMarketCardBody(",
-            "marketLoadingPlaceholders()",
-        )
-
-        // Placeholder fixtures cover both card shapes: one without an author row and one
-        // with the author caption, plus a long wrapped description and a short one-line card.
-        val placeholders = screen.substringAfter("private fun marketLoadingPlaceholders()")
-        placeholders.requireParts(
-            "author = \"\"",
-            "author = \"Placeholder author\"",
-            "wraps onto several lines",
-            "Short description.",
-        )
+        val loading = screen.substringAfter("private fun MarketLoading(")
+        loading.requireParts("OpenLessMarketSkeleton(", "testTag(StyleMarketSemantics.SKELETON)")
+        assertFalse(loading.contains("StyleMarketItem(") || loading.contains("StyleMarketSemantics.LIST"))
 
         // The list state is hoisted to the screen and passed into the catalog so a refresh
         // turn keeps the mounted LazyColumn and its scroll offset instead of resetting to top.
@@ -130,20 +136,22 @@ class AssemblyContractTest {
         // A cached refresh turn keeps the mounted catalog non-interactive behind the skeleton,
         // and the visible error row always renders the localized unavailable fallback label.
         screen.requireParts(
-            "interactive = false",
-            "interactive = true",
+            "val interactive = !refreshing && !covered",
+            "OpenLessStyleWindow(detail.name, close)",
+            "OpenLessMarketSearchBar(",
+            "copy.installUnavailableLabel()",
             "copy.unavailableLabel()",
         )
 
         // Visible and read-screen copy flows through the localized StyleMarketCopy instead of
         // hard-coded English literals in the card Details, detail close, loading and error rows.
         screen.requireParts(
-            "copy.detailsLabel()",
+            "copy.getLabel()",
             "copy.openDetailsDescription(item.name)",
             "copy.closeLabel()",
             "copy.closeDetailsDescription()",
             "copy.loadingDescription()",
-            "copy.refreshLabel()",
+            "copy.refreshDescription()",
             "copy.searchPlaceholder()",
         )
 
@@ -151,7 +159,8 @@ class AssemblyContractTest {
         destination.requireParts(
             "StyleMarketIntent.LoadFailed(effect.generation, \"\")",
             "StyleMarketIntent.InstallFailed(effect.generation, \"\")",
-            "copy.installUnavailableLabel()",
+            "installAvailable = false",
+            "snapshotFlow { market }.first",
         )
     }
 

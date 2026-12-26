@@ -5,14 +5,46 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
 import ui.feice.mochi.basic.MochiDownloadButton
 import ui.feice.mochi.basic.MochiDownloadState
 import ui.feice.mochi.basic.MochiRefreshIndicator
+import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSkeleton
 import ui.feice.mochi.basic.mochiRefreshHold
 import ui.feice.mochi.basic.rememberMochiRefreshState
 import ui.feice.mochi.effect.overscroll.rememberMochiOverscrollEffect
+import ui.feice.mochi.list.MochiListDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
+
+/** P11 keeps the field visible even when it has relinquished input focus. */
+@Composable
+fun MarketSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String,
+    height: Dp,
+    modifier: Modifier,
+) {
+    MochiSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        collapseToIcon = false,
+        placeholder = placeholder,
+        cancelText = cancelText,
+        onSearch = { onExpandedChange(false) },
+        height = height,
+        modifier = modifier,
+    )
+}
 
 /**
  * App-side install/download button state. The fork's [MochiDownloadState] sealed types stay
@@ -66,7 +98,12 @@ fun MarketSkeleton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    MochiSkeleton(loading = loading, modifier = modifier, content = content)
+    MochiSkeleton(
+        loading = loading,
+        modifier = modifier,
+        shape = MochiRoundedRectangle(MochiListDefaults.SectionCorner),
+        content = content,
+    )
 }
 
 /**
@@ -77,14 +114,16 @@ fun MarketSkeleton(
 @Composable
 fun MarketPullRefresh(
     listState: LazyListState,
-    onRefresh: () -> Unit,
+    onRefresh: (suspend () -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable (Modifier, OverscrollEffect) -> Unit,
 ) {
     val overscroll = rememberMochiOverscrollEffect()
-    val refreshState = rememberMochiRefreshState(overscroll, listState) { onRefresh() }
-    Box(modifier) {
-        MochiRefreshIndicator(state = refreshState)
+    val refreshState = rememberMochiRefreshState(overscroll, listState, onRefresh)
+    Box(modifier.clipToBounds()) {
         content(Modifier.mochiRefreshHold(refreshState), overscroll)
+        if (onRefresh != null || refreshState.isRefreshing) {
+            MochiRefreshIndicator(state = refreshState, modifier = Modifier.align(Alignment.TopCenter))
+        }
     }
 }

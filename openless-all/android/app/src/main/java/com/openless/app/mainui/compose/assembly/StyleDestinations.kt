@@ -7,11 +7,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
-import com.openless.app.mainui.compose.designsystem.OpenLessTheme
-import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.translation.*
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 
 internal fun marketStep(state: StyleMarketState, intent: StyleMarketIntent): StyleMarketState {
     val step = reduceStyleMarket(state, intent)
@@ -25,28 +24,47 @@ internal fun marketStep(state: StyleMarketState, intent: StyleMarketIntent): Sty
     return reduceStyleMarket(step.state, reply).state
 }
 
+internal fun marketBackIntent(state: StyleMarketState): StyleMarketIntent? = when {
+    state.detailItem != null -> StyleMarketIntent.CloseDetail
+    state.query.isNotEmpty() -> StyleMarketIntent.SearchChanged("")
+    else -> null
+}
+
 @Composable
 internal fun MarketPage() {
-    val tokens = OpenLessTheme.tokens
-    val copy = StyleMarketCopy(openlessIsChinese(tokens.appearance.languageTag))
     var query by rememberSaveable { mutableStateOf("") }
     var market by remember {
         mutableStateOf(marketStep(StyleMarketState(query = query), StyleMarketIntent.Refresh))
     }
-    var denied by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
     fun send(intent: StyleMarketIntent) {
-        denied = intent is StyleMarketIntent.Install
         market = marketStep(market, intent)
         query = market.query
+        if (market.detailItem != null) searching = false
     }
-    val back: (() -> Unit)? = when {
-        market.detailStyleId != null -> ({ send(StyleMarketIntent.CloseDetail) })
-        query.isNotEmpty() -> ({ send(StyleMarketIntent.SearchChanged("")) })
-        else -> null
+    val back: (() -> Unit)? = if (searching && market.detailItem == null) {
+        { searching = false }
+    } else {
+        marketBackIntent(market)?.let { intent -> { send(intent) } }
     }
     ChildPage(onBack = back) {
-        if (denied) Feedback(copy.installUnavailableLabel())
-        StyleMarketScreen(state = market, onIntent = ::send, modifier = Modifier.weight(1f))
+        StyleMarketScreen(
+            state = market,
+            onIntent = ::send,
+            modifier = Modifier.weight(1f),
+            installAvailable = false, // list_style_packs is not a market install port.
+            searchExpanded = searching,
+            onSearchExpandedChange = { searching = it && market.detailItem == null },
+            onPullRefresh = {
+                send(StyleMarketIntent.Refresh)
+                // Mochi releases the hold when its callback returns. Observe the owner,
+                // not a pre-dispatch Composable snapshot. Unavailable settles immediately.
+                val generation = market.requestGeneration
+                snapshotFlow { market }.first {
+                    it.requestGeneration != generation || it.content !is StyleMarketContent.Loading
+                }
+            },
+        )
     }
 }
 
