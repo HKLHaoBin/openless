@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
@@ -45,6 +47,17 @@ internal fun AccountSettingsScreen(
     val chinese = openlessIsChinese(languageTag)
     fun text(zhText: String, enText: String): String = if (chinese) zhText else enText
     val scroll = rememberScrollState()
+    // The blocked feedback row sits at the top of the shared scroll column; on small screens or
+    // large font sizes the migration entry at the bottom is tapped first, so after a failure the
+    // row would remain off-screen. Request focus (which also brings the row into view in the
+    // scrollable column) whenever the retained feedback appears or the failure sequence advances,
+    // so the message and its Retry control are visible and operable after bottom-of-list taps.
+    val blockedFocus = FocusRequester()
+    LaunchedEffect(state.failedAction, state.failureSequence) {
+        if (state.blockedMessage != null) {
+            blockedFocus.requestFocus()
+        }
+    }
     // Query the capability records whenever this destination enters composition.
     // The port ships no auth/sync seam, so the returned records stay Unknown/
     // unavailable; the dispatch only emits a typed Refresh intent.
@@ -63,7 +76,9 @@ internal fun AccountSettingsScreen(
                 subtitle = message,
                 rowId = AccountPageState.ERROR_BLOCKED,
                 enabled = true,
-                modifier = Modifier.testTag(AccountPageState.ERROR_BLOCKED),
+                modifier = Modifier
+                    .focusRequester(blockedFocus)
+                    .testTag(AccountPageState.ERROR_BLOCKED),
                 semanticsModifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                     error(message)

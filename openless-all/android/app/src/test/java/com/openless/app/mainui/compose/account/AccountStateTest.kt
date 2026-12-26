@@ -133,6 +133,70 @@ class AccountStateTest {
     }
 
     @Test
+    fun eachExplicitRetryFailureAdvancesSequenceForObservableFeedback() {
+        // A repeat failure after Retry writes the same Blocked(OpenMigration) action identity, so
+        // without an advancing marker the resulting state would be equal to the prior failure and
+        // the live-region feedback would not re-fire. The failure sequence increments on every
+        // explicit Blocked, stays advanced through Retry, and resets only on explicit success.
+        var state = AccountPageState(interfaceLanguageTag = "en")
+
+        val first = reduceAccountSettings(state, AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration))
+        assertEquals(AccountSettingsIntent.OpenMigration, first.state.failedAction)
+        assertEquals(1L, first.state.failureSequence)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            first.state.blockedMessage,
+        )
+
+        val retryOnce = reduceAccountSettings(first.state, AccountSettingsIntent.Retry)
+        assertEquals(AccountSettingsEffect.OpenNativeMigration, retryOnce.effect)
+        assertEquals(1L, retryOnce.state.failureSequence)
+        assertEquals(AccountSettingsIntent.OpenMigration, retryOnce.state.failedAction)
+
+        // Second explicit launch failure: non-equal state that re-triggers readable feedback.
+        val second = reduceAccountSettings(retryOnce.state, AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration))
+        assertEquals(2L, second.state.failureSequence)
+        assertEquals(AccountSettingsIntent.OpenMigration, second.state.failedAction)
+        assertEquals(
+            "The native migration page could not be opened; please retry",
+            second.state.blockedMessage,
+        )
+
+        // Record merge / recompose path retains the action and the advanced sequence; neither
+        // dispatches a replay effect on its own.
+        val records = second.state.applyRecords(
+            AccountAuthState.SignedOut,
+            SyncAvailability.Unavailable,
+            MigrationAvailability.NativeSurface,
+        )
+        assertEquals(2L, records.failureSequence)
+        assertEquals(AccountSettingsIntent.OpenMigration, records.failedAction)
+
+        // Explicit successful open clears the feedback and resets the sequence to zero.
+        val opened = reduceAccountSettings(records, AccountSettingsIntent.MigrationOpened)
+        assertNull(opened.state.failedAction)
+        assertNull(opened.state.blockedMessage)
+        assertEquals(0L, opened.state.failureSequence)
+    }
+
+    @Test
+    fun recomposeAndLanguageSwitchDoNotReplayMigration() {
+        // A language tag switch or a plain recompose must not emit a migration open effect; the
+        // retained blocked action stays put, and no retry/refresh produces OpenNativeMigration
+        // except the explicit Retry intent.
+        val blocked = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "en"),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+        ).state
+        val afterSwitch = blocked.copy(interfaceLanguageTag = "zh-CN")
+        assertEquals(AccountSettingsIntent.OpenMigration, afterSwitch.failedAction)
+
+        val refresh = reduceAccountSettings(afterSwitch, AccountSettingsIntent.Refresh)
+        assertEquals(AccountSettingsEffect.QueryState, refresh.effect)
+        assertEquals(AccountSettingsIntent.OpenMigration, refresh.state.failedAction)
+    }
+
+    @Test
     fun rowLabelsFollowCurrentInterfaceLanguageTag() {
         // The default auth state is Unknown; its label must be the Unknown copy in each
         // interface language, not a signed-in/account label. Only a state explicitly set to
