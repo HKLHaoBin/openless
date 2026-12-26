@@ -186,10 +186,10 @@ fun HistorySecondaryScreen(
             )
         }
         if (state.selection.isSelecting) {
-            HistorySelectionBar(state, onIntent)
+            HistorySelectionBar(state, onIntent, chinese)
         }
         if (state.menuOpen) {
-            HistoryMenu(onIntent)
+            HistoryMenu(onIntent, chinese)
         }
         if (state.liftedRecordId != null) {
             HistoryPeelActions(state.liftedRecordId, onIntent)
@@ -318,36 +318,40 @@ private fun HistorySecondaryRecord(
 }
 
 @Composable
-private fun BoxScope.HistoryMenu(onIntent: (HistorySecondaryIntent) -> Unit) {
+private fun BoxScope.HistoryMenu(
+    onIntent: (HistorySecondaryIntent) -> Unit,
+    chinese: Boolean,
+) {
     val tokens = OpenLessTheme.tokens
+    val copy = historyMenuCopy(chinese)
     OpenLessGlassSurface(
         modifier = Modifier
             .align(Alignment.TopEnd)
             .padding(top = 72.dp, end = tokens.spacing.page)
             .zIndex(4f)
             .testTag(HistorySecondarySemantics.MENU_PANEL),
-        contentDescription = "History actions",
+        contentDescription = copy.panelDescription,
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            HistoryMenuAction("Select records", HistorySecondarySemantics.SELECT_MODE) {
+            HistoryMenuAction(copy.selectRecords, HistorySecondarySemantics.SELECT_MODE) {
                 onIntent(HistorySecondaryIntent.EnterSelection)
             }
             // Reserved entry for the later date-filter order (#63). It stays non-operable here:
             // no intent, no host effect, and no edit-page navigation is dispatched from this row.
             HistoryMenuAction(
-                label = "Filter by date (unavailable)",
+                label = copy.filterDateLabel,
                 tag = HistorySecondarySemantics.MENU_FILTER_DATE,
                 enabled = false,
-                unavailableReason = "Date filtering belongs to a later history order",
+                unavailableReason = copy.filterDateReason,
             )
             // Reserved entry for clearing retained history. The history mutation/readback
             // contract is not closed yet, so the row is a fail-closed placeholder: it issues no
             // delete command, records no pending mutation, and must not claim persisted state.
             HistoryMenuAction(
-                label = "Clear history (unavailable)",
+                label = copy.clearHistoryLabel,
                 tag = HistorySecondarySemantics.MENU_CLEAR_HISTORY,
                 enabled = false,
-                unavailableReason = "History mutation and readback contract is not closed",
+                unavailableReason = copy.clearHistoryReason,
             )
         }
     }
@@ -357,8 +361,10 @@ private fun BoxScope.HistoryMenu(onIntent: (HistorySecondaryIntent) -> Unit) {
 private fun BoxScope.HistorySelectionBar(
     state: HistorySecondaryUiState,
     onIntent: (HistorySecondaryIntent) -> Unit,
+    chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
+    val copy = historyMenuCopy(chinese)
     OpenLessGlassSurface(
         modifier = Modifier
             .align(Alignment.BottomCenter)
@@ -366,7 +372,7 @@ private fun BoxScope.HistorySelectionBar(
             .padding(horizontal = tokens.spacing.page, vertical = 12.dp)
             .zIndex(5f)
             .testTag(HistorySecondarySemantics.SELECTION_BAR),
-        contentDescription = "${state.selection.selectedCount} records selected",
+        contentDescription = copy.selectedCountDescription(state.selection.selectedCount),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -417,6 +423,48 @@ private fun BoxScope.HistoryPeelActions(
             }
         }
     }
+}
+
+/**
+ * Localized copy for the more-history menu and selection bar. The mapping follows the existing
+ * [openlessIsChinese] interface-language resolution; English copy keeps the baseline wording so
+ * English TalkBack semantics keep their original meaning, while Chinese rows stop surfacing
+ * fixed English labels and disabled reasons to a Chinese reader.
+ */
+internal data class HistoryMenuCopy(
+    val panelDescription: String,
+    val selectRecords: String,
+    val filterDateLabel: String,
+    val filterDateReason: String,
+    val clearHistoryLabel: String,
+    val clearHistoryReason: String,
+    val selectedCountDescription: (Int) -> String,
+)
+
+internal fun historyMenuCopy(chinese: Boolean): HistoryMenuCopy = if (chinese) {
+    HistoryMenuCopy(
+        panelDescription = "历史操作",
+        selectRecords = "选择记录",
+        filterDateLabel = "按日期筛选（暂不可用）",
+        filterDateReason = "日期筛选属于后续历史功能",
+        clearHistoryLabel = "清空历史（暂不可用）",
+        clearHistoryReason = "历史记录的变更与回读契约尚未闭合",
+        selectedCountDescription = { count ->
+            if (count == 1) "已选择 1 条记录" else "已选择 $count 条记录"
+        },
+    )
+} else {
+    HistoryMenuCopy(
+        panelDescription = "History actions",
+        selectRecords = "Select records",
+        filterDateLabel = "Filter by date (unavailable)",
+        filterDateReason = "Date filtering belongs to a later history order",
+        clearHistoryLabel = "Clear history (unavailable)",
+        clearHistoryReason = "History mutation and readback contract is not closed",
+        selectedCountDescription = { count ->
+            if (count == 1) "1 record selected" else "$count records selected"
+        },
+    )
 }
 
 @Composable
