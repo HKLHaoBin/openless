@@ -58,6 +58,13 @@ data class AccountPageState(
     val failedAction: AccountSettingsIntent? = null,
     /** Current Compose interface preview tag; device Locale must not determine this page's copy. */
     val interfaceLanguageTag: String? = null,
+    /**
+     * Monotonic failure sequence counter for the retained [failedAction]. Each explicit failure
+     * increments it, so a repeat failure after a retry yields a non-equal state that observers
+     * (live region, retry feedback) can re-read. It stays a plain counter: it never dispatches or
+     * auto-replays the blocked operation, and a successful open resets it together with the action.
+     */
+    val failureSequence: Long = 0,
 ) {
     val authLabel: String
         get() = when (auth) {
@@ -205,7 +212,10 @@ fun reduceAccountSettings(
     }
 
     is AccountSettingsIntent.Blocked -> AccountSettingsReduction(
-        state.copy(failedAction = intent.failedAction),
+        state.copy(
+            failedAction = intent.failedAction,
+            failureSequence = state.failureSequence + 1,
+        ),
         null,
     )
 
@@ -216,7 +226,7 @@ fun reduceAccountSettings(
      * the blocked action is not auto-replayed.
      */
     AccountSettingsIntent.MigrationOpened -> AccountSettingsReduction(
-        state.copy(failedAction = null),
+        state.copy(failedAction = null, failureSequence = 0),
         null,
     )
 }
