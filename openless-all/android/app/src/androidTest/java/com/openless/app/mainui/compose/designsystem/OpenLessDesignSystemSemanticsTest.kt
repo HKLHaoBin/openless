@@ -33,10 +33,12 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -75,7 +77,11 @@ import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
 import com.openless.app.mainui.compose.navigation.reducePrimaryNavigation
 import com.openless.app.mainui.compose.overview.OverviewIntent
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
+import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
+import com.openless.app.mainui.compose.routes.about.AboutSettingsSemantics
+import com.openless.app.mainui.compose.routes.about.AboutVersionInfo
 import com.openless.app.mainui.compose.routes.home.HomeRouteSemantics
+import com.openless.app.mainui.compose.routes.settings.SETTINGS_ROUTE_VERSION
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteLoad
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteSemantics
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteSnapshot
@@ -673,11 +679,16 @@ class OpenLessDesignSystemSemanticsTest {
         composeTestRule.setContent {
             Box(Modifier.height(520.dp)) { ComposeMochiShell(host, {}) }
         }
-        val version = composeTestRule.onNodeWithTag(SettingsRouteSemantics.VERSION)
-        val last = composeTestRule.onNodeWithTag(SettingsRouteSemantics.row("license"))
+        val expected = AboutVersionInfo.fromBuildConfig().versionLabel
+        // Require exactly one label even if the packaged version equals the old placeholder.
+        val version = composeTestRule.onNode(
+            hasText(expected) or hasText(SETTINGS_ROUTE_VERSION),
+            useUnmergedTree = true,
+        ).assert(hasTestTag(AboutSettingsSemantics.VERSION_LABEL)).assertTextEquals(expected)
+        val last = composeTestRule.onNodeWithTag(SettingsRouteSemantics.row(AboutSettingsEntry.Licenses.routeKey))
         val initial = last.fetchSemanticsNode().positionInRoot.y
         version.performScrollTo().assertIsDisplayed()
-        val y = last.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        val y = last.performScrollTo().assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
         assertTrue(y < initial)
         last.performTouchInput { click() }
         composeTestRule.onNodeWithText("Not available in this version.", useUnmergedTree = true).assertExists()
