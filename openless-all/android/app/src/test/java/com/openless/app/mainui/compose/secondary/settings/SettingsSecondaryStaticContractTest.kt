@@ -592,7 +592,7 @@ class SettingsSecondaryStaticContractTest {
         // the property name. Exactly one row carries the committed selected state at a time.
         assertTrue(enginesBlock.contains("semantics { selected = engineSelected }"))
         assertTrue(enginesBlock.contains("checked = engineSelected"))
-        assertEquals(1, enginesBlock.count("semantics { selected = engineSelected }"))
+        assertEquals(1, Regex("semantics \\{ selected = engineSelected \\}").findAll(enginesBlock).count())
     }
 
     @Test
