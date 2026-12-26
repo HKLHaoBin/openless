@@ -225,6 +225,16 @@ class AssemblyContractTest {
             "(content as? StyleMarketContent.Ready)?.page ?: cachedPage",
             "cachedPage = intent.page",
             "val hasAuthorRow: Boolean get() = author.isNotBlank()",
+            "state.content !is StyleMarketContent.Ready",
+            "val page = state.sourcePage",
+        )
+
+        // A cached refresh turn keeps the mounted catalog non-interactive behind the skeleton,
+        // and the visible error row always renders the localized unavailable fallback label.
+        screen.requireParts(
+            "interactive = false",
+            "interactive = true",
+            "copy.unavailableLabel()",
         )
 
         // Visible and read-screen copy flows through the localized StyleMarketCopy instead of
@@ -237,6 +247,13 @@ class AssemblyContractTest {
             "copy.loadingDescription()",
             "copy.refreshLabel()",
             "copy.searchPlaceholder()",
+        )
+
+        val destination = source("assembly/StyleDestinations")
+        destination.requireParts(
+            "StyleMarketIntent.LoadFailed(effect.generation, \"\")",
+            "StyleMarketIntent.InstallFailed(effect.generation, \"\")",
+            "copy.installUnavailableLabel()",
         )
     }
 
