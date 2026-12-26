@@ -263,6 +263,107 @@ class HistorySecondaryContractTest {
         )
     }
 
+    @Test
+    fun todayAndYesterdayGroupsCoexistTogetherInFixedOrder() {
+        val today = LocalDate.parse("2026-12-26")
+        val records = listOf(
+            fakeRecord("older", createdAt = "2026-12-20T09:00:00"),
+            fakeRecord("today-a", createdAt = "2026-12-26T21:42:00"),
+            fakeRecord("yesterday", createdAt = "2026-12-25T19:15:00"),
+            fakeRecord("today-b", createdAt = "2026-12-26T08:30:00"),
+        )
+
+        val groups = groupHistoryRecords(records, today)
+
+        assertEquals(
+            listOf(
+                HistoryGroupBucket.TODAY,
+                HistoryGroupBucket.YESTERDAY,
+                HistoryGroupBucket.EARLIER,
+            ),
+            groups.map { it.bucket },
+        )
+        // Both Today and Yesterday buckets are non-empty at the same time.
+        assertTrue(groups[0].records.isNotEmpty())
+        assertTrue(groups[1].records.isNotEmpty())
+        assertEquals(listOf("today-a", "today-b"), groups[0].records.map { it.id })
+        assertEquals(listOf("yesterday"), groups[1].records.map { it.id })
+        assertEquals(listOf("older"), groups[2].records.map { it.id })
+    }
+
+    @Test
+    fun firstRowIsTheGroupHeaderAndKeysLiveInSeparateDomains() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(
+                fakeRecord("today-a", createdAt = "2026-12-26T21:42:00"),
+                fakeRecord("yesterday", createdAt = "2026-12-25T19:15:00"),
+            ),
+            today,
+        )
+
+        val rows = historyRows(groups)
+        val first = rows.first()
+        assertTrue(first is HistoryRow.GroupHeader)
+        assertEquals(
+            HistoryGroupBucket.TODAY,
+            (first as HistoryRow.GroupHeader).group.bucket,
+        )
+
+        val sectionKey = sectionRowKey(HistoryGroupBucket.TODAY)
+        val recordKey = recordRowKey(
+            fakeRecord("yesterday", createdAt = "2026-12-25T19:15:00"),
+        )
+        assertTrue(sectionKey.startsWith("section:"))
+        assertTrue(recordKey.startsWith("record:"))
+        // A header section key must never equal a record key, even when the underlying
+        // identifiers look alike.
+        assertNotEquals(sectionKey, recordKey)
+        val sameIdentifierRecordKey = recordRowKey(
+            fakeRecord(HistoryGroupBucket.TODAY.stableId, createdAt = "2026-12-26T08:00:00"),
+        )
+        assertNotEquals(sectionKey, sameIdentifierRecordKey)
+    }
+
+    @Test
+    fun sleepCrossDayRecoveryCorrectsDateImmediatelyWithoutWaitingOnDelay() {
+        val stored = LocalDate.parse("2026-12-25")
+        val afterSleep = LocalDate.parse("2026-12-26")
+
+        // Foreground resume: the date is corrected at once, not after another delay tick.
+        assertEquals(afterSleep, correctedToday(stored, afterSleep, resumed = true))
+        // Even when not flagged resumed but the clock has already advanced, the stored date
+        // is corrected immediately instead of relying on the pending midnight delay.
+        assertEquals(afterSleep, correctedToday(stored, afterSleep, resumed = false))
+        // No spurious change when the resumed date still matches the stored date.
+        assertEquals(stored, correctedToday(stored, stored, resumed = true))
+
+        // A record owned on 12-25 re-buckets into Yesterday after the recovered date and
+        // keeps its stable record id as the scroll anchor.
+        val record = fakeRecord("kept", createdAt = "2026-12-25T19:15:00")
+        val groups = groupHistoryRecords(listOf(record), afterSleep)
+        assertEquals(listOf(HistoryGroupBucket.YESTERDAY), groups.map { it.bucket })
+        assertEquals(listOf("kept"), groups.single().records.map { it.id })
+    }
+
+    @Test
+    fun anchorResolvesOnlyRecordRowsAndReportsMissingOrHeaderAnchorAsNull() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(
+                fakeRecord("today-a", createdAt = "2026-12-26T21:42:00"),
+                fakeRecord("yesterday", createdAt = "2026-12-25T19:15:00"),
+            ),
+            today,
+        )
+        val rows = historyRows(groups)
+
+        assertEquals(1, anchorRecordRowIndex(rows, "yesterday"))
+        assertNull(anchorRecordRowIndex(rows, "absent"))
+        // The header row at index 0 must never be reported as a record anchor.
+        assertNull(anchorRecordRowIndex(rows, HistoryGroupBucket.TODAY.stableId))
+    }
+
     private fun fakeRecord(
         id: String,
         finalText: String = "final",
