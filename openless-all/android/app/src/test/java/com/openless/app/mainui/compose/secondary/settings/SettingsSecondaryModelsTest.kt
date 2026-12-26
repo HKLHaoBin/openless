@@ -522,17 +522,17 @@ class SettingsSecondaryModelsTest {
     @Test
     fun displaySectionPreservesRealKindAcrossPipelinesAndProviderShapes() {
         // DEV-01: providerGroup keeps the frozen real identity unchanged in both pipelines;
-        // displaySection also preserves the real capability. ASR stays ASR and OMNI stays OMNI in
-        // every pipeline, so an ASR-only list leaves the OMNI/multimodal section empty and keeps the
-        // empty-state caption visible instead of masking it with a folded ASR row.
+        // displaySection preserves the real capability while resolving to null for the group the
+        // active pipeline does not apply. TRADITIONAL shows ASR and LLM; MULTIMODAL shows OMNI and
+        // LLM. No record is relabeled to another capability.
         val asr = ProviderUi("asr:one", "One", ProviderKind.ASR)
         val omni = ProviderUi("omni:one", "One", ProviderKind.OMNI)
         val llm = ProviderUi("llm:one", "One", ProviderKind.LLM)
 
         assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.MULTIMODAL))
         assertEquals(ProviderKind.ASR, asr.displaySection(PipelineMode.TRADITIONAL))
-        assertEquals(ProviderKind.ASR, asr.displaySection(PipelineMode.MULTIMODAL))
-        assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.TRADITIONAL))
+        assertNull(asr.displaySection(PipelineMode.MULTIMODAL))
+        assertNull(omni.displaySection(PipelineMode.TRADITIONAL))
         assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.MULTIMODAL))
         assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.TRADITIONAL))
         assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.MULTIMODAL))
@@ -548,12 +548,15 @@ class SettingsSecondaryModelsTest {
         assertEquals(1, omniOnly.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI })
         assertFalse(omniOnly.any { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
 
-        // Shape 3: mixed ASR + OMNI + LLM list. ASR stays in its own section, OMNI in the multimodal
-        // section, and LLM in the language-model section; no record is relabeled to another capability.
+        // Shape 3: mixed ASR + OMNI + LLM list. Under MULTIMODAL the inapplicable ASR section resolves
+        // to null; OMNI stays in the multimodal section and LLM in the language-model section.
         val mixed = listOf(asr, omni, llm)
-        assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
+        assertEquals(0, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
         assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI })
         assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.LLM })
+        assertEquals(1, mixed.count { it.displaySection(PipelineMode.TRADITIONAL) == ProviderKind.ASR })
+        assertEquals(0, mixed.count { it.displaySection(PipelineMode.TRADITIONAL) == ProviderKind.OMNI })
+        assertEquals(1, mixed.count { it.displaySection(PipelineMode.TRADITIONAL) == ProviderKind.LLM })
     }
 
     @Test

@@ -154,8 +154,15 @@ fun SettingsSecondaryScreen(
         normalizedQuery,
         listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),
     )
-    val visibleProviders = if (normalizedQuery.isBlank()) state.providers else state.providers.filter {
-        settingsSecondaryProviderMatches(it.name, normalizedQuery)
+    // Search only narrows which rows are listed; it must not change a provider's configured
+    // record. An active search with no match is a separate empty state from an unconfigured list,
+    // so the section keeps the original provider records for configured status while the visible
+    // subset drives row rendering.
+    val searchActive = !normalizedQuery.isBlank()
+    val visibleProviders = if (searchActive) {
+        state.providers.filter { settingsSecondaryProviderMatches(it.name, normalizedQuery) }
+    } else {
+        state.providers
     }
     // #69 destructive delete confirmation stages a provider id locally; the typed reducer still owns
     // the removal and the #52 OpenLessActionSheet surface renders the confirm/cancel actions.
@@ -200,6 +207,7 @@ fun SettingsSecondaryScreen(
                         state.copy(providers = visibleProviders),
                         onIntent,
                         chinese,
+                        searchActive,
                         onRequestDelete = { deletionConfirmId = it },
                     )
                 }
@@ -918,6 +926,7 @@ private fun DeveloperSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
+    searchActive: Boolean,
     onRequestDelete: (String) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -977,6 +986,8 @@ private fun DeveloperSettingsSection(
                 // handler is attached to this overlay Row.
                 Row(Modifier.matchParentSize().selectableGroup()) {
                     modes.forEachIndexed { index, mode ->
+                        var focused by remember { mutableStateOf(false) }
+                        var armed by remember(enabled) { mutableStateOf<Key?>(null) }
                         Box(
                             Modifier.weight(1f).fillMaxHeight()
                                 .testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))
@@ -988,6 +999,28 @@ private fun DeveloperSettingsSection(
                                     onClick {
                                         if (enabled) commitMode(index)
                                         true
+                                    }
+                                }
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (!focused) armed = null
+                                }
+                                .onKeyEvent { event ->
+                                    if (!enabled || !focused) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                            if (event.type == KeyEventType.KeyDown &&
+                                                event.nativeKeyEvent.repeatCount == 0
+                                            ) {
+                                                armed = event.key
+                                            }
+                                            if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                                armed = null
+                                                if (!event.nativeKeyEvent.isCanceled) commitMode(index)
+                                            }
+                                            true
+                                        }
+                                        else -> false
                                     }
                                 }
                                 .focusable(enabled = enabled),
@@ -1017,10 +1050,16 @@ private fun DeveloperSettingsSection(
                     ) {
                         rows.forEach { provider ->
                             // Stable per-row keys keep item identities in place when a middle or last
-                            // row is removed; the animated container owns the size change, while the
-                            // keyed row itself supplies the in-place collapse target.
+                            // row is removed. Each row owns its own size animation alongside the outer
+                            // container, so the removed row collapses before the following rows move;
+                            // no second pointer or gesture source is attached to a row.
                             key(provider.id) {
-                                ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .animateContentSize(animationSpec = providersAnimationSpec),
+                                ) {
+                                    ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)
+                                }
                             }
                         }
                     }
@@ -1029,10 +1068,12 @@ private fun DeveloperSettingsSection(
             // Empty state is evaluated against the rows visible for the active pipeline section, not
             // the unfiltered full provider list. The multimodal pipeline keeps its explanatory caption
             // even when its scoped list has no row, so the empty group never silently disappears.
+            // Under an active search an empty visible subset means "no match", not "unconfigured", so
+            // the configured-provider caption stays suppressed until the query is cleared.
             val multimodalRows = state.providers.filter {
                 it.displaySection(state.pipeline) == ProviderKind.OMNI
             }
-            if (state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()) {
+            if (!searchActive && state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()) {
                 BasicText(
                     if (chinese) "多模态提供商列表为空" else "No multimodal providers configured",
                     style = tokens.typography.footnote,

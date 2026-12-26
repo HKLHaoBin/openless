@@ -72,7 +72,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("query = boundedQuery"))
         assertFalse(screen.contains("val normalizedQuery = query.trim()"))
         assertTrue(screen.contains("settingsSecondarySectionMatches("))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
+        assertTrue(screen.contains("val searchActive = !normalizedQuery.isBlank()"))
+        assertTrue(screen.contains("val visibleProviders = if (searchActive) {"))
         assertTrue(models.contains("internal fun settingsSecondaryProviderMatches("))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
         assertFalse(screen.contains("settingsSecondaryNormalizedQuery(it.name).contains(normalizedQuery)"))
@@ -140,7 +141,8 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(settingsSecondarySectionMatches(sectionQuery, keywords))
         assertFalse(settingsSecondaryProviderMatches("Cloud", sectionQuery))
         assertTrue(settingsSecondaryProviderMatches("Check Model Cloud", sectionQuery))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
+        assertTrue(screen.contains("val searchActive = !normalizedQuery.isBlank()"))
+        assertTrue(screen.contains("val visibleProviders = if (searchActive) {"))
         assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
         assertTrue(screen.contains("if (developerMatches || visibleProviders.isNotEmpty())"))
     }
@@ -355,10 +357,14 @@ class SettingsSecondaryStaticContractTest {
 
         // DEV-01 item 1: the provider's frozen identity (providerGroup -> kind) and displaySection
         // preserve the real capability in every pipeline; an ASR record stays ASR instead of being
-        // folded into OMNI, so the multimodal empty-state caption still appears on an ASR-only list.
+        // folded into OMNI. displaySection returns null for the group the active pipeline does not
+        // apply, so that section is omitted; the multimodal empty-state caption still appears on an
+        // ASR-only list.
         assertTrue(models.contains("internal fun ProviderUi.providerGroup("))
         assertTrue(models.contains("internal fun ProviderUi.providerGroup(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
-        assertTrue(models.contains("internal fun ProviderUi.displaySection(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
+        assertTrue(models.contains("internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind?"))
+        assertTrue(models.contains("PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind"))
+        assertTrue(models.contains("PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind"))
         assertTrue(screen.contains("val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }"))
         assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
         assertFalse(models.contains("if (kind == ProviderKind.ASR) ProviderKind.OMNI else kind"))
@@ -366,11 +372,13 @@ class SettingsSecondaryStaticContractTest {
         // DEV-01 item 2: each pipeline segment owns an independent semantics node (its own Tab role,
         // selected state, disabled marker and stableId testTag) bound to the operable segment under
         // the shared PIPELINE control tag. The node's onClick commits the same mode the control's
-        // pointer selection commits; no second gesture handler is attached to the overlay Row. The
-        // PROVIDERS container owns the size animation; rows are keyed by provider id so a middle/last
-        // row removal collapses in place rather than relying only on an outer height change. Under
-        // reduced motion the spec degrades to a zero-duration IntSize tween. The empty multimodal
-        // caption renders against the OMNI-scoped visible list, not the full provider list.
+        // pointer selection commits; keyboard activation (Enter, NumPadEnter, Spacebar, D-pad center)
+        // reuses that same commit path, and a disabled segment never commits. No second gesture source
+        // is attached to the overlay Row. The PROVIDERS container and each keyed row own a size
+        // animation, so a middle/last row removal collapses in place rather than relying only on an
+        // outer height change. Under reduced motion the spec degrades to a zero-duration IntSize tween.
+        // The empty multimodal caption renders against the OMNI-scoped visible list and stays
+        // suppressed while an active search has no match.
         assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"\$PIPELINE.mode.\$mode\""))
         assertTrue(screen.contains("Row(Modifier.matchParentSize().selectableGroup())"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))"))
@@ -380,6 +388,13 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("if (!enabled) disabled()"))
         assertTrue(screen.contains("if (enabled) commitMode(index)"))
         assertTrue(screen.contains(".focusable(enabled = enabled)"))
+        assertTrue(screen.contains(".onFocusChanged {"))
+        assertTrue(screen.contains(".onKeyEvent { event ->"))
+        assertTrue(screen.contains("Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter ->"))
+        assertTrue(screen.contains("armed = null"))
+        assertTrue(screen.contains("if (!event.nativeKeyEvent.isCanceled) commitMode(index)"))
+        assertTrue(screen.contains("searchActive: Boolean,"))
+        assertTrue(screen.contains("searchActive,"))
         assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
         assertTrue(screen.contains("val providersAnimationSpec: FiniteAnimationSpec<IntSize>"))
         assertTrue(screen.contains("tween<IntSize>(durationMillis = 0)"))
@@ -387,7 +402,7 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("key(provider.id)"))
         assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
         assertTrue(screen.contains("it.displaySection(state.pipeline) == ProviderKind.OMNI"))
-        assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()"))
+        assertTrue(screen.contains("!searchActive && state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()"))
 
         // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row
         // emits no intent, no save and no persisted state. The frozen UiState still has no polish

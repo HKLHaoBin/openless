@@ -241,13 +241,16 @@ data class ProviderUi(
 // the section, never a rewritten OMNI capability.
 internal fun ProviderUi.providerGroup(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
 
-// DEV-01: presentation-only section mapping for grouping. The frozen [ProviderUi.kind] (the real
-// provider identity) is preserved in both pipelines: a standalone ASR record stays ASR and an
-// OMNI record stays OMNI. Folding ASR into the OMNI section would mask the multimodal empty-state
-// caption on an ASR-only list, so the real capability drives the section in every pipeline.
-// Empty-state and grouping decisions in the Compose seam drive off this pipeline-scoped section
-// rather than the unfiltered full provider list.
-internal fun ProviderUi.displaySection(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
+// DEV-01: pipeline-scoped section applicability for grouping. The frozen [ProviderUi.kind] (the
+// real provider identity) is never rewritten; this mapping only decides which section a pipeline
+// presents. TRADITIONAL shows ASR and LLM; MULTIMODAL shows OMNI and LLM. The group a pipeline does
+// not apply resolves to null so the seam omits its section instead of displaying a standalone
+// inapplicable group. The multimodal empty-state caption is evaluated against OMNI rows only, so
+// it stays independent of ASR rows and still appears on an ASR-only list.
+internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind? = when (pipeline) {
+    PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind
+    PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind
+}
 
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
