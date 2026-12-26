@@ -382,7 +382,9 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(model.contains("state.voice.model.retryableFailure -> \"Retry model check\""))
         assertTrue(model.contains("state.voice.model.checked -> \"Model unavailable\""))
         assertTrue(model.contains("state.voice.model.available -> \"Model ready\""))
-        assertTrue(model.contains("busy = state.voice.model.checking"))
+        assertTrue(model.contains("enabled = enabled && !modelChecking"))
+        assertTrue(model.contains("if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
+        assertTrue(model.contains("ActivityIndicator("))
     }
 
     @Test
