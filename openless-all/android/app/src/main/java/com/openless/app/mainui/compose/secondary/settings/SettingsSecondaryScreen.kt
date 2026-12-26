@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -925,10 +925,11 @@ private fun DeveloperSettingsSection(
     // DEV-01 collapse transition: the PROVIDERS container owns the size animation so that inserting
     // or removing a middle/last row keeps the following rows in place instead of jumping. Under
     // reduced motion the spec degrades to an immediate swap; animateContentSize then has a zero
-    // duration spec (same fallback the rest of this seam uses for motion). The animation value is
-    // sized for IntSize (the layout size animateContentSize animates); the explicit type lets both
-    // tween branches infer their generic type instead of leaving T unresolved.
-    val providersAnimationSpec: AnimationSpec<IntSize> = if (tokens.motion.reduced) {
+    // duration spec (same fallback the rest of this seam uses for motion). animateContentSize
+    // accepts a FiniteAnimationSpec<IntSize> (the layout size it animates), so the declaration
+    // keeps that concrete finite type rather than the broader AnimationSpec supertype; both the
+    // reduced-motion and normal tween branches produce a FiniteAnimationSpec<IntSize>.
+    val providersAnimationSpec: FiniteAnimationSpec<IntSize> = if (tokens.motion.reduced) {
         tween<IntSize>(durationMillis = 0)
     } else {
         tween<IntSize>(durationMillis = tokens.motion.panelMillis)
@@ -944,6 +945,16 @@ private fun DeveloperSettingsSection(
         val modes = PipelineMode.entries
         val modeIndex = modes.indexOf(state.pipeline).coerceAtLeast(0)
         val acceptedModeIndex = remember(modes.size, state.pipeline) { mutableIntStateOf(modeIndex) }
+        // Dedup guard shared by the pinned segmented control's pointer selection and the per-entry
+        // semantics node: the accepted index locks across the press/release cycle, and a repeated
+        // callback for the already-selected mode does not re-emit. The guard adds no second pointer
+        // gesture layer; Assistive Technology activation goes through the semantics onClick only.
+        val commitMode: (Int) -> Unit = pipelineSelect@{ index ->
+            val target = modes.getOrNull(index) ?: return@pipelineSelect
+            if (target == state.pipeline || index == acceptedModeIndex.value) return@pipelineSelect
+            acceptedModeIndex.value = index
+            onIntent(SettingsSecondaryIntent.SelectPipeline(target))
+        }
         OpenLessListSection(
             header = if (chinese) "管线" else "Pipeline",
             modifier = Modifier.fillMaxWidth(),
@@ -955,17 +966,15 @@ private fun DeveloperSettingsSection(
                     modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PIPELINE),
                     enabled = enabled,
                     chinese = chinese,
-                    onSelect = { index ->
-                        val target = modes.getOrNull(index) ?: return@OpenLessSegmentedControl
-                        if (target == state.pipeline || index == acceptedModeIndex.value) return@OpenLessSegmentedControl
-                        acceptedModeIndex.value = index
-                        onIntent(SettingsSecondaryIntent.SelectPipeline(target))
-                    },
+                    onSelect = commitMode,
                 )
                 // DEV-01: each pipeline segment owns an independent semantics node underneath the
                 // shared PIPELINE control tag, so Assistive Technology and Compose test traversal
-                // can address TRADITIONAL / MULTIMODAL separately. Each option gets its own testTag
-                // on its own node; the shared root modifier no longer merges two tags onto one node.
+                // can address TRADITIONAL / MULTIMODAL separately. The node is bound to the same
+                // operable segment the control selects: it reports the selected tab role, marks the
+                // node disabled when the overlay blocks input, and exposes an onClick that commits
+                // the mode; focusable keeps keyboard/AT focus on the entry. No separate gesture
+                // handler is attached to this overlay Row.
                 Row(Modifier.matchParentSize().selectableGroup()) {
                     modes.forEachIndexed { index, mode ->
                         Box(
@@ -975,7 +984,13 @@ private fun DeveloperSettingsSection(
                                     role = Role.Tab
                                     selected = index == acceptedModeIndex.value
                                     contentDescription = mode.localizedLabel(chinese)
-                                },
+                                    if (!enabled) disabled()
+                                    onClick {
+                                        if (enabled) commitMode(index)
+                                        true
+                                    }
+                                }
+                                .focusable(enabled = enabled),
                         )
                     }
                 }
@@ -983,10 +998,11 @@ private fun DeveloperSettingsSection(
         }
         // Provider sections are driven by the active pipeline, not by iterating every kind against
         // the full list. DEV-01: the provider's real frozen identity (`kind`, exposed through
-        // `providerGroup`) is never rewritten; `displaySection` only folds standalone ASR records
-        // into the OMNI/multimodal section for MULTIMODAL. The frozen ProviderUi contract exposes
-        // enabled and configured only: a single-select active badge and a built-in marker are not
-        // modeled yet, so this seam renders the typed on/off switch and does not invent those fields.
+        // `providerGroup`) and `displaySection` preserve the real capability in every pipeline;
+        // an ASR record stays ASR instead of being folded into OMNI, so the multimodal empty-state
+        // caption still appears on an ASR-only list. The frozen ProviderUi contract exposes enabled
+        // and configured only: a single-select active badge and a built-in marker are not modeled
+        // yet, so this seam renders the typed on/off switch and does not invent those fields.
         Column(
             Modifier.fillMaxWidth()
                 .testTag(SettingsSecondarySemantics.PROVIDERS)

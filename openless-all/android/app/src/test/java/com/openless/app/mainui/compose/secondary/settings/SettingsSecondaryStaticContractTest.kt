@@ -176,7 +176,7 @@ class SettingsSecondaryStaticContractTest {
             val component = button.substringBefore("onClick =").substringAfter("OpenLessComponentState(", "").trimStart()
             assertTrue(component.startsWith("enabled = !state.isOverlayOpen,") || component.startsWith("enabled = enabled,"))
         }
-        assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent)"))
+        assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
         assertTrue(sections.contains("val enabled = !state.isOverlayOpen"))
         listOf(
             "VoicePositionRow(",
@@ -338,7 +338,10 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(guard.contains("pending.credential.isEchoedIn(draft.name)"))
         assertTrue(guard.contains("return rejectProviderIdentity("))
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        assertTrue(screen.substringAfter("state.providers.forEach { provider ->", "").contains("ProviderRow(provider,"))
+        // Provider rows render inside the grouped per-kind loop (rows.forEach), not a flat
+        // state.providers.forEach; the real call passes the five ProviderRow arguments.
+        assertTrue(screen.contains("rows.forEach { provider ->"))
+        assertTrue(screen.substringAfter("rows.forEach { provider ->", "").contains("ProviderRow(provider, !state.isOverlayOpen, onIntent, onRequestDelete, chinese)"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.provider(provider.id))"))
         assertFalse(beforeRow.contains("SettingsSecondaryEffect.AutoSave("))
     }
@@ -350,32 +353,40 @@ class SettingsSecondaryStaticContractTest {
         val semantics = root.resolve("SettingsSecondarySemantics.kt").readText()
         val models = root.resolve("SettingsSecondaryModels.kt").readText()
 
-        // DEV-01 item 1: the provider's frozen identity (providerGroup -> kind) is never relabeled.
-        // Grouping/empty-state display decisions use the pipeline-scoped displaySection mapping,
-        // which folds ASR into OMNI only inside the MULTIMODAL section.
+        // DEV-01 item 1: the provider's frozen identity (providerGroup -> kind) and displaySection
+        // preserve the real capability in every pipeline; an ASR record stays ASR instead of being
+        // folded into OMNI, so the multimodal empty-state caption still appears on an ASR-only list.
         assertTrue(models.contains("internal fun ProviderUi.providerGroup("))
         assertTrue(models.contains("internal fun ProviderUi.providerGroup(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
-        assertTrue(models.contains("internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind"))
+        assertTrue(models.contains("internal fun ProviderUi.displaySection(@Suppress(\"UNUSED_PARAMETER\") pipeline: PipelineMode): ProviderKind = kind"))
         assertTrue(screen.contains("val rows = state.providers.filter { it.displaySection(state.pipeline) == kind }"))
         assertFalse(models.contains("kind == ProviderKind.ASR && pipeline == PipelineMode.MULTIMODAL -> ProviderKind.OMNI"))
+        assertFalse(models.contains("if (kind == ProviderKind.ASR) ProviderKind.OMNI else kind"))
 
         // DEV-01 item 2: each pipeline segment owns an independent semantics node (its own Tab role,
-        // selected state and stableId testTag) under the shared PIPELINE control tag. The PROVIDERS
-        // container owns the size animation; rows are keyed by provider id so a middle/last row
-        // removal collapses in place rather than relying only on an outer height change. Under
+        // selected state, disabled marker and stableId testTag) bound to the operable segment under
+        // the shared PIPELINE control tag. The node's onClick commits the same mode the control's
+        // pointer selection commits; no second gesture handler is attached to the overlay Row. The
+        // PROVIDERS container owns the size animation; rows are keyed by provider id so a middle/last
+        // row removal collapses in place rather than relying only on an outer height change. Under
         // reduced motion the spec degrades to a zero-duration IntSize tween. The empty multimodal
-        // caption renders against the pipeline-scoped visible list, not the full provider list.
+        // caption renders against the OMNI-scoped visible list, not the full provider list.
         assertTrue(semantics.contains("fun pipelineMode(mode: String): String = \"\$PIPELINE.mode.\$mode\""))
         assertTrue(screen.contains("Row(Modifier.matchParentSize().selectableGroup())"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))"))
         assertTrue(screen.contains("role = Role.Tab"))
         assertTrue(screen.contains("selected = index == acceptedModeIndex.value"))
+        assertTrue(screen.contains("val commitMode: (Int) -> Unit"))
+        assertTrue(screen.contains("if (!enabled) disabled()"))
+        assertTrue(screen.contains("if (enabled) commitMode(index)"))
+        assertTrue(screen.contains(".focusable(enabled = enabled)"))
         assertTrue(screen.contains(".animateContentSize(animationSpec = providersAnimationSpec)"))
-        assertTrue(screen.contains("val providersAnimationSpec: AnimationSpec<IntSize>"))
+        assertTrue(screen.contains("val providersAnimationSpec: FiniteAnimationSpec<IntSize>"))
         assertTrue(screen.contains("tween<IntSize>(durationMillis = 0)"))
         assertTrue(screen.contains("tokens.motion.reduced"))
         assertTrue(screen.contains("key(provider.id)"))
         assertTrue(screen.contains("val multimodalRows = state.providers.filter {"))
+        assertTrue(screen.contains("it.displaySection(state.pipeline) == ProviderKind.OMNI"))
         assertTrue(screen.contains("state.pipeline == PipelineMode.MULTIMODAL && multimodalRows.isEmpty()"))
 
         // Review item 3: auto-polish capability gap is marked explicitly as disabled; the row

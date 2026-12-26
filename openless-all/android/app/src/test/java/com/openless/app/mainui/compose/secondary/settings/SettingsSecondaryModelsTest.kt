@@ -520,39 +520,40 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
-    fun displaySectionFoldsAsrIntoOmniOnlyWithinMultimodalPipeline() {
+    fun displaySectionPreservesRealKindAcrossPipelinesAndProviderShapes() {
         // DEV-01: providerGroup keeps the frozen real identity unchanged in both pipelines;
-        // displaySection is the presentation-only grouping mapping. MULTIMODAL folds a standalone
-        // ASR record into the OMNI/multimodal section; TRADITIONAL keeps the original kind sections.
+        // displaySection also preserves the real capability. ASR stays ASR and OMNI stays OMNI in
+        // every pipeline, so an ASR-only list leaves the OMNI/multimodal section empty and keeps the
+        // empty-state caption visible instead of masking it with a folded ASR row.
         val asr = ProviderUi("asr:one", "One", ProviderKind.ASR)
         val omni = ProviderUi("omni:one", "One", ProviderKind.OMNI)
         val llm = ProviderUi("llm:one", "One", ProviderKind.LLM)
 
         assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.MULTIMODAL))
         assertEquals(ProviderKind.ASR, asr.displaySection(PipelineMode.TRADITIONAL))
-        assertEquals(ProviderKind.OMNI, asr.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.ASR, asr.displaySection(PipelineMode.MULTIMODAL))
         assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.TRADITIONAL))
         assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.MULTIMODAL))
         assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.TRADITIONAL))
         assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.MULTIMODAL))
 
-        // Mixed ASR + OMNI list: under MULTIMODAL the OMNI section holds both the folded ASR row
-        // and the native OMNI row; no standalone ASR section row survives the pipeline grouping.
-        val mixed = listOf(asr, omni, llm)
-        val multimodalOmniRows = mixed.filter {
-            it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI
-        }
-        assertEquals(2, multimodalOmniRows.size)
-        assertTrue(multimodalOmniRows.contains(asr))
-        assertTrue(multimodalOmniRows.contains(omni))
-        assertFalse(mixed.any { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
+        // Shape 1: ASR-only list. No OMNI-kind row exists; the OMNI section resolves to zero rows,
+        // which is the condition the multimodal empty-state caption renders against.
+        val asrOnly = listOf(asr)
+        assertTrue(asrOnly.none { it.kind == ProviderKind.OMNI })
+        assertEquals(0, asrOnly.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI })
 
-        // No-OMNI record case: a list with only ASR and LLM still resolves ASR into the OMNI
-        // section under MULTIMODAL, and LLM keeps its own section; no OMNI-kind provider is invented.
-        val noOmni = listOf(asr, llm)
-        assertTrue(noOmni.none { it.kind == ProviderKind.OMNI })
-        assertEquals(ProviderKind.OMNI, asr.displaySection(PipelineMode.MULTIMODAL))
-        assertEquals(ProviderKind.LLM, llm.displaySection(PipelineMode.MULTIMODAL))
+        // Shape 2: OMNI-only list. The OMNI section holds the native OMNI row; no ASR row appears in it.
+        val omniOnly = listOf(omni)
+        assertEquals(1, omniOnly.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI })
+        assertFalse(omniOnly.any { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
+
+        // Shape 3: mixed ASR + OMNI + LLM list. ASR stays in its own section, OMNI in the multimodal
+        // section, and LLM in the language-model section; no record is relabeled to another capability.
+        val mixed = listOf(asr, omni, llm)
+        assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.ASR })
+        assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.OMNI })
+        assertEquals(1, mixed.count { it.displaySection(PipelineMode.MULTIMODAL) == ProviderKind.LLM })
     }
 
     @Test
