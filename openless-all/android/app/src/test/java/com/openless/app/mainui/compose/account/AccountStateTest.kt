@@ -7,7 +7,10 @@ import org.junit.Test
 class AccountStateTest {
     @Test
     fun retryReplaysBlockedMigrationActionInsteadOfOnlyQueryingState() {
-        var state = AccountPageState()
+        // The English fixture carries an explicit "en" tag: an empty tag defers to the system
+        // locale, so under a Chinese JVM the default AccountPageState() would project Chinese
+        // copy and these English assertions would fail.
+        var state = AccountPageState(interfaceLanguageTag = "en")
         val blocked = reduceAccountSettings(
             state,
             AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
@@ -29,7 +32,10 @@ class AccountStateTest {
 
     @Test
     fun retryWithoutBlockedActionQueriesState() {
-        val retry = reduceAccountSettings(AccountPageState(), AccountSettingsIntent.Retry)
+        val retry = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "en"),
+            AccountSettingsIntent.Retry,
+        )
         assertEquals(AccountSettingsEffect.QueryState, retry.effect)
         assertNull(retry.state.failedAction)
     }
@@ -37,7 +43,7 @@ class AccountStateTest {
     @Test
     fun refreshedRecordsRetainBlockedFailureExplanation() {
         val blocked = reduceAccountSettings(
-            AccountPageState(),
+            AccountPageState(interfaceLanguageTag = "en"),
             AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         val refreshed = blocked.state.applyRecords(
@@ -53,9 +59,27 @@ class AccountStateTest {
     }
 
     @Test
+    fun refreshedRecordsRetainBlockedFailureExplanationInChinese() {
+        val blocked = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "zh"),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+        )
+        val refreshed = blocked.state.applyRecords(
+            AccountAuthState.SignedOut,
+            SyncAvailability.Unavailable,
+            MigrationAvailability.NativeSurface,
+        )
+        assertEquals(AccountSettingsIntent.OpenMigration, refreshed.failedAction)
+        assertEquals(
+            "原生迁移页面暂时无法打开，请重试",
+            refreshed.blockedMessage,
+        )
+    }
+
+    @Test
     fun migrationOpenedClearsRetainedBlockedMessageAndRetryAction() {
         val blocked = reduceAccountSettings(
-            AccountPageState(),
+            AccountPageState(interfaceLanguageTag = "en"),
             AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         assertEquals(AccountSettingsIntent.OpenMigration, blocked.state.failedAction)
@@ -73,7 +97,7 @@ class AccountStateTest {
     @Test
     fun failedMigrationOpenRetainsBlockedMessageAndRetryAction() {
         val blocked = reduceAccountSettings(
-            AccountPageState(),
+            AccountPageState(interfaceLanguageTag = "en"),
             AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
         )
         val retry = reduceAccountSettings(blocked.state, AccountSettingsIntent.Retry)
@@ -83,6 +107,29 @@ class AccountStateTest {
             "The native migration page could not be opened; please retry",
             retry.state.blockedMessage,
         )
+    }
+
+    @Test
+    fun retainedBlockedActionIsNotReplayedByProjectionOrRefresh() {
+        // The retained blocked migration action must not be auto-replayed: a plain refresh and
+        // a record merge produce no OpenNativeMigration effect, and the projection itself never
+        // dispatches a replay intent.
+        val blocked = reduceAccountSettings(
+            AccountPageState(interfaceLanguageTag = "en"),
+            AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration),
+        ).state
+        assertEquals(AccountSettingsIntent.OpenMigration, blocked.failedAction)
+
+        val refreshed = reduceAccountSettings(blocked, AccountSettingsIntent.Refresh)
+        assertEquals(AccountSettingsEffect.QueryState, refreshed.effect)
+        assertEquals(AccountSettingsIntent.OpenMigration, refreshed.state.failedAction)
+
+        val records = blocked.applyRecords(
+            AccountAuthState.SignedOut,
+            SyncAvailability.Unavailable,
+            MigrationAvailability.NativeSurface,
+        )
+        assertEquals(AccountSettingsIntent.OpenMigration, records.failedAction)
     }
 
     @Test
