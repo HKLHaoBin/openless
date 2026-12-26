@@ -2,7 +2,6 @@ package com.openless.app.mainui.compose.secondary.translation
 
 import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,13 +93,13 @@ class TranslationStateTest {
     }
 
     @Test
-    fun screenDeleteLabelCarriesTheTargetLanguageName() {
-        // Static contract: the per-row delete label is derived from the target language name,
-        // not a bare "Delete", so TalkBack names the row it will remove.
-        val rowLabel = "Delete ${japanese.name}".trim()
-        assertTrue(rowLabel.startsWith("Delete "))
-        assertTrue(rowLabel.contains(japanese.name))
-        assertNotEquals("Delete", rowLabel)
+    fun deleteAndChooseLabelsFollowLocaleInProductionSource() {
+        // Static contract: the delete-action label and the Choose button label are resolved by
+        // the production locale branch for both English and Chinese. The test reads the source
+        // labels instead of concatenating an expected English string inside the assertion.
+        val screen = locateTranslationSource().readText()
+        assertTrue(screen.contains("deleteLabel = (if (chinese) \"删除 \${language.name}\" else \"Delete \${language.name}\").trim()"))
+        assertTrue(screen.contains("label = if (chinese) \"选择\" else \"Choose\""))
     }
 
     @Test
