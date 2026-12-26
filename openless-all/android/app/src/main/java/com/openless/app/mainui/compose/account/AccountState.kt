@@ -101,7 +101,7 @@ data class AccountPageState(
                 "当前没有连接的同步服务，同步暂不可用",
                 "No sync service is connected; sync is unavailable",
             )
-            AccountSettingsIntent.OpenMigration -> migrationRetryCopy(state.failureSequence)
+            AccountSettingsIntent.OpenMigration -> migrationRetryCopy(failureSequence)
             else -> null
         }
 
