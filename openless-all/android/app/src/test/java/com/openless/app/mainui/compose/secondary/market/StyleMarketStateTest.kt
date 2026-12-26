@@ -137,4 +137,42 @@ class StyleMarketStateTest {
             )
         }
     }
+
+    @Test
+    fun marketCopyLocalizesButtonStateDescriptionAndCountPluralByLanguageAndInstallation() {
+        val zh = StyleMarketCopy(chinese = true)
+        val en = StyleMarketCopy(chinese = false)
+
+        assertEquals("安装", zh.installLabel())
+        assertEquals("Install", en.installLabel())
+        assertEquals("已安装", zh.installedLabel())
+        assertEquals("Installed", en.installedLabel())
+
+        assertEquals("已安装", zh.installStateDescription(installed = true))
+        assertEquals("未安装", zh.installStateDescription(installed = false))
+        assertEquals("Installed", en.installStateDescription(installed = true))
+        assertEquals("Not installed", en.installStateDescription(installed = false))
+
+        assertEquals("Alpha 已安装", zh.installActionDescription(installed = true, name = "Alpha"))
+        assertEquals("安装 Beta", zh.installActionDescription(installed = false, name = "Beta"))
+        assertEquals("Alpha installed", en.installActionDescription(installed = true, name = "Alpha"))
+        assertEquals("Install Beta", en.installActionDescription(installed = false, name = "Beta"))
+
+        assertEquals("作者", zh.authorLabel())
+        assertEquals("Author", en.authorLabel())
+
+        assertEquals("1 次下载", zh.downloadsLabel(1))
+        assertEquals("21 次下载", zh.downloadsLabel(21))
+        assertEquals("1 download", en.downloadsLabel(1))
+        assertEquals("21 downloads", en.downloadsLabel(21))
+
+        assertEquals("1 个点赞", zh.likesLabel(1))
+        assertEquals("7 个点赞", zh.likesLabel(7))
+        assertEquals("1 like", en.likesLabel(1))
+        assertEquals("7 likes", en.likesLabel(7))
+
+        assertEquals("1 次下载 · 7 个点赞", zh.metadataSummary(1, 7))
+        assertEquals("1 download · 7 likes", en.metadataSummary(1, 7))
+        assertEquals("21 downloads · 2 likes", en.metadataSummary(21, 2))
+    }
 }

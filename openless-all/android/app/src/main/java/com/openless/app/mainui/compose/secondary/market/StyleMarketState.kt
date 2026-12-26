@@ -122,6 +122,50 @@ sealed interface StyleMarketEffect {
     data class Install(val generation: Long, val styleId: String) : StyleMarketEffect
 }
 
+/**
+ * Pure product copy for the market card and detail surface. The Composable boundary resolves
+ * the active interface language through `openlessIsChinese(languageTag)` and passes the
+ * resulting Boolean here; this formatter never reads the device Locale itself.
+ */
+internal class StyleMarketCopy(private val chinese: Boolean) {
+    /** Request label for the install capsule when the style is not installed. */
+    fun installLabel(): String = if (chinese) "安装" else "Install"
+
+    /** Done label for the install capsule once the style is installed. */
+    fun installedLabel(): String = if (chinese) "已安装" else "Installed"
+
+    /** State description announced for the card/detail surface by installation status. */
+    fun installStateDescription(installed: Boolean): String =
+        if (installed) installedLabel() else if (chinese) "未安装" else "Not installed"
+
+    /** Accessibility description for the install action, qualified by installation status and name. */
+    fun installActionDescription(installed: Boolean, name: String): String =
+        if (installed) {
+            if (chinese) "$name 已安装" else "$name installed"
+        } else {
+            if (chinese) "安装 $name" else "Install $name"
+        }
+
+    fun authorLabel(): String = if (chinese) "作者" else "Author"
+
+    fun downloadsLabel(count: Int): String = if (chinese) {
+        "$count 次下载"
+    } else {
+        if (count == 1) "1 download" else "$count downloads"
+    }
+
+    fun likesLabel(count: Int): String = if (chinese) {
+        "$count 个点赞"
+    } else {
+        if (count == 1) "1 like" else "$count likes"
+    }
+
+    /** Combined card metadata line for downloads and likes. */
+    fun metadataSummary(downloads: Int, likes: Int): String =
+        if (chinese) "$downloads 次下载 · $likes 个点赞"
+        else "${downloadsLabel(downloads)} · ${likesLabel(likes)}"
+}
+
 @Immutable
 data class StyleMarketReduction(
     val state: StyleMarketState,
