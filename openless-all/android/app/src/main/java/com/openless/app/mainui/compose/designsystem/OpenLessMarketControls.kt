@@ -62,22 +62,14 @@ fun OpenLessMarketDownloadButton(
     enabled: Boolean = true,
 ) {
     // The fork handles pointer cancellation and TalkBack. Add only the product's
-    // keyboard/focus target; the native contract has no cancel or open action.
+    // labels and state. Do not add a second pointer/semantics activation layer around
+    // the finished fork control: its own callback remains the sole gesture owner.
     val actionable = enabled && state == MarketDownloadState.Idle
-    val activate = { if (actionable) onClick() }
     MarketDownloadButton(
         state = state,
         label = label,
-        onClick = activate,
-        modifier = modifier.actionTarget(
-            state = OpenLessComponentState(
-                enabled = actionable,
-                busy = state == MarketDownloadState.Waiting || state is MarketDownloadState.Loading,
-            ),
-            description = null,
-            shape = OpenLessTheme.tokens.shapes.pill,
-            onClick = activate,
-        ),
+        onClick = { if (actionable) onClick() },
+        modifier = modifier,
         doneLabel = doneLabel,
         enabled = actionable,
     )

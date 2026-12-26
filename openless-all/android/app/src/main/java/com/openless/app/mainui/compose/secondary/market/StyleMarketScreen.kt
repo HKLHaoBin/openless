@@ -146,7 +146,10 @@ fun StyleMarketScreen(
             }
             if (covered) Spacer(Modifier.height(tokens.spacing.searchBar)) else OpenLessMarketSearchBar(
                 query = state.query,
-                onQueryChange = { onIntent(StyleMarketIntent.SearchChanged(it)) },
+                onQueryChange = {
+                    onSearchExpandedChange(true)
+                    onIntent(StyleMarketIntent.SearchChanged(it))
+                },
                 expanded = searchExpanded,
                 onExpandedChange = onSearchExpandedChange,
                 placeholder = copy.searchPlaceholder(),
@@ -192,7 +195,7 @@ private fun MarketCatalog(
         .semantics { stateDescription = copy.loadingDescription() } else Modifier
     OpenLessMarketPullRefresh(
         listState = listState,
-        onRefresh = if (interactive && idle && state.query.isBlank()) onPullRefresh else null,
+        onRefresh = if (interactive && idle) onPullRefresh else null,
         modifier = catalogModifier.then(loadingTag),
     ) { holdModifier, overscroll ->
         LazyColumn(

@@ -35,12 +35,10 @@ fun MarketSearchBar(
     MochiSearchBar(
         query = query,
         onQueryChange = onQueryChange,
-        expanded = expanded,
-        onExpandedChange = onExpandedChange,
-        collapseToIcon = false,
         placeholder = placeholder,
         cancelText = cancelText,
         onSearch = { onExpandedChange(false) },
+        onCancel = { onExpandedChange(false) },
         height = height,
         modifier = modifier,
     )
