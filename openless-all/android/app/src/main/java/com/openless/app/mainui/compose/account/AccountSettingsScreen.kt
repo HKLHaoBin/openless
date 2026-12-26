@@ -10,13 +10,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.BringIntoViewRequester
+import androidx.compose.ui.layout.bringIntoViewRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
@@ -47,14 +49,17 @@ internal fun AccountSettingsScreen(
     val chinese = openlessIsChinese(languageTag)
     fun text(zhText: String, enText: String): String = if (chinese) zhText else enText
     val scroll = rememberScrollState()
-    // The blocked feedback row sits at the top of the shared scroll column; on small screens or
-    // large font sizes the migration entry at the bottom is tapped first, so after a failure the
-    // row would remain off-screen. Request focus (which also brings the row into view in the
-    // scrollable column) whenever the retained feedback appears or the failure sequence advances,
-    // so the message and its Retry control are visible and operable after bottom-of-list taps.
+    // The blocked feedback row and its Retry button sit at the top of the shared scroll column; on
+    // small screens or large font sizes the migration entry at the bottom is tapped first, so after
+    // a failure the feedback would remain off-screen. A BringIntoViewRequester attached to the
+    // feedback block explicitly scrolls both the message row and the Retry control into the visible
+    // viewport whenever the feedback appears or the failure attempt advances; focus is requested
+    // as an additional a11y affordance, but the requester (not focus alone) performs the scroll.
+    val feedbackRequester = BringIntoViewRequester()
     val blockedFocus = FocusRequester()
     LaunchedEffect(state.failedAction, state.failureSequence) {
         if (state.blockedMessage != null) {
+            feedbackRequester.bringIntoView()
             blockedFocus.requestFocus()
         }
     }
@@ -71,27 +76,34 @@ internal fun AccountSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
     ) {
         state.blockedMessage?.let { message ->
-            OpenLessListActionRow(
-                title = text("操作暂不可用", "Action unavailable"),
-                subtitle = message,
-                rowId = AccountPageState.ERROR_BLOCKED,
-                enabled = true,
+            Column(
                 modifier = Modifier
-                    .focusRequester(blockedFocus)
-                    .testTag(AccountPageState.ERROR_BLOCKED),
-                semanticsModifier = Modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    error(message)
-                },
-            )
-            OpenLessSemanticButton(
-                label = text("重试", "Retry"),
-                state = OpenLessComponentState(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(AccountPageState.ACTION_RETRY),
-                onClick = { onIntent(AccountSettingsIntent.Retry) },
-            )
+                    .bringIntoViewRequester(feedbackRequester)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+            ) {
+                OpenLessListActionRow(
+                    title = text("操作暂不可用", "Action unavailable"),
+                    subtitle = message,
+                    rowId = AccountPageState.ERROR_BLOCKED,
+                    enabled = true,
+                    modifier = Modifier
+                        .focusRequester(blockedFocus)
+                        .testTag(AccountPageState.ERROR_BLOCKED),
+                    semanticsModifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        error(message)
+                    },
+                )
+                OpenLessSemanticButton(
+                    label = text("重试", "Retry"),
+                    state = OpenLessComponentState(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(AccountPageState.ACTION_RETRY),
+                    onClick = { onIntent(AccountSettingsIntent.Retry) },
+                )
+            }
         }
 
         OpenLessListSection(header = text("账户", "Account"), modifier = Modifier.fillMaxWidth()) {

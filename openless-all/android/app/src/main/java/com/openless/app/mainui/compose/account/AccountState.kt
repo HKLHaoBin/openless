@@ -101,15 +101,31 @@ data class AccountPageState(
                 "当前没有连接的同步服务，同步暂不可用",
                 "No sync service is connected; sync is unavailable",
             )
-            AccountSettingsIntent.OpenMigration -> stateText(
-                "原生迁移页面暂时无法打开，请重试",
-                "The native migration page could not be opened; please retry",
-            )
+            AccountSettingsIntent.OpenMigration -> migrationRetryCopy(state.failureSequence)
             else -> null
         }
 
     private fun stateText(zh: String, en: String): String =
         if (openlessIsChinese(interfaceLanguageTag)) zh else en
+
+    /**
+     * Per-attempt migration failure copy. The plain message repeats on the first attempt; each
+     * later explicit failure appends its attempt number so the live-region text and error
+     * semantics differ between consecutive failures, giving screen readers a fresh announcement
+     * instead of re-reading an unchanged string. The number is presentation only; it does not
+     * change the retained action or trigger any replay.
+     */
+    private fun migrationRetryCopy(attempt: Long): String {
+        val en = when {
+            attempt <= 1L -> "The native migration page could not be opened; please retry"
+            else -> "The native migration page could not be opened (attempt $attempt); please retry"
+        }
+        val zh = when {
+            attempt <= 1L -> "原生迁移页面暂时无法打开，请重试"
+            else -> "原生迁移页面暂时无法打开（第 $attempt 次尝试），请重试"
+        }
+        return stateText(zh, en)
+    }
 
     companion object {
         internal val INITIAL = AccountPageState()
