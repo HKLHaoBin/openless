@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.account
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -153,14 +154,17 @@ class AccountStateTest {
         assertEquals(1L, retryOnce.state.failureSequence)
         assertEquals(AccountSettingsIntent.OpenMigration, retryOnce.state.failedAction)
 
-        // Second explicit launch failure: non-equal state that re-triggers readable feedback.
+        // Second explicit launch failure: non-equal state with distinct readable copy that
+        // re-triggers the live-region announcement instead of re-reading an unchanged string.
         val second = reduceAccountSettings(retryOnce.state, AccountSettingsIntent.Blocked(AccountSettingsIntent.OpenMigration))
         assertEquals(2L, second.state.failureSequence)
         assertEquals(AccountSettingsIntent.OpenMigration, second.state.failedAction)
         assertEquals(
-            "The native migration page could not be opened; please retry",
+            "The native migration page could not be opened (attempt 2); please retry",
             second.state.blockedMessage,
         )
+        // The two consecutive failures must project different message text and error semantics.
+        assertNotEquals(first.state.blockedMessage, second.state.blockedMessage)
 
         // Record merge / recompose path retains the action and the advanced sequence; neither
         // dispatches a replay effect on its own.
@@ -190,6 +194,9 @@ class AccountStateTest {
         ).state
         val afterSwitch = blocked.copy(interfaceLanguageTag = "zh-CN")
         assertEquals(AccountSettingsIntent.OpenMigration, afterSwitch.failedAction)
+        // Chinese projection keeps the first-attempt plain copy after a tag switch; the attempt
+        // number only differentiates consecutive failures within the same language.
+        assertEquals("原生迁移页面暂时无法打开，请重试", afterSwitch.blockedMessage)
 
         val refresh = reduceAccountSettings(afterSwitch, AccountSettingsIntent.Refresh)
         assertEquals(AccountSettingsEffect.QueryState, refresh.effect)
