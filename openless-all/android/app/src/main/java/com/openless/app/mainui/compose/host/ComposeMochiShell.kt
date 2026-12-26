@@ -374,6 +374,7 @@ private fun ComposeMochiShellContent(
                             onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
                             accountState = state.account,
                             onAccountIntent = { onIntent(ComposeHostIntent.Account(it)) },
+                            onLanguageTagChange = { tag -> onIntent(ComposeHostIntent.AccountLanguageTag(tag)) },
                             returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
                             close = { preferences = null },
                             languageTag = appearancePreview.value.languageTag,

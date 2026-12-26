@@ -42,7 +42,6 @@ import com.openless.app.mainui.compose.designsystem.openlessIsChinese
 import com.openless.app.mainui.compose.designsystem.openlessLanguageAvailable
 import com.openless.app.mainui.compose.assembly.AboutSettingsLinks
 import com.openless.app.mainui.compose.routes.about.AboutSettingsEntry
-import java.util.Locale
 
 object SettingsRouteSemantics {
     const val ROOT = "routes.settings.root"
@@ -800,7 +799,7 @@ private fun SettingsSection(
         BasicText(text = title, style = tokens.typography.subhead)
         OpenLessGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column {
-                val zh = Locale.getDefault().language.equals("zh", ignoreCase = true)
+                val zh = chinese
                 rows.forEachIndexed { index, row ->
                     // Localized row title + accessible name (no English locator suffix);
                     // rows the host cannot open keep no Button role and no click.
