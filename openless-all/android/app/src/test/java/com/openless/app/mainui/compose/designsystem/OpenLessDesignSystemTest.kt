@@ -65,7 +65,7 @@ class OpenLessDesignSystemTest {
         assertEquals(Color.Black, forcedDark.colors.onAccent)
         assertTrue(OpenLessComponentState(selected = true).selected)
         assertFalse(OpenLessComponentState(enabled = false).enabled)
-        assertEquals("944f888b2a0567a5ad758286e6c94992fd98a67f", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+        assertEquals("ee54d244b83692ec3f3f26322a9c66a77a9e3fbf", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 
     @Test
