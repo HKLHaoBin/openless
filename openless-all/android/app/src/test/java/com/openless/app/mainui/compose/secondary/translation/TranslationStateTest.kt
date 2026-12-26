@@ -115,6 +115,70 @@ class TranslationStateTest {
     }
 
     @Test
+    fun realGestureSequenceOpensTheRowWithoutAnInjectedRevealIntent() {
+        // Regression for review 6513531070: the opened row must be reachable through the real
+        // drag lifecycle (Start, Update, Commit) rather than relying on a hand-injected
+        // RowRevealed intent to publish the open state.
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
+        assertEquals(TranslationSwipeState.Dragging("ja", 0f), state.swipe)
+        state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -100f)).state
+        state = reduceTranslation(state, TranslationIntent.CommitSwipe("ja")).state
+        assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
+        assertEquals("ja", state.activeRowLanguageId)
+
+        val deletion = reduceTranslation(state, TranslationIntent.DeleteLanguage("ja"))
+        assertEquals(TranslationEffect.DeleteLanguage("ja"), deletion.effect)
+        assertEquals("ja", deletion.state.pendingDeleteLanguageId)
+        // The explicit second delete on the same pending row emits no second effect.
+        val duplicate = reduceTranslation(deletion.state, TranslationIntent.DeleteLanguage("ja"))
+        assertNull(duplicate.effect)
+        assertEquals("ja", duplicate.state.pendingDeleteLanguageId)
+    }
+
+    @Test
+    fun firstBackCollapsesOpenedRowThroughMatchingRowHiddenIntent() {
+        // The host maps Back on an opened row to RowHidden; the reducer closes only the same-id
+        // Open row and leaves the pending delete untouched. This mirrors the real collapse path
+        // the screen reader observes after the row is expanded.
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
+        state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -100f)).state
+        state = reduceTranslation(state, TranslationIntent.CommitSwipe("ja")).state
+        assertEquals(TranslationSwipeState.Open("ja"), state.swipe)
+
+        val back = reduceTranslation(state, TranslationIntent.RowHidden("ja"))
+        assertEquals(TranslationSwipeState.Idle, back.state.swipe)
+        assertNull(back.state.pendingDeleteLanguageId)
+        assertNull(back.effect)
+
+        // A stale hide for a different row cannot collapse the reopened row.
+        state = reduceTranslation(back.state, TranslationIntent.RowRevealed("ja")).state
+        val staleHide = reduceTranslation(state, TranslationIntent.RowHidden("en"))
+        assertEquals(TranslationSwipeState.Open("ja"), staleHide.state.swipe)
+    }
+
+    @Test
+    fun firstBackCancelsARowStillBeingDragged() {
+        // A row that has not snapped open yet is collapsed on Back through CancelSwipe, matching
+        // the host branch for the Dragging state; the reducer must keep the same-id guard.
+        var state = TranslationState(languages = listOf(english, japanese), defaultOutputLanguageId = "en")
+        state = reduceTranslation(state, TranslationIntent.StartSwipe("ja")).state
+        state = reduceTranslation(state, TranslationIntent.UpdateSwipe("ja", -40f)).state
+        assertEquals(TranslationSwipeState.Dragging("ja", -40f), state.swipe)
+
+        val cancel = reduceTranslation(state, TranslationIntent.CancelSwipe("ja"))
+        assertEquals(TranslationSwipeState.Idle, cancel.state.swipe)
+        assertNull(cancel.state.pendingDeleteLanguageId)
+        assertNull(cancel.effect)
+
+        // Cancel for an unknown or idle row leaves the reducer untouched.
+        val idle = reduceTranslation(cancel.state, TranslationIntent.CancelSwipe("en"))
+        assertEquals(TranslationSwipeState.Idle, idle.state.swipe)
+        assertNull(idle.effect)
+    }
+
+    @Test
     fun deleteRequiresTheMatchingRowToBeOpen() {
         val state = TranslationState(languages = listOf(english, japanese))
         val closed = reduceTranslation(state, TranslationIntent.DeleteLanguage("ja"))
