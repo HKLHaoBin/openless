@@ -20,7 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,11 +95,27 @@ fun HistorySecondaryScreen(
             today = correctedToday(today, now, resumed = false)
         }
     }
-    // The scheduler restarts when the foreground resumes or the system zone changes, so a pending
-    // delay is cancelled and the next midnight is rescheduled in the current zone instead of
-    // waiting on the previous zone's frozen instant.
-    val compositionZone = ZoneId.systemDefault()
-    LaunchedEffect(compositionZone, lifecycleStarted) {
+    // Observe system timezone changes: reading ZoneId.systemDefault() alone does not trigger
+    // recomposition, so a foreground same-day zone switch would otherwise keep waiting on the
+    // old zone's midnight instant. The broadcast updates this remembered zone state, which
+    // restarts the scheduler effect below.
+    val context = LocalContext.current
+    var observedZone by remember { mutableStateOf(ZoneId.systemDefault()) }
+    DisposableEffect(context) {
+        val zoneReceiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                    observedZone = ZoneId.systemDefault()
+                }
+            }
+        }
+        context.registerReceiver(zoneReceiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+        onDispose { context.unregisterReceiver(zoneReceiver) }
+    }
+    // The scheduler restarts when the foreground resumes or the observed zone changes, so a
+    // pending delay is cancelled and the next midnight is rescheduled in the current zone
+    // instead of waiting on the previous zone's frozen instant.
+    LaunchedEffect(observedZone, lifecycleStarted) {
         while (true) {
             val zone = ZoneId.systemDefault()
             val now = currentDateInZone(zone)
@@ -154,26 +176,36 @@ fun HistorySecondaryScreen(
             // row is never captured as a record anchor.
             val listState = rememberLazyListState()
             var anchor by remember { mutableStateOf<HistoryScrollAnchor?>(null) }
-            // Snapshot the retained anchor before this composition rebuilds the rows list, so the
-            // restore effect resolves the retained record id against the new rows instead of the
-            // collector reading the rebuilt list at the pre-restart visible index.
-            val retainedBeforeRows = remember(rows) { anchor }
+            // Freeze the anchor only for the duration of the rows rebuild/restore. While the
+            // restore effect runs, the collector does not replace the retained id; once restore
+            // finishes, normal scrolling updates the anchor to the visible record (A -> B).
+            var restorePending by remember(rows) { mutableStateOf(anchor != null) }
             LaunchedEffect(rows) {
-                val retained = retainedBeforeRows ?: anchor ?: return@LaunchedEffect
+                val retained = anchor
+                if (retained == null) {
+                    restorePending = false
+                    return@LaunchedEffect
+                }
                 // Resolve the retained record id against the new rows only; the old visible
                 // index is never reused to read the rebuilt list.
-                val target = anchorRecordRowIndex(rows, retained.recordId) ?: return@LaunchedEffect
+                val target = anchorRecordRowIndex(rows, retained.recordId)
+                if (target == null) {
+                    // The retained record was filtered out or re-bucketed away: clear the stale
+                    // anchor instead of leaving it pointing at a missing record.
+                    anchor = retainedAnchorOrNull(rows, retained)
+                    restorePending = false
+                    return@LaunchedEffect
+                }
                 listState.scrollToItem(target, retained.offset)
                 // Re-capture after restoration, against the resolved record row in the new list.
                 anchor = recaptureHistoryAnchor(rows, target, retained)
+                restorePending = false
             }
             LaunchedEffect(listState, rows) {
-                // Keep the anchor captured from the previous row batch while this collector
-                // restarts on a rebuilt list; `anchor` state holds record id + offset across a
-                // filter change or midnight re-bucket, and a header visible first never clears it.
                 snapshotFlow {
                     listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
                 }.collect { (index, offset) ->
+                    if (restorePending) return@collect
                     anchor = captureHistoryAnchor(rows, index, offset, anchor)
                 }
             }
@@ -247,6 +279,12 @@ fun HistorySecondaryScreen(
         if (state.selection.isSelecting) {
             HistorySelectionBar(state, onIntent, chinese)
         }
+        // HIST-02 in-place container transform: these panels currently mount/unmount as
+        // independent conditional composables; the shared finished component that supplies an
+        // in-place shared-element transform for the menu and peel surface is not available yet.
+        // Repeated/reverse close stays idempotent at the reducer level (see
+        // HistorySecondaryContractTest.menuToggleAndPeelDismissalAreIdempotentOnRepeatedClose);
+        // do not draw a replacement transform here before that product interface lands.
         if (state.menuOpen) {
             HistoryMenu(onIntent, chinese)
         }

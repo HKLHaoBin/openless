@@ -160,6 +160,44 @@ class HistorySecondaryContractTest {
     }
 
     @Test
+    fun menuToggleAndPeelDismissalAreIdempotentOnRepeatedClose() {
+        // Reverse close: opening then toggling again returns to the closed menu without touching
+        // selection or the lifted surface.
+        val opened = reduceHistorySecondary(
+            HistorySecondaryUiState(),
+            HistorySecondaryIntent.ToggleMenu,
+            emptyList(),
+        )
+        assertTrue(opened.state.menuOpen)
+        val closed = reduceHistorySecondary(
+            opened.state,
+            HistorySecondaryIntent.ToggleMenu,
+            emptyList(),
+        )
+        assertFalse(closed.state.menuOpen)
+        assertEquals(HistorySecondaryUiState(), closed.state)
+
+        // Repeated close: dismissing an already-cleared peel leaves the state unchanged.
+        val lifted = reduceHistorySecondary(
+            HistorySecondaryUiState(),
+            HistorySecondaryIntent.LiftRecord("known"),
+            listOf(fakeRecord("known")),
+        )
+        val firstDismiss = reduceHistorySecondary(
+            lifted.state,
+            HistorySecondaryIntent.DismissPeel,
+            listOf(fakeRecord("known")),
+        )
+        val secondDismiss = reduceHistorySecondary(
+            firstDismiss.state,
+            HistorySecondaryIntent.DismissPeel,
+            listOf(fakeRecord("known")),
+        )
+        assertEquals(firstDismiss.state, secondDismiss.state)
+        assertNull(secondDismiss.effect)
+    }
+
+    @Test
     fun detailUsesContainerTransformRouteAndRejectsBlankIdentity() {
         val detail = HistorySecondaryRouteContract.detail(HistorySecondaryEntry.STATISTIC_CARD, "known")
         assertEquals("known", detail.recordId)
@@ -438,50 +476,75 @@ class HistorySecondaryContractTest {
     }
 
     @Test
-    fun staleVisibleIndexDoesNotOverwriteRetainedRecordAnchor() {
-        // Rebuilt list: the collector's visible index still points at the previous list's
-        // position, but the row there in the new list is an unrelated record. The retained
-        // anchor id must survive that stale-index read instead of being replaced.
+    fun steadyScrollUpdatesAnchorFromRecordAToRecordB() {
+        // After a rebuild has settled, normal scrolling from record A to record B updates the
+        // anchor to B with B's relative offset; the retained id is not frozen outside restore.
         val today = LocalDate.parse("2026-12-26")
-        val rebuiltGroups = groupHistoryRecords(
+        val groups = groupHistoryRecords(
             listOf(
-                fakeRecord("other", createdAt = "2026-12-26T10:00:00"),
-                fakeRecord("kept", createdAt = "2026-12-26T09:00:00"),
+                fakeRecord("a", createdAt = "2026-12-26T09:00:00"),
+                fakeRecord("b", createdAt = "2026-12-26T10:00:00"),
             ),
             today,
         )
-        val rebuiltRows = historyRows(rebuiltGroups)
-        val retained = HistoryScrollAnchor(recordId = "kept", offset = 12)
+        val rows = historyRows(groups)
+        val retained = HistoryScrollAnchor(recordId = "a", offset = 12)
 
-        // Index 1 in the rebuilt rows holds "other"; capturing there with the retained anchor
-        // must keep "kept" rather than adopt the unrelated record id.
-        val captured = captureHistoryAnchor(rebuiltRows, 1, 30, retained)
+        // Row order: header(0), a(1), header-yesterday absent, b(2). Capturing at b's row
+        // replaces the retained anchor with b and its own offset.
+        val captured = captureHistoryAnchor(rows, 2, 30, retained)
+        assertEquals("b", captured?.recordId)
+        assertEquals(30, captured?.offset)
+    }
+
+    @Test
+    fun anchorIsClearedWhenRetainedRecordDisappearsFromRows() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(fakeRecord("other", createdAt = "2026-12-26T10:00:00")),
+            today,
+        )
+        val rows = historyRows(groups)
+        val retained = HistoryScrollAnchor(recordId = "gone", offset = 12)
+
+        // Restore path: a missing record clears the anchor instead of keeping a stale id/offset.
+        assertNull(retainedAnchorOrNull(rows, retained))
+        // Present records keep the anchor untouched.
+        val present = HistoryScrollAnchor(recordId = "other", offset = 12)
+        assertNotNull(retainedAnchorOrNull(rows, present))
+    }
+
+    @Test
+    fun headerAtVisiblePositionCapturesNextRecordRow() {
+        val today = LocalDate.parse("2026-12-26")
+        val groups = groupHistoryRecords(
+            listOf(fakeRecord("kept", createdAt = "2026-12-26T09:00:00")),
+            today,
+        )
+        val rows = historyRows(groups)
+        assertEquals(HistoryRow.GroupHeader::class, rows[0]::class)
+        val retained = HistoryScrollAnchor(recordId = "kept", offset = 42)
+
+        // The visible row at index 0 is a header; capture advances to the first record below it
+        // instead of leaving the anchor on the section header.
+        val captured = captureHistoryAnchor(rows, 0, 42, retained)
         assertEquals("kept", captured?.recordId)
-        assertEquals(12, captured?.offset)
-
-        // Once the retained record resolves to its own row, re-capture keeps id and offset.
-        val target = anchorRecordRowIndex(rebuiltRows, "kept")
-        assertNotNull(target)
-        val recaptured = recaptureHistoryAnchor(rebuiltRows, target!!, retained)
-        assertEquals("kept", recaptured?.recordId)
-        assertEquals(12, recaptured?.offset)
+        assertEquals(42, captured?.offset)
     }
 
     @Test
     fun backgroundTimezoneChangeRecomputesDateFromCurrentZone() {
         // The date helper reads the supplied zone on each call and does not freeze a zone at
-        // construction; two distinct zones produce the expected local date for the same instant
-        // boundary, and the resumed correction path still returns the current date.
+        // construction; two distinct zones produce the expected local date for the same fixed
+        // injected instant (avoids flaking around midnight), and the resumed correction path
+        // still returns the current date.
         val shanghai = java.time.ZoneId.of("Asia/Shanghai")
         val utc = java.time.ZoneId.of("UTC")
-        val nowMillis = System.currentTimeMillis()
-        val dateShanghai = LocalDate.ofInstant(
-            java.time.Instant.ofEpochMilli(nowMillis),
-            shanghai,
-        )
-        val dateUtc = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), utc)
-        assertEquals(dateShanghai, currentDateInZone(shanghai))
-        assertEquals(dateUtc, currentDateInZone(utc))
+        val fixedInstant = java.time.Instant.parse("2026-12-26T10:30:00Z")
+        val dateShanghai = LocalDate.ofInstant(fixedInstant, shanghai)
+        val dateUtc = LocalDate.ofInstant(fixedInstant, utc)
+        assertEquals(dateShanghai, currentDateInZone(shanghai, fixedInstant))
+        assertEquals(dateUtc, currentDateInZone(utc, fixedInstant))
 
         val stored = LocalDate.parse("2026-12-25")
         val current = LocalDate.parse("2026-12-26")
