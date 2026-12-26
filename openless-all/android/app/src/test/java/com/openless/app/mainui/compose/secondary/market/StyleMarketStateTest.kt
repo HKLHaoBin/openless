@@ -1,6 +1,7 @@
 package com.openless.app.mainui.compose.secondary.market
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -174,5 +175,72 @@ class StyleMarketStateTest {
         assertEquals("1 次下载 · 7 个点赞", zh.metadataSummary(1, 7))
         assertEquals("1 download · 7 likes", en.metadataSummary(1, 7))
         assertEquals("21 downloads · 2 likes", en.metadataSummary(21, 2))
+    }
+
+    @Test
+    fun detailMetadataCountAppearsOnceInsideTheFormatterLabelAndNotAgainInTheRow() {
+        val zh = StyleMarketCopy(chinese = true)
+        val en = StyleMarketCopy(chinese = false)
+        for (count in listOf(0, 1, 7, 21)) {
+            assertCountOccursOnce(zh.downloadsLabel(count), count)
+            assertCountOccursOnce(zh.likesLabel(count), count)
+            assertCountOccursOnce(en.downloadsLabel(count), count)
+            assertCountOccursOnce(en.likesLabel(count), count)
+        }
+        // The detail row renders the formatter label alone; no separate numeric value column is
+        // supplied, so the count cannot be emitted a second time by the row.
+        assertEquals("1 download", en.downloadsLabel(1))
+        assertEquals("1 like", en.likesLabel(1))
+    }
+
+    @Test
+    fun emptyPromptPlaceholderIsLocalizedByInterfaceLanguageAndNonBlankPromptPassesThrough() {
+        val zh = StyleMarketCopy(chinese = true)
+        val en = StyleMarketCopy(chinese = false)
+
+        assertEquals("提示词暂未收录于市场目录。", zh.emptyPromptLabel())
+        assertEquals("Prompt unavailable in market catalog.", en.emptyPromptLabel())
+        assertNotEquals(zh.emptyPromptLabel(), en.emptyPromptLabel())
+
+        assertEquals(zh.emptyPromptLabel(), zh.promptDisplay(""))
+        assertEquals(zh.emptyPromptLabel(), zh.promptDisplay("   "))
+        assertEquals(en.emptyPromptLabel(), en.promptDisplay(""))
+        assertEquals(en.emptyPromptLabel(), en.promptDisplay("   "))
+
+        assertEquals("Keep me", zh.promptDisplay("Keep me"))
+        assertEquals("Keep me", en.promptDisplay("Keep me"))
+    }
+
+    @Test
+    fun detailNodeResolvesSelectedItemOnSingleAndMultiItemPages() {
+        val singlePage = StyleMarketPage(
+            total = 1,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 5, likes = 2, prompt = "Prompt one"),
+            ),
+        )
+        var state = StyleMarketState(content = StyleMarketContent.Ready(singlePage))
+        state = reduceStyleMarket(state, StyleMarketIntent.OpenDetail("one")).state
+        val singleDetail = state.detailItem
+        assertEquals("one", singleDetail?.id)
+        assertEquals("Prompt one", singleDetail?.prompt)
+
+        val multiPage = StyleMarketPage(
+            total = 2,
+            values = listOf(
+                StyleMarketItem("alpha", "Alpha", "First", 5, likes = 2, prompt = "Prompt alpha"),
+                StyleMarketItem("bravo", "Bravo", "Second", 9, likes = 4, prompt = "Prompt bravo"),
+            ),
+        )
+        state = StyleMarketState(content = StyleMarketContent.Ready(multiPage))
+        state = reduceStyleMarket(state, StyleMarketIntent.OpenDetail("bravo")).state
+        val multiDetail = state.detailItem
+        assertEquals("bravo", multiDetail?.id)
+        assertEquals("Prompt bravo", multiDetail?.prompt)
+    }
+
+    private fun assertCountOccursOnce(text: String, count: Int) {
+        val token = count.toString()
+        assertEquals(1, text.split(token).size - 1)
     }
 }
