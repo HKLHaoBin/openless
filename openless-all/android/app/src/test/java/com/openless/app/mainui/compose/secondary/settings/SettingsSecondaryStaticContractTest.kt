@@ -379,17 +379,29 @@ class SettingsSecondaryStaticContractTest {
     fun retryAndCompletedNegativeHaveDifferentModelLabels() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
-        val model = screen.substringBefore("SettingsSecondarySemantics.MODEL_CHECK")
-        assertTrue(model.contains("state.voice.model.retryableFailure -> \"Retry model check\""))
-        assertTrue(model.contains("state.voice.model.checked -> \"Model unavailable\""))
-        assertTrue(model.contains("state.voice.model.available -> \"Model ready\""))
+        // Slice the complete model-check row: the local subtitle declaration precedes the row,
+        // and the enabled guard, tap protection and busy indicator sit after the marker, so a
+        // substringBefore(marker) slice drops those assertions' targets.
+        val subtitleDecl = "val modelSubtitle = if (modelChecking) null else state.voice.model.message"
+        val rowStart = screen.indexOf(subtitleDecl)
+        val marker = "SettingsSecondarySemantics.MODEL_CHECK"
+        val markerIndex = screen.indexOf(marker)
+        assertTrue(markerIndex > rowStart)
+        val rowEnd = screen.indexOf("\n        )", markerIndex)
+        assertTrue(rowEnd > markerIndex)
+        val model = screen.substring(rowStart, rowEnd)
+        // Bilingual title branches: both the zh and en arms must match the retry / unavailable /
+        // ready conditions; the plain English-only source would miss the Chinese condition.
+        assertTrue(model.contains("state.voice.model.retryableFailure -> if (chinese) \"重试模型检查\" else \"Retry model check\""))
+        assertTrue(model.contains("state.voice.model.checked -> if (chinese) \"模型不可用\" else \"Model unavailable\""))
+        assertTrue(model.contains("state.voice.model.available -> if (chinese) \"模型就绪\" else \"Model ready\""))
         assertTrue(model.contains("enabled = enabled && !modelChecking"))
         assertTrue(model.contains("if (!modelChecking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
         assertTrue(model.contains("OpenLessActivityIndicator("))
         // Stale failure feedback must be suppressed while checking: the row subtitle is null under
         // the busy flag, and the reducer clears the prior message when the check starts.
         assertTrue(model.contains("val modelSubtitle = if (modelChecking) null else state.voice.model.message"))
-        assertTrue(screen.contains("subtitle = modelSubtitle"))
+        assertTrue(model.contains("subtitle = modelSubtitle"))
         assertTrue(models.contains("state.voice.model.copy(checking = true, message = null)"))
     }
 
