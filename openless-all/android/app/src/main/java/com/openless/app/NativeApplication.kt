@@ -39,7 +39,7 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
     }
     private var mainVisible = 0
     private var configurationHandoff = false
-    private var migrationVisible = false
+    private var migrationVisibleCount = 0
     private var events: NativeCoreEvents.Subscription? = null
 
     override fun onCreate() {
@@ -62,7 +62,7 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
         when (activity) {
             is MainActivity -> { mainVisible++; configurationHandoff = false; reconcileOverlay() }
             is OpenLessLocalMigrationActivity,
-            is ComposeLocalMigrationActivity -> { migrationVisible = true; reconcileOverlay() }
+            is ComposeLocalMigrationActivity -> { migrationVisibleCount++; reconcileOverlay() }
         }
     }
     override fun onActivityStopped(activity: Activity) {
@@ -73,7 +73,10 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
                 else { configurationHandoff = false; reconcileOverlay() }
             }
             is OpenLessLocalMigrationActivity,
-            is ComposeLocalMigrationActivity -> { migrationVisible = false; reconcileOverlay() }
+            is ComposeLocalMigrationActivity -> {
+                migrationVisibleCount = (migrationVisibleCount - 1).coerceAtLeast(0)
+                reconcileOverlay()
+            }
         }
     }
     override fun onActivityDestroyed(activity: Activity) {
@@ -102,7 +105,7 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
             triggerMode = mode,
             mainVisible = mainVisible > 0,
             configurationHandoff = configurationHandoff,
-            migrationVisible = migrationVisible,
+            migrationVisible = migrationVisibleCount > 0,
             permissionGranted = OpenLessPermissionBridge.canDrawOverlaysSafely(this),
             servicePresent = OpenLessOverlayService.instance != null,
         )) {
