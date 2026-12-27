@@ -4,9 +4,10 @@ This describes only the earlier local subset, not the separately linked #45
 modules in [README](README.md). The subset is not proof of library adoption.
 
 Verified HKLHaoBin/mochi-compose commit `afc2511e2d3527916d25bea641d1f724f47b3d1b`,
-tree `8a37142a9e96b4fcdbc59418b5fea186b64b4916`. Git blob IDs and repo-relative paths:
+tree `4b0c26fe7b31073a9ad03fdc24a0bb2e0d04156a`. Git blob IDs and repo-relative paths:
 
 ```text
+4b0c26fe7b31073a9ad03fdc24a0bb2e0d04156a  mochi-compose tree
 25ee6810336be2bab00d489fed078b41e8ddfd10  mochi-compose/src/main/java/ui/feice/mochi/basic/Text.kt
 b26c3566be26acdefbd373984537e714bd6406fd  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiButtonDefaults.kt
 53c23f39dfd3b566daac66ea495e75564477bea8  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiButton.kt
