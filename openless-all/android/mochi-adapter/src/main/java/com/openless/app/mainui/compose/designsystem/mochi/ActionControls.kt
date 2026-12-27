@@ -33,20 +33,23 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import ui.feice.mochi.R
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonColors
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
-import ui.feice.mochi.basic.MochiSearchBar
+import ui.feice.mochi.basic.MochiSearchBar as PinnedMochiSearchBar
 import ui.feice.mochi.basic.MochiSegmentSelectionSource
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -179,6 +182,64 @@ fun MochiTextAction(
             content = content,
         )
     }
+}
+
+/** OpenLess-owned boundary over the pinned fork's liquid search bar. */
+@Composable
+fun MochiLiquidSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String? = null,
+    height: Dp,
+    collapseToIcon: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String = placeholder,
+) {
+    PinnedMochiSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        collapseToIcon = collapseToIcon,
+        placeholder = placeholder,
+        cancelText = cancelText ?: stringResource(R.string.mochi_cancel),
+        height = height,
+        enabled = enabled,
+        editorModifier = Modifier.semantics {
+            this.contentDescription = contentDescription
+            if (!enabled) disabled()
+        },
+        modifier = modifier,
+    )
+}
+
+/** OpenLess-owned boundary over the pinned fork's non-liquid search bar. */
+@Composable
+fun MochiSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String = placeholder,
+) {
+    PinnedMochiSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        placeholder = placeholder,
+        height = height,
+        enabled = enabled,
+        editorModifier = Modifier.semantics {
+            this.contentDescription = contentDescription
+            if (!enabled) disabled()
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -722,7 +783,7 @@ fun TranslationSearchBar(
     height: Dp,
     modifier: Modifier,
 ) {
-    MochiSearchBar(
+    PinnedMochiSearchBar(
         query = query,
         onQueryChange = onQueryChange,
         expanded = expanded,

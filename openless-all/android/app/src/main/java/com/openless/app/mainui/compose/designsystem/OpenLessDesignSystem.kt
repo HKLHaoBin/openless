@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -63,7 +61,8 @@ import com.openless.app.mainui.compose.designsystem.mochi.MochiIconAction
 import com.openless.app.mainui.compose.designsystem.mochi.MochiProgress
 import com.openless.app.mainui.compose.designsystem.mochi.PosterGlyph
 import com.openless.app.mainui.compose.designsystem.mochi.MochiRoot
-import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchDecoration
+import com.openless.app.mainui.compose.designsystem.mochi.MochiLiquidSearchBar
+import com.openless.app.mainui.compose.designsystem.mochi.MochiSearchBar
 import com.openless.app.mainui.compose.designsystem.mochi.MochiTextAction
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListActionRow as PinnedOpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as PinnedOpenLessListRow
@@ -690,6 +689,11 @@ fun OpenLessProgress(label: String, value: Float?, modifier: Modifier = Modifier
     )
 }
 
+enum class OpenLessSearchMode {
+    SETTINGS_TOP_BAR,
+    SECONDARY_48,
+}
+
 @Composable
 fun OpenLessSearchField(
     query: String,
@@ -698,25 +702,36 @@ fun OpenLessSearchField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     contentDescription: String = placeholder,
+    mode: OpenLessSearchMode = OpenLessSearchMode.SECONDARY_48,
+    expanded: Boolean = false,
+    onExpandedChange: (Boolean) -> Unit = {},
 ) {
     val tokens = OpenLessTheme.tokens
-    BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        enabled = enabled,
-        singleLine = true,
-        textStyle = tokens.typography.body.copy(color = tokens.colors.contentPrimary),
-        modifier = modifier
-            .heightIn(min = tokens.spacing.searchBar)
-            .fillMaxWidth()
-            .background(tokens.colors.surfaceMuted, tokens.shapes.pill)
-            .semantics {
-                this.contentDescription = contentDescription
-                if (!enabled) disabled()
-            }
-            .padding(horizontal = tokens.spacing.card, vertical = 8.dp),
-        decorationBox = { field -> MochiSearchDecoration(query, placeholder, field) },
-    )
+    val topBar = mode == OpenLessSearchMode.SETTINGS_TOP_BAR
+    if (topBar) {
+        MochiLiquidSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            expanded = expanded,
+            onExpandedChange = onExpandedChange,
+            placeholder = placeholder,
+            height = 44.dp,
+            collapseToIcon = true,
+            enabled = enabled,
+            contentDescription = contentDescription,
+            modifier = modifier,
+        )
+    } else {
+        MochiSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            placeholder = placeholder,
+            height = tokens.spacing.searchBar,
+            enabled = enabled,
+            contentDescription = contentDescription,
+            modifier = modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable

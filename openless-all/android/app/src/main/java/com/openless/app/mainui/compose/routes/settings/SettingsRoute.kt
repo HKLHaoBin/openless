@@ -13,7 +13,11 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,6 +39,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessNavigationRow
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSearchMode
 import com.openless.app.mainui.compose.designsystem.OpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -85,17 +90,23 @@ fun SettingsRoute(
     val tokens = OpenLessTheme.tokens
     val chinese = openlessIsChinese(appearancePreview.languageTag)
     val copy = settingsRouteCopy(chinese)
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     OpenLessLargeTitlePage(
         title = copy.title,
         modifier = modifier.fillMaxSize().testTag(SettingsRouteSemantics.ROOT),
+        actions = {
+            OpenLessSearchField(
+                query = state.query,
+                onQueryChange = { onIntent(SettingsRouteIntent.SearchChanged(it)) },
+                placeholder = copy.searchPlaceholder,
+                contentDescription = copy.searchDescription,
+                mode = OpenLessSearchMode.SETTINGS_TOP_BAR,
+                expanded = searchExpanded || state.query.isNotEmpty(),
+                onExpandedChange = { searchExpanded = it },
+                modifier = Modifier.weight(1f).testTag(SettingsRouteSemantics.SEARCH),
+            )
+        },
     ) {
-        OpenLessSearchField(
-            query = state.query,
-            onQueryChange = { onIntent(SettingsRouteIntent.SearchChanged(it)) },
-            placeholder = copy.searchPlaceholder,
-            contentDescription = copy.searchDescription,
-            modifier = Modifier.testTag(SettingsRouteSemantics.SEARCH),
-        )
         // Measure the full body inside the scaffold's scroll column, not the viewport remainder.
         SettingsRouteContent(state, onIntent, onDestination, Modifier.weight(1f), linksContent, onOpenAboutEntry, appearancePreview, onAppearancePreviewChange)
         if (reserveDockClearance) Spacer(

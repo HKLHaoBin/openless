@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.designsystem
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
@@ -55,6 +56,7 @@ internal fun OpenLessLargeTitlePage(
     modifier: Modifier = Modifier,
     navigationIcon: (@Composable () -> Unit)? = null,
     scroll: ScrollState = rememberScrollState(),
+    actions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -68,6 +70,7 @@ internal fun OpenLessLargeTitlePage(
         allowBlur = LocalView.current.isHardwareAccelerated && !accessibility.reduceTransparency &&
             !accessibility.forcedColors && !tokens.colors.isFlat,
         navigationIcon = navigationIcon,
+        actions = actions,
         // The page layer may have zeroed the canvas alpha; the bar needs the opaque form
         // (same RGB, alpha treated as opaque) or its tint/fallback fill stays invisible.
         barColor = tokens.colors.canvas.copy(alpha = 1f),

@@ -2,6 +2,7 @@ package com.openless.app.mainui.compose.designsystem.mochi
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ fun ScrollingTitle(
     spacing: Dp,
     allowBlur: Boolean,
     navigationIcon: (@Composable () -> Unit)?,
+    actions: (@Composable RowScope.() -> Unit)?,
     barColor: Color?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -45,6 +47,7 @@ fun ScrollingTitle(
             modifier = modifier,
             scrollState = scroll,
             navigationIcon = navigationIcon,
+            actions = actions,
             background = canvas,
             contentSpacing = spacing,
             handoff = handoff,
