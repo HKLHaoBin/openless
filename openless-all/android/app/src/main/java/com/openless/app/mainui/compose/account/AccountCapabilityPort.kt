@@ -2,7 +2,6 @@ package com.openless.app.mainui.compose.account
 
 import android.content.Context
 import android.content.Intent
-import com.openless.app.OpenLessLocalMigrationActivity
 
 /**
  * Native platform seam for #71. The Compose layer receives immutable
@@ -18,11 +17,12 @@ interface AccountCapabilityPort {
     /** Query the sync availability record. No connected service exists; the record stays Unavailable/Unknown. */
     fun querySync(): SyncAvailability
 
-    /** Confirm the native local migration Activity surface is resolvable. */
+    /** Confirm the Compose-owned local migration Activity surface is resolvable. */
     fun queryMigration(): MigrationAvailability
 
     /**
-     * Launch the existing native migration Activity. Returns `false` when the
+     * Launch the Compose-owned migration Activity. The legacy Views Activity
+     * remains registered as rollback and is not changed by this adapter. Returns `false` when the
      * surface cannot be resolved; the caller retains the previous record and
      * never marks a migration complete.
      */
@@ -52,7 +52,7 @@ internal fun AccountCapabilityPort.handleAccountIntent(
 /**
  * Production adapter. Auth and sync queries return the closed Unknown/unavailable
  * records because no backend or service seam ships with the Compose candidate;
- * only the native migration Activity resolution touches the Android framework.
+ * only the Compose-owned migration Activity resolution touches the Android framework.
  */
 internal class AndroidAccountCapabilityPort(
     private val context: Context,
