@@ -123,9 +123,14 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
                 if (surface.value is MigrationSurfaceState.Completed) finishCompleted() else cancelAndFinish()
             }
             MigrationIntent.ConfirmExport -> {
-                if (surface.value !is MigrationSurfaceState.Ready && surface.value !is MigrationSurfaceState.ConfirmExport) return
-                surface.value = MigrationSurfaceState.Working
-                exportPicker.launch("openless-migration.omb")
+                when (surface.value) {
+                    MigrationSurfaceState.Ready -> surface.value = MigrationSurfaceState.ConfirmExport()
+                    is MigrationSurfaceState.ConfirmExport -> {
+                        surface.value = MigrationSurfaceState.Working
+                        exportPicker.launch("openless-migration.omb")
+                    }
+                    else -> return
+                }
             }
             MigrationIntent.StartImport -> {
                 if (surface.value !is MigrationSurfaceState.Ready) return
