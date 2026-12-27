@@ -35,7 +35,12 @@ internal fun OpenLessSheet(kind: OpenLessOverlay, busy: Boolean, onDismiss: () -
     }
 }
 
-internal data class MenuAction(val label: String, val enabled: Boolean, val destructive: Boolean = false)
+internal data class MenuAction(
+    val label: String,
+    val enabled: Boolean,
+    val destructive: Boolean = false,
+    val checked: Boolean = false,
+)
 
 /** The measured toolbar slot is in root (physical) coordinates. The menu itself is never a list child. */
 @Composable
@@ -47,6 +52,7 @@ internal fun OpenLessCornerMenu(
     actions: List<MenuAction>,
     onExpandedChange: (Boolean) -> Unit,
     onChoice: (Int) -> Unit,
+    anchorGlyph: String? = null,
 ) {
     val t = OpenLessTheme.tokens
     val target = remember { FocusRequester() }
@@ -88,13 +94,17 @@ internal fun OpenLessCornerMenu(
             true
         }.actionTarget(state, label, t.shapes.pill, ::activate)
     OverlayDropdown(
-        expanded, enabled, actions.map { OverlayChoice(it.label, it.enabled, it.destructive) }, cursor,
+        expanded, enabled, actions.map { OverlayChoice(it.label, it.enabled, it.destructive, it.checked) }, cursor,
         t.colors.surfaceElevated, t.colors.contentPrimary, t.colors.error, 224.dp, button,
         onExpandedChange = ::change,
         onChoice = ::choose,
     ) {
-        BasicText("⋯", Modifier.clearAndSetSemantics {}, style = t.typography.title.copy(
-            color = if (enabled) t.colors.contentPrimary else t.colors.disabledContent))
+        if (anchorGlyph != null) {
+            OpenLessFixedGlyph(anchorGlyph, 14.dp, t.colors.accent)
+        } else {
+            BasicText("⋯", Modifier.clearAndSetSemantics {}, style = t.typography.title.copy(
+                color = if (enabled) t.colors.contentPrimary else t.colors.disabledContent))
+        }
     }
     // Restore the anchor after a cancelled Clear prompt, but never steal initial page focus.
     var restore by remember { mutableStateOf(false) }

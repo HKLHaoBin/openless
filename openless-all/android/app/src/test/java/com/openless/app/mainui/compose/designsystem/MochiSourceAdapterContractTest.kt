@@ -386,6 +386,7 @@ class MochiSourceAdapterContractTest {
         val notice = resources.resolve("NOTICE.txt").readText()
         val ledger = root.resolve("docs/mochi/SOURCE_ADAPTER.md").readText()
         listOf(OpenLessMochiAdapter.PINNED_SOURCE_REVISION,
+            "4b0c26fe7b31073a9ad03fdc24a0bb2e0d04156a  mochi-compose tree",
             "25ee6810336be2bab00d489fed078b41e8ddfd10  mochi-compose/src/main/java/ui/feice/mochi/basic/Text.kt",
             "b26c3566be26acdefbd373984537e714bd6406fd  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiButtonDefaults.kt",
             "53c23f39dfd3b566daac66ea495e75564477bea8  mochi-compose/src/main/java/ui/feice/mochi/basic/MochiButton.kt",
@@ -515,7 +516,7 @@ class MochiSourceAdapterContractTest {
             "RoundedCornerShape(12.dp)",
         )
         assertFalse(rowTarget.contains(".pointerInput(") || rowTarget.contains("detectTapGestures"))
-        assertEquals("ee54d244b83692ec3f3f26322a9c66a77a9e3fbf", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
+        assertEquals("afc2511e2d3527916d25bea641d1f724f47b3d1b", OpenLessMochiAdapter.PINNED_SOURCE_REVISION)
     }
 
     @Test

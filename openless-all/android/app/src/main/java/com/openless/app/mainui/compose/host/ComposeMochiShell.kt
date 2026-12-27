@@ -384,7 +384,16 @@ private fun ComposeMochiShellContent(
                             languageTag = appearancePreview.value.languageTag,
                         )
                     route.toFabRouteOrNull() == FabRoute.MARKET -> MarketPage()
-                    route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage()
+                    route.toFabRouteOrNull() == FabRoute.TRANSLATION -> TranslationPage(languageTag = appearancePreview.value.languageTag) { close ->
+                        SecondarySettings(
+                            SettingsEntry.Developer,
+                            keyboardState = state.keyboard,
+                            onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
+                            returnToViews = { onIntent(ComposeHostIntent.ReturnToViews) },
+                            close = close,
+                            languageTag = appearancePreview.value.languageTag,
+                        )
+                    }
                     else -> Unit
                 }
             }

@@ -1,6 +1,6 @@
 # Mochi Android source dependency (#45)
 
-The catalog pins HKLHaoBin/mochi-compose at `ee54d244b83692ec3f3f26322a9c66a77a9e3fbf`.
+The catalog pins HKLHaoBin/mochi-compose at `afc2511e2d3527916d25bea641d1f724f47b3d1b`.
 `:stageMochi` needs Git and HTTPS on a cold cache. It fetches the exact object into
 an external bare cache and exports only both complete main sets, consumer rules,
 stability configuration and notices. No JitPack, Maven Mochi binary, local checkout,

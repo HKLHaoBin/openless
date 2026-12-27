@@ -46,6 +46,7 @@ import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiProgressRing
+import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSegmentSelectionSource
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -55,12 +56,18 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.haptic.MochiHapticScope
 import ui.feice.mochi.haptic.MochiHapticSpec
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.MochiSwipeAction
+import ui.feice.mochi.list.MochiSwipeRow
+import ui.feice.mochi.list.MochiSwipeRowState
+import ui.feice.mochi.list.rememberMochiSwipeRowState
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.utils.MochiHapticProfile
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -700,6 +707,90 @@ fun OpenLessListActionRow(
             colors = MochiListDefaults.colors(),
             leadingStyle = MochiListLeadingStyle.Symbol,
         )
+    }
+}
+
+/** P12 keeps the editor mounted at rest. The fork owns focus, clear, cancel and all pointer input. */
+@Composable
+fun TranslationSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    cancelText: String,
+    height: Dp,
+    modifier: Modifier,
+) {
+    MochiSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        collapseToIcon = false,
+        placeholder = placeholder,
+        cancelText = cancelText,
+        height = height,
+        modifier = modifier,
+    )
+}
+
+/**
+ * OpenLess-owned boundary over the pinned fork's real swipe row. The fork owns the drag,
+ * snap state machine and one-open-row grouping; this adapter resolves the destructive action's
+ * colors, glyph and label, and forwards the fork-owned state handle and settled open callback.
+ * No second pointer/click handler is installed.
+ */
+typealias OpenLessSwipeRowState = MochiSwipeRowState
+
+@Composable
+fun rememberOpenLessSwipeRowState(): OpenLessSwipeRowState = rememberMochiSwipeRowState()
+
+@Composable
+fun OpenLessSwipeRow(
+    title: String,
+    rowId: String = "",
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    deleteEnabled: Boolean = true,
+    deleteLabel: String? = null,
+    semanticsModifier: Modifier = Modifier,
+    fullSwipe: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+    state: OpenLessSwipeRowState = rememberOpenLessSwipeRowState(),
+    onOpenChanged: ((Boolean) -> Unit)? = null,
+) {
+    val scheme = MochiTheme.colorScheme
+    val action = if (deleteEnabled && onDelete != null) {
+        MochiSwipeAction(
+            label = deleteLabel?.takeIf { it.isNotBlank() } ?: "Delete",
+            color = scheme.error,
+            contentColor = scheme.onError,
+            removesRow = false,
+            icon = { tint ->
+                MochiLucideIcon(name = "trash", tint = tint, size = 18.dp, contentDescription = null)
+            },
+            onClick = onDelete,
+        )
+    } else {
+        null
+    }
+    key(rowId) {
+        MochiSwipeRow(
+            actions = listOfNotNull(action),
+            modifier = modifier.then(semanticsModifier),
+            fullSwipe = fullSwipe,
+            state = state,
+            onOpenChanged = onOpenChanged,
+            hapticProfile = MochiHapticProfile.Inherit,
+        ) {
+            OpenLessListRow(
+                title = title,
+                subtitle = subtitle,
+                enabled = enabled,
+            )
+        }
     }
 }
 
