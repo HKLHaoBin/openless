@@ -12,7 +12,7 @@ permission to port is not itself evidence of a downstream sublicense.
 ## Mochi Compose
 
 - Source: `HKLHaoBin/mochi-compose`
-- Pinned source: `ee54d244b83692ec3f3f26322a9c66a77a9e3fbf`
+- Pinned source: `afc2511e2d3527916d25bea641d1f724f47b3d1b`
 - Project license: Apache License 2.0 (`LICENSE` in the pinned repository).
 - Boundary: consume only through an OpenLess-owned, replaceable design-system
   adapter.

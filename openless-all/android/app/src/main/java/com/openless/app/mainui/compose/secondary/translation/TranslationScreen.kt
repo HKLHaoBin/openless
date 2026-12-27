@@ -51,9 +51,11 @@ import com.openless.app.mainui.compose.designsystem.OpenLessOverlayPage
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessSheet
 import com.openless.app.mainui.compose.designsystem.OpenLessSwipeRow
+import com.openless.app.mainui.compose.designsystem.OpenLessSwipeRowState
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.OpenLessTranslationSearchBar
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
+import com.openless.app.mainui.compose.designsystem.rememberOpenLessSwipeRowState
 
 object TranslationSemantics {
     const val ROOT = "openless.translation.secondary"
@@ -342,10 +344,10 @@ private fun TranslationLanguageRow(
     onIntent: (TranslationIntent) -> Unit,
 ) {
     val active = (swipe as? TranslationSwipeState.Open)?.languageId == language.id
-    // The pinned MochiSwipeRow exposes no public on-reveal/on-hide callback, so the adapter
-    // seam remains unwired (see the note on OpenLessSwipeRow in the mochi-adapter module). The
-    // reducer exposes RowRevealed/RowHidden to mirror the real row machine as soon as the fork
-    // publishes one; the delete callback itself never synthesises an open transition.
+    val rowState: OpenLessSwipeRowState = rememberOpenLessSwipeRowState()
+    LaunchedEffect(active) {
+        if (!active) rowState.close()
+    }
     OpenLessSwipeRow(
         title = language.name,
         rowId = language.id,
@@ -360,6 +362,13 @@ private fun TranslationLanguageRow(
                 stateDescription = if (active) labels.revealed else labels.idle
             },
         fullSwipe = false,
+        state = rowState,
+        onOpenChanged = { opened ->
+            onIntent(
+                if (opened) TranslationIntent.RowRevealed(language.id)
+                else TranslationIntent.RowHidden(language.id),
+            )
+        },
         onDelete = {
             // The reducer guard only accepts DeleteLanguage from the already-open row. The fork
             // owns the reveal gesture; this callback must not synthesize an open transition.

@@ -3,7 +3,7 @@
 This describes only the earlier local subset, not the separately linked #45
 modules in [README](README.md). The subset is not proof of library adoption.
 
-Verified HKLHaoBin/mochi-compose commit `ee54d244b83692ec3f3f26322a9c66a77a9e3fbf`,
+Verified HKLHaoBin/mochi-compose commit `afc2511e2d3527916d25bea641d1f724f47b3d1b`,
 tree `8a37142a9e96b4fcdbc59418b5fea186b64b4916`. Git blob IDs and repo-relative paths:
 
 ```text

@@ -51,7 +51,7 @@ class MochiAdapterBoundaryContractTest {
         val ledger = repoRoot.resolve("docs/mochi/COMPATIBILITY.md")
         assertTrue("missing Mochi compatibility ledger: $ledger", ledger.isRegularFile())
         val text = ledger.readText()
-        assertTrue(text.contains("ee54d244b83692ec3f3f26322a9c66a77a9e3fbf"))
+        assertTrue(text.contains("afc2511e2d3527916d25bea641d1f724f47b3d1b"))
         assertTrue(text.contains("OpenLess Kotlin: `2.2.10`"))
         assertTrue(text.contains("OpenLess Compose UI: `1.8.3`"))
         assertTrue(text.contains("OpenLess compile SDK: `37`"))

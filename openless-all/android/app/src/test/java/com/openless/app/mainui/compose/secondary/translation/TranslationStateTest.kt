@@ -330,7 +330,8 @@ class TranslationStateTest {
         assertTrue(screen.contains("BasicText(labels.choose,"))
         assertTrue(screen.contains("deleteLabel = labels.delete(language)"))
         assertTrue(screen.contains("contentDescription = labels.describe(language)"))
-        assertTrue(!screen.contains("onIntent(TranslationIntent.RowRevealed"))
+        assertTrue(screen.contains("TranslationIntent.RowRevealed(language.id)"))
+        assertTrue(screen.contains("TranslationIntent.RowHidden(language.id)"))
         assertTrue(!screen.contains("pointerInput"))
         assertTrue(screen.contains("languageTag: String? = null"))
     }

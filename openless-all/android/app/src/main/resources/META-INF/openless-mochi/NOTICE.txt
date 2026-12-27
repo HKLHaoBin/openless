@@ -1,6 +1,6 @@
 Copyright 2026, mochi-compose contributors
 SPDX-License-Identifier: Apache-2.0
-https://github.com/HKLHaoBin/mochi-compose/commit/ee54d244b83692ec3f3f26322a9c66a77a9e3fbf
+https://github.com/HKLHaoBin/mochi-compose/commit/afc2511e2d3527916d25bea641d1f724f47b3d1b
 
 Modified by OpenLess: MochiMeasuredText.kt adapts measurement and button
 sizing. MochiControls.kt adapts button content, search decoration and solid

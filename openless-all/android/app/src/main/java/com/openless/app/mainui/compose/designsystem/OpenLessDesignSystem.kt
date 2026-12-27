@@ -70,6 +70,8 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListRow as Pin
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSeedSwatch as PinnedOpenLessSeedSwatch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessListSection as PinnedOpenLessListSection
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwipeRow as PinnedOpenLessSwipeRow
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwipeRowState
+import com.openless.app.mainui.compose.designsystem.mochi.rememberOpenLessSwipeRowState
 import com.openless.app.mainui.compose.designsystem.mochi.TranslationSearchBar as PinnedTranslationSearchBar
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSegmentedControl as PinnedOpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSelectionCheckbox as PinnedOpenLessSelectionCheckbox
@@ -500,7 +502,7 @@ interface OpenLessVisualAdapter {
  * exposed here. Sampling is opt-in at a real composition root, never inferred from a preference.
  */
 object OpenLessMochiAdapter : OpenLessVisualAdapter {
-    const val PINNED_SOURCE_REVISION = "ee54d244b83692ec3f3f26322a9c66a77a9e3fbf"
+    const val PINNED_SOURCE_REVISION = "afc2511e2d3527916d25bea641d1f724f47b3d1b"
 
     override fun tokens(appearance: OpenLessAppearance): OpenLessTokens = OpenLessTokens.from(appearance)
 
@@ -1060,6 +1062,8 @@ fun OpenLessSwipeRow(
     semanticsModifier: Modifier = Modifier,
     fullSwipe: Boolean = true,
     onDelete: (() -> Unit)? = null,
+    state: OpenLessSwipeRowState = rememberOpenLessSwipeRowState(),
+    onOpenChanged: ((Boolean) -> Unit)? = null,
 ) {
     PinnedOpenLessSwipeRow(
         title = title,
@@ -1072,6 +1076,8 @@ fun OpenLessSwipeRow(
         semanticsModifier = semanticsModifier,
         fullSwipe = fullSwipe,
         onDelete = onDelete,
+        state = state,
+        onOpenChanged = onOpenChanged,
     )
 }
 
