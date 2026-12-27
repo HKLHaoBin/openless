@@ -67,7 +67,14 @@ fun reduceHistorySecondary(
         } else {
             HistorySecondaryReduction(state)
         }
-        HistorySecondaryIntent.DismissPeel -> HistorySecondaryReduction(state.copy(liftedRecordId = null))
+        HistorySecondaryIntent.DismissPeel -> if (state.liftedRecordId != null) {
+            // Idempotent close: a repeated DismissPeel on an already-closed peel leaves the
+            // state unchanged. The active menu toggle (ToggleMenu) remains a separate intent
+            // that inverts menuOpen; this close intent never touches the menu flag.
+            HistorySecondaryReduction(state.copy(liftedRecordId = null))
+        } else {
+            HistorySecondaryReduction(state)
+        }
         HistorySecondaryIntent.CloseDetail -> HistorySecondaryReduction(
             state.copy(detailOpen = false),
         )

@@ -19,9 +19,12 @@ object HistorySecondarySemantics {
     const val REORDER_LAYER = "$ROOT.reflow"
     const val STATUS = "$ROOT.status"
     const val RETRY = "$ROOT.retry"
+    const val MENU_FILTER_DATE = "$ROOT.menu.filter_date"
+    const val MENU_CLEAR_HISTORY = "$ROOT.menu.clear_history"
 
     fun record(recordId: String): String = "$ROOT.record.$recordId"
     fun selection(recordId: String): String = "${record(recordId)}.selection"
+    fun group(groupId: String): String = "$ROOT.group.$groupId"
 }
 
 @Immutable
