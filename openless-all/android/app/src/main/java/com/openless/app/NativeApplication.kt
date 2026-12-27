@@ -15,6 +15,7 @@ import com.openless.app.mainui.core.NativeUiGateway
 import com.openless.app.mainui.core.NativeUiGatewayOwner
 import com.openless.app.mainui.core.NativeRuntimeGateway
 import com.openless.app.mainui.navigation.NativeEntryPoints
+import com.openless.app.mainui.compose.account.OpenLessLocalMigrationActivity as ComposeLocalMigrationActivity
 
 /** Native process owner. IME/overlay keep Core alive independently of screens.
  * No UI is created to warm the backend and no permission is silently granted.
@@ -60,7 +61,8 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
     override fun onActivityStarted(activity: Activity) {
         when (activity) {
             is MainActivity -> { mainVisible++; configurationHandoff = false; reconcileOverlay() }
-            is OpenLessLocalMigrationActivity -> { migrationVisible = true; reconcileOverlay() }
+            is OpenLessLocalMigrationActivity,
+            is ComposeLocalMigrationActivity -> { migrationVisible = true; reconcileOverlay() }
         }
     }
     override fun onActivityStopped(activity: Activity) {
@@ -70,7 +72,8 @@ class OpenLessApplication : Application(), Application.ActivityLifecycleCallback
                 if (activity.isChangingConfigurations) configurationHandoff = true
                 else { configurationHandoff = false; reconcileOverlay() }
             }
-            is OpenLessLocalMigrationActivity -> { migrationVisible = false }
+            is OpenLessLocalMigrationActivity,
+            is ComposeLocalMigrationActivity -> { migrationVisible = false; reconcileOverlay() }
         }
     }
     override fun onActivityDestroyed(activity: Activity) {

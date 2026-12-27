@@ -29,36 +29,52 @@ import com.openless.app.mainui.compose.designsystem.OpenLessListActionRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.foundation.OpenLessTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Compose-owned migration surface. The legacy Views Activity remains registered as rollback. */
 class OpenLessLocalMigrationActivity : ComponentActivity() {
     private val surface = mutableStateOf<MigrationSurfaceState>(MigrationSurfaceState.Ready)
-    private var alive = false
+    private val migrationScope = MainScope()
+    private var migrationJob: kotlinx.coroutines.Job? = null
+    @Volatile private var alive = false
+    @Volatile private var lifecycleGeneration = 0L
+    @Volatile private var activeOperation: MigrationOperation? = null
+    private var nextOperationId = 0L
 
     private val exportPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
+        if (!alive) return@registerForActivityResult
         if (uri == null) {
             surface.value = MigrationSurfaceState.Cancelled
         } else {
-            runMigrationWork { export(uri.toString()) }
+            startOperation { operation -> export(operation, uri.toString()) }
         }
     }
 
     private val importPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
+        if (!alive) return@registerForActivityResult
         if (uri == null) {
             surface.value = MigrationSurfaceState.Cancelled
         } else {
-            runMigrationWork { inspectImport(uri.toString()) }
+            startOperation { operation -> inspectImport(operation, uri.toString()) }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleGeneration++
         alive = true
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -73,7 +89,7 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
     override fun onBackPressed() {
         when (surface.value) {
             MigrationSurfaceState.Working -> Unit
-            is MigrationSurfaceState.Completed,
+            is MigrationSurfaceState.Completed -> finishCompleted()
             MigrationSurfaceState.Cancelled,
             MigrationSurfaceState.Ready,
             is MigrationSurfaceState.Failed,
@@ -85,28 +101,44 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
 
     override fun onDestroy() {
         alive = false
+        lifecycleGeneration++
+        activeOperation = null
+        migrationJob?.cancel()
+        migrationJob = null
+        migrationScope.cancel()
         super.onDestroy()
     }
 
     private fun dispatch(intent: MigrationIntent) {
+        if (!alive) return
+        if (activeOperation != null) return
         when (intent) {
             MigrationIntent.Cancel -> {
-                if (surface.value !is MigrationSurfaceState.Working) surface.value = MigrationSurfaceState.Cancelled
+                if (surface.value !is MigrationSurfaceState.Working) {
+                    surface.value = MigrationSurfaceState.Cancelled
+                }
             }
-            MigrationIntent.Close -> cancelAndFinish()
+            MigrationIntent.Close -> {
+                if (surface.value is MigrationSurfaceState.Working) return
+                if (surface.value is MigrationSurfaceState.Completed) finishCompleted() else cancelAndFinish()
+            }
             MigrationIntent.ConfirmExport -> {
+                if (surface.value !is MigrationSurfaceState.Ready && surface.value !is MigrationSurfaceState.ConfirmExport) return
                 surface.value = MigrationSurfaceState.Working
                 exportPicker.launch("openless-migration.omb")
             }
             MigrationIntent.StartImport -> {
+                if (surface.value !is MigrationSurfaceState.Ready) return
                 surface.value = MigrationSurfaceState.Working
                 importPicker.launch(arrayOf("application/octet-stream", "application/omb", "*/*"))
             }
             MigrationIntent.ConfirmImport -> {
                 val review = surface.value as? MigrationSurfaceState.ImportReview ?: return
-                runMigrationWork { import(review) }
+                startOperation { operation -> import(operation, review) }
             }
-            MigrationIntent.Retry -> surface.value = MigrationSurfaceState.Ready
+            MigrationIntent.Retry -> if (surface.value is MigrationSurfaceState.Failed) {
+                surface.value = MigrationSurfaceState.Ready
+            }
         }
     }
 
@@ -115,66 +147,110 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
         finish()
     }
 
-    private fun complete(message: String) {
-        if (!alive) return
-        runOnUiThread {
-            if (!alive) return@runOnUiThread
-            setResult(RESULT_OK, Intent().putExtra(EXTRA_OUTCOME, OUTCOME_COMPLETED))
-            surface.value = MigrationSurfaceState.Completed(message)
-        }
+    private fun finishCompleted() {
+        finish()
     }
 
-    private fun fail(error: MigrationError) {
-        if (alive) runOnUiThread {
-            if (alive) surface.value = MigrationSurfaceState.Failed(error)
-        }
-    }
-
-    private fun runMigrationWork(work: () -> Unit) {
-        Thread {
-            runCatching(work).onFailure { error ->
-                val failure = error as? MigrationFailure
-                fail(MigrationError(failure?.code ?: "worker_failure", failure?.message ?: "Migration operation failed."))
+    private fun startOperation(work: suspend (MigrationOperation) -> MigrationWorkResult) {
+        if (!alive || activeOperation != null) return
+        val operation = MigrationOperation(++nextOperationId, lifecycleGeneration)
+        activeOperation = operation
+        surface.value = MigrationSurfaceState.Working
+        // Existing JNI entry points are synchronous and expose no cancellation token. Scope
+        // cancellation fences every later state/native step; an already-entered JNI call may
+        // still finish natively, but its result cannot publish or admit follow-up work.
+        migrationJob = migrationScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { work(operation) }
+            } catch (_: CancellationException) {
+                null
+            } catch (failure: MigrationFailure) {
+                MigrationWorkResult.Failed(MigrationError(failure.code, failure.message ?: "Migration operation failed."))
+            } catch (_: Throwable) {
+                MigrationWorkResult.Failed(MigrationError("worker_failure", "Migration operation failed."))
             }
-        }.start()
+            if (result != null && isCurrent(operation)) applyResult(result)
+            if (isCurrent(operation)) {
+                activeOperation = null
+                migrationJob = null
+            }
+        }
     }
 
-    private fun export(uri: String) {
+    private fun isCurrent(operation: MigrationOperation): Boolean =
+        alive && lifecycleGeneration == operation.lifecycleGeneration &&
+            activeOperation?.id == operation.id && activeOperation?.lifecycleGeneration == operation.lifecycleGeneration
+
+    private suspend fun ensureCurrent(operation: MigrationOperation) {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent(operation)) throw CancellationException("migration operation is no longer current")
+    }
+
+    private fun applyResult(result: MigrationWorkResult) {
+        when (result) {
+            is MigrationWorkResult.Completed -> {
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_OUTCOME, OUTCOME_COMPLETED))
+                surface.value = MigrationSurfaceState.Completed(result.message)
+            }
+            is MigrationWorkResult.Failed -> surface.value = MigrationSurfaceState.Failed(result.error)
+            is MigrationWorkResult.ImportReview -> {
+                surface.value = MigrationSurfaceState.ImportReview(result.bundleBase64, result.inspection)
+            }
+        }
+    }
+
+    private suspend fun export(operation: MigrationOperation, uri: String): MigrationWorkResult {
+        ensureCurrent(operation)
         val payload = nativePayload(
             OpenLessNative.nativeExportLocalMigrationBundle("share_redacted", false, ""),
         )
+        ensureCurrent(operation)
         val bytes = runCatching {
             Base64.decode(payload.getString("bundleBase64"), Base64.DEFAULT)
         }.getOrElse { throw MigrationFailure("invalid_export_payload", "The native export result was invalid.") }
+        ensureCurrent(operation)
         when (val written = OpenLessContentWriter.writeStrict(this, uri, bytes)) {
-            is com.openless.app.OpenLessWriteResult.Success -> complete("Migration bundle exported.")
-            is com.openless.app.OpenLessWriteResult.Failure -> fail(
+            is com.openless.app.OpenLessWriteResult.Success -> {
+                ensureCurrent(operation)
+                return MigrationWorkResult.Completed("Migration bundle exported.")
+            }
+            is com.openless.app.OpenLessWriteResult.Failure -> return MigrationWorkResult.Failed(
                 MigrationError("write_${written.reason.name.lowercase()}", "The migration bundle could not be written."),
             )
         }
     }
 
-    private fun inspectImport(uri: String) {
+    private suspend fun inspectImport(operation: MigrationOperation, uri: String): MigrationWorkResult {
+        ensureCurrent(operation)
         val bytes = when (val read = OpenLessContentReader.readStrict(this, uri, MAX_BUNDLE_BYTES)) {
             is com.openless.app.OpenLessReadResult.Success -> read.bytes
-            is com.openless.app.OpenLessReadResult.Failure -> {
-                fail(MigrationError("read_${read.reason.name.lowercase()}", "The migration bundle could not be read."))
-                return
-            }
+            is com.openless.app.OpenLessReadResult.Failure -> return MigrationWorkResult.Failed(
+                MigrationError("read_${read.reason.name.lowercase()}", "The migration bundle could not be read."),
+            )
         }
+        ensureCurrent(operation)
         val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        ensureCurrent(operation)
         val inspection = parseInspection(nativePayload(OpenLessNative.nativeInspectLocalMigrationBundle(encoded)))
-        surface.value = MigrationSurfaceState.ImportReview(encoded, inspection)
+        ensureCurrent(operation)
+        return MigrationWorkResult.ImportReview(encoded, inspection)
     }
 
-    private fun import(review: MigrationSurfaceState.ImportReview) {
+    private suspend fun import(
+        operation: MigrationOperation,
+        review: MigrationSurfaceState.ImportReview,
+    ): MigrationWorkResult {
+        ensureCurrent(operation)
         val preview = parsePreview(
             nativePayload(OpenLessNative.nativePreviewLocalMigrationBundle(review.bundleBase64, "", "merge")),
         )
+        ensureCurrent(operation)
         if (preview.conflictCount != 0) {
-            fail(MigrationError("conflicts_require_review", "Migration conflicts require the native review surface."))
-            return
+            return MigrationWorkResult.Failed(
+                MigrationError("conflicts_require_review", "Migration conflicts require the native review surface."),
+            )
         }
+        ensureCurrent(operation)
         nativePayload(
             OpenLessNative.nativeImportLocalMigrationBundle(
                 review.bundleBase64,
@@ -185,34 +261,73 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
                 preview.observedAndroidRevision,
             ),
         )
-        complete("Migration completed; local backup retained.")
+        ensureCurrent(operation)
+        return MigrationWorkResult.Completed("Migration completed; local backup retained.")
     }
 
     private fun nativePayload(raw: String): JSONObject {
-        val envelope = JSONObject(raw)
-        if (!envelope.optBoolean("ok", false)) {
+        val envelope = runCatching { JSONObject(raw) }.getOrElse {
+            throw MigrationFailure("invalid_native_envelope", "The native migration result was malformed.")
+        }
+        val ok = envelope.opt("ok")
+        if (ok !is Boolean) {
+            throw MigrationFailure("invalid_native_envelope", "The native migration result was malformed.")
+        }
+        if (!ok) {
+            val error = envelope.opt("error") as? String
             throw MigrationFailure(
-                envelope.optString("error", "native_migration_failed"),
+                error?.takeIf { it.isNotBlank() } ?: "native_migration_failed",
                 "The native migration operation is unavailable or failed.",
             )
         }
-        return envelope.optJSONObject("payload") ?: JSONObject()
+        return envelope.opt("payload") as? JSONObject
+            ?: throw MigrationFailure("invalid_native_payload", "The native migration payload was malformed.")
     }
 
     private fun parseInspection(payload: JSONObject): MigrationInspection = MigrationInspection(
-        format = payload.optString("format", "unknown"),
-        version = payload.optInt("formatVersion", -1),
-        documentCount = payload.optInt("documentCount", -1),
-        credentialsEncrypted = payload.optBoolean("credentialsEncrypted", false),
+        format = requiredString(payload, "format"),
+        version = requiredInt(payload, "formatVersion", minimum = 1),
+        documentCount = requiredInt(payload, "documentCount", minimum = 0),
+        credentialsEncrypted = requiredBoolean(payload, "credentialsEncrypted"),
     )
 
     private fun parsePreview(payload: JSONObject): MigrationPreview {
-        val generation = payload.optString("observedGeneration")
-        val revision = payload.optString("observedAndroidRevision")
-        if (generation.isBlank() || revision.isBlank()) {
-            throw MigrationFailure("invalid_preview_payload", "The native migration preview was incomplete.")
+        val generation = requiredString(payload, "observedGeneration")
+        val revision = requiredString(payload, "observedAndroidRevision")
+        val conflicts = payload.opt("conflicts") as? JSONArray
+            ?: throw MigrationFailure("invalid_preview_payload", "The native migration preview was incomplete.")
+        for (index in 0 until conflicts.length()) {
+            val conflict = conflicts.opt(index) as? JSONObject
+                ?: throw MigrationFailure("invalid_preview_payload", "The native migration conflicts were malformed.")
+            requiredString(conflict, "conflictId")
+            requiredString(conflict, "kind")
+            requiredString(conflict, "reason")
+            requiredString(conflict, "documentId")
+            requiredBoolean(conflict, "isCredentialUnit")
         }
-        return MigrationPreview(generation, revision, payload.optJSONArray("conflicts")?.length() ?: 0)
+        return MigrationPreview(generation, revision, conflicts.length())
+    }
+
+    private fun requiredString(payload: JSONObject, key: String): String {
+        val value = payload.opt(key) as? String
+        if (value == null || value.isBlank()) {
+            throw MigrationFailure("invalid_native_payload", "The native migration payload was malformed.")
+        }
+        return value
+    }
+
+    private fun requiredInt(payload: JSONObject, key: String, minimum: Int): Int {
+        val value = payload.opt(key) as? Int
+        if (value == null || value < minimum) {
+            throw MigrationFailure("invalid_native_payload", "The native migration payload was malformed.")
+        }
+        return value
+    }
+
+    private fun requiredBoolean(payload: JSONObject, key: String): Boolean {
+        val value = payload.opt(key) as? Boolean
+        if (value == null) throw MigrationFailure("invalid_native_payload", "The native migration payload was malformed.")
+        return value
     }
 
     companion object {
@@ -231,6 +346,14 @@ private sealed interface MigrationSurfaceState {
     data class ConfirmExport(val unused: Unit = Unit) : MigrationSurfaceState
     data class ImportReview(val bundleBase64: String, val inspection: MigrationInspection) : MigrationSurfaceState
     data class Failed(val error: MigrationError) : MigrationSurfaceState
+}
+
+private data class MigrationOperation(val id: Long, val lifecycleGeneration: Long)
+
+private sealed interface MigrationWorkResult {
+    data class Completed(val message: String) : MigrationWorkResult
+    data class Failed(val error: MigrationError) : MigrationWorkResult
+    data class ImportReview(val bundleBase64: String, val inspection: MigrationInspection) : MigrationWorkResult
 }
 
 private data class MigrationInspection(
