@@ -338,7 +338,13 @@ class MochiSourceAdapterContractTest {
         assertFalse(fork.contains(".itemEnabled ="))
         val controls = design.resolve("OpenLessOverlayControls.kt").source()
         controls.requireParts("OverlayDropdown(", "OverlaySheet(", "OverlayToast(", "index !in available",
-            "!chosen && open != expanded", "if (currentEvent === event) expire()", "inset.padding(top = 56.dp)", "if (onUndo == null)")
+            "!chosen && open != expanded", "if (currentEvent === event) expire()", "if (onUndo == null)")
+        val passiveNotice = controls.substringAfter("if (onUndo == null) {")
+            .substringBefore("if (event != null && onUndo != null) {")
+        passiveNotice.requireParts("OverlayToast(event, message,", "inset.then(enter).clearAndSetSemantics")
+        assertFalse(passiveNotice.contains("56.dp - 8.dp"))
+        val undoNotice = controls.substringAfter("if (event != null && onUndo != null) {")
+        undoNotice.requireParts("inset.padding(top = 56.dp)")
         val portal = design.resolve("OpenLessPortal.kt").source()
         portal.requireParts("owners.lastOrNull()", "onDispose { host?.detach(slot) }", "host.isTop(slot)")
         OpenLessOverlay.entries.forEach { assertEquals(it == OpenLessOverlay.Configuration, it.recessesPage) }
