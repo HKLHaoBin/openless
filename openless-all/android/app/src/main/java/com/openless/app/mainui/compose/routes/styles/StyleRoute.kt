@@ -22,6 +22,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessStyleCard
 import com.openless.app.mainui.compose.designsystem.PrimaryDockLayout
 import com.openless.app.mainui.compose.designsystem.styleCardGap
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSearchMode
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.compose.designsystem.openlessIsChinese
@@ -124,7 +125,8 @@ fun StyleRoute(
             }
             item(key = "search") {
                 OpenLessSearchField(state.query, { onIntent(StyleRouteIntent.SearchChanged(it)) },
-                    t("搜索风格", "Search styles"), Modifier.testTag(StyleRouteSemantics.SEARCH), enabled = available)
+                    t("搜索风格", "Search styles"), Modifier.testTag(StyleRouteSemantics.SEARCH), enabled = available,
+                    mode = OpenLessSearchMode.SECONDARY_48)
             }
             state.selectionNotice?.let { notice ->
                 item(key = "notice") {

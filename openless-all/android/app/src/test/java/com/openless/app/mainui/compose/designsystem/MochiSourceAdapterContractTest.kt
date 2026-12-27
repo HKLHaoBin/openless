@@ -76,18 +76,26 @@ class MochiSourceAdapterContractTest {
             "if (!event.nativeKeyEvent.isCanceled) onClick()")
         val release = target.substringAfter("KeyEventType.KeyUp && armed == event.key")
         assertTrue(release.indexOf("armed = null") in 0 until release.indexOf("onClick()"))
-        val label = controls.substringAfter("fun MochiButtonContent(").substringBefore("fun MochiSearchDecoration(")
+        val label = controls.substringAfter("fun MochiButtonContent(")
         label.substringBefore("MochiMeasuredText(").requireParts("if (content != null)", "Row(content = content)", "return")
         label.requireParts("MochiMeasuredText(", "text = label", "tokens.colors.disabledContent",
             "state.selected || state.accent -> tokens.colors.onAccentContainer", "LocalDensity.current.fontScale <= 1f")
         val editor = api.substringAfter("fun OpenLessSearchField(").substringBefore("fun OpenLessFloatingActionButton(")
-        editor.requireParts("BasicTextField(", "value = query", "enabled = enabled", "onValueChange = onQueryChange",
-            "modifier = modifier", "tokens.spacing.searchBar", "this.contentDescription = contentDescription",
-            "MochiSearchDecoration(query, placeholder, field)")
-        val hint = controls.substringAfter("fun MochiSearchDecoration(")
-        hint.requireParts("Alignment.CenterStart", "if (query.isEmpty())", "MochiMeasuredText(", "text = placeholder",
-            "clearAndSetSemantics", "field()")
-        assertEquals(1, hint.split("field()").size - 1)
+        editor.requireParts("if (topBar)", "MochiLiquidSearchBar(", "expanded = expanded",
+            "onExpandedChange = onExpandedChange", "height = 44.dp", "collapseToIcon = true",
+            "MochiSearchBar(", "height = tokens.spacing.searchBar", "expanded: Boolean = false",
+            "contentDescription = contentDescription")
+        assertFalse(editor.contains("BasicTextField(") || editor.contains("MochiSearchDecoration"))
+        assertFalse(editor.contains("cancelText = contentDescription"))
+        val liquid = actionsSource.substringAfter("fun MochiLiquidSearchBar(")
+            .substringBefore("/** OpenLess-owned boundary over the pinned fork's non-liquid search bar. */")
+        liquid.requireParts("PinnedMochiSearchBar(", "editorModifier = Modifier.semantics",
+            "cancelText ?: stringResource(R.string.mochi_cancel)", "if (!enabled) disabled()")
+        assertFalse(liquid.contains("openText = contentDescription") ||
+            liquid.contains("clearText = contentDescription"))
+        val passive = actionsSource.substringAfter("fun MochiSearchBar(")
+        passive.requireParts("PinnedMochiSearchBar(", "editorModifier = Modifier.semantics",
+            "if (!enabled) disabled()")
         text.requireParts("BasicText(", "autoSize = autoSize", "MochiScaleAutoSize(minFontSize",
             "performLayout(constraints, text, maxFontSize)", "minResult.hasAutoSizeOverflow",
             "while (low <= high)", "isLineEllipsized(line)", "TextOverflow.Ellipsis", "0.80f")

@@ -33,6 +33,7 @@ import androidx.compose.ui.zIndex
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState as ButtonState
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
+import com.openless.app.mainui.compose.designsystem.OpenLessSearchMode
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
 import com.openless.app.mainui.compose.foundation.OpenLessComponentState
 import com.openless.app.mainui.compose.foundation.OpenLessSemanticAction
@@ -130,6 +131,7 @@ fun HistorySecondaryScreen(
                 placeholder = "Search history",
                 modifier = Modifier.fillMaxWidth(),
                 contentDescription = "Search history",
+                mode = OpenLessSearchMode.SECONDARY_48,
             )
         }
         if (state.selection.isSelecting) {
