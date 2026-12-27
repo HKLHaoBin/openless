@@ -127,7 +127,15 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
                     MigrationSurfaceState.Ready -> surface.value = MigrationSurfaceState.ConfirmExport()
                     is MigrationSurfaceState.ConfirmExport -> {
                         surface.value = MigrationSurfaceState.Working
-                        exportPicker.launch("openless-migration.omb")
+                        try {
+                            exportPicker.launch("openless-migration.omb")
+                        } catch (_: RuntimeException) {
+                            if (alive && activeOperation == null) {
+                                surface.value = MigrationSurfaceState.Failed(
+                                    MigrationError("picker_launch_failed", "The migration picker could not be opened."),
+                                )
+                            }
+                        }
                     }
                     else -> return
                 }
@@ -135,7 +143,15 @@ class OpenLessLocalMigrationActivity : ComponentActivity() {
             MigrationIntent.StartImport -> {
                 if (surface.value !is MigrationSurfaceState.Ready) return
                 surface.value = MigrationSurfaceState.Working
-                importPicker.launch(arrayOf("application/octet-stream", "application/omb", "*/*"))
+                try {
+                    importPicker.launch(arrayOf("application/octet-stream", "application/omb", "*/*"))
+                } catch (_: RuntimeException) {
+                    if (alive && activeOperation == null) {
+                        surface.value = MigrationSurfaceState.Failed(
+                            MigrationError("picker_launch_failed", "The migration picker could not be opened."),
+                        )
+                    }
+                }
             }
             MigrationIntent.ConfirmImport -> {
                 val review = surface.value as? MigrationSurfaceState.ImportReview ?: return
