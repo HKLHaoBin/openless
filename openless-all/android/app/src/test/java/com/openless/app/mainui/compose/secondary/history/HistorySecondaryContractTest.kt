@@ -4,7 +4,8 @@ import com.openless.app.mainui.compose.host.ComposeHostHistoryEffect
 import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryUiState
-import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
@@ -189,9 +190,7 @@ class HistorySecondaryContractTest {
 
     @Test
     fun historyBackOrderingKeepsTransientStatesBeforeRoutePop() {
-        val source = File(
-            "openless-all/android/app/src/main/java/com/openless/app/mainui/compose/assembly/HistoryFrame.kt",
-        ).readText()
+        val source = locateAppSource().resolve("mainui/compose/assembly/HistoryFrame.kt").readText()
         assertTrue(source.contains("state.dateFilterDraft == null && !state.dateFilterActive"))
         assertTrue(source.contains("popsPage = allowPageDrag && idle && back == null"))
         assertFalse(source.contains("popsPage = allowPageDrag && back == null"))
@@ -855,4 +854,12 @@ class HistorySecondaryContractTest {
         finalText = finalText,
         hasAudio = null,
     )
+
+    private fun locateAppSource(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate app source root from $cwd")
+    }
 }
