@@ -39,6 +39,8 @@ data class HistorySecondaryUiState(
     val selection: HistorySelectionState = HistorySelectionState(),
     val liftedRecordId: String? = null,
     val detailOpen: Boolean = false,
+    val activeDateFilter: HistoryDateFilter = HistoryDateFilter(),
+    val dateFilterDraft: HistoryDateFilterDraft? = null,
 ) {
     init {
         require(query.length <= QUERY_CODE_POINT_LIMIT * 2 && query.codePointCount(0, query.length) <= QUERY_CODE_POINT_LIMIT) {
@@ -51,6 +53,8 @@ data class HistorySecondaryUiState(
     val searchClearanceDp: Int get() = HistorySecondaryRouteContract.SEARCH_CLEARANCE_DP
     val reflowKeepsListMounted: Boolean
         get() = HistorySecondaryRouteContract.KEEPS_LIST_MOUNTED_DURING_REFLOW
+
+    val dateFilterActive: Boolean get() = activeDateFilter.isActive
 }
 
 const val QUERY_CODE_POINT_LIMIT: Int = 200
@@ -70,3 +74,17 @@ internal fun historyFooter(history: HistoryUiState, hasMatches: Boolean, searchi
             else -> HistoryFooter.EMPTY
         }
     }
+
+internal fun historyVisibleRecords(
+    state: HistorySecondaryUiState,
+    records: List<com.openless.app.mainui.compose.history.HistoryRecordUi>,
+    today: java.time.LocalDate = java.time.LocalDate.now(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): List<com.openless.app.mainui.compose.history.HistoryRecordUi> {
+    val dated = dateFilteredHistoryRecords(state.activeDateFilter, records, today, zone)
+    val query = state.query.trim()
+    if (query.isEmpty()) return dated
+    return dated.filter { record ->
+        record.displayText.contains(query, ignoreCase = true) || record.createdAt.contains(query, ignoreCase = true)
+    }
+}

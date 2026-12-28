@@ -26,7 +26,8 @@ fun reduceHistorySecondary(
     records: List<HistoryRecordUi>,
 ): HistorySecondaryReduction {
     val availableIds = historyVisibleRecords(state, records).mapTo(linkedSetOf()) { it.id }
-    val idle = !state.detailOpen && state.liftedRecordId == null && !state.selection.isSelecting
+    val idle = !state.detailOpen && state.liftedRecordId == null && !state.selection.isSelecting &&
+        state.dateFilterDraft == null
     val selecting = state.selection.isSelecting && !state.menuOpen && !state.detailOpen && state.liftedRecordId == null
     val unchanged = HistorySecondaryReduction(state)
     return when (intent) {
@@ -38,6 +39,75 @@ fun reduceHistorySecondary(
         } else unchanged
         HistorySecondaryIntent.DismissMenu -> if (state.menuOpen) {
             HistorySecondaryReduction(state.copy(menuOpen = false))
+        } else unchanged
+        is HistorySecondaryIntent.OpenDateFilter -> if (idle && (state.menuOpen || !state.dateFilterActive)) {
+            HistorySecondaryReduction(
+                state.copy(
+                    menuOpen = false,
+                    dateFilterDraft = historyDateFilterDraft(state.activeDateFilter, intent.today),
+                ),
+            )
+        } else unchanged
+        is HistorySecondaryIntent.DateFilterPresetChanged -> if (state.dateFilterDraft != null) {
+            val filter = historyDateFilterForPreset(intent.preset, intent.today)
+            HistorySecondaryReduction(
+                state.copy(
+                    dateFilterDraft = state.dateFilterDraft.copy(
+                        preset = intent.preset,
+                        startText = filter.start?.toString().orEmpty(),
+                        endText = filter.end?.toString().orEmpty(),
+                    ),
+                ),
+            )
+        } else unchanged
+        is HistorySecondaryIntent.DateFilterEndpointChanged -> if (state.dateFilterDraft != null) {
+            HistorySecondaryReduction(state.copy(dateFilterDraft = state.dateFilterDraft.copy(endpoint = intent.endpoint)))
+        } else unchanged
+        is HistorySecondaryIntent.DateFilterStartChanged -> if (state.dateFilterDraft != null) {
+            HistorySecondaryReduction(state.copy(dateFilterDraft = state.dateFilterDraft.copy(
+                preset = HistoryDatePreset.CUSTOM,
+                startText = intent.value,
+            )))
+        } else unchanged
+        is HistorySecondaryIntent.DateFilterEndChanged -> if (state.dateFilterDraft != null) {
+            HistorySecondaryReduction(state.copy(dateFilterDraft = state.dateFilterDraft.copy(
+                preset = HistoryDatePreset.CUSTOM,
+                endText = intent.value,
+            )))
+        } else unchanged
+        HistorySecondaryIntent.ResetDateFilter -> if (state.dateFilterDraft != null) {
+            HistorySecondaryReduction(state.copy(dateFilterDraft = HistoryDateFilterDraft(
+                preset = HistoryDatePreset.ALL_TIME,
+                startText = "",
+                endText = "",
+            )))
+        } else unchanged
+        HistorySecondaryIntent.CancelDateFilter -> if (state.dateFilterDraft != null) {
+            HistorySecondaryReduction(state.copy(dateFilterDraft = null))
+        } else unchanged
+        is HistorySecondaryIntent.ApplyDateFilter -> {
+            val draft = state.dateFilterDraft
+            val filter = draft?.toHistoryDateFilter(intent.today)
+            if (draft == null || filter == null) unchanged else {
+                val next = state.copy(
+                    activeDateFilter = filter,
+                    dateFilterDraft = null,
+                    selection = state.selection.copy(
+                        selectedIds = state.selection.selectedIds intersect
+                            historyVisibleRecords(state.copy(activeDateFilter = filter, dateFilterDraft = null), records, intent.today)
+                                .mapTo(linkedSetOf()) { it.id },
+                    ),
+                )
+                HistorySecondaryReduction(next)
+            }
+        }
+        HistorySecondaryIntent.ClearDateFilter -> if (state.dateFilterDraft != null || state.dateFilterActive) {
+            val next = state.copy(activeDateFilter = HistoryDateFilter(), dateFilterDraft = null)
+            HistorySecondaryReduction(next.copy(
+                selection = next.selection.copy(
+                    selectedIds = next.selection.selectedIds intersect historyVisibleRecords(next, records).mapTo(linkedSetOf()) { it.id },
+                ),
+            ))
         } else unchanged
         HistorySecondaryIntent.EnterSelection -> if (idle && state.menuOpen && availableIds.isNotEmpty()) {
             HistorySecondaryReduction(state.copy(menuOpen = false, selection = HistorySelectionState(isSelecting = true)))
@@ -90,16 +160,5 @@ fun reduceHistorySecondary(
         HistorySecondaryIntent.CloseDetail -> HistorySecondaryReduction(
             state.copy(detailOpen = false),
         )
-    }
-}
-
-internal fun historyVisibleRecords(
-    state: HistorySecondaryUiState,
-    records: List<HistoryRecordUi>,
-): List<HistoryRecordUi> {
-    val query = state.query.trim()
-    if (query.isEmpty()) return records
-    return records.filter { record ->
-        record.displayText.contains(query, ignoreCase = true) || record.createdAt.contains(query, ignoreCase = true)
     }
 }

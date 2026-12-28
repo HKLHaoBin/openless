@@ -15,6 +15,8 @@ import com.openless.app.mainui.compose.navigation.PrimaryNavigationRoute
 import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
 import com.openless.app.mainui.compose.navigation.reducePrimaryNavigation
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
+import com.openless.app.mainui.compose.secondary.history.HistoryDateFilter
+import com.openless.app.mainui.compose.secondary.history.HistoryDatePreset
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEffect
 import com.openless.app.mainui.compose.secondary.history.HistoryPeelOperation
 import com.openless.app.mainui.compose.secondary.history.HistorySelectionOperation
@@ -590,6 +592,16 @@ class HostModeTest {
         assertEquals(
             com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.ExitSelection,
             secondaryBackIntent(HistorySecondaryUiState(selection = HistorySelectionState(isSelecting = true))),
+        )
+    }
+
+    @Test fun appliedDateFilterBackClearsAfterExistingSubmodes() {
+        val state = HistorySecondaryUiState(
+            activeDateFilter = HistoryDateFilter(HistoryDatePreset.TODAY),
+        )
+        assertEquals(
+            com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.ClearDateFilter,
+            secondaryBackIntent(state),
         )
     }
 

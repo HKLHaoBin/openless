@@ -2,10 +2,7 @@ package com.openless.app.mainui.compose.secondary.history
 
 import androidx.compose.runtime.Immutable
 import com.openless.app.mainui.compose.history.HistoryRecordUi
-import java.time.DateTimeException
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -190,20 +187,6 @@ internal fun currentDateInZone(
 internal fun nextMidnightInstant(date: LocalDate, zone: ZoneId): java.time.Instant =
     date.plusDays(1).atStartOfDay(zone).toInstant()
 
-/** Native sessions use RFC 3339. Only a timestamp without an offset is already local. */
-private fun historyDate(value: String, zone: ZoneId): LocalDate? {
-    if (value.length !in 10..64) return null
-    return try {
-        when {
-            value.length == 10 -> LocalDate.parse(value)
-            value.endsWith('Z') || value.indexOfAny(charArrayOf('+', '-'), startIndex = 10) >= 0 ->
-                OffsetDateTime.parse(value).atZoneSameInstant(zone).toLocalDate()
-            else -> LocalDateTime.parse(value).toLocalDate()
-        }
-    } catch (_: DateTimeException) {
-        null
-    }
-}
 
 /**
  * Buckets already visible records (query filtering happens upstream) into Today / Yesterday /
@@ -219,7 +202,7 @@ internal fun groupHistoryRecords(
 ): List<HistoryGroup> {
     val byBucket = LinkedHashMap<HistoryGroupBucket, MutableList<HistoryRecordUi>>()
     records.forEach { record ->
-        val date = historyDate(record.createdAt, zone)
+        val date = parseHistoryDate(record.createdAt, zone)
         val bucket = when {
             date == null -> HistoryGroupBucket.EARLIER
             date == today -> HistoryGroupBucket.TODAY

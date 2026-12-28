@@ -105,14 +105,15 @@ fun HistorySecondaryScreen(
             delay((nextMidnightInstant(today, zone).toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1L))
         }
     }
-    val matches = remember(records, state.query) { historyVisibleRecords(state, records) }
+    val matches = remember(records, state.query, state.activeDateFilter, today, zone) { historyVisibleRecords(state, records, today, zone) }
     val visibleRecords = remember(matches, today, zone, chinese) {
         historyRows(groupHistoryRecords(matches, today, chinese, zone))
     }
     val selecting = state.selection.isSelecting
     val selected = state.selection.selectedIds
     val ids = remember(matches) { matches.mapTo(linkedSetOf()) { it.id } }
-    val covered = state.detailOpen || history.detail != HistoryDetailPhase.Closed || state.liftedRecordId != null
+    val covered = state.detailOpen || history.detail != HistoryDetailPhase.Closed ||
+        state.liftedRecordId != null || state.dateFilterDraft != null
     val active = lifecycleStarted && !covered && !state.menuOpen
     val footer = historyFooter(history, matches.isNotEmpty(), state.query.isNotBlank())
     val reduced = tokens.motion.reduced
@@ -161,7 +162,14 @@ fun HistorySecondaryScreen(
                         OpenLessFixedGlyph("x", tokens.spacing.icon, it)
                     }
                 } else {
-                    HistoryMenu(state.menuOpen, lifecycleStarted && !covered, ids.isNotEmpty(), onIntent, chinese)
+                    HistoryMenu(
+                        state.menuOpen,
+                        lifecycleStarted && !covered,
+                        ids.isNotEmpty(),
+                        today,
+                        onIntent,
+                        chinese,
+                    )
                 }
             }
             LazyColumn(
@@ -237,6 +245,15 @@ sealed interface HistorySecondaryIntent {
     data object ToggleMenu : HistorySecondaryIntent
     data object OpenMenu : HistorySecondaryIntent
     data object DismissMenu : HistorySecondaryIntent
+    data class OpenDateFilter(val today: java.time.LocalDate) : HistorySecondaryIntent
+    data class DateFilterPresetChanged(val preset: HistoryDatePreset, val today: java.time.LocalDate) : HistorySecondaryIntent
+    data class DateFilterEndpointChanged(val endpoint: HistoryDateFilterEndpoint) : HistorySecondaryIntent
+    data class DateFilterStartChanged(val value: String) : HistorySecondaryIntent
+    data class DateFilterEndChanged(val value: String) : HistorySecondaryIntent
+    data object ResetDateFilter : HistorySecondaryIntent
+    data object CancelDateFilter : HistorySecondaryIntent
+    data class ApplyDateFilter(val today: java.time.LocalDate) : HistorySecondaryIntent
+    data object ClearDateFilter : HistorySecondaryIntent
     data object EnterSelection : HistorySecondaryIntent
     data object SelectAll : HistorySecondaryIntent
     data object ExitSelection : HistorySecondaryIntent
@@ -371,6 +388,7 @@ private fun HistoryMenu(
     expanded: Boolean,
     enabled: Boolean,
     canSelect: Boolean,
+    today: java.time.LocalDate,
     onIntent: (HistorySecondaryIntent) -> Unit,
     chinese: Boolean,
 ) {
@@ -391,6 +409,10 @@ private fun HistoryMenu(
                 onIntent(HistorySecondaryIntent.EnterSelection)
                 true
             })
+            add(CustomAccessibilityAction(copy.filterDateLabel) {
+                onIntent(HistorySecondaryIntent.OpenDateFilter(today))
+                true
+            })
             add(CustomAccessibilityAction(cancel) { change(false); true })
         }
     } else Modifier
@@ -407,13 +429,14 @@ private fun HistoryMenu(
                 enabled = enabled,
                 actions = listOf(
                     MenuAction(copy.selectRecords, canSelect),
-                    MenuAction(copy.filterDateLabel, false),
+                    MenuAction(copy.filterDateLabel, true, checked = false),
                     MenuAction(copy.clearHistoryLabel, false, destructive = true),
                     MenuAction(cancel, true),
                 ),
                 onExpandedChange = ::change,
                 onChoice = { index ->
                     if (index == 0 && canSelect) onIntent(HistorySecondaryIntent.EnterSelection)
+                    else if (index == 1) onIntent(HistorySecondaryIntent.OpenDateFilter(today))
                     else change(false)
                 },
             )
@@ -504,8 +527,8 @@ internal fun historyMenuCopy(chinese: Boolean): HistoryMenuCopy = if (chinese) {
     HistoryMenuCopy(
         panelDescription = "历史操作",
         selectRecords = "选择记录",
-        filterDateLabel = "日期筛选请用顶部日期按钮",
-        filterDateReason = "请使用页面顶部的日期按钮",
+        filterDateLabel = "按日期筛选",
+        filterDateReason = "打开日期筛选",
         clearHistoryLabel = "清空历史（暂不可用）",
         clearHistoryReason = "当前版本不支持删除历史记录",
         selectAll = "全选",
@@ -520,8 +543,8 @@ internal fun historyMenuCopy(chinese: Boolean): HistoryMenuCopy = if (chinese) {
     HistoryMenuCopy(
         panelDescription = "History actions",
         selectRecords = "Select records",
-        filterDateLabel = "Filter using Dates above",
-        filterDateReason = "Use the Dates button at the top",
+        filterDateLabel = "Filter by date",
+        filterDateReason = "Open date filter",
         clearHistoryLabel = "Clear history (unavailable)",
         clearHistoryReason = "This version cannot delete history records",
         selectAll = "Select all",
