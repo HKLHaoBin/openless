@@ -4,6 +4,7 @@ import com.openless.app.mainui.compose.host.ComposeHostHistoryEffect
 import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryUiState
+import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
@@ -184,6 +185,47 @@ class HistorySecondaryContractTest {
         assertEquals(setOf("visible"), all.selection.selectedIds)
         assertEquals(selecting, send(all, HistorySecondaryIntent.SelectAll))
         assertEquals(closed, send(all, HistorySecondaryIntent.ExitSelection))
+    }
+
+    @Test
+    fun historyBackOrderingKeepsTransientStatesBeforeRoutePop() {
+        val source = File(
+            "openless-all/android/app/src/main/java/com/openless/app/mainui/compose/assembly/HistoryFrame.kt",
+        ).readText()
+        assertTrue(source.contains("state.dateFilterDraft == null && !state.dateFilterActive"))
+        assertTrue(source.contains("popsPage = allowPageDrag && idle && back == null"))
+        assertFalse(source.contains("popsPage = allowPageDrag && back == null"))
+
+        assertEquals(
+            HistorySecondaryIntent.ToggleMenu,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(menuOpen = true),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.ExitSelection,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(selection = HistorySelectionState(isSelecting = true)),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.DismissPeel,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(liftedRecordId = "lifted"),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.CancelDateFilter,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(dateFilterDraft = HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "", "")),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.ClearDateFilter,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(activeDateFilter = HistoryDateFilter(HistoryDatePreset.TODAY)),
+            ),
+        )
     }
 
     @Test

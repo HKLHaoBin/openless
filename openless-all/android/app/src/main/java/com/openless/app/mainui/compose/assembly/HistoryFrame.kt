@@ -47,7 +47,8 @@ internal fun HistoryFrame(
     content: @Composable (List<HistoryRecordUi>, (HistorySecondaryIntent) -> Unit) -> Unit,
 ) {
     val idle = !detailMounted && !state.menuOpen && !state.detailOpen &&
-        state.liftedRecordId == null && !state.selection.isSelecting && state.dateFilterDraft == null
+        state.liftedRecordId == null && !state.selection.isSelecting &&
+        state.dateFilterDraft == null && !state.dateFilterActive
     val back: (() -> Unit)? = if (idle && state.query.isNotEmpty()) clearQuery else null
     val overlay = if (state.dateFilterDraft != null) OpenLessOverlay.Configuration else OpenLessOverlay.None
     OpenLessOverlayPage(
@@ -72,7 +73,7 @@ internal fun HistoryFrame(
         },
     ) {
         ShellLevel(open = false, push = true, source = {
-            ChildPage(onBack = back, popsPage = allowPageDrag && back == null) {
+            ChildPage(onBack = back, popsPage = allowPageDrag && idle && back == null) {
                 Box(Modifier.weight(1f)) {
                     val historyList = rememberSaveableStateHolder()
                     historyList.SaveableStateProvider("history") {
