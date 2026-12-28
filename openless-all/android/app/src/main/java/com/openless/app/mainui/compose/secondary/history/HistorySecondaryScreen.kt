@@ -214,7 +214,7 @@ fun HistorySecondaryScreen(
                     }
                 }
                 if (footer != HistoryFooter.NONE) item(key = "history:status") {
-                    HistorySecondaryStatus(history, footer, chinese, active && canRequestPage, onRetry, onLoadMore)
+                    HistorySecondaryStatus(history, footer, chinese, active && !selecting && canRequestPage, onRetry, onLoadMore)
                 }
             }
             Box(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
