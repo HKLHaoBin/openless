@@ -568,7 +568,8 @@ class AssemblyContractTest {
         assertTrue(secondary.contains("HistoryFrame("))
         assertTrue(secondary.substringAfter("HistoryFrame(").contains("HistorySecondaryScreen("))
         assertFalse(secondary.contains("var words by wordState"))
-        assertTrue(source("secondary/history/HistorySecondaryScreen").substringAfter("LazyColumn(").contains("items(visibleRecords"))
+        val historySource = source("secondary/history/HistorySecondaryScreen")
+        assertTrue(historySource.contains("HistorySecondaryStatus(history, footer, chinese, active && !selecting && canRequestPage"))
     }
 
     @Test fun onlyTheShellCanCommitAnEdgeReleaseAndListenersLeaveWithTheHost() {
