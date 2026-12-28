@@ -7,6 +7,7 @@ import com.openless.app.mainui.compose.history.HistoryUiState
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import kotlin.io.path.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking

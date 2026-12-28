@@ -113,6 +113,9 @@ fun HistoryDateFilter.matches(
 ): Boolean {
     val bounds = effective(today)
     if (!bounds.isActive) return true
+    if (bounds.preset == HistoryDatePreset.CUSTOM &&
+        (bounds.start == null || bounds.end == null || bounds.start > bounds.end)
+    ) return false
     val date = parseHistoryDate(record.createdAt, zone) ?: return false
     return (bounds.start == null || date >= bounds.start) && (bounds.end == null || date <= bounds.end)
 }

@@ -218,7 +218,7 @@ private fun HistoryDateFilterSheet(
                     enabled = interactive && validation == com.openless.app.mainui.compose.secondary.history.HistoryDateFilterValidation.Valid,
                 ),
                 modifier = Modifier.weight(1f),
-                onClick = { onIntent(HistorySecondaryIntent.ApplyDateFilter(today)) },
+                onClick = { onIntent(HistorySecondaryIntent.ApplyDateFilter(LocalDate.now())) },
             )
         }
     }
