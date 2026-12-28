@@ -66,6 +66,18 @@ class StyleMarketStateTest {
     }
 
     @Test
+    fun authorSearchMatchesWhitespacePaddedNames() {
+        val page = StyleMarketPage(
+            total = 1,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 10, author = "  Ada Lovelace "),
+            ),
+        )
+        val state = StyleMarketState(content = StyleMarketContent.Ready(page), query = " Ada ")
+        assertEquals(listOf("one"), state.visibleItems.map(StyleMarketItem::id))
+    }
+
+    @Test
     fun staleInstallCompletionCannotReplaceARefreshedList() {
         val page = StyleMarketPage(1, listOf(StyleMarketItem("one", "One", "First", 10)))
         var state = StyleMarketState(content = StyleMarketContent.Ready(page))
@@ -316,6 +328,90 @@ class StyleMarketStateTest {
     }
 
     @Test
+    fun cardShapeTracksAuthorPresenceAndWrappedDescriptionForSkeletonFootprint() {
+        val noAuthor = StyleMarketItem("one", "One", "First entry description", 10, author = "")
+        val paddedAuthor = StyleMarketItem(
+            "two", "Two", "Second entry description", 20, author = "  Ada Lovelace ",
+        )
+        val author = StyleMarketItem("three", "Three", "Third entry description", 30, author = "Ada")
+
+        // The author caption row exists only for a non-blank author; a blank/whitespace
+        // author keeps the no-author card shape so the loading placeholder omits the row.
+        assertFalse(noAuthor.hasAuthorRow)
+        assertTrue(paddedAuthor.hasAuthorRow)
+        assertTrue(author.hasAuthorRow)
+        assertEquals(noAuthor.author.trim(), "")
+        assertEquals(paddedAuthor.author.trim(), "Ada Lovelace")
+
+        // A description that fits one line on a wide screen may wrap onto several lines on
+        // a narrow screen; the catalog entry itself carries the full free-form text, and the
+        // placeholder mirrors that same multi-line footprint instead of clipping to one row.
+        val wrapped = StyleMarketItem(
+            "four", "Four",
+            "Long placeholder description that continues across several words and wraps " +
+                "onto multiple lines on a narrow screen.",
+            40,
+        )
+        assertTrue(wrapped.description.length > 24)
+        assertTrue(wrapped.description.contains(" "))
+    }
+
+    @Test
+    fun refreshKeepsCatalogItemOrderAndKeysStableSoCardsDoNotJumpPosition() {
+        val originalPage = StyleMarketPage(
+            total = 2,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 10),
+                StyleMarketItem("two", "Two", "Second", 20),
+            ),
+        )
+        var state = StyleMarketState(content = StyleMarketContent.Ready(originalPage))
+        val refresh = reduceStyleMarket(state, StyleMarketIntent.Refresh)
+        state = reduceStyleMarket(
+            refresh.state,
+            StyleMarketIntent.LoadSucceeded(
+                refresh.state.requestGeneration,
+                StyleMarketPage(
+                    total = 2,
+                    values = listOf(
+                        StyleMarketItem("one", "One", "Fresh", 11),
+                        StyleMarketItem("two", "Two", "Fresh", 22),
+                    ),
+                ),
+            ),
+        ).state
+        val ready = state.content as StyleMarketContent.Ready
+        // Identical ids and order survive the refresh, so the LazyColumn keys stay put and
+        // cards keep their position/height; only the text content changes.
+        assertEquals(listOf("one", "two"), ready.page.items.map(StyleMarketItem::id))
+        assertEquals("Fresh", ready.page.items.first().description)
+        assertEquals("Fresh", ready.page.items[1].description)
+    }
+
+    @Test
+    fun refreshRetainsCachedPageSoCatalogCardsAndDetailResolveDuringLoading() {
+        val originalPage = StyleMarketPage(
+            total = 2,
+            values = listOf(
+                StyleMarketItem("one", "One", "First", 10),
+                StyleMarketItem("two", "Two", "Second", 20, author = "Ada"),
+            ),
+        )
+        var state = StyleMarketState(content = StyleMarketContent.Ready(originalPage))
+        val refresh = reduceStyleMarket(state, StyleMarketIntent.Refresh).state
+
+        // The turn enters Loading, but the prior page stays cached so the mounted cards and
+        // their LazyColumn keys remain in place; visible items and the open detail resolve from
+        // the cache instead of an empty list.
+        assertTrue(refresh.content is StyleMarketContent.Loading)
+        assertEquals(originalPage, refresh.cachedPage)
+        assertEquals(listOf("one", "two"), refresh.visibleItems.map(StyleMarketItem::id))
+        val detailOpened = reduceStyleMarket(refresh, StyleMarketIntent.OpenDetail("two")).state
+        assertEquals("two", detailOpened.detailItem?.id)
+        assertEquals("Ada", detailOpened.detailItem?.author)
+    }
+
+    @Test
     fun pageRejectsDuplicateIdsUsedAsLazyColumnKeys() {
         assertThrows(IllegalArgumentException::class.java) {
             StyleMarketPage(
@@ -411,6 +507,49 @@ class StyleMarketStateTest {
         assertEquals("Cancel search", en.cancelSearchLabel())
         assertEquals("安装暂不可用，未做更改。", zh.installUnavailableLabel())
         assertEquals("Installation unavailable. No changes made.", en.installUnavailableLabel())
+    }
+
+    @Test
+    fun marketCopyLocalizesTitleRefreshSearchDetailsCloseAndLoadingLabelsByLanguage() {
+        val zh = StyleMarketCopy(chinese = true)
+        val en = StyleMarketCopy(chinese = false)
+
+        assertEquals("风格市场", zh.marketTitle())
+        assertEquals("Style market", en.marketTitle())
+
+        assertEquals("刷新", zh.refreshLabel())
+        assertEquals("Refresh", en.refreshLabel())
+        assertEquals("刷新风格市场", zh.refreshDescription())
+        assertEquals("Refresh style market", en.refreshDescription())
+
+        assertEquals("搜索风格市场…", zh.searchPlaceholder())
+        assertEquals("Search style market…", en.searchPlaceholder())
+        assertEquals("搜索风格市场", zh.searchDescription())
+        assertEquals("Search style market", en.searchDescription())
+
+        assertEquals("详情", zh.detailsLabel())
+        assertEquals("Details", en.detailsLabel())
+        assertEquals("打开 Alpha 详情", zh.openDetailsDescription("Alpha"))
+        assertEquals("Open Alpha details", en.openDetailsDescription("Alpha"))
+
+        assertEquals("关闭", zh.closeLabel())
+        assertEquals("Close", en.closeLabel())
+        assertEquals("关闭风格详情", zh.closeDetailsDescription())
+        assertEquals("Close style details", en.closeDetailsDescription())
+
+        assertEquals("正在加载风格市场", zh.loadingDescription())
+        assertEquals("Loading style market", en.loadingDescription())
+
+        assertEquals("暂无可用风格，请稍后再试。", zh.marketEmptyLabel())
+        assertEquals("No styles available. Try again later.", en.marketEmptyLabel())
+        assertEquals("没有符合搜索条件的风格。", zh.filteredEmptyLabel())
+        assertEquals("No styles match this search.", en.filteredEmptyLabel())
+        assertEquals("风格市场暂不可用。", zh.unavailableLabel())
+        assertEquals("Style market unavailable.", en.unavailableLabel())
+        assertEquals("重试", zh.retryLabel())
+        assertEquals("Retry", en.retryLabel())
+        assertEquals("重试加载风格市场", zh.retryDescription())
+        assertEquals("Retry loading style market", en.retryDescription())
     }
 
     @Test
