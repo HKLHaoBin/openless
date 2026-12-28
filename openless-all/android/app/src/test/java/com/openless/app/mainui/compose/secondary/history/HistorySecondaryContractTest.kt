@@ -579,7 +579,14 @@ class HistorySecondaryContractTest {
         val rows = historyRows(groups)
         val retained = HistoryScrollAnchor(recordId = "gone", offset = 12)
 
-        // Restore path: a missing record clears the anchor instead of keeping a stale id/offset.
+        // Restore path: a missing record clears the anchor and explicitly resets the list to top.
+        val requests = mutableListOf<Pair<Int, Int>>()
+        var changed: HistoryScrollAnchor? = retained
+        trackHistoryAnchor(rows, retained, { index, offset -> requests.add(index to offset) }, flowOf()) {
+            changed = it
+        }
+        assertEquals(listOf(0 to 0), requests)
+        assertNull(changed)
         assertNull(retainedAnchorOrNull(rows, retained))
         // Present records keep the anchor untouched.
         val present = HistoryScrollAnchor(recordId = "other", offset = 12)

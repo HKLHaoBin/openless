@@ -134,8 +134,12 @@ internal suspend fun trackHistoryAnchor(
 ) {
     if (retained != null) {
         val target = anchorRecordRowIndex(rows, retained.recordId)
-        if (target == null) onChanged(null)
-        else coroutineScope { launch { scrollToItem(target, retained.offset) }.join() }
+        if (target == null) {
+            if (rows.isNotEmpty()) scrollToItem(0, 0)
+            onChanged(null)
+        } else {
+            coroutineScope { launch { scrollToItem(target, retained.offset) }.join() }
+        }
     }
     viewport.collect { measured -> if (measured != null) onChanged(measured) }
 }
