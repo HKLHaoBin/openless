@@ -37,6 +37,11 @@ object SettingsSecondarySemantics {
     fun provider(id: String): String = "$PROVIDERS.$id"
     fun providerToggle(id: String): String = "${provider(id)}.toggle"
     fun providerDelete(id: String): String = "${provider(id)}.delete"
+    fun providerGroup(kind: String): String = "$PROVIDERS.group.$kind"
+    /** Stable per-pipeline-mode locator (DEV-01 segmented control semantic identity). */
+    fun pipelineMode(mode: String): String = "$PIPELINE.mode.$mode"
+    /** Capability-boundary locator for the unavailable auto-polish entry (no typed state/intent yet). */
+    const val POLISH = "$DEVELOPER_SECTION.polish"
 }
 
 @Immutable
