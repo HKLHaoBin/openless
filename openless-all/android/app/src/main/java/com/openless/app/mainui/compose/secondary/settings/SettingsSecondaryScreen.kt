@@ -64,9 +64,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.tween
+import com.openless.app.mainui.compose.designsystem.OpenLessActivityIndicator
+import com.openless.app.mainui.compose.designsystem.OpenLessCaptureDropdown
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
 import com.openless.app.mainui.compose.designsystem.OpenLessFixedGlyph
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessListRow
+import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
 import com.openless.app.mainui.compose.designsystem.OpenLessSegmentedControl
 import com.openless.app.mainui.compose.designsystem.OpenLessSemanticButton
@@ -74,6 +78,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.OpenLessVoiceCheck
 import kotlin.math.roundToInt
 
 @Composable
@@ -93,6 +98,7 @@ fun SettingsSecondaryScreen(
     // empty; once a query is present every section converges on an actual keyword
     // match. Clearing the query drops back to the empty-query anchor.
     val queryIsBlank = normalizedQuery.isBlank()
+    val captureOpen = state.overlay == SettingsSecondaryOverlay.CaptureMethodPortal
     val voiceMatches = queryIsBlank && group == SettingsSecondarySectionGroup.VOICE ||
         settingsSecondarySectionMatches(
         normalizedQuery,
@@ -117,6 +123,8 @@ fun SettingsSecondaryScreen(
             "dictus",
             "dictusengine",
             "whisper",
+            "语音识别引擎", "语音引擎", "系统语音", "模型与资源", "检查模型", "重试模型检查",
+            "模型就绪", "模型不可用", "麦克风权限", "语音采集方式", "按住说话", "点按切换", "自动",
         ),
     )
     val keyboardMatches = queryIsBlank && group == SettingsSecondarySectionGroup.KEYBOARD ||
@@ -160,7 +168,7 @@ fun SettingsSecondaryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(tokens.spacing.page)
-                .onPreviewKeyEvent { state.isOverlayOpen }
+                .onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }
                 .semantics(mergeDescendants = true) {
                     if (state.isOverlayOpen) invisibleToUser()
                 },
@@ -182,7 +190,8 @@ fun SettingsSecondaryScreen(
                     .verticalScroll(rememberScrollState(), enabled = !state.isOverlayOpen),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
             ) {
-                if (voiceMatches) VoiceSettingsSection(state, onIntent, chinese)
+                // A restored capture menu still needs its anchor even if the search was reset.
+                if (voiceMatches || captureOpen) VoiceSettingsSection(state, onIntent, chinese)
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
                 if (developerMatches || visibleProviders.isNotEmpty()) {
                     DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
@@ -200,8 +209,7 @@ fun SettingsSecondaryScreen(
             )
         }
         when (val overlay = state.overlay) {
-            SettingsSecondaryOverlay.None -> Unit
-            SettingsSecondaryOverlay.CaptureMethodPortal -> CaptureMethodPortal(state.voice.captureMethod, onIntent, chinese)
+            SettingsSecondaryOverlay.None, SettingsSecondaryOverlay.CaptureMethodPortal -> Unit
             is SettingsSecondaryOverlay.ProviderPickerPortal -> ProviderPickerPortal(overlay.draft, onIntent, chinese)
             is SettingsSecondaryOverlay.ProviderConfiguration -> ProviderConfigurationSheet(
                 draft = overlay.draft,
@@ -220,74 +228,87 @@ private fun VoiceSettingsSection(
     chinese: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection(if (chinese) "语音" else "Voice", SettingsSecondarySemantics.VOICE_SECTION) {
-        BasicText(if (chinese) "语音引擎" else "Voice engine", style = tokens.typography.subhead)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-            VoiceEngine.entries.forEach { engine ->
-                OpenLessSemanticButton(
-                    label = engine.localizedLabel(chinese),
-                    state = OpenLessComponentState(
-                        enabled = !state.isOverlayOpen,
-                        selected = state.voice.engine == engine,
-                        contentDescription = if (chinese) {
-                            "语音引擎：${engine.localizedLabel(chinese)}"
-                        } else {
-                            "Voice engine: ${engine.label}"
-                        },
-                    ),
-                    modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.ENGINE}.${engine.stableId}"),
-                    onClick = { onIntent(SettingsSecondaryIntent.SelectVoiceEngine(engine)) },
+    val enabled = !state.isOverlayOpen
+    Column(
+        Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_SECTION),
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
+    ) {
+        OpenLessListSection(
+            header = if (chinese) "语音识别引擎" else "Voice engine",
+            modifier = Modifier.fillMaxWidth().selectableGroup().testTag(SettingsSecondarySemantics.ENGINE),
+        ) {
+            state.voice.engineRows.forEach { row ->
+                OpenLessListRow(
+                    title = row.engine.localizedLabel(chinese),
+                    modifier = Modifier.fillMaxWidth().testTag("${SettingsSecondarySemantics.ENGINE}.${row.engine.stableId}"),
+                    semanticsModifier = Modifier.semantics {
+                        role = Role.RadioButton
+                        selected = row.isSelected
+                    },
+                    enabled = enabled,
+                    trailing = { OpenLessVoiceCheck(row.isSelected) },
+                    onClick = {
+                        if (enabled && !row.isSelected) onIntent(SettingsSecondaryIntent.SelectVoiceEngine(row.engine))
+                    },
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
-        ) {
-            OpenLessSemanticButton(
-                label = when {
-                    state.voice.model.checking -> if (chinese) "正在检查模型…" else "Checking model…"
-                    state.voice.model.retryableFailure -> if (chinese) "重试模型检查" else "Retry model check"
-                    state.voice.model.available -> if (chinese) "模型就绪" else "Model ready"
-                    state.voice.model.checked -> if (chinese) "模型不可用" else "Model unavailable"
+        OpenLessListSection(header = if (chinese) "模型与资源" else "Model and resources") {
+            val model = state.voice.model
+            val modelCheckingLabel = if (chinese) "正在检查模型…" else "Checking model…"
+            val modelSubtitle = when {
+                model.checking -> null
+                chinese && model.message == "Model check unavailable" -> "暂时无法检查模型"
+                else -> model.message
+            }
+            OpenLessListRow(
+                title = when {
+                    model.checking -> modelCheckingLabel
+                    model.retryableFailure -> if (chinese) "重试模型检查" else "Retry model check"
+                    model.checked && model.available -> if (chinese) "模型就绪" else "Model ready"
+                    model.checked -> if (chinese) "模型不可用" else "Model unavailable"
                     else -> if (chinese) "检查模型" else "Check model"
                 },
-                state = OpenLessComponentState(
-                    enabled = !state.isOverlayOpen,
-                    busy = state.voice.model.checking,
-                    contentDescription = if (state.voice.model.retryableFailure) {
-                        if (chinese) "重试模型检查" else "Retry model check"
-                    } else {
-                        if (chinese) "检查语音模型" else "Check voice model"
-                    },
-                    stateDescription = state.voice.model.message,
-                ),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK),
-                onClick = { onIntent(SettingsSecondaryIntent.CheckVoiceModel) },
-            )
-            OpenLessSemanticButton(
-                label = if (chinese) "麦克风权限" else "Microphone permission",
-                state = OpenLessComponentState(
-                    enabled = !state.isOverlayOpen,
-                    contentDescription = if (chinese) "请求麦克风权限" else "Request microphone permission",
-                ),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.MICROPHONE_PERMISSION),
-                onClick = { onIntent(SettingsSecondaryIntent.RequestMicrophonePermission) },
+                modifier = Modifier.testTag(SettingsSecondarySemantics.MODEL_CHECK).semantics {
+                    if (model.checking) stateDescription = modelCheckingLabel
+                },
+                subtitle = modelSubtitle,
+                enabled = enabled && !model.checking,
+                trailing = if (model.checking) {
+                    { OpenLessActivityIndicator(size = tokens.spacing.progress, color = tokens.colors.accent) }
+                } else null,
+                onClick = {
+                    if (enabled && !model.checking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)
+                },
             )
         }
-        OpenLessSemanticButton(
-            label = if (chinese) {
-                "采集：${state.voice.captureMethod.localizedLabel(chinese)}"
-            } else {
-                "Capture: ${state.voice.captureMethod.label}"
-            },
-            state = OpenLessComponentState(
-                enabled = !state.isOverlayOpen,
-                contentDescription = if (chinese) "采集方式" else "Capture method",
-            ),
-            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CAPTURE_METHOD),
-            onClick = { onIntent(SettingsSecondaryIntent.OpenCaptureMethodPortal) },
-        )
+        OpenLessListSection(header = if (chinese) "采集与权限" else "Capture and permissions") {
+            val expanded = state.overlay == SettingsSecondaryOverlay.CaptureMethodPortal
+            val methods = CaptureMethod.entries
+            OpenLessCaptureDropdown(
+                title = if (chinese) "语音采集方式" else "Capture method",
+                labels = methods.map { it.localizedLabel(chinese) },
+                selectedIndex = methods.indexOf(state.voice.captureMethod),
+                expanded = expanded,
+                enabled = enabled || expanded,
+                modifier = Modifier.testTag(
+                    if (expanded) SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL else SettingsSecondarySemantics.CAPTURE_METHOD,
+                ),
+                onExpandedChange = { open ->
+                    onIntent(if (open) SettingsSecondaryIntent.OpenCaptureMethodPortal else SettingsSecondaryIntent.CloseOverlay)
+                },
+                onChoice = { index ->
+                    methods.getOrNull(index)?.let { onIntent(SettingsSecondaryIntent.SelectCaptureMethod(it)) }
+                },
+            )
+            OpenLessListRow(
+                title = if (chinese) "麦克风权限" else "Microphone permission",
+                modifier = Modifier.testTag(SettingsSecondarySemantics.MICROPHONE_PERMISSION),
+                subtitle = if (chinese) "请求麦克风权限" else "Request microphone permission",
+                enabled = enabled,
+                onClick = { if (enabled) onIntent(SettingsSecondaryIntent.RequestMicrophonePermission) },
+            )
+        }
     }
 }
 
@@ -971,29 +992,6 @@ private fun SettingsSecondarySection(title: String, tag: String, content: @Compo
 }
 
 @Composable
-private fun BoxScope.CaptureMethodPortal(
-    current: CaptureMethod,
-    onIntent: (SettingsSecondaryIntent) -> Unit,
-    chinese: Boolean,
-) {
-    SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL, chinese = chinese) {
-        BasicText(if (chinese) "采集方式" else "Capture method", style = OpenLessTheme.tokens.typography.title)
-        CaptureMethod.entries.forEach { method ->
-            OpenLessSemanticButton(
-                label = method.localizedLabel(chinese),
-                state = OpenLessComponentState(
-                    selected = method == current,
-                    contentDescription = method.localizedLabel(chinese),
-                ),
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onIntent(SettingsSecondaryIntent.SelectCaptureMethod(method)) },
-            )
-        }
-        CloseOverlayButton(onIntent, chinese)
-    }
-}
-
-@Composable
 private fun BoxScope.ProviderPickerPortal(
     draft: ProviderDraft,
     onIntent: (SettingsSecondaryIntent) -> Unit,
@@ -1205,13 +1203,4 @@ private fun settingsSecondaryToastMessage(message: String, chinese: Boolean): St
     "Provider restored" -> if (chinese) "提供商已恢复" else message
     "Provider saved" -> if (chinese) "提供商已保存" else message
     else -> message
-}
-
-@Composable
-private fun CloseOverlayButton(onIntent: (SettingsSecondaryIntent) -> Unit, chinese: Boolean) {
-    OpenLessSemanticButton(
-        if (chinese) "取消" else "Cancel",
-        modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.CLOSE_OVERLAY),
-        onClick = { onIntent(SettingsSecondaryIntent.CloseOverlay) },
-    )
 }

@@ -126,6 +126,7 @@ class SettingsSecondaryStaticContractTest {
             "hold to speak",
             "tap to toggle",
             "automatic",
+            "语音识别引擎", "检查模型", "麦克风权限", "语音采集方式", "按住说话", "点按切换", "自动",
         ).forEach { keyword ->
             assertTrue("Voice search must include visible term: $keyword", keywords.contains(keyword))
         }
@@ -164,7 +165,7 @@ class SettingsSecondaryStaticContractTest {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val page = screen.substringBefore("state.toast?.let")
         assertTrue(page.contains("if (state.isOverlayOpen) invisibleToUser()"))
-        assertTrue(page.contains(".onPreviewKeyEvent { state.isOverlayOpen }"))
+        assertTrue(page.contains(".onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }"))
         assertTrue(page.contains(".verticalScroll(rememberScrollState(), enabled = !state.isOverlayOpen)"))
         assertTrue(page.substringAfter("OpenLessSearchField(").contains("enabled = !state.isOverlayOpen"))
         val sections = screen.substringAfter("private fun VoiceSettingsSection(")
@@ -183,7 +184,7 @@ class SettingsSecondaryStaticContractTest {
             "FeedbackTierRow(",
             "KeySoundRow(",
         ).forEach { row -> assertTrue(sections.contains(row)) }
-        assertFalse(screen.substringAfter("private fun BoxScope.CaptureMethodPortal").contains("!state.isOverlayOpen"))
+        assertTrue(sections.contains("enabled = enabled || expanded,"))
     }
 
     @Test
@@ -377,11 +378,20 @@ class SettingsSecondaryStaticContractTest {
     @Test
     fun retryAndCompletedNegativeHaveDifferentModelLabels() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val model = screen.substringBefore("SettingsSecondarySemantics.MODEL_CHECK")
-        assertTrue(model.contains("state.voice.model.retryableFailure -> \"Retry model check\""))
-        assertTrue(model.contains("state.voice.model.checked -> \"Model unavailable\""))
-        assertTrue(model.contains("state.voice.model.available -> \"Model ready\""))
-        assertTrue(model.contains("busy = state.voice.model.checking"))
+        val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
+        val model = screen.substringAfter("val model = state.voice.model", "").substringBefore("OpenLessListSection(")
+        assertTrue(model.contains("SettingsSecondarySemantics.MODEL_CHECK"))
+        assertTrue(model.contains("model.retryableFailure -> if (chinese) \"重试模型检查\" else \"Retry model check\""))
+        assertTrue(model.contains("model.checked -> if (chinese) \"模型不可用\" else \"Model unavailable\""))
+        assertTrue(model.contains("model.checked && model.available -> if (chinese) \"模型就绪\" else \"Model ready\""))
+        assertTrue(model.contains("enabled = enabled && !model.checking"))
+        assertTrue(model.contains("if (enabled && !model.checking) onIntent(SettingsSecondaryIntent.CheckVoiceModel)"))
+        assertTrue(model.contains("OpenLessActivityIndicator("))
+        // Stale failure feedback must be suppressed while checking: the row subtitle is null under
+        // the busy flag, and the reducer clears the prior message when the check starts.
+        assertTrue(model.substringAfter("val modelSubtitle = when", "").contains("model.checking -> null"))
+        assertTrue(model.contains("subtitle = modelSubtitle"))
+        assertTrue(models.contains("state.voice.model.copy(checking = true, message = null)"))
     }
 
     @Test
@@ -521,14 +531,23 @@ class SettingsSecondaryStaticContractTest {
     }
 
     @Test
-    fun pickerAndCaptureCancelRemainInsideTheScrollablePortal() {
+    fun captureUsesForkDropdownAndProviderPickerRetainsItsScrollableCancel() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        val capture = screen.substringAfter("private fun BoxScope.CaptureMethodPortal(", "")
-            .substringBefore("private fun BoxScope.ProviderPickerPortal(")
+        val capture = screen.substringAfter("val methods = CaptureMethod.entries", "")
+            .substringBefore("SettingsSecondarySemantics.MICROPHONE_PERMISSION")
+        val facade = locateSettingsRoot().resolve("../../designsystem/OpenLessActivityStatus.kt").readText()
+        val menu = facade.substringAfter("fun OpenLessCaptureDropdown(", "").substringBefore("fun OpenLessActivityStatus(")
+        assertTrue(capture.contains("OpenLessCaptureDropdown("))
+        assertTrue(capture.contains("methods.indexOf(state.voice.captureMethod)"))
+        assertTrue(capture.contains("SettingsSecondaryIntent.CloseOverlay"))
+        assertTrue(capture.contains("SettingsSecondaryIntent.SelectCaptureMethod(it)"))
+        assertTrue(menu.contains("OverlayDropdown("))
+        assertTrue(menu.contains("onChoice = ::choose"))
+        assertTrue(menu.contains("Key.Escape"))
+        assertFalse(menu.contains("pointerInput("))
+        assertFalse(screen.contains("SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL"))
         val picker = screen.substringAfter("private fun BoxScope.ProviderPickerPortal(", "")
             .substringBefore("private fun BoxScope.ProviderConfigurationSheet(")
-        assertTrue(capture.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.CAPTURE_METHOD_PORTAL, chinese = chinese)", "")
-            .contains("CloseOverlayButton(onIntent, chinese)"))
         assertTrue(picker.substringAfter("SettingsPortalSurface(SettingsSecondarySemantics.PROVIDER_PICKER, chinese = chinese)", "")
             .contains("SettingsSecondaryIntent.CancelProviderPicker"))
         val portal = screen.substringAfter("private fun BoxScope.SettingsPortalSurface(", "")
@@ -543,10 +562,28 @@ class SettingsSecondaryStaticContractTest {
         val models = locateSettingsRoot().resolve("SettingsSecondaryModels.kt").readText()
         val selection = models.substringAfter("is SettingsSecondaryIntent.SelectVoiceEngine ->", "")
             .substringBefore("SettingsSecondaryIntent.CheckVoiceModel ->")
-        assertTrue(selection.contains("engineChanged && state.modelToast"))
+        assertTrue(selection.contains("if (state.modelToast)"))
         assertTrue(selection.contains("state.copy(toast = null)"))
         assertTrue(models.contains("if (preserveNewerProviderRemoval) next else next.withModelToast(feedback)"))
         assertTrue(models.contains("if (preserveNewerProviderRemoval) next else next.withModelToast(message)"))
+    }
+
+    @Test
+    fun engineRowsRenderAuthorizedCheckmarkWithTypedSingleDispatch() {
+        val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
+        val enginesBlock = screen.substringAfter("state.voice.engineRows.forEach { row ->", "")
+            .substringBefore("OpenLessListSection(")
+        val facade = locateSettingsRoot().resolve("../../designsystem/OpenLessActivityStatus.kt").readText()
+        val check = facade.substringAfter("fun OpenLessVoiceCheck(", "").substringBefore("fun OpenLessCaptureDropdown(")
+        assertTrue(enginesBlock.contains("OpenLessListRow("))
+        assertTrue(enginesBlock.contains("role = Role.RadioButton"))
+        assertTrue(enginesBlock.contains("selected = row.isSelected"))
+        assertTrue(enginesBlock.contains("OpenLessVoiceCheck(row.isSelected)"))
+        assertFalse(enginesBlock.contains("remember("))
+        assertTrue(enginesBlock.contains("if (enabled && !row.isSelected) onIntent(SettingsSecondaryIntent.SelectVoiceEngine(row.engine))"))
+        assertTrue(check.contains("OpenLessFixedGlyph(\"check\", 18.dp"))
+        assertTrue(check.contains("alpha = if (tokens.motion.reduced) target else fade.value"))
+        assertTrue(check.contains("scaleY = scaleX"))
     }
 
     @Test
@@ -637,7 +674,7 @@ class SettingsSecondaryStaticContractTest {
         val root = locateSettingsRoot()
         val screen = root.resolve("SettingsSecondaryScreen.kt").readText()
         val models = root.resolve("SettingsSecondaryModels.kt").readText()
-        val assembly = root.resolve("../assembly/SecondarySettings.kt").readText()
+        val assembly = root.resolve("../../assembly/SecondarySettings.kt").readText()
 
         // The resolved preview language reaches the actual screen, not only the
         // unavailable outer destination.
@@ -649,33 +686,38 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("if (chinese) \"搜索设置\" else \"Search settings\""))
 
         // Voice section: section title, engine, model, microphone and capture labels
-        // together with their accessibility descriptions.
+        // together with their accessibility descriptions. The model row renders the
+        // bilingual model-check / retry / ready / unavailable copy; the capture row
+        // renders the bilingual capture-method title without a legacy colon prefix.
         listOf(
-            "语音", "语音引擎",
+            "语音", "语音识别引擎",
             "正在检查模型…", "重试模型检查", "模型就绪", "模型不可用", "检查模型",
-            "检查语音模型", "麦克风权限", "请求麦克风权限", "采集：", "采集方式",
+            "Check model", "Retry model check", "Model ready", "Model unavailable",
+            "麦克风权限", "Microphone permission", "请求麦克风权限", "Request microphone permission",
+            "采集方式", "Capture method",
         ).forEach { assertTrue("Voice copy missing: $it", screen.contains(it)) }
 
         // Keyboard section: title, height, button position, vibration, volume and reset.
         listOf(
-            "键盘", "键盘高度", "语音按钮位置", "震动", "音量", "重置键盘", "重置键盘设置",
+            "键盘", "键盘高度", "语音按键位置", "震动", "音量", "重置键盘", "重置全部键盘设置",
         ).forEach { assertTrue("Keyboard copy missing: $it", screen.contains(it)) }
 
         // Display-only localized enum labels live in the models helpers; the stable
         // English label stays the search match keyword source, so section filtering and
         // provider matching are untouched.
         listOf(
-            "系统语音", "按住说话", "点按切换", "自动", "左", "右", "低", "中", "高", "最高",
+            "系统语音", "按住说话", "点按切换", "自动", "顶栏", "右下角", "关闭", "轻微", "中等", "较强",
         ).forEach { assertTrue("Localized enum label missing: $it", models.contains(it)) }
         assertTrue(models.contains("internal fun VoiceEngine.localizedLabel(chinese: Boolean)"))
         assertTrue(models.contains("internal fun CaptureMethod.localizedLabel(chinese: Boolean)"))
-        assertTrue(models.contains("internal fun DictusVoiceButtonPosition.localizedLabel(chinese: Boolean)"))
-        assertTrue(models.contains("internal fun DictusSnapLevel.localizedLabel(chinese: Boolean)"))
         assertEquals("Voice button position", VOICE_BUTTON_POSITION_LABEL)
         assertEquals(
-            listOf("left", "right"),
+            listOf("top bar", "bottom right"),
             DictusVoiceButtonPosition.entries.map { settingsSecondaryNormalizedQuery(it.label) },
         )
+    }
+
+    @Test
     fun secondaryReturnRestoresLocatorSeedForVoiceKeyboardDeveloperInBothLocales() {
         // Review item 7: the seed and the back-assignment live in the real SecondarySettings
         // Composable, not in a test-assembled keyword list. On back press, an active overlay is
