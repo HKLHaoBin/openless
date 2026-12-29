@@ -4,7 +4,10 @@ import com.openless.app.mainui.compose.host.ComposeHostHistoryEffect
 import com.openless.app.mainui.compose.host.composeHostHistoryEffectFor
 import com.openless.app.mainui.compose.history.HistoryListPhase
 import com.openless.app.mainui.compose.history.HistoryUiState
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDate
+import kotlin.io.path.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -187,6 +190,45 @@ class HistorySecondaryContractTest {
     }
 
     @Test
+    fun historyBackOrderingKeepsTransientStatesBeforeRoutePop() {
+        val source = locateAppSource().resolve("mainui/compose/assembly/HistoryFrame.kt").readText()
+        assertTrue(source.contains("state.dateFilterDraft == null && !state.dateFilterActive"))
+        assertTrue(source.contains("popsPage = allowPageDrag && idle && back == null"))
+        assertFalse(source.contains("popsPage = allowPageDrag && back == null"))
+
+        assertEquals(
+            HistorySecondaryIntent.ToggleMenu,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(menuOpen = true),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.ExitSelection,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(selection = HistorySelectionState(isSelecting = true)),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.DismissPeel,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(liftedRecordId = "lifted"),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.CancelDateFilter,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(dateFilterDraft = HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "", "")),
+            ),
+        )
+        assertEquals(
+            HistorySecondaryIntent.ClearDateFilter,
+            com.openless.app.mainui.compose.host.secondaryBackIntent(
+                HistorySecondaryUiState(activeDateFilter = HistoryDateFilter(HistoryDatePreset.TODAY)),
+            ),
+        )
+    }
+
+    @Test
     fun pagedSearchOnlyReportsNoResultsAfterTerminalAdmission() {
         val page = HistoryUiState(listPhase = HistoryListPhase.Ready, items = listOf(fakeRecord("first")),
             total = 2, loaded = 1, hasMore = true)
@@ -342,6 +384,8 @@ class HistorySecondaryContractTest {
         assertNotEquals(zh.panelDescription, en.panelDescription)
         assertNotEquals(zh.selectRecords, en.selectRecords)
         assertNotEquals(zh.filterDateLabel, en.filterDateLabel)
+        assertEquals("按日期筛选", zh.filterDateLabel)
+        assertEquals("Filter by date", en.filterDateLabel)
         assertNotEquals(zh.clearHistoryLabel, en.clearHistoryLabel)
         assertTrue(zh.filterDateReason.isNotBlank())
         assertTrue(zh.clearHistoryReason.isNotBlank())
@@ -676,6 +720,130 @@ class HistorySecondaryContractTest {
         assertNotEquals("Done", zh.doneAction)
     }
 
+    @Test
+    fun dateFilterPresetsResolveToInclusiveRanges() {
+        val today = LocalDate.parse("2026-12-26")
+        assertEquals(HistoryDateFilter(), historyDateFilterForPreset(HistoryDatePreset.ALL_TIME, today))
+        assertEquals(
+            HistoryDateFilter(HistoryDatePreset.TODAY, today, today),
+            historyDateFilterForPreset(HistoryDatePreset.TODAY, today),
+        )
+        assertEquals(
+            LocalDate.parse("2026-12-20"),
+            historyDateFilterForPreset(HistoryDatePreset.LAST_7_DAYS, today).start,
+        )
+        assertEquals(
+            LocalDate.parse("2026-11-27"),
+            historyDateFilterForPreset(HistoryDatePreset.LAST_30_DAYS, today).start,
+        )
+    }
+
+    @Test
+    fun dateFilterDraftRejectsMissingInvalidAndInvertedRanges() {
+        assertEquals(
+            HistoryDateFilterValidation.MissingStart,
+            validateHistoryDateFilter(HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "", "2026-12-26")),
+        )
+        assertEquals(
+            HistoryDateFilterValidation.InvalidEnd,
+            validateHistoryDateFilter(HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "2026-12-26", "not-a-date")),
+        )
+        assertEquals(
+            HistoryDateFilterValidation.InvertedRange,
+            validateHistoryDateFilter(HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "2026-12-27", "2026-12-26")),
+        )
+    }
+
+    @Test
+    fun dateFilterApplyKeepsOnlyVisibleSelectionAndCancelKeepsActiveFilter() {
+        val today = LocalDate.parse("2026-12-26")
+        val records = listOf(
+            fakeRecord("inside", createdAt = "2026-12-26T10:00:00"),
+            fakeRecord("outside", createdAt = "2026-12-20T10:00:00"),
+        )
+        val active = HistoryDateFilter(HistoryDatePreset.CUSTOM, today, today)
+        val editing = HistorySecondaryUiState(
+            activeDateFilter = active,
+            dateFilterDraft = HistoryDateFilterDraft(HistoryDatePreset.CUSTOM, "2026-12-20", "2026-12-20"),
+            selection = HistorySelectionState(setOf("inside", "outside"), isSelecting = true),
+        )
+        val cancelled = reduceHistorySecondary(editing, HistorySecondaryIntent.CancelDateFilter, records).state
+        assertEquals(active, cancelled.activeDateFilter)
+        assertNull(cancelled.dateFilterDraft)
+
+        val applied = reduceHistorySecondary(
+            editing,
+            HistorySecondaryIntent.ApplyDateFilter(today),
+            records,
+        ).state
+        assertEquals(LocalDate.parse("2026-12-20"), applied.activeDateFilter.start)
+        assertEquals(setOf("outside"), applied.selection.selectedIds)
+        assertNull(applied.dateFilterDraft)
+    }
+
+    @Test
+    fun dateFilterPreservesStableIdsAndComposesWithSearch() {
+        val state = HistorySecondaryUiState(
+            query = "needle",
+            activeDateFilter = HistoryDateFilter(
+                HistoryDatePreset.CUSTOM,
+                LocalDate.parse("2026-12-26"),
+                LocalDate.parse("2026-12-26"),
+            ),
+        )
+        val records = listOf(
+            fakeRecord("kept", finalText = "needle", createdAt = "2026-12-26T08:00:00"),
+            fakeRecord("same-day-other", finalText = "other", createdAt = "2026-12-26T09:00:00"),
+            fakeRecord("old", finalText = "needle", createdAt = "2026-12-25T09:00:00"),
+        )
+        assertEquals(listOf("kept"), historyVisibleRecords(state, records).map { it.id })
+    }
+
+    @Test
+    fun dateFilterUsesOffsetAwareTimestampDateAndRejectsMalformedValues() {
+        val filter = HistoryDateFilter(
+            HistoryDatePreset.CUSTOM,
+            LocalDate.parse("2026-12-26"),
+            LocalDate.parse("2026-12-26"),
+        )
+        val records = listOf(
+            fakeRecord("offset", createdAt = "2026-12-25T23:30:00-02:00"),
+            fakeRecord("malformed", createdAt = "2026-12-26Tnot-a-timestamp"),
+        )
+        assertEquals(
+            listOf("offset"),
+            dateFilteredHistoryRecords(filter, records, LocalDate.parse("2026-12-26"), java.time.ZoneId.of("UTC"))
+                .map { it.id },
+        )
+    }
+
+    @Test
+    fun relativeDateFilterReevaluatesBoundsWhenTodayChanges() {
+        val filter = HistoryDateFilter(HistoryDatePreset.TODAY, LocalDate.parse("2026-12-26"), LocalDate.parse("2026-12-26"))
+        val records = listOf(
+            fakeRecord("old-today", createdAt = "2026-12-26T09:00:00Z"),
+            fakeRecord("new-today", createdAt = "2026-12-27T09:00:00Z"),
+        )
+        assertEquals(listOf("old-today"), dateFilteredHistoryRecords(filter, records, LocalDate.parse("2026-12-26")).map { it.id })
+        assertEquals(listOf("new-today"), dateFilteredHistoryRecords(filter, records, LocalDate.parse("2026-12-27")).map { it.id })
+    }
+
+    @Test
+    fun appliedRelativeFilterUsesApplyDayButLaterEffectiveTodayForSelection() {
+        val records = listOf(
+            fakeRecord("day-one", createdAt = "2026-12-26T09:00:00Z"),
+            fakeRecord("day-two", createdAt = "2026-12-27T09:00:00Z"),
+        )
+        val state = HistorySecondaryUiState(dateFilterDraft = HistoryDateFilterDraft(HistoryDatePreset.TODAY, "", ""))
+        val applied = reduceHistorySecondary(
+            state,
+            HistorySecondaryIntent.ApplyDateFilter(LocalDate.parse("2026-12-26")),
+            records,
+        ).state
+        assertEquals(HistoryDatePreset.TODAY, applied.activeDateFilter.preset)
+        assertEquals(listOf("day-two"), historyVisibleRecords(applied, records, LocalDate.parse("2026-12-27")).map { it.id })
+    }
+
     private fun fakeRecord(
         id: String,
         finalText: String = "final",
@@ -687,4 +855,12 @@ class HistorySecondaryContractTest {
         finalText = finalText,
         hasAudio = null,
     )
+
+    private fun locateAppSource(): Path {
+        val cwd = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
+        return generateSequence(cwd) { it.parent }
+            .map { it.resolve("app/src/main/java/com/openless/app") }
+            .firstOrNull { Files.isDirectory(it) }
+            ?: error("Cannot locate app source root from $cwd")
+    }
 }

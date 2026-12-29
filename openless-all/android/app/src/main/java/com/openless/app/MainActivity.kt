@@ -51,6 +51,9 @@ import com.openless.app.mainui.compose.routes.styles.submitStyleCopy
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRestoration
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
+import com.openless.app.mainui.compose.secondary.history.HistoryDateFilter
+import com.openless.app.mainui.compose.secondary.history.HistoryDatePreset
+import com.openless.app.mainui.compose.secondary.history.parseHistoryDate
 import com.openless.app.mainui.core.NativeCommandQueue
 import com.openless.app.mainui.core.NativeCoreEvents
 import com.openless.app.mainui.core.NativeUiGateway
@@ -657,11 +660,25 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
         val detailId = saved.getString("compose.history.secondary.detailId")?.takeIf(String::isNotBlank)
         val route = if (detailId == null) HistorySecondaryRoute.List(entry)
         else HistorySecondaryRoute.Detail(entry, detailId)
+        val preset = saved.getString("compose.history.secondary.dateFilter.preset")
+            ?.let { value -> HistoryDatePreset.entries.firstOrNull { it.name == value } }
+            ?: HistoryDatePreset.ALL_TIME
+        val restoredStart = saved.getString("compose.history.secondary.dateFilter.start")?.let(::parseHistoryDate)
+        val restoredEnd = saved.getString("compose.history.secondary.dateFilter.end")?.let(::parseHistoryDate)
+        val restoredDateFilter = if (
+            preset == HistoryDatePreset.CUSTOM &&
+            (restoredStart == null || restoredEnd == null || restoredStart > restoredEnd)
+        ) {
+            HistoryDateFilter()
+        } else {
+            HistoryDateFilter(preset = preset, start = restoredStart, end = restoredEnd)
+        }
         composeHistorySecondaryRestoration = HistorySecondaryRestoration(
             route = route,
             query = saved.getString("compose.history.secondary.query", ""),
             selectedIds = saved.getStringArrayList("compose.history.secondary.selectedIds")
                 ?.filter(String::isNotBlank)?.toSet().orEmpty(),
+            activeDateFilter = restoredDateFilter,
         )
     }
 
@@ -681,6 +698,9 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
             "compose.history.secondary.selectedIds",
             ArrayList(restoration.selectedIds),
         )
+        outState.putString("compose.history.secondary.dateFilter.preset", restoration.activeDateFilter.preset.name)
+        outState.putString("compose.history.secondary.dateFilter.start", restoration.activeDateFilter.start?.toString())
+        outState.putString("compose.history.secondary.dateFilter.end", restoration.activeDateFilter.end?.toString())
     }
 
     private fun composeRoute(value: MainDestination): String = when (value) {

@@ -1207,9 +1207,11 @@ internal fun reconcileHistorySecondaryForHistoryState(
 internal fun secondaryBackIntent(
     state: HistorySecondaryUiState,
 ): com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent? = when {
+    state.dateFilterDraft != null -> com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.CancelDateFilter
     state.liftedRecordId != null -> com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.DismissPeel
     state.menuOpen -> com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.ToggleMenu
     state.selection.isSelecting -> com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.ExitSelection
+    state.dateFilterActive -> com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent.ClearDateFilter
     else -> null
 }
 
@@ -1228,6 +1230,7 @@ internal fun HistorySecondaryRestoration.toHistorySecondaryUiState(
         ),
         liftedRecordId = liftedRecordId,
         detailOpen = route is HistorySecondaryRoute.Detail,
+        activeDateFilter = activeDateFilter,
     )
 
 private fun HistorySecondaryUiState.toHistorySecondaryRestoration(): HistorySecondaryRestoration =
@@ -1235,6 +1238,7 @@ private fun HistorySecondaryUiState.toHistorySecondaryRestoration(): HistorySeco
         route = route,
         query = query,
         selectedIds = selection.selectedIds,
+        activeDateFilter = activeDateFilter,
     )
 
 private fun composeRestorationForInitialFrame(

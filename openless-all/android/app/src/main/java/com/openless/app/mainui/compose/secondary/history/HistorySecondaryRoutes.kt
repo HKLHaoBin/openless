@@ -59,4 +59,5 @@ data class HistorySecondaryRestoration(
     val route: HistorySecondaryRoute,
     val query: String = "",
     val selectedIds: Set<String> = emptySet(),
+    val activeDateFilter: HistoryDateFilter = HistoryDateFilter(),
 )

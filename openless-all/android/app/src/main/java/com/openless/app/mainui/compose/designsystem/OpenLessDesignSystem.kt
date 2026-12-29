@@ -79,6 +79,7 @@ import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSlider as Pinn
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessStepSlider as PinnedOpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessSwitch as PinnedOpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.mochi.OpenLessTextField as PinnedOpenLessTextField
+import com.openless.app.mainui.compose.designsystem.mochi.OpenLessDatePicker as PinnedOpenLessDatePicker
 import com.openless.app.mainui.compose.designsystem.mochi.currentMochiReduceMotion
 import com.openless.app.mainui.compose.designsystem.mochi.hasBackdropSource
 
@@ -732,6 +733,24 @@ fun OpenLessSearchField(
             modifier = modifier.fillMaxWidth(),
         )
     }
+}
+
+/** Public OpenLess facade over the pinned fork's wheel date picker. */
+@Composable
+fun OpenLessDatePicker(
+    date: java.time.LocalDate,
+    onDateChange: (java.time.LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+    min: java.time.LocalDate = java.time.LocalDate.of(1900, 1, 1),
+    max: java.time.LocalDate = java.time.LocalDate.of(2100, 12, 31),
+) {
+    PinnedOpenLessDatePicker(
+        date = date,
+        onDateChange = onDateChange,
+        modifier = modifier,
+        min = min,
+        max = max,
+    )
 }
 
 @Composable

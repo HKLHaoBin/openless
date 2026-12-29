@@ -16,6 +16,7 @@ import com.openless.app.mainui.compose.navigation.PrimaryNavigationState
 import com.openless.app.mainui.compose.secondary.market.*
 import com.openless.app.mainui.compose.secondary.settings.*
 import com.openless.app.mainui.compose.secondary.vocabulary.*
+import com.openless.app.mainui.compose.secondary.history.parseHistoryDate
 import com.openless.app.mainui.compose.overview.OverviewShortcutDestination
 import com.openless.app.mainui.compose.routes.vocab.VocabularyFilter
 import com.openless.app.mainui.compose.routes.settings.SettingsRouteSnapshot
@@ -558,11 +559,12 @@ class AssemblyContractTest {
         assertTrue(route.substringAfter("LazyColumn(").contains("state = listState"))
 
         val frame = source("assembly/HistoryFrame")
-        assertTrue(frame.substringBefore("ChildPage(").contains("val historyList = rememberSaveableStateHolder()"))
-        assertTrue(frame.contains("editing -> ({ editing = false })"))
-        assertTrue(frame.contains("if (first != start || last != end) historyList.removeState(\"history\")"))
-        assertTrue(frame.substringAfter("ShellLevel(open = editing && idle, push = true, source = {").substringAfter("key(start, end) {")
-            .contains("historyList.SaveableStateProvider(\"history\") { content(records, send) }"))
+        assertTrue(frame.contains("state.dateFilterDraft != null"))
+        assertTrue(frame.contains("OpenLessOverlayPage("))
+        assertTrue(frame.contains("OpenLessDatePicker("))
+        assertTrue(frame.contains("historyList.SaveableStateProvider(\"history\")"))
+        assertFalse(frame.contains("key(state.activeDateFilter, state.query)"))
+        assertFalse(frame.contains("rememberSaveable { mutableStateOf(false) }"))
         val secondary = switch.substringAfter("ComposeHostFallbackNotice(", "")
             .substringBefore("return@Box", "")
         assertTrue(secondary.contains("HistoryFrame("))
@@ -891,8 +893,8 @@ class AssemblyContractTest {
         assertTrue(stage.contains("host.onBackPressedDispatcher.addCallback(host, owner)"))
         assertTrue(stage.substringAfter("onDispose {\n            owner.invalidate()").contains("owner.remove()"))
         assertTrue(stage.contains("host.lifecycle.removeObserver(observer)"))
-        assertNull(day("2025-02-29"))
-        assertNotNull(day("2024-02-29"))
+        assertNull(parseHistoryDate("2025-02-29"))
+        assertNotNull(parseHistoryDate("2024-02-29"))
     }
 
     @Test fun accountRowUsesOneSearchAndDestinationWithOrWithoutASnapshot() {
