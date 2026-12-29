@@ -127,6 +127,10 @@ internal fun OpenLessTopNotice(
     onUndo: (() -> Unit)? = null,
     undoLabel: String = "Undo",
     onExpired: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
+    dismissLabel: String = "Dismiss",
+    undoModifier: Modifier = Modifier,
+    dismissModifier: Modifier = Modifier,
 ) {
     val t = OpenLessTheme.tokens
     val expire by rememberUpdatedState(onExpired)
@@ -168,7 +172,10 @@ internal fun OpenLessTopNotice(
                 .semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                 BasicText(message, Modifier.weight(1f, fill = false),
                     style = t.typography.footnote.copy(color = t.colors.surface))
-                OpenLessSemanticButton(label = undoLabel, onClick = onUndo)
+                OpenLessSemanticButton(label = undoLabel, modifier = undoModifier, onClick = onUndo)
+                onDismiss?.let { dismiss ->
+                    OpenLessSemanticButton(label = dismissLabel, modifier = dismissModifier, onClick = dismiss)
+                }
             }
         }
     }

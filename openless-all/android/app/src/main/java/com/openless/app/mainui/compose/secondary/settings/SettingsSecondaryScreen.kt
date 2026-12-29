@@ -164,7 +164,7 @@ fun SettingsSecondaryScreen(
             DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
             DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) },
     )
-    val developerMatches = group == SettingsSecondarySectionGroup.DEVELOPER ||
+    val developerMatches = queryIsBlank && group == SettingsSecondarySectionGroup.DEVELOPER ||
         settingsSecondarySectionMatches(
             normalizedQuery,
             listOf(
@@ -240,6 +240,10 @@ fun SettingsSecondaryScreen(
                     .then(if (covered) Modifier.clearAndSetSemantics { invisibleToUser() } else Modifier),
                 onUndo = { if (!covered) onIntent(SettingsSecondaryIntent.UndoDeleteProvider) },
                 undoLabel = if (chinese) "撤销" else "Undo",
+                undoModifier = Modifier.testTag(SettingsSecondarySemantics.UNDO_DELETE),
+                onDismiss = { if (!covered) onIntent(SettingsSecondaryIntent.DismissToast) },
+                dismissLabel = if (chinese) "关闭" else "Dismiss",
+                dismissModifier = Modifier.testTag(SettingsSecondarySemantics.DISMISS_TOAST),
                 onExpired = { onIntent(SettingsSecondaryIntent.DismissToast) },
             )
         } else state.toast?.let { message ->
