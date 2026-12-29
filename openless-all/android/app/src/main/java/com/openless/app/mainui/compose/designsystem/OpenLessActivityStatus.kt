@@ -48,12 +48,12 @@ internal fun OpenLessActivityIndicator(modifier: Modifier = Modifier, size: Dp, 
 internal fun OpenLessVoiceCheck(isSelected: Boolean) {
     val tokens = OpenLessTheme.tokens
     val target = if (isSelected) 1f else 0f
-    val fade = animateFloatAsState(target, tween(160, easing = CubicBezierEasing(0f, 0f, .58f, 1f)), label = "voice-fade")
-    val pop = animateFloatAsState(target, tween(280, easing = CubicBezierEasing(.2f, 1.45f, .35f, 1f)), label = "voice-pop")
+    val fade = animateFloatAsState(target, tween(160, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)), label = "voice-fade")
+    val pop = animateFloatAsState(target, tween(280, easing = CubicBezierEasing(0.2f, 1.45f, 0.35f, 1f)), label = "voice-pop")
     Box(Modifier.graphicsLayer {
         alpha = if (tokens.motion.reduced) target else fade.value
         val progress = if (tokens.motion.reduced) target else pop.value
-        scaleX = .4f + .6f * progress
+        scaleX = 0.4f + 0.6f * progress
         scaleY = scaleX
     }) {
         OpenLessFixedGlyph("check", 18.dp, tokens.colors.accent)
