@@ -915,7 +915,7 @@ private fun reduceAdmittedIntent(
     intent: SettingsSecondaryIntent,
 ): SettingsSecondaryReduction = when (intent) {
     is SettingsSecondaryIntent.SelectVoiceEngine -> {
-        if (state.voice.engine == intent.engine) {
+        if (state.overlay != SettingsSecondaryOverlay.None || state.voice.engine == intent.engine) {
             SettingsSecondaryReduction(state)
         } else {
             val current = if (state.modelToast) state.copy(toast = null) else state
