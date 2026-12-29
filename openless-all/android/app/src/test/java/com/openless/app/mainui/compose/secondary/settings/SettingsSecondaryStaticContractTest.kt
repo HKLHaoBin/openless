@@ -171,7 +171,7 @@ class SettingsSecondaryStaticContractTest {
         val page = screen.substringBefore("state.toast?.let")
         assertTrue(page.contains("val covered = state.isOverlayOpen || deletionTarget != null"))
         assertTrue(page.contains("if (covered) Modifier.clearAndSetSemantics { invisibleToUser() }"))
-        assertTrue(page.contains(".onPreviewKeyEvent { covered }"))
+        assertTrue(page.contains(".onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }"))
         assertTrue(page.contains(".verticalScroll(rememberScrollState(), enabled = !covered)"))
         assertTrue(page.substringAfter("OpenLessSearchField(").contains("enabled = !covered"))
         val sections = screen.substringAfter("private fun VoiceSettingsSection(")

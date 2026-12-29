@@ -191,7 +191,7 @@ fun SettingsSecondaryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(tokens.spacing.page)
-                .onPreviewKeyEvent { covered }
+                .onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }
                 .then(if (covered) Modifier.clearAndSetSemantics { invisibleToUser() } else Modifier),
         ) {
             BasicText(if (chinese) "设置" else "Settings", style = tokens.typography.largeTitle)
