@@ -21,11 +21,20 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -43,6 +53,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -63,12 +74,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.tween
 import com.openless.app.mainui.compose.designsystem.OpenLessActivityIndicator
+import com.openless.app.mainui.compose.designsystem.OpenLessActionSheet
 import com.openless.app.mainui.compose.designsystem.OpenLessCaptureDropdown
 import com.openless.app.mainui.compose.designsystem.OpenLessComponentState
+import com.openless.app.mainui.compose.designsystem.DestructivePrompt
 import com.openless.app.mainui.compose.designsystem.OpenLessFixedGlyph
 import com.openless.app.mainui.compose.designsystem.OpenLessGlassSurface
+import com.openless.app.mainui.compose.designsystem.OpenLessIconButton
 import com.openless.app.mainui.compose.designsystem.OpenLessListRow
 import com.openless.app.mainui.compose.designsystem.OpenLessListSection
 import com.openless.app.mainui.compose.designsystem.OpenLessSearchField
@@ -78,6 +91,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessStepSlider
 import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
+import com.openless.app.mainui.compose.designsystem.OpenLessTopNotice
 import com.openless.app.mainui.compose.designsystem.OpenLessVoiceCheck
 import kotlin.math.roundToInt
 
@@ -150,14 +164,23 @@ fun SettingsSecondaryScreen(
             DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.label) } +
             DictusVolumeLevel.entries.map { settingsSecondaryNormalizedQuery(it.zhLabel) },
     )
-    val developerMatches = queryIsBlank && group == SettingsSecondarySectionGroup.DEVELOPER ||
+    val developerMatches = group == SettingsSecondarySectionGroup.DEVELOPER ||
         settingsSecondarySectionMatches(
-        normalizedQuery,
-        listOf("developer", "pipeline", "traditional", "multimodal", "provider", "add"),
-    )
-    val visibleProviders = if (normalizedQuery.isBlank()) state.providers else state.providers.filter {
-        settingsSecondaryProviderMatches(it.name, normalizedQuery)
+            normalizedQuery,
+            listOf(
+                "developer", "pipeline", "traditional", "multimodal", "provider", "add", "auto polish",
+                "开发者", "处理管线", "传统模式", "多模态模型", "自动润色", "语音识别", "文字处理", "添加提供商",
+            ),
+        )
+    val listing = remember(state.providers, state.pipeline, group, normalizedQuery) {
+        state.providerListing(group, normalizedQuery)
     }
+    val protectedIds = remember(state.providers) { state.providers.protectedProviderIds() }
+    // Query, route, pipeline and admitted snapshots invalidate a pending destructive prompt.
+    var deletionTarget by remember(group, normalizedQuery, state.pipeline, state.providers, state.overlay) {
+        mutableStateOf<ProviderUi?>(null)
+    }
+    val covered = state.isOverlayOpen || deletionTarget != null
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -168,44 +191,62 @@ fun SettingsSecondaryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(tokens.spacing.page)
-                .onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }
-                .semantics(mergeDescendants = true) {
-                    if (state.isOverlayOpen) invisibleToUser()
-                },
+                .onPreviewKeyEvent { covered }
+                .then(if (covered) Modifier.clearAndSetSemantics { invisibleToUser() } else Modifier),
         ) {
             BasicText(if (chinese) "设置" else "Settings", style = tokens.typography.largeTitle)
             OpenLessSearchField(
                 query = boundedQuery,
                 onQueryChange = {
-                    if (!state.isOverlayOpen) onQueryChange(it.takeCodePoints(SETTINGS_SECONDARY_MAX_QUERY_CODE_POINTS))
+                    if (!covered) onQueryChange(it.takeCodePoints(SETTINGS_SECONDARY_MAX_QUERY_CODE_POINTS))
                 },
                 placeholder = if (chinese) "搜索设置" else "Search settings",
                 contentDescription = if (chinese) "搜索设置" else "Search settings",
                 modifier = Modifier.padding(vertical = tokens.spacing.card),
-                enabled = !state.isOverlayOpen,
+                enabled = !covered,
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState(), enabled = !state.isOverlayOpen),
+                    .verticalScroll(rememberScrollState(), enabled = !covered),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
             ) {
                 // A restored capture menu still needs its anchor even if the search was reset.
                 if (voiceMatches || captureOpen) VoiceSettingsSection(state, onIntent, chinese)
                 if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
-                if (developerMatches || visibleProviders.isNotEmpty()) {
-                    DeveloperSettingsSection(state.copy(providers = visibleProviders), onIntent)
+                if (developerMatches || listing.matchesName) {
+                    DeveloperSettingsSection(
+                        pipeline = state.pipeline,
+                        listing = listing,
+                        protectedIds = protectedIds,
+                        enabled = !covered,
+                        onIntent = onIntent,
+                        chinese = chinese,
+                        onRequestDelete = { provider ->
+                            if (!covered && provider.id !in protectedIds && provider in listing.rows) {
+                                deletionTarget = provider
+                            }
+                        },
+                    )
                 }
             }
             Spacer(Modifier.height(tokens.spacing.dockClearance))
         }
-        state.toast?.let { message ->
+        if (state.toast == SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST && state.lastDeletedProvider != null) {
+            OpenLessTopNotice(
+                event = remember(state.deleteGeneration) { Any() },
+                message = settingsSecondaryToastMessage(SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST, chinese),
+                modifier = Modifier.testTag(SettingsSecondarySemantics.TOAST)
+                    .then(if (covered) Modifier.clearAndSetSemantics { invisibleToUser() } else Modifier),
+                onUndo = { if (!covered) onIntent(SettingsSecondaryIntent.UndoDeleteProvider) },
+                undoLabel = if (chinese) "撤销" else "Undo",
+                onExpired = { onIntent(SettingsSecondaryIntent.DismissToast) },
+            )
+        } else state.toast?.let { message ->
             SettingsToast(
                 message = settingsSecondaryToastMessage(message, chinese),
                 chinese = chinese,
-                canUndo = state.lastDeletedProvider != null,
                 onDismiss = { onIntent(SettingsSecondaryIntent.DismissToast) },
-                onUndo = { onIntent(SettingsSecondaryIntent.UndoDeleteProvider) },
             )
         }
         when (val overlay = state.overlay) {
@@ -216,6 +257,26 @@ fun SettingsSecondaryScreen(
                 validationPending = state.pendingCredentialValidation != null,
                 onIntent = onIntent,
                 chinese = chinese,
+            )
+        }
+        Box(Modifier.fillMaxSize().zIndex(SETTINGS_SECONDARY_PORTAL_Z_INDEX + 3f)) {
+            OpenLessActionSheet(
+                prompt = deletionTarget?.let { provider ->
+                    DestructivePrompt(
+                        title = if (chinese) "删除提供商 ${provider.name}？" else "Delete provider ${provider.name}?",
+                        confirm = if (chinese) "删除" else "Delete",
+                        cancel = if (chinese) "取消" else "Cancel",
+                        busy = false,
+                    )
+                },
+                onConfirm = {
+                    val target = deletionTarget
+                    deletionTarget = null
+                    if (target != null && target in listing.rows && target.id !in protectedIds) {
+                        onIntent(SettingsSecondaryIntent.DeleteProvider(target.id))
+                    }
+                },
+                onCancel = { deletionTarget = null },
             )
         }
     }
@@ -905,76 +966,251 @@ private fun KeySoundRow(
 
 @Composable
 private fun DeveloperSettingsSection(
-    state: SettingsSecondaryUiState,
+    pipeline: PipelineMode,
+    listing: ProviderListing,
+    protectedIds: Set<String>,
+    enabled: Boolean,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    chinese: Boolean,
+    onRequestDelete: (ProviderUi) -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
-    SettingsSecondarySection("Developer", SettingsSecondarySemantics.DEVELOPER_SECTION) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-            PipelineMode.entries.forEach { mode ->
-                OpenLessSemanticButton(
-                    label = mode.label,
-                    state = OpenLessComponentState(enabled = !state.isOverlayOpen, selected = state.pipeline == mode, contentDescription = "Pipeline: ${mode.label}"),
-                    modifier = Modifier.weight(1f).testTag("${SettingsSecondarySemantics.PIPELINE}.${mode.stableId}"),
-                    onClick = { onIntent(SettingsSecondaryIntent.SelectPipeline(mode)) },
-                )
-            }
+    Column(
+        Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.DEVELOPER_SECTION),
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+    ) {
+        BasicText(if (chinese) "开发者" else "Developer", style = tokens.typography.title)
+        val modes = PipelineMode.entries
+        val modeIndex = modes.indexOf(pipeline)
+        val commitMode: (Int) -> Unit = pipelineSelect@{ index ->
+            val target = modes.getOrNull(index) ?: return@pipelineSelect
+            if (!enabled || target == pipeline) return@pipelineSelect
+            onIntent(SettingsSecondaryIntent.SelectPipeline(target))
         }
-        if (state.pipeline == PipelineMode.MULTIMODAL) {
-            BasicText("Multimodal providers", style = tokens.typography.subhead)
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = tween(OpenLessTheme.tokens.motion.controlMillis))
-                .testTag(SettingsSecondarySemantics.PROVIDERS),
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+        OpenLessListSection(
+            header = if (chinese) "处理管线" else "Processing pipeline",
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            state.providers.forEach { provider ->
-                ProviderRow(provider, !state.isOverlayOpen, onIntent)
+            Box(Modifier.fillMaxWidth().padding(tokens.spacing.card).testTag(SettingsSecondarySemantics.PIPELINE)) {
+                OpenLessSegmentedControl(
+                    selectedIndex = modeIndex,
+                    labels = modes.map { it.localizedLabel(chinese) },
+                    modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false }.clearAndSetSemantics { },
+                    enabled = enabled,
+                    chinese = chinese,
+                    onSelect = commitMode,
+                )
+                Row(Modifier.matchParentSize().selectableGroup()) {
+                    modes.forEachIndexed { index, mode ->
+                        var focused by remember { mutableStateOf(false) }
+                        var armed by remember(enabled, pipeline) { mutableStateOf<Key?>(null) }
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .border(2.dp, if (focused) tokens.colors.focusIndicator else Color.Transparent, tokens.shapes.pill)
+                                .testTag(SettingsSecondarySemantics.pipelineMode(mode.stableId))
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = mode == pipeline
+                                    contentDescription = mode.localizedLabel(chinese)
+                                    if (!enabled) disabled() else onClick {
+                                        commitMode(index)
+                                        true
+                                    }
+                                }
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (!focused) armed = null
+                                }
+                                .onKeyEvent { event ->
+                                    if (!enabled || !focused) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                                armed = event.key
+                                            }
+                                            if (event.type == KeyEventType.KeyUp && armed == event.key) {
+                                                armed = null
+                                                if (!event.nativeKeyEvent.isCanceled) commitMode(index)
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .focusable(enabled = enabled),
+                        )
+                    }
+                }
+            }
+            OpenLessListRow(
+                title = if (chinese) "自动润色" else "Auto polish",
+                subtitle = if (chinese) "语音转写后自动优化表达 · 暂不可用" else "Improve wording after transcription · Unavailable",
+                modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.POLISH),
+                enabled = false,
+            )
+        }
+        Column(Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDERS)) {
+            ProviderFold(visible = listing.directAudio) {
+                OpenLessListSection(
+                    header = if (chinese) "多模态音频直出" else "Direct audio",
+                    modifier = Modifier.testTag(SettingsSecondarySemantics.DIRECT_AUDIO),
+                ) {
+                    OpenLessListRow(
+                        title = if (chinese) "端到端音频理解与润色" else "Audio transcription and editing",
+                        subtitle = if (chinese) "多模态模型直接处理音频，无需独立语音识别阶段。"
+                            else "Multimodal providers process speech input directly.",
+                    )
+                }
+            }
+            val groups = remember(listing.rows) { listing.rows.groupBy { it.kind } }
+            // Keep all capability slots mounted across pipeline changes; text processing follows audio.
+            for (kind in listOf(ProviderKind.ASR, ProviderKind.OMNI, ProviderKind.LLM)) {
+                key(kind) {
+                    ProviderGroup(kind, groups[kind].orEmpty(), protectedIds, enabled, onIntent, onRequestDelete, chinese)
+                }
+            }
+            ProviderHint.entries.forEach { hint ->
+                ProviderFold(visible = listing.hint == hint) {
+                    val message = when (hint) {
+                        ProviderHint.NO_MATCH -> if (chinese) "未找到匹配的提供商" else "No providers match this search."
+                        ProviderHint.NO_MULTIMODAL -> if (chinese) "暂无多模态提供商" else "No multimodal providers configured"
+                        ProviderHint.NO_TRADITIONAL -> if (chinese) "暂无传统模式提供商" else "No traditional providers configured"
+                    }
+                    BasicText(
+                        message,
+                        modifier = Modifier.testTag(SettingsSecondarySemantics.PROVIDER_HINT),
+                        style = tokens.typography.footnote,
+                    )
+                }
             }
         }
-        OpenLessSemanticButton(
-            label = "+ Add provider",
-            state = OpenLessComponentState(enabled = !state.isOverlayOpen, contentDescription = "Add provider"),
-            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_CONFIG),
+        OpenLessListRow(
+            title = if (chinese) "+ 添加提供商" else "+ Add provider",
+            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.PROVIDER_ADD),
+            enabled = enabled,
+            chevron = true,
             onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(null)) },
         )
     }
 }
 
 @Composable
-private fun ProviderRow(provider: ProviderUi, enabled: Boolean, onIntent: (SettingsSecondaryIntent) -> Unit) {
-    val tokens = OpenLessTheme.tokens
-    OpenLessGlassSurface(modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.provider(provider.id))) {
-        Row(
-            Modifier.fillMaxWidth().padding(tokens.spacing.card),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card),
+private fun ProviderFold(
+    visible: Boolean,
+    initiallyVisible: Boolean = visible,
+    hold: Boolean = false,
+    onExited: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val motion = OpenLessTheme.tokens.motion
+    if (motion.reduced) {
+        if (visible) content()
+        return
+    }
+    val transition = remember { MutableTransitionState(initiallyVisible) }
+    if (!hold) transition.targetState = visible
+    if (onExited != null && !transition.targetState && !transition.currentState && transition.isIdle) {
+        SideEffect { onExited() }
+    }
+    AnimatedVisibility(
+        visibleState = transition,
+        modifier = if (visible) Modifier else Modifier.clearAndSetSemantics { invisibleToUser() },
+        enter = expandVertically(tween(motion.panelMillis), expandFrom = Alignment.Top) + fadeIn(tween(motion.panelMillis)),
+        exit = shrinkVertically(tween(motion.panelMillis), shrinkTowards = Alignment.Top) + fadeOut(tween(motion.panelMillis)),
+    ) { content() }
+}
+
+@Composable
+private fun ProviderGroup(
+    kind: ProviderKind,
+    rows: List<ProviderUi>,
+    protectedIds: Set<String>,
+    enabled: Boolean,
+    onIntent: (SettingsSecondaryIntent) -> Unit,
+    onRequestDelete: (ProviderUi) -> Unit,
+    chinese: Boolean,
+) {
+    val reduced = OpenLessTheme.tokens.motion.reduced
+    ProviderFold(visible = rows.isNotEmpty()) {
+        var previous by remember { mutableStateOf(rows) }
+        val liveIds = remember(rows) { rows.mapTo(mutableSetOf()) { it.id } }
+        val previousIds = remember(previous) { previous.mapTo(mutableSetOf()) { it.id } }
+        val retainedRows = remember(previous, rows, reduced) { providerTransitionRows(previous, rows, reduced) }
+        SideEffect { previous = retainedRows }
+        OpenLessListSection(
+            header = if (kind == ProviderKind.LLM) {
+                if (chinese) "文字处理" else "Text processing"
+            } else kind.localizedLabel(chinese),
+            modifier = Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.providerGroup(kind.stableId)),
         ) {
-            Column(Modifier.weight(1f)) {
-                BasicText(provider.name, style = tokens.typography.body)
-                BasicText(if (provider.configured) "Configured" else "Not configured", style = tokens.typography.footnote)
+            retainedRows.forEach { provider ->
+                key(provider.id) {
+                    val present = provider.id in liveIds
+                    ProviderFold(
+                        visible = present,
+                        initiallyVisible = provider.id in previousIds,
+                        hold = rows.isEmpty(),
+                        onExited = { previous = previous.filterNot { it.id == provider.id } },
+                    ) {
+                        ProviderRow(provider, enabled && present, provider.id in protectedIds, onIntent, onRequestDelete, chinese)
+                    }
+                }
             }
-            OpenLessSemanticButton(
-                label = if (provider.enabled) "On" else "Off",
-                state = OpenLessComponentState(enabled = enabled, selected = provider.enabled, contentDescription = "Toggle ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Configure",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Configure ${provider.name}"),
-                modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
-                onClick = { onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) },
-            )
-            OpenLessSemanticButton(
-                label = "Delete",
-                state = OpenLessComponentState(enabled = enabled, contentDescription = "Delete ${provider.name}"),
-                modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
-                onClick = { onIntent(SettingsSecondaryIntent.DeleteProvider(provider.id)) },
-            )
         }
+    }
+}
+
+@Composable
+private fun ProviderRow(
+    provider: ProviderUi,
+    enabled: Boolean,
+    protectedProvider: Boolean,
+    onIntent: (SettingsSecondaryIntent) -> Unit,
+    onRequestDelete: (ProviderUi) -> Unit,
+    chinese: Boolean,
+) {
+    val tokens = OpenLessTheme.tokens
+    val status = if (provider.configured) {
+        if (chinese) "已配置" else "Configured"
+    } else {
+        if (chinese) "未配置" else "Not configured"
+    }
+    val canChange = enabled && !protectedProvider
+    val reason = if (!protectedProvider) null else {
+        if (chinese) "请先配置并启用其他同类提供商" else "Set up and enable another provider of this type first"
+    }
+    val edit: () -> Unit = { if (enabled) onIntent(SettingsSecondaryIntent.OpenProviderConfiguration(provider.id)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OpenLessListRow(
+            title = provider.name,
+            subtitle = status,
+            modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.provider(provider.id)),
+            enabled = enabled,
+            onClick = edit,
+        )
+        OpenLessSwitch(
+            checked = provider.enabled,
+            enabled = canChange,
+            modifier = Modifier.testTag(SettingsSecondarySemantics.providerToggle(provider.id)).semantics {
+                contentDescription = if (chinese) "切换 ${provider.name}" else "Toggle ${provider.name}"
+                if (reason != null) stateDescription = reason
+            },
+            onCheckedChange = { next ->
+                if (canChange && next != provider.enabled) onIntent(SettingsSecondaryIntent.ToggleProvider(provider.id))
+            },
+        )
+        OpenLessIconButton(
+            label = if (chinese) "编辑 ${provider.name}" else "Edit ${provider.name}",
+            state = OpenLessComponentState(enabled = enabled),
+            modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
+            onClick = edit,
+        ) { tint -> OpenLessFixedGlyph("pencil", tokens.spacing.icon, tint) }
+        OpenLessIconButton(
+            label = if (chinese) "删除 ${provider.name}" else "Delete ${provider.name}",
+            state = OpenLessComponentState(enabled = canChange, stateDescription = reason),
+            modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
+            onClick = { if (canChange) onRequestDelete(provider) },
+        ) { tint -> OpenLessFixedGlyph("x", tokens.spacing.icon, tint) }
     }
 }
 
@@ -1157,9 +1393,7 @@ private fun BoxScope.SettingsPortalSurface(
 private fun BoxScope.SettingsToast(
     message: String,
     chinese: Boolean,
-    canUndo: Boolean,
     onDismiss: () -> Unit,
-    onUndo: () -> Unit,
 ) {
     val tokens = OpenLessTheme.tokens
     Box(
@@ -1180,13 +1414,6 @@ private fun BoxScope.SettingsToast(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tokens.spacing.card)) {
-                    if (canUndo) {
-                        OpenLessSemanticButton(
-                            if (chinese) "撤销" else "Undo",
-                            modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.UNDO_DELETE),
-                            onClick = onUndo,
-                        )
-                    }
                     OpenLessSemanticButton(
                         if (chinese) "关闭" else "Dismiss",
                         modifier = Modifier.weight(1f).testTag(SettingsSecondarySemantics.DISMISS_TOAST),

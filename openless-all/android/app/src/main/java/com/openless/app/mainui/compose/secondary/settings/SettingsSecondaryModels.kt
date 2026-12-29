@@ -193,8 +193,8 @@ internal fun CaptureMethod.localizedLabel(chinese: Boolean): String = if (chines
 } else label
 
 internal fun PipelineMode.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
-    PipelineMode.TRADITIONAL -> "传统流程"
-    PipelineMode.MULTIMODAL -> "多模态"
+    PipelineMode.TRADITIONAL -> "传统模式"
+    PipelineMode.MULTIMODAL -> "多模态模型"
 } else label
 
 internal fun ProviderKind.localizedLabel(chinese: Boolean): String = if (chinese) when (this) {
@@ -228,6 +228,78 @@ data class ProviderUi(
         }
     }
 }
+
+// Keep the provider's typed capability stable while the active pipeline controls which section
+// presents it. An ASR provider remains ASR; the grouping decision never relabels it as OMNI.
+internal fun ProviderUi.providerGroup(@Suppress("UNUSED_PARAMETER") pipeline: PipelineMode): ProviderKind = kind
+
+// Traditional presents ASR and LLM; multimodal presents OMNI and LLM. An inapplicable capability
+// returns null so its section is omitted without changing the provider's identity.
+internal fun ProviderUi.displaySection(pipeline: PipelineMode): ProviderKind? = when (pipeline) {
+    PipelineMode.TRADITIONAL -> if (kind == ProviderKind.OMNI) null else kind
+    PipelineMode.MULTIMODAL -> if (kind == ProviderKind.ASR) null else kind
+}
+
+internal enum class ProviderHint { NO_MATCH, NO_TRADITIONAL, NO_MULTIMODAL }
+
+internal data class ProviderListing(
+    val rows: List<ProviderUi>,
+    val matchesName: Boolean,
+    val directAudio: Boolean,
+    val hint: ProviderHint?,
+)
+
+/** The developer entry seed locates the section; provider search terms filter provider names. */
+internal fun SettingsSecondaryUiState.providerListing(
+    group: SettingsSecondarySectionGroup,
+    normalizedQuery: String,
+): ProviderListing {
+    val entrySeed = group == SettingsSecondarySectionGroup.DEVELOPER && normalizedQuery == group.stableId
+    val searchActive = normalizedQuery.isNotBlank() && !entrySeed
+    val matches = if (searchActive) {
+        providers.filter { settingsSecondaryProviderMatches(it.name, normalizedQuery) }
+    } else providers
+    val rows = matches.filter { it.displaySection(pipeline) != null }
+    val directAudio = pipeline == PipelineMode.MULTIMODAL
+    val hint = when {
+        searchActive && rows.isEmpty() -> ProviderHint.NO_MATCH
+        directAudio && providers.none { it.kind == ProviderKind.OMNI } -> ProviderHint.NO_MULTIMODAL
+        rows.isEmpty() -> ProviderHint.NO_TRADITIONAL
+        else -> null
+    }
+    return ProviderListing(rows, matches.isNotEmpty(), directAudio, hint)
+}
+
+/** Retain outgoing rows until their exit animation completes while live rows use the new snapshot. */
+internal fun providerTransitionRows(
+    previous: List<ProviderUi>,
+    rows: List<ProviderUi>,
+    reduced: Boolean,
+): List<ProviderUi> {
+    if (reduced || previous.isEmpty() || previous == rows) return rows
+    val liveIds = rows.mapTo(mutableSetOf()) { it.id }
+    val before = mutableMapOf<String, List<ProviderUi>>()
+    var start = 0
+    previous.forEachIndexed { index, row ->
+        if (row.id in liveIds) {
+            if (start < index) before[row.id] = previous.subList(start, index)
+            start = index + 1
+        }
+    }
+    return buildList {
+        rows.forEach { row ->
+            addAll(before[row.id].orEmpty())
+            add(row)
+        }
+        addAll(previous.subList(start, previous.size))
+    }
+}
+
+/** Protect the last enabled/configured provider of each capability before mutating it. */
+internal fun List<ProviderUi>.protectedProviderIds(): Set<String> =
+    filter { it.enabled }.groupBy { it.kind }.values.mapNotNullTo(mutableSetOf()) { enabled ->
+        (enabled.singleOrNull() ?: enabled.filter { it.configured }.singleOrNull())?.id
+    }
 
 /** Secret input is intentionally non-data and redacts itself in diagnostics. */
 class ProviderApiKey private constructor(private val value: String) {
@@ -1057,43 +1129,36 @@ private fun reduceAdmittedIntent(
         state.copy(keyboard = KeyboardSettingsState.DEFAULT),
     )
 
-    is SettingsSecondaryIntent.SelectPipeline -> state.changeAndSave(
-        state.copy(pipeline = intent.pipeline),
-    )
+    is SettingsSecondaryIntent.SelectPipeline -> if (intent.pipeline == state.pipeline) {
+        SettingsSecondaryReduction(state)
+    } else state.changeAndSave(state.copy(pipeline = intent.pipeline))
     is SettingsSecondaryIntent.ToggleProvider -> {
-        val updated = state.providers.map { provider ->
-            if (provider.id == intent.providerId) provider.copy(enabled = !provider.enabled) else provider
+        val target = state.providers.firstOrNull { it.id == intent.providerId }
+        if (target == null || target.id in state.providers.protectedProviderIds()) {
+            SettingsSecondaryReduction(state)
+        } else {
+            val updated = state.providers.map { if (it.id == target.id) it.copy(enabled = !it.enabled) else it }
+            state.changeAndSave(state.copy(providers = updated))
         }
-        if (updated == state.providers) SettingsSecondaryReduction(state)
-        else state.changeAndSave(state.copy(providers = updated))
     }
     is SettingsSecondaryIntent.DeleteProvider -> {
+        val index = state.providers.indexOfFirst { it.id == intent.providerId }
         if (
+            index < 0 || intent.providerId in state.providers.protectedProviderIds() ||
             state.pendingCredentialValidation != null ||
             state.overlay is SettingsSecondaryOverlay.ProviderConfiguration ||
             state.overlay is SettingsSecondaryOverlay.ProviderPickerPortal
         ) {
             SettingsSecondaryReduction(state)
         } else {
-        val deleted = state.providers.firstOrNull { it.id == intent.providerId }
-        if (deleted == null) {
-            SettingsSecondaryReduction(state)
-        } else {
-            val deleteGeneration = state.deleteGeneration + 1
-            SettingsSecondaryReduction(
-                state = state.copy(
-                    providers = state.providers.filterNot { it.id == intent.providerId },
-                    lastDeletedProvider = deleted,
-                    lastDeletedProviderIndex = state.providers.indexOfFirst { it.id == intent.providerId },
-                    deleteGeneration = deleteGeneration,
-                    toast = SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST,
-                    saving = state.pendingCredentialValidation != null,
-                ),
-                effect = SettingsSecondaryEffect.DeleteProvider(state.copy(
-                    providers = state.providers.filterNot { it.id == intent.providerId },
-                ).persisted()),
+            val next = state.copy(
+                providers = state.providers.filterNot { it.id == intent.providerId },
+                lastDeletedProvider = state.providers[index],
+                lastDeletedProviderIndex = index,
+                deleteGeneration = state.deleteGeneration + 1,
+                toast = SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST,
             )
-        }
+            SettingsSecondaryReduction(next, SettingsSecondaryEffect.DeleteProvider(next.persisted()))
         }
     }
     SettingsSecondaryIntent.UndoDeleteProvider -> state.lastDeletedProvider?.let { deleted ->
@@ -1122,18 +1187,22 @@ private fun reduceAdmittedIntent(
     } ?: SettingsSecondaryReduction(state)
     is SettingsSecondaryIntent.OpenProviderConfiguration -> {
         val provider = state.providers.firstOrNull { it.id == intent.providerId }
-        val draft = ProviderDraft(
-            existingProviderId = provider?.id,
-            name = provider?.name.orEmpty(),
-            kind = provider?.kind ?: ProviderKind.ASR,
-        )
-        SettingsSecondaryReduction(
-            state.copy(
-                overlay = SettingsSecondaryOverlay.ProviderConfiguration(draft),
-                pendingCredentialValidation = null,
-                saving = false,
-            ),
-        )
+        if (intent.providerId != null && provider == null) {
+            SettingsSecondaryReduction(state)
+        } else {
+            val draft = ProviderDraft(
+                existingProviderId = provider?.id,
+                name = provider?.name.orEmpty(),
+                kind = provider?.kind ?: if (state.pipeline == PipelineMode.MULTIMODAL) ProviderKind.OMNI else ProviderKind.ASR,
+            )
+            SettingsSecondaryReduction(
+                state.copy(
+                    overlay = SettingsSecondaryOverlay.ProviderConfiguration(draft),
+                    pendingCredentialValidation = null,
+                    saving = false,
+                ),
+            )
+        }
     }
     SettingsSecondaryIntent.OpenProviderPicker -> {
         val draft = (state.overlay as? SettingsSecondaryOverlay.ProviderConfiguration)?.draft

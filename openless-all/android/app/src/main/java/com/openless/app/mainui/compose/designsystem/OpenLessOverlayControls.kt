@@ -125,6 +125,7 @@ internal fun OpenLessTopNotice(
     message: String,
     modifier: Modifier = Modifier,
     onUndo: (() -> Unit)? = null,
+    undoLabel: String = "Undo",
     onExpired: () -> Unit,
 ) {
     val t = OpenLessTheme.tokens
@@ -167,7 +168,7 @@ internal fun OpenLessTopNotice(
                 .semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                 BasicText(message, Modifier.weight(1f, fill = false),
                     style = t.typography.footnote.copy(color = t.colors.surface))
-                OpenLessSemanticButton(label = "Undo", onClick = onUndo)
+                OpenLessSemanticButton(label = undoLabel, onClick = onUndo)
             }
         }
     }

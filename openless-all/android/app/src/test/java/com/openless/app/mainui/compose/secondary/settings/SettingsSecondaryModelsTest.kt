@@ -507,9 +507,58 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun providerIdentityStaysTypedWhileListingFiltersByPipelineAndSearch() {
+        val asr = ProviderUi("asr:one", "Speech", ProviderKind.ASR)
+        val omni = ProviderUi("omni:one", "Audio", ProviderKind.OMNI)
+        val text = ProviderUi("llm:one", "Text", ProviderKind.LLM)
+        val group = SettingsSecondarySectionGroup.DEVELOPER
+        val traditional = SettingsSecondaryUiState(providers = listOf(asr, omni, text))
+        val multimodal = reduceSettingsSecondary(
+            traditional,
+            SettingsSecondaryIntent.SelectPipeline(PipelineMode.MULTIMODAL),
+        ).state
+
+        assertEquals(ProviderKind.ASR, asr.providerGroup(PipelineMode.MULTIMODAL))
+        assertNull(asr.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(ProviderKind.OMNI, omni.displaySection(PipelineMode.MULTIMODAL))
+        assertEquals(listOf(asr, text), traditional.providerListing(group, "developer").rows)
+        assertEquals(listOf(omni, text), multimodal.providerListing(group, "").rows)
+        assertEquals(ProviderHint.NO_MATCH, multimodal.providerListing(group, "speech").hint)
+        assertEquals(ProviderHint.NO_TRADITIONAL, SettingsSecondaryUiState().providerListing(group, "").hint)
+    }
+
+    @Test
+    fun providerRowsRetainOutgoingSlotsAndProtectLastEnabledCapability() {
+        val first = ProviderUi("asr:first", "First", ProviderKind.ASR)
+        val middle = ProviderUi("asr:middle", "Middle", ProviderKind.ASR, enabled = false, configured = true)
+        val last = ProviderUi("llm:last", "Last", ProviderKind.LLM)
+        val initial = listOf(first, middle, last)
+        val deleted = reduceSettingsSecondary(
+            SettingsSecondaryUiState(providers = initial),
+            SettingsSecondaryIntent.DeleteProvider(middle.id),
+        )
+        assertEquals(initial, providerTransitionRows(initial, deleted.state.providers, false))
+        assertTrue(deleted.effect is SettingsSecondaryEffect.DeleteProvider)
+        assertEquals(setOf(first.id, last.id), initial.protectedProviderIds())
+        assertEquals(
+            SettingsSecondaryReduction(SettingsSecondaryUiState(providers = initial)),
+            reduceSettingsSecondary(SettingsSecondaryUiState(providers = initial), SettingsSecondaryIntent.DeleteProvider(first.id)),
+        )
+        assertEquals(initial, providerTransitionRows(deleted.state.providers, initial, false))
+    }
+
+    @Test
+    fun missingProviderEditAndRepeatedPipelineSelectionAreNoOps() {
+        val state = SettingsSecondaryUiState()
+        assertEquals(state, reduceSettingsSecondary(state, SettingsSecondaryIntent.OpenProviderConfiguration("missing")).state)
+        assertEquals(state, reduceSettingsSecondary(state, SettingsSecondaryIntent.SelectPipeline(state.pipeline)).state)
+        assertNull(reduceSettingsSecondary(state, SettingsSecondaryIntent.SelectPipeline(state.pipeline)).effect)
+    }
+
+    @Test
     fun changingEngineOnlyExpiresItsOwnModelNotification() {
         val switch = SettingsSecondaryIntent.SelectVoiceEngine(VoiceEngine.WHISPER)
-        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR, enabled = false)
         val initial = SettingsSecondaryUiState(providers = listOf(provider))
         val issued = reduceSettingsSecondary(initial, SettingsSecondaryIntent.CheckVoiceModel)
         val request = (issued.effect as SettingsSecondaryEffect.CheckVoiceModel).request
@@ -650,7 +699,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun snapshotsAndNamedCopiesOwnTheirProviderLists() {
-        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR, enabled = false)
         val input = mutableListOf(provider)
         val ui = SettingsSecondaryUiState(providers = input)
         val persisted = SettingsSecondaryPersistedState(
@@ -679,7 +728,7 @@ class SettingsSecondaryModelsTest {
         assertThrows(IllegalArgumentException::class.java) { ui.copy(providers = input) }
         assertThrows(IllegalArgumentException::class.java) { persisted.copy(providers = input) }
         val toggled = reduceSettingsSecondary(ui, SettingsSecondaryIntent.ToggleProvider(provider.id))
-        assertEquals(listOf(provider.copy(enabled = false)), toggled.state.providers)
+        assertEquals(listOf(provider.copy(enabled = true)), toggled.state.providers)
         assertEquals(listOf(provider), ui.providers)
         assertTrue(toggled.effect is SettingsSecondaryEffect.AutoSave)
     }
@@ -1146,7 +1195,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun failedModelCheckAutosavesItsResultAndNewerRemovalUndoSurvivesCompletion() {
-        val provider = ProviderUi("asr:old", "Old", ProviderKind.ASR)
+        val provider = ProviderUi("asr:old", "Old", ProviderKind.ASR, enabled = false)
         val checking = reduceSettingsSecondary(
             SettingsSecondaryUiState(providers = listOf(provider)),
             SettingsSecondaryIntent.CheckVoiceModel,
@@ -1178,7 +1227,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun successfulModelCheckPreservesNewerRemovalUndoState() {
-        val provider = ProviderUi("asr:old", "Old", ProviderKind.ASR)
+        val provider = ProviderUi("asr:old", "Old", ProviderKind.ASR, enabled = false)
         val checking = reduceSettingsSecondary(
             SettingsSecondaryUiState(providers = listOf(provider)),
             SettingsSecondaryIntent.CheckVoiceModel,
@@ -1497,7 +1546,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun providerDeleteAndUndoUseTypedEffectsWithoutInventingUnknownIds() {
-        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR, enabled = false)
         val initial = SettingsSecondaryUiState(providers = listOf(provider))
         val unknown = reduceSettingsSecondary(initial, SettingsSecondaryIntent.DeleteProvider("missing"))
         assertEquals(initial, unknown.state)
@@ -1599,7 +1648,7 @@ class SettingsSecondaryModelsTest {
         val effect = changed.effect as SettingsSecondaryEffect.AutoSave
         assertEquals(changed.state.persisted(), effect.snapshot)
 
-        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR)
+        val provider = ProviderUi("asr:one", "One", ProviderKind.ASR, enabled = false)
         val deleted = reduceSettingsSecondary(
             SettingsSecondaryUiState(providers = listOf(provider)),
             SettingsSecondaryIntent.DeleteProvider(provider.id),
@@ -1685,7 +1734,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun acceptedCredentialIsNotDiscardedByAnUnrelatedRemovalUndoToast() {
-        val deletedProvider = ProviderUi("asr:old", "Old", ProviderKind.ASR)
+        val deletedProvider = ProviderUi("asr:old", "Old", ProviderKind.ASR, enabled = false)
         val deleted = reduceSettingsSecondary(
             SettingsSecondaryUiState(providers = listOf(deletedProvider)),
             SettingsSecondaryIntent.DeleteProvider(deletedProvider.id),
@@ -1867,7 +1916,7 @@ class SettingsSecondaryModelsTest {
 
     @Test
     fun providerDeletionIsFencedWhileProviderPickerPortalIsOpen() {
-        val provider = ProviderUi("asr:cloud", "Cloud", ProviderKind.ASR, configured = true)
+        val provider = ProviderUi("asr:cloud", "Cloud", ProviderKind.ASR, enabled = false, configured = true)
         val opened = reduceSettingsSecondary(
             SettingsSecondaryUiState(providers = listOf(provider)),
             SettingsSecondaryIntent.OpenProviderConfiguration(provider.id),

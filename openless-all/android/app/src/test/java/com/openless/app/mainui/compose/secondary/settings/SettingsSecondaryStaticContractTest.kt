@@ -71,12 +71,13 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(screen.contains("query = boundedQuery"))
         assertFalse(screen.contains("val normalizedQuery = query.trim()"))
         assertTrue(screen.contains("settingsSecondarySectionMatches("))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
+        assertTrue(screen.contains("state.providerListing(group, normalizedQuery)"))
+        assertTrue(models.contains("val matches = if (searchActive) {"))
         assertTrue(models.contains("internal fun settingsSecondaryProviderMatches("))
-        assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+        assertTrue(models.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
         assertFalse(screen.contains("settingsSecondaryNormalizedQuery(it.name).contains(normalizedQuery)"))
         assertFalse(screen.contains("normalizedQuery.isBlank() || developerMatches"))
-        assertTrue(screen.contains("if (developerMatches || visibleProviders.isNotEmpty())"))
+        assertTrue(screen.contains("if (developerMatches || listing.matchesName)"))
         assertFalse(screen.contains("any { it in normalizedQuery }"))
         assertTrue(screen.contains("tokens.spacing.card"))
         assertFalse(screen.contains("tokens.spacing.control"))
@@ -140,9 +141,12 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(settingsSecondarySectionMatches(sectionQuery, keywords))
         assertFalse(settingsSecondaryProviderMatches("Cloud", sectionQuery))
         assertTrue(settingsSecondaryProviderMatches("Check Model Cloud", sectionQuery))
-        assertTrue(screen.contains("val visibleProviders = if (normalizedQuery.isBlank())"))
-        assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
-        assertTrue(screen.contains("if (developerMatches || visibleProviders.isNotEmpty())"))
+        val cloud = ProviderUi("cloud", "Cloud", ProviderKind.ASR)
+        val match = cloud.copy(id = "match", name = "Check Model Cloud")
+        val listing = SettingsSecondaryUiState(providers = listOf(cloud, match))
+            .providerListing(SettingsSecondarySectionGroup.VOICE, sectionQuery)
+        assertEquals(listOf(match), listing.rows)
+        assertTrue(screen.contains("if (developerMatches || listing.matchesName)"))
     }
 
     @Test
@@ -164,10 +168,11 @@ class SettingsSecondaryStaticContractTest {
     fun allBackgroundControlsRespectThePortalBoundary() {
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
         val page = screen.substringBefore("state.toast?.let")
-        assertTrue(page.contains("if (state.isOverlayOpen) invisibleToUser()"))
-        assertTrue(page.contains(".onPreviewKeyEvent { state.isOverlayOpen && !captureOpen }"))
-        assertTrue(page.contains(".verticalScroll(rememberScrollState(), enabled = !state.isOverlayOpen)"))
-        assertTrue(page.substringAfter("OpenLessSearchField(").contains("enabled = !state.isOverlayOpen"))
+        assertTrue(page.contains("val covered = state.isOverlayOpen || deletionTarget != null"))
+        assertTrue(page.contains("if (covered) Modifier.clearAndSetSemantics { invisibleToUser() }"))
+        assertTrue(page.contains(".onPreviewKeyEvent { covered }"))
+        assertTrue(page.contains(".verticalScroll(rememberScrollState(), enabled = !covered)"))
+        assertTrue(page.substringAfter("OpenLessSearchField(").contains("enabled = !covered"))
         val sections = screen.substringAfter("private fun VoiceSettingsSection(")
             .substringBefore("private fun SettingsSecondarySection(")
         val buttons = sections.split("OpenLessSemanticButton(").drop(1)
@@ -176,8 +181,8 @@ class SettingsSecondaryStaticContractTest {
             val component = button.substringBefore("onClick =").substringAfter("OpenLessComponentState(", "").trimStart()
             assertTrue(component.startsWith("enabled = !state.isOverlayOpen,") || component.startsWith("enabled = enabled,"))
         }
-        assertTrue(sections.contains("ProviderRow(provider, !state.isOverlayOpen, onIntent)"))
-        assertTrue(sections.contains("val enabled = !state.isOverlayOpen"))
+        assertTrue(page.substringAfter("DeveloperSettingsSection(").contains("enabled = !covered"))
+        assertTrue(sections.contains("ProviderRow(provider, enabled && present,"))
         listOf(
             "VoicePositionRow(",
             "KeyboardHeightRow(",
@@ -317,13 +322,18 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(message.contains("maxLines = 2"))
         assertTrue(message.contains("overflow = TextOverflow.Ellipsis"))
         val actions = toast.substringAfter("Row(", "")
-        assertTrue(actions.contains("Modifier.weight(1f).testTag(SettingsSecondarySemantics.UNDO_DELETE)"))
+        val removal = screen.substringAfter("if (state.toast == SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST", "")
+            .substringBefore("else state.toast?.let")
+        assertTrue(removal.contains("OpenLessTopNotice("))
+        assertTrue(removal.contains("event = remember(state.deleteGeneration) { Any() }"))
+        assertTrue(removal.contains("onUndo = { if (!covered) onIntent(SettingsSecondaryIntent.UndoDeleteProvider) }"))
+        assertTrue(removal.contains("undoLabel = if (chinese) \"撤销\" else \"Undo\""))
+        assertTrue(removal.contains("onExpired = { onIntent(SettingsSecondaryIntent.DismissToast) }"))
         assertTrue(actions.contains("Modifier.weight(1f).testTag(SettingsSecondarySemantics.DISMISS_TOAST)"))
-        assertTrue(actions.contains("onClick = onUndo"))
         assertTrue(actions.contains("onClick = onDismiss"))
         assertFalse(actions.contains("BasicText("))
         assertTrue(toast.contains("contentDescription = if (chinese) \"已保存通知\" else \"Saved notification\""))
-        assertTrue(actions.contains("if (chinese) \"撤销\" else \"Undo\""))
+        assertFalse(actions.contains("onClick = onUndo"))
         assertTrue(actions.contains("if (chinese) \"关闭\" else \"Dismiss\""))
         assertTrue(screen.contains("private fun settingsSecondaryToastMessage(message: String, chinese: Boolean): String"))
     }
@@ -338,7 +348,10 @@ class SettingsSecondaryStaticContractTest {
         assertTrue(guard.contains("pending.credential.isEchoedIn(draft.name)"))
         assertTrue(guard.contains("return rejectProviderIdentity("))
         val screen = locateSettingsRoot().resolve("SettingsSecondaryScreen.kt").readText()
-        assertTrue(screen.substringAfter("state.providers.forEach { provider ->", "").contains("ProviderRow(provider,"))
+        val loop = screen.substringAfter("private fun ProviderGroup(", "").substringBefore("private fun ProviderRow(")
+            .substringAfter("retainedRows.forEach { provider ->", "").substringAfter("key(provider.id) {", "")
+        assertTrue(loop.contains("val present = provider.id in liveIds"))
+        assertTrue(loop.contains("ProviderRow(provider, enabled && present, provider.id in protectedIds, onIntent, onRequestDelete, chinese)"))
         assertTrue(screen.contains("testTag(SettingsSecondarySemantics.provider(provider.id))"))
         assertFalse(beforeRow.contains("SettingsSecondaryEffect.AutoSave("))
     }
@@ -428,7 +441,7 @@ class SettingsSecondaryStaticContractTest {
             assertTrue(settingsSecondaryProviderMatches("Cloud $label", label))
         }
         assertFalse(settingsSecondarySectionMatches("cloud", labels))
-        assertTrue(screen.contains("settingsSecondaryProviderMatches(it.name, normalizedQuery)"))
+        assertTrue(screen.contains("state.providerListing(group, normalizedQuery)"))
 
         // The stable entry locators seed the section match: Typing and Installation locators
         // appear in the keyboard-section keyword list, while Voice and Developer keep their

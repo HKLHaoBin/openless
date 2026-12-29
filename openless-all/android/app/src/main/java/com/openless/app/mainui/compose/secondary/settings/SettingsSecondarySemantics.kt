@@ -22,6 +22,9 @@ object SettingsSecondarySemantics {
     const val KEYBOARD_RESET = "$KEYBOARD_SECTION.reset"
     const val PIPELINE = "$DEVELOPER_SECTION.pipeline"
     const val PROVIDERS = "$DEVELOPER_SECTION.providers"
+    const val PROVIDER_ADD = "$DEVELOPER_SECTION.add"
+    const val PROVIDER_HINT = "$DEVELOPER_SECTION.provider_hint"
+    const val DIRECT_AUDIO = "$DEVELOPER_SECTION.direct_audio"
     const val PROVIDER_PICKER = "$DEVELOPER_SECTION.provider_picker"
     const val CANCEL_PROVIDER_PICKER = "$PROVIDER_PICKER.cancel"
     const val PROVIDER_CONFIG = "$DEVELOPER_SECTION.provider_config"
@@ -37,6 +40,9 @@ object SettingsSecondarySemantics {
     fun provider(id: String): String = "$PROVIDERS.$id"
     fun providerToggle(id: String): String = "${provider(id)}.toggle"
     fun providerDelete(id: String): String = "${provider(id)}.delete"
+    fun providerGroup(kind: String): String = "$PROVIDERS.group.$kind"
+    fun pipelineMode(mode: String): String = "$PIPELINE.mode.$mode"
+    const val POLISH = "$DEVELOPER_SECTION.polish"
 }
 
 @Immutable
