@@ -215,6 +215,9 @@ const SUPPORTED: &[&str] = &[
     "get_host_port_status",
     "get_settings",
     "get_settings_snapshot",
+    "get_audio_enhancement_snapshot",
+    "update_audio_enhancement",
+    "reset_audio_enhancement",
     "get_history",
     "get_history_page",
     "list_history",
@@ -252,7 +255,7 @@ fn port_status() -> Value {
 }
 fn native_capabilities() -> Value {
     let mut status = host_metadata();
-    let capabilities = json!({"contractVersion":openless_core::BACKEND_CONTRACT_VERSION,"platform":capabilities(),"supportedCommands":SUPPORTED,"writableSettingFields":["/themeMode","/historyRetentionDays","/recordAudioForDebug"],"portStatus":port_status()});
+    let capabilities = json!({"contractVersion":openless_core::BACKEND_CONTRACT_VERSION,"platform":capabilities(),"supportedCommands":SUPPORTED,"writableSettingFields":["/themeMode","/historyRetentionDays","/recordAudioForDebug"],"audioEnhancement":{"schemaVersion":1,"effectiveFrom":"nextCapture","hardwareEffects":"captureSessionReadback"},"portStatus":port_status()});
     status.as_object_mut().expect("metadata object").extend(
         capabilities
             .as_object()
@@ -260,6 +263,179 @@ fn native_capabilities() -> Value {
             .clone(),
     );
     status
+}
+const AUDIO_ENHANCEMENT_SCHEMA_VERSION: u64 = 1;
+
+fn audio_hardware_effect(requested: bool) -> Value {
+    json!({
+        "requested": requested,
+        // A preference write does not prove a device effect was created. The
+        // capture owner checks availability and reads getEnabled() back only
+        // while opening the actual AudioRecord session.
+        "state": if requested { "notProven" } else { "disabled" },
+        "effectiveFrom": "nextCapture",
+        "evidence": "AudioRecord capture-session readback required",
+    })
+}
+
+fn audio_enhancement_config(preferences: &openless_core::UserPreferences) -> Value {
+    json!({
+        "enabled": preferences.audio_enhancement_enabled,
+        "echoCancellationEnabled": preferences.echo_cancellation_enabled,
+        "dsp": serde_json::to_value(preferences.audio_dsp.normalized())
+            .expect("AudioDspConfig must serialize"),
+    })
+}
+
+fn audio_enhancement_snapshot(preferences: &openless_core::UserPreferences, revision: u64) -> Value {
+    let dsp = preferences.audio_dsp.normalized();
+    json!({
+        "schemaVersion": AUDIO_ENHANCEMENT_SCHEMA_VERSION,
+        "revision": revision,
+        "current": audio_enhancement_config(preferences),
+        "defaults": {
+            "enabled": false,
+            "echoCancellationEnabled": false,
+            "dsp": serde_json::to_value(openless_core::AudioDspConfig::default())
+                .expect("AudioDspConfig defaults must serialize"),
+        },
+        "effectiveFrom": "nextCapture",
+        "softwareDsp": {
+            "state": "available",
+            "evidence": "Core AudioProcessor owns the software enhancement chain",
+        },
+        "hardwareEffects": {
+            "aec": audio_hardware_effect(dsp.android_aec_enabled),
+            "noiseSuppression": audio_hardware_effect(dsp.android_noise_suppression_enabled),
+            "agc": audio_hardware_effect(dsp.android_agc_enabled),
+        },
+    })
+}
+
+fn typed_audio_mutation(status: &str, reason: Option<String>) -> Value {
+    let mut value = json!({"status": status});
+    if let Some(reason) = reason {
+        value["reason"] = Value::String(reason);
+    }
+    value
+}
+
+fn parse_audio_dsp(value: &Value) -> Result<openless_core::AudioDspConfig, String> {
+    let object = value.as_object().ok_or("dsp must be an object")?;
+    let defaults = serde_json::to_value(openless_core::AudioDspConfig::default())
+        .map_err(|_| "dsp defaults cannot be serialized")?;
+    let expected = defaults
+        .as_object()
+        .ok_or("dsp defaults must be an object")?;
+    let mut actual_keys = object.keys().collect::<Vec<_>>();
+    let mut expected_keys = expected.keys().collect::<Vec<_>>();
+    actual_keys.sort();
+    expected_keys.sort();
+    if actual_keys != expected_keys {
+        return Err("dsp must contain the complete typed configuration".into());
+    }
+    serde_json::from_value(value.clone())
+        .map(|config: openless_core::AudioDspConfig| config.normalized())
+        .map_err(|_| "dsp contains an invalid typed field".into())
+}
+
+fn mutate_audio_enhancement(host: &Host, args: Value, reset: bool) -> Result<Value, String> {
+    if args.as_object().is_some_and(|object| {
+        object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "expectedRevision" | "edits" | "cancelled"))
+    }) {
+        return Ok(typed_audio_mutation("rejected", Some("unknown enhancement command argument".into())));
+    }
+    if let Some(cancelled) = args.get("cancelled") {
+        match cancelled.as_bool() {
+            Some(true) => return Ok(typed_audio_mutation("cancelled", Some("cancelled before commit".into()))),
+            Some(false) => {}
+            None => return Ok(typed_audio_mutation("rejected", Some("cancelled must be boolean".into()))),
+        }
+    }
+    let expected_revision = match args.get("expectedRevision").and_then(Value::as_u64) {
+        Some(revision) => revision,
+        None => return Ok(typed_audio_mutation("rejected", Some("expectedRevision is required".into()))),
+    };
+    if !reset && !args.get("edits").is_some_and(Value::is_object) {
+        return Ok(typed_audio_mutation("rejected", Some("edits must be an object".into())));
+    }
+    if reset && args.get("edits").is_some() {
+        return Ok(typed_audio_mutation("rejected", Some("reset does not accept edits".into())));
+    }
+    let _preferences = host
+        .preferences_command_gate
+        .lock()
+        .map_err(|_| "preferences command lock poisoned")?;
+    let current = host.backend.get_preferences();
+    let mut next = current.clone();
+    if reset {
+        next.audio_enhancement_enabled = false;
+        next.echo_cancellation_enabled = false;
+        next.audio_dsp = openless_core::AudioDspConfig::default();
+    } else {
+        let edits = args["edits"].as_object().expect("checked above");
+        if edits.is_empty() || edits.keys().any(|key| {
+            !matches!(key.as_str(), "enabled" | "echoCancellationEnabled" | "dsp")
+        }) {
+            return Ok(typed_audio_mutation(
+                "rejected",
+                Some("unknown or empty enhancement edit set".into()),
+            ));
+        }
+        if let Some(enabled) = edits.get("enabled") {
+            next.audio_enhancement_enabled = match enabled.as_bool() {
+                Some(value) => value,
+                None => {
+                    return Ok(typed_audio_mutation(
+                        "rejected",
+                        Some("enabled must be boolean".into()),
+                    ))
+                }
+            };
+        }
+        if let Some(enabled) = edits.get("echoCancellationEnabled") {
+            next.echo_cancellation_enabled = match enabled.as_bool() {
+                Some(value) => value,
+                None => {
+                    return Ok(typed_audio_mutation(
+                        "rejected",
+                        Some("echoCancellationEnabled must be boolean".into()),
+                    ))
+                }
+            };
+        }
+        if let Some(dsp) = edits.get("dsp") {
+            next.audio_dsp = match parse_audio_dsp(dsp) {
+                Ok(config) => config,
+                Err(reason) => return Ok(typed_audio_mutation("rejected", Some(reason))),
+            };
+        }
+    }
+    let _entered = host.runtime.enter();
+    let result = host.backend.update_settings(
+        next,
+        openless_core::SettingsUpdateOptions::STRICT.at_revision(expected_revision),
+        &openless_core::settings::NoopSettingsRuntime,
+    );
+    match result {
+        Ok(_) => {
+            let preferences = host.backend.get_preferences();
+            let revision = host.backend.snapshot().preferences_revision;
+            Ok(json!({
+                "status": "applied",
+                "snapshot": audio_enhancement_snapshot(&preferences, revision),
+            }))
+        }
+        Err(error) if openless_core::preference_patch::revision_conflict(&error) => Ok(
+            json!({"status":"conflict","reason":"preferences revision changed","revision":host.backend.snapshot().preferences_revision}),
+        ),
+        Err(error) if error.code == openless_core::BackendErrorCode::Unsupported => Ok(
+            typed_audio_mutation("unsupported", Some(error.to_string())),
+        ),
+        Err(error) => Ok(typed_audio_mutation("failed", Some(error.to_string()))),
+    }
 }
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args[key]
@@ -366,6 +542,15 @@ fn dispatch(host: &Host, command: &str, args: Value) -> Result<Value, String> {
                 .map_err(|_| "preferences command gate poisoned")?;
             json!({"preferences":b.get_preferences(),"revision":b.snapshot().preferences_revision})
         }
+        "get_audio_enhancement_snapshot" => {
+            let _preferences = host
+                .preferences_command_gate
+                .lock()
+                .map_err(|_| "preferences command gate poisoned")?;
+            audio_enhancement_snapshot(&b.get_preferences(), b.snapshot().preferences_revision)
+        }
+        "update_audio_enhancement" => mutate_audio_enhancement(host, args, false)?,
+        "reset_audio_enhancement" => mutate_audio_enhancement(host, args, true)?,
         "get_history" | "list_history" => json!(b.list_history().map_err(|e| e.to_string())?),
         "get_history_page" => {
             let offset = args["offset"].as_u64().ok_or("offset must be an unsigned integer")? as usize;
@@ -1238,5 +1423,85 @@ mod tests {
             .to_string_lossy()
             .starts_with("android-host-test-"));
         std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn enhancement_contract_applies_reads_back_and_resets_authoritative_state() {
+        let host = preferences_fixture("enhancement-contract");
+        let initial = dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap();
+        let revision = initial["revision"].as_u64().unwrap();
+        assert_eq!(initial["current"]["enabled"], false);
+        assert_eq!(initial["softwareDsp"]["state"], "available");
+        assert_eq!(initial["hardwareEffects"]["aec"]["state"], "disabled");
+
+        let applied = dispatch(
+            &host,
+            "update_audio_enhancement",
+            json!({"expectedRevision":revision,"edits":{"enabled":true}}),
+        )
+        .unwrap();
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(applied["snapshot"]["current"]["enabled"], true);
+        let readback = dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap();
+        assert_eq!(readback, applied["snapshot"]);
+
+        let reset_revision = readback["revision"].as_u64().unwrap();
+        let reset = dispatch(
+            &host,
+            "reset_audio_enhancement",
+            json!({"expectedRevision":reset_revision}),
+        )
+        .unwrap();
+        assert_eq!(reset["status"], "applied");
+        assert_eq!(reset["snapshot"]["current"], reset["snapshot"]["defaults"]);
+        close_preferences_fixture(host);
+    }
+    #[test]
+    fn enhancement_contract_rejects_partial_dsp_and_stale_writes_without_success() {
+        let host = preferences_fixture("enhancement-reject");
+        let initial = dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap();
+        let revision = initial["revision"].as_u64().unwrap();
+        let rejected = dispatch(
+            &host,
+            "update_audio_enhancement",
+            json!({"expectedRevision":revision,"edits":{"dsp":{}}}),
+        )
+        .unwrap();
+        assert_eq!(rejected["status"], "rejected");
+        let cancelled = dispatch(
+            &host,
+            "update_audio_enhancement",
+            json!({"cancelled":true}),
+        )
+        .unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(
+            dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap()["revision"],
+            revision
+        );
+        let conflict = dispatch(
+            &host,
+            "update_audio_enhancement",
+            json!({"expectedRevision":revision+1,"edits":{"enabled":true}}),
+        )
+        .unwrap();
+        assert_eq!(conflict["status"], "conflict");
+        close_preferences_fixture(host);
+    }
+    #[test]
+    fn enhancement_contract_never_labels_unproven_hardware_as_applied() {
+        let host = preferences_fixture("enhancement-hardware");
+        let initial = dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap();
+        let revision = initial["revision"].as_u64().unwrap();
+        let mut dsp = initial["current"]["dsp"].clone();
+        dsp["androidNoiseSuppressionEnabled"] = json!(true);
+        let applied = dispatch(
+            &host,
+            "update_audio_enhancement",
+            json!({"expectedRevision":revision,"edits":{"dsp":dsp}}),
+        )
+        .unwrap();
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(applied["snapshot"]["hardwareEffects"]["noiseSuppression"]["state"], "notProven");
+        close_preferences_fixture(host);
     }
 }
