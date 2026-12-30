@@ -212,8 +212,12 @@ fun SettingsSecondaryScreen(
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
             ) {
                 // A restored capture menu still needs its anchor even if the search was reset.
-                if (voiceMatches || captureOpen) VoiceSettingsSection(state, onIntent, chinese)
-                if (keyboardMatches) KeyboardSettingsSection(state, onIntent)
+                if (voiceMatches || captureOpen) {
+                    VoiceSettingsSection(state, onIntent, chinese, enabled = !covered)
+                }
+                if (keyboardMatches) {
+                    KeyboardSettingsSection(state, onIntent, enabled = !covered)
+                }
                 if (developerMatches || listing.matchesName) {
                     DeveloperSettingsSection(
                         pipeline = state.pipeline,
@@ -291,9 +295,9 @@ private fun VoiceSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
+    enabled: Boolean,
 ) {
     val tokens = OpenLessTheme.tokens
-    val enabled = !state.isOverlayOpen
     Column(
         Modifier.fillMaxWidth().testTag(SettingsSecondarySemantics.VOICE_SECTION),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.section),
@@ -381,8 +385,8 @@ private fun VoiceSettingsSection(
 private fun KeyboardSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    enabled: Boolean,
 ) {
-    val enabled = !state.isOverlayOpen
     val copy = SettingsSecondaryCopy(settingsSecondaryChinese())
     SettingsSecondarySection(copy.keyboardTitle, SettingsSecondarySemantics.KEYBOARD_SECTION) {
         DictusKeyboardPreview(state.keyboard, Modifier.testTag(SettingsSecondarySemantics.DICTUS_PREVIEW))
