@@ -9,7 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeEnhancementContractTest {
+    private val processingStages = listOf("acousticEchoCancellation", "noiseReduction", "dereverb", "equalizer", "amplifier", "agc", "vad")
+
     private fun dspJson(
+        equalizerBands: JSONArray = JSONArray(List(10) { 0 }),
         androidAec: Boolean = false,
         androidNoiseSuppression: Boolean = false,
         androidAgc: Boolean = false,
@@ -27,17 +30,17 @@ class NativeEnhancementContractTest {
         .put("dereverbLevel", 0)
         .put("equalizerEnabled", false)
         .put("equalizerPreampDb", 0)
-        .put("equalizerBandsDb", JSONArray(List(10) { 0 }))
-        .put("processingOrder", JSONArray(listOf("acousticEchoCancellation", "noiseReduction", "dereverb", "equalizer", "amplifier", "agc", "vad")))
+        .put("equalizerBandsDb", equalizerBands)
+        .put("processingOrder", JSONArray(processingStages))
         .put("androidAecEnabled", androidAec)
         .put("androidNoiseSuppressionEnabled", androidNoiseSuppression)
         .put("androidAgcEnabled", androidAgc)
 
-    private fun snapshotJson(): JSONObject {
+    private fun snapshotJson(equalizerBands: JSONArray = JSONArray(List(10) { 0 })): JSONObject {
         val config = JSONObject()
             .put("enabled", false)
             .put("echoCancellationEnabled", false)
-            .put("dsp", dspJson())
+            .put("dsp", dspJson(equalizerBands = equalizerBands))
         return JSONObject()
             .put("schemaVersion", 1)
             .put("revision", 12)
@@ -53,6 +56,14 @@ class NativeEnhancementContractTest {
                 .put("agc", JSONObject().put("requested", false).put("state", "disabled")
                     .put("effectiveFrom", "nextCapture").put("evidence", "capture")))
     }
+
+    private fun dsp(
+        equalizerBands: List<Int>,
+        processingOrder: List<String>,
+    ) = NativeEnhancementDsp(
+        "off", "rnnoise", 80, 0, true, 35, 50, 50, false, -50, 0, false, 0,
+        equalizerBands, processingOrder, false, false, false,
+    )
 
     @Test fun snapshotDecodesTypedDspDefaultsAndHardwareEvidenceSeparately() {
         val snapshot = NativeScreenData.enhancementSnapshot(snapshotJson())
@@ -76,6 +87,33 @@ class NativeEnhancementContractTest {
     @Test fun emptyPatchCannotPretendToApply() {
         val snapshot = NativeScreenData.enhancementSnapshot(snapshotJson())
         assertTrue(runCatching { NativeScreenData.enhancementPatch(snapshot, NativeEnhancementEdits()) }.isFailure)
+    }
+
+    @Test fun equalizerBandsRejectFractionalStringAndOverflowValues() {
+        for (invalid in listOf<Any>(1.5, "1", Long.MAX_VALUE)) {
+            val bands = JSONArray().put(invalid)
+            repeat(9) { bands.put(0) }
+            assertTrue(runCatching { NativeScreenData.enhancementSnapshot(snapshotJson(bands)) }.isFailure)
+        }
+    }
+
+    @Test fun enhancementDspCopiesAndValidatesCallerCollections() {
+        val bands = MutableList(10) { 0 }
+        val order = processingStages.toMutableList()
+        val value = dsp(bands, order)
+        bands[0] = 15
+        order[0] = "vad"
+        assertEquals(0, value.equalizerBandsDb[0])
+        assertEquals("acousticEchoCancellation", value.processingOrder[0])
+        val serialized = NativeScreenData.enhancementPatch(
+            NativeScreenData.enhancementSnapshot(snapshotJson()),
+            NativeEnhancementEdits(dsp = value),
+        ).getJSONObject("edits").getJSONObject("dsp")
+        assertEquals(0, serialized.getJSONArray("equalizerBandsDb").getInt(0))
+        assertEquals("acousticEchoCancellation", serialized.getJSONArray("processingOrder").getString(0))
+        assertTrue(runCatching { dsp(List(9) { 0 }, processingStages) }.isFailure)
+        assertTrue(runCatching { dsp(List(10) { 16 }, processingStages) }.isFailure)
+        assertTrue(runCatching { dsp(List(10) { 0 }, processingStages.dropLast(1) + "unknown") }.isFailure)
     }
 
     @Test fun mutationRequiresReadbackForAppliedAndKeepsFailureVariantsTyped() {
