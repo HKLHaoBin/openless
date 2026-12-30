@@ -116,6 +116,25 @@ class NativeEnhancementContractTest {
         assertTrue(runCatching { dsp(List(10) { 0 }, processingStages.dropLast(1) + "unknown") }.isFailure)
     }
 
+    @Test fun enhancementSnapshotCopiesHardwareEffectsMapAtConstruction() {
+        val effects = mutableMapOf(
+            "aec" to NativeEnhancementHardwareEffect(
+                false, NativeEnhancementCapabilityState.DISABLED, "nextCapture", "capture",
+            ),
+        )
+        val config = NativeEnhancementConfig(false, false, dsp(List(10) { 0 }, processingStages))
+        val snapshot = NativeEnhancementSnapshot(1, 12, config, config, "nextCapture", NativeEnhancementCapabilityState.AVAILABLE, effects)
+        effects.clear()
+        effects["injected"] = NativeEnhancementHardwareEffect(
+            true, NativeEnhancementCapabilityState.APPLIED, "now", "caller",
+        )
+        assertEquals(1, snapshot.hardwareEffects.size)
+        assertEquals(NativeEnhancementCapabilityState.DISABLED, snapshot.hardwareEffects["aec"]!!.state)
+        assertTrue(runCatching {
+            (snapshot.hardwareEffects as MutableMap<String, NativeEnhancementHardwareEffect>)["mutated"] = effects["injected"]!!
+        }.isFailure)
+    }
+
     @Test fun mutationRequiresReadbackForAppliedAndKeepsFailureVariantsTyped() {
         val applied = NativeScreenData.enhancementMutation(JSONObject()
             .put("status", "applied").put("snapshot", snapshotJson()))

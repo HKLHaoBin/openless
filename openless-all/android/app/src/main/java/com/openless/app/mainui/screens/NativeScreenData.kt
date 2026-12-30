@@ -91,15 +91,33 @@ data class NativeEnhancementHardwareEffect(
     val effectiveFrom:String,
     val evidence:String,
 )
-data class NativeEnhancementSnapshot(
+class NativeEnhancementSnapshot(
     val schemaVersion:Int,
     val revision:Long,
     val current:NativeEnhancementConfig,
     val defaults:NativeEnhancementConfig,
     val effectiveFrom:String,
     val softwareDsp:NativeEnhancementCapabilityState,
-    val hardwareEffects:Map<String,NativeEnhancementHardwareEffect>,
-)
+    hardwareEffects:Map<String,NativeEnhancementHardwareEffect>,
+) {
+    val hardwareEffects:Map<String,NativeEnhancementHardwareEffect> =
+        Collections.unmodifiableMap(hardwareEffects.toMap())
+
+    override fun equals(other:Any?):Boolean {
+        if (this===other) return true
+        if (other !is NativeEnhancementSnapshot) return false
+        return schemaVersion==other.schemaVersion && revision==other.revision && current==other.current &&
+            defaults==other.defaults && effectiveFrom==other.effectiveFrom && softwareDsp==other.softwareDsp &&
+            hardwareEffects==other.hardwareEffects
+    }
+
+    override fun hashCode():Int {
+        var result=schemaVersion
+        result=31*result+revision.hashCode();result=31*result+current.hashCode();result=31*result+defaults.hashCode()
+        result=31*result+effectiveFrom.hashCode();result=31*result+softwareDsp.hashCode()
+        return 31*result+hardwareEffects.hashCode()
+    }
+}
 data class NativeEnhancementEdits(
     val enabled:Boolean? = null,
     val echoCancellationEnabled:Boolean? = null,

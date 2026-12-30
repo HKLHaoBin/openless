@@ -320,6 +320,115 @@ fn typed_audio_mutation(status: &str, reason: Option<String>) -> Value {
     value
 }
 
+const CURRENT_AUDIO_DSP_STAGES: [&str; 7] = [
+    "acousticEchoCancellation",
+    "noiseReduction",
+    "dereverb",
+    "equalizer",
+    "amplifier",
+    "agc",
+    "vad",
+];
+
+fn validate_audio_dsp_integer(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    minimum: i64,
+    maximum: i64,
+) -> Result<(), String> {
+    let value = object
+        .get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("{key} must be an integer"))?;
+    if !(minimum..=maximum).contains(&value) {
+        return Err(format!("{key} is out of range"));
+    }
+    Ok(())
+}
+
+fn validate_audio_dsp_bool(object: &serde_json::Map<String, Value>, key: &str) -> Result<(), String> {
+    if object.get(key).and_then(Value::as_bool).is_none() {
+        return Err(format!("{key} must be boolean"));
+    }
+    Ok(())
+}
+
+fn validate_audio_dsp_wire(object: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let aec_mode = object
+        .get("aecMode")
+        .and_then(Value::as_str)
+        .ok_or("aecMode must use the current string wire shape")?;
+    if !matches!(aec_mode, "off" | "light" | "model") {
+        return Err("aecMode is invalid".into());
+    }
+    let noise_reduction = object
+        .get("noiseReduction")
+        .and_then(Value::as_str)
+        .ok_or("noiseReduction must be a string")?;
+    if !matches!(noise_reduction, "off" | "rnnoise" | "purevox" | "spectral") {
+        return Err("noiseReduction is invalid".into());
+    }
+    for (key, minimum, maximum) in [
+        ("noiseStrength", 0, 100),
+        ("gainDb", -50, 50),
+        ("agcTarget", 0, 100),
+        ("agcAttack", 1, 100),
+        ("agcDecay", 1, 100),
+        ("vadThresholdDb", -100, 0),
+        ("dereverbLevel", 0, 100),
+        ("equalizerPreampDb", -20, 20),
+    ] {
+        validate_audio_dsp_integer(object, key, minimum, maximum)?;
+    }
+    for key in [
+        "agcEnabled",
+        "vadEnabled",
+        "equalizerEnabled",
+        "androidAecEnabled",
+        "androidNoiseSuppressionEnabled",
+        "androidAgcEnabled",
+    ] {
+        validate_audio_dsp_bool(object, key)?;
+    }
+    let bands = object
+        .get("equalizerBandsDb")
+        .and_then(Value::as_array)
+        .ok_or("equalizerBandsDb must be an array")?;
+    if bands.len() != 10 {
+        return Err("equalizerBandsDb must contain ten bands".into());
+    }
+    for band in bands {
+        let value = band
+            .as_i64()
+            .ok_or("equalizerBandsDb values must be integers")?;
+        if !(-15..=15).contains(&value) {
+            return Err("equalizerBandsDb contains an out-of-range band".into());
+        }
+    }
+    let order = object
+        .get("processingOrder")
+        .and_then(Value::as_array)
+        .ok_or("processingOrder must be an array")?;
+    if order.len() != CURRENT_AUDIO_DSP_STAGES.len() {
+        return Err("processingOrder must contain seven current stages".into());
+    }
+    let mut seen = [false; CURRENT_AUDIO_DSP_STAGES.len()];
+    for stage in order {
+        let stage = stage
+            .as_str()
+            .ok_or("processingOrder values must be strings")?;
+        let index = CURRENT_AUDIO_DSP_STAGES
+            .iter()
+            .position(|expected| *expected == stage)
+            .ok_or("processingOrder contains an invalid stage")?;
+        if seen[index] {
+            return Err("processingOrder must contain unique current stages".into());
+        }
+        seen[index] = true;
+    }
+    Ok(())
+}
+
 fn parse_audio_dsp(value: &Value) -> Result<openless_core::AudioDspConfig, String> {
     let object = value.as_object().ok_or("dsp must be an object")?;
     let defaults = serde_json::to_value(openless_core::AudioDspConfig::default())
@@ -334,8 +443,9 @@ fn parse_audio_dsp(value: &Value) -> Result<openless_core::AudioDspConfig, Strin
     if actual_keys != expected_keys {
         return Err("dsp must contain the complete typed configuration".into());
     }
+    validate_audio_dsp_wire(object)?;
     serde_json::from_value(value.clone())
-        .map(|config: openless_core::AudioDspConfig| config.normalized())
+        .map(|config: openless_core::AudioDspConfig| config)
         .map_err(|_| "dsp contains an invalid typed field".into())
 }
 
@@ -1503,5 +1613,37 @@ mod tests {
         assert_eq!(applied["status"], "applied");
         assert_eq!(applied["snapshot"]["hardwareEffects"]["noiseSuppression"]["state"], "notProven");
         close_preferences_fixture(host);
+    }
+    #[test]
+    fn enhancement_parser_rejects_lossy_values_and_legacy_processing_order() {
+        let valid = serde_json::to_value(openless_core::AudioDspConfig::default()).unwrap();
+        for (key, value) in [
+            ("noiseStrength", json!(101)),
+            ("gainDb", json!(51)),
+            ("equalizerBandsDb", json!(vec![16; 10])),
+            ("equalizerBandsDb", json!(vec![0; 9])),
+            ("noiseStrength", json!("100")),
+            ("gainDb", json!(1.5)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[key] = value;
+            assert!(parse_audio_dsp(&invalid).is_err(), "{key} must be rejected");
+        }
+        for order in [
+            json!(["noiseReduction", "dereverb", "equalizer", "amplifier", "agc", "vad"]),
+            json!([
+                "acousticEchoCancellation",
+                "noiseReduction",
+                "dereverb",
+                "equalizer",
+                "amplifier",
+                "agc",
+                "agc"
+            ]),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["processingOrder"] = order;
+            assert!(parse_audio_dsp(&invalid).is_err(), "processingOrder must be rejected");
+        }
     }
 }
