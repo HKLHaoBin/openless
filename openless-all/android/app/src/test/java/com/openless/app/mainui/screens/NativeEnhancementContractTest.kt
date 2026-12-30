@@ -60,8 +60,10 @@ class NativeEnhancementContractTest {
     private fun dsp(
         equalizerBands: List<Int>,
         processingOrder: List<String>,
+        aecMode: String = "off",
+        noiseStrength: Int = 80,
     ) = NativeEnhancementDsp(
-        "off", "rnnoise", 80, 0, true, 35, 50, 50, false, -50, 0, false, 0,
+        aecMode, "rnnoise", noiseStrength, 0, true, 35, 50, 50, false, -50, 0, false, 0,
         equalizerBands, processingOrder, false, false, false,
     )
 
@@ -114,6 +116,18 @@ class NativeEnhancementContractTest {
         assertTrue(runCatching { dsp(List(9) { 0 }, processingStages) }.isFailure)
         assertTrue(runCatching { dsp(List(10) { 16 }, processingStages) }.isFailure)
         assertTrue(runCatching { dsp(List(10) { 0 }, processingStages.dropLast(1) + "unknown") }.isFailure)
+        assertTrue(runCatching { dsp(List(10) { 0 }, processingStages, aecMode = "legacy") }.isFailure)
+        assertTrue(runCatching { dsp(List(10) { 0 }, processingStages, noiseStrength = 101) }.isFailure)
+    }
+
+    @Test fun enhancementDspDecodeRequiresStrictBooleansAndExactKeys() {
+        val stringBoolean = snapshotJson()
+            .getJSONObject("current").getJSONObject("dsp").put("agcEnabled", "false")
+        assertTrue(runCatching { NativeScreenData.enhancementSnapshot(stringBoolean) }.isFailure)
+
+        val unknownKey = snapshotJson()
+            .getJSONObject("current").getJSONObject("dsp").put("futureField", true)
+        assertTrue(runCatching { NativeScreenData.enhancementSnapshot(unknownKey) }.isFailure)
     }
 
     @Test fun enhancementSnapshotCopiesHardwareEffectsMapAtConstruction() {
@@ -142,11 +156,20 @@ class NativeEnhancementContractTest {
         assertEquals(12L, applied.snapshot!!.revision)
 
         for (status in listOf("failed", "unsupported", "cancelled", "conflict", "rejected")) {
-            val result = NativeScreenData.enhancementMutation(JSONObject().put("status", status).put("reason", status))
+            val mutation=JSONObject().put("status", status).put("reason", status)
+            if (status == "conflict") mutation.put("revision", 13)
+            val result = NativeScreenData.enhancementMutation(mutation)
             assertEquals(status.uppercase(), result.status.name)
             assertNull(result.snapshot)
             assertEquals(status, result.reason)
+            if (status == "conflict") assertEquals(13L, result.revision)
+            else assertNull(result.revision)
         }
+        assertTrue(runCatching {
+            NativeScreenData.enhancementMutation(
+                JSONObject().put("status", "conflict").put("revision", -1),
+            )
+        }.isFailure)
     }
 
     @Test fun capabilityStatesAreEnumeratedAndUnknownStateIsRejected() {

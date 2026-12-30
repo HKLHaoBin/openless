@@ -449,6 +449,17 @@ fn parse_audio_dsp(value: &Value) -> Result<openless_core::AudioDspConfig, Strin
         .map_err(|_| "dsp contains an invalid typed field".into())
 }
 
+fn validate_android_audio_enhancement(
+    preferences: &openless_core::UserPreferences,
+) -> Result<(), String> {
+    if preferences.echo_cancellation_enabled
+        || !matches!(preferences.audio_dsp.aec_mode, openless_core::AecMode::Off)
+    {
+        return Err("Android playback-reference capture is unavailable for this enhancement configuration".into());
+    }
+    Ok(())
+}
+
 fn mutate_audio_enhancement(host: &Host, args: Value, reset: bool) -> Result<Value, String> {
     if args.as_object().is_some_and(|object| {
         object
@@ -522,6 +533,9 @@ fn mutate_audio_enhancement(host: &Host, args: Value, reset: bool) -> Result<Val
                 Err(reason) => return Ok(typed_audio_mutation("rejected", Some(reason))),
             };
         }
+    }
+    if let Err(reason) = validate_android_audio_enhancement(&next) {
+        return Ok(typed_audio_mutation("unsupported", Some(reason)));
     }
     let _entered = host.runtime.enter();
     let result = host.backend.update_settings(
@@ -1612,6 +1626,33 @@ mod tests {
         .unwrap();
         assert_eq!(applied["status"], "applied");
         assert_eq!(applied["snapshot"]["hardwareEffects"]["noiseSuppression"]["state"], "notProven");
+        close_preferences_fixture(host);
+    }
+    #[test]
+    fn enhancement_contract_rejects_android_incompatible_audio_before_persistence() {
+        let host = preferences_fixture("enhancement-android-compatibility");
+        let initial = dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap();
+        let revision = initial["revision"].as_u64().unwrap();
+        let mut non_off_dsp = initial["current"]["dsp"].clone();
+        non_off_dsp["aecMode"] = json!("light");
+        for edits in [
+            json!({"echoCancellationEnabled":true}),
+            json!({"dsp": non_off_dsp}),
+        ] {
+            let result = dispatch(
+                &host,
+                "update_audio_enhancement",
+                json!({"expectedRevision":revision,"edits":edits}),
+            )
+            .unwrap();
+            assert_eq!(result["status"], "unsupported");
+            assert!(result.get("snapshot").is_none());
+            assert_eq!(
+                dispatch(&host, "get_audio_enhancement_snapshot", json!({})).unwrap(),
+                initial,
+                "unsupported Android enhancement must not persist"
+            );
+        }
         close_preferences_fixture(host);
     }
     #[test]

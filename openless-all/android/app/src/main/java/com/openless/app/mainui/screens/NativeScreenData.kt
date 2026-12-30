@@ -25,6 +25,14 @@ enum class NativeEnhancementMutationStatus { APPLIED, FAILED, UNSUPPORTED, CANCE
 private val enhancementProcessingStages = setOf(
     "acousticEchoCancellation", "noiseReduction", "dereverb", "equalizer", "amplifier", "agc", "vad",
 )
+private val enhancementAecModes = setOf("off", "light", "model")
+private val enhancementNoiseReductionModes = setOf("off", "rnnoise", "purevox", "spectral")
+private val enhancementDspKeys = setOf(
+    "aecMode", "noiseReduction", "noiseStrength", "gainDb", "agcEnabled", "agcTarget", "agcAttack",
+    "agcDecay", "vadEnabled", "vadThresholdDb", "dereverbLevel", "equalizerEnabled", "equalizerPreampDb",
+    "equalizerBandsDb", "processingOrder", "androidAecEnabled", "androidNoiseSuppressionEnabled",
+    "androidAgcEnabled",
+)
 private fun frozenEqualizerBands(values:List<Int>):List<Int> {
     val copy=Collections.unmodifiableList(values.toList())
     require(copy.size==10){"Enhancement EQ must have ten bands"}
@@ -58,6 +66,19 @@ class NativeEnhancementDsp(
 ) {
     val equalizerBandsDb:List<Int> = frozenEqualizerBands(equalizerBandsDb)
     val processingOrder:List<String> = frozenProcessingOrder(processingOrder)
+
+    init {
+        require(aecMode in enhancementAecModes){"Invalid AEC mode"}
+        require(noiseReduction in enhancementNoiseReductionModes){"Invalid noise reduction"}
+        require(noiseStrength in 0..100){"Invalid noise strength"}
+        require(gainDb in -50..50){"Invalid gain"}
+        require(agcTarget in 0..100){"Invalid AGC target"}
+        require(agcAttack in 1..100){"Invalid AGC attack"}
+        require(agcDecay in 1..100){"Invalid AGC decay"}
+        require(vadThresholdDb in -100..0){"Invalid VAD threshold"}
+        require(dereverbLevel in 0..100){"Invalid dereverb level"}
+        require(equalizerPreampDb in -20..20){"Invalid EQ preamp"}
+    }
 
     override fun equals(other:Any?):Boolean {
         if (this===other) return true
@@ -127,6 +148,7 @@ data class NativeEnhancementMutation(
     val status:NativeEnhancementMutationStatus,
     val snapshot:NativeEnhancementSnapshot?,
     val reason:String?,
+    val revision:Long?,
 )
 
 object NativeScreenData {
@@ -138,6 +160,14 @@ object NativeScreenData {
         }
     }
     private fun integer(o:JSONObject,key:String):Int = integer(o.get(key),key)
+    private fun boolean(o:JSONObject,key:String):Boolean = o.get(key) as? Boolean
+        ?: error("Invalid boolean: $key")
+    private fun exactKeys(o:JSONObject,expected:Set<String>,label:String) {
+        val actual=mutableSetOf<String>()
+        val keys=o.keys()
+        while(keys.hasNext()) actual += keys.next()
+        check(actual==expected){"Invalid $label keys"}
+    }
     private fun revision(o:JSONObject):Long {
         val value=o.get("revision")
         return when(value){
@@ -157,33 +187,32 @@ object NativeScreenData {
         else -> error("Unknown enhancement capability state")
     }
     private fun enhancementDsp(o:JSONObject):NativeEnhancementDsp {
+        exactKeys(o,enhancementDspKeys,"enhancement DSP")
         val bands=o.getJSONArray("equalizerBandsDb")
         check(bands.length()==10){"Enhancement EQ must have ten bands"}
         val order=o.getJSONArray("processingOrder")
         check(order.length()==7){"Enhancement processing order must have seven stages"}
-        val aecMode=o.getString("aecMode").also { check(it in setOf("off","light","model")){"Invalid AEC mode"} }
-        val noiseReduction=o.getString("noiseReduction").also { check(it in setOf("off","rnnoise","purevox","spectral")){"Invalid noise reduction"} }
-        val noiseStrength=integer(o,"noiseStrength").also { check(it in 0..100){"Invalid noise strength"} }
-        val gainDb=integer(o,"gainDb").also { check(it in -50..50){"Invalid gain"} }
-        val agcTarget=integer(o,"agcTarget").also { check(it in 0..100){"Invalid AGC target"} }
-        val agcAttack=integer(o,"agcAttack").also { check(it in 1..100){"Invalid AGC attack"} }
-        val agcDecay=integer(o,"agcDecay").also { check(it in 1..100){"Invalid AGC decay"} }
-        val vadThresholdDb=integer(o,"vadThresholdDb").also { check(it in -100..0){"Invalid VAD threshold"} }
-        val dereverbLevel=integer(o,"dereverbLevel").also { check(it in 0..100){"Invalid dereverb level"} }
-        val equalizerPreampDb=integer(o,"equalizerPreampDb").also { check(it in -20..20){"Invalid EQ preamp"} }
+        val aecMode=o.getString("aecMode")
+        val noiseReduction=o.getString("noiseReduction")
+        val noiseStrength=integer(o,"noiseStrength")
+        val gainDb=integer(o,"gainDb")
+        val agcTarget=integer(o,"agcTarget")
+        val agcAttack=integer(o,"agcAttack")
+        val agcDecay=integer(o,"agcDecay")
+        val vadThresholdDb=integer(o,"vadThresholdDb")
+        val dereverbLevel=integer(o,"dereverbLevel")
+        val equalizerPreampDb=integer(o,"equalizerPreampDb")
         val bandsDb=(0 until bands.length()).map { integer(bands.get(it),"equalizerBandsDb[$it]") }
-        check(bandsDb.all { it in -15..15 }){"Invalid EQ band"}
         val orderValues=(0 until order.length()).map { order.getString(it) }
-        check(orderValues.toSet()==enhancementProcessingStages){"Invalid processing order"}
         return NativeEnhancementDsp(
-            aecMode, noiseReduction, noiseStrength, gainDb, o.getBoolean("agcEnabled"), agcTarget,
-            agcAttack, agcDecay, o.getBoolean("vadEnabled"), vadThresholdDb, dereverbLevel,
-            o.getBoolean("equalizerEnabled"), equalizerPreampDb, bandsDb, orderValues, o.getBoolean("androidAecEnabled"),
-            o.getBoolean("androidNoiseSuppressionEnabled"), o.getBoolean("androidAgcEnabled"),
+            aecMode, noiseReduction, noiseStrength, gainDb, boolean(o,"agcEnabled"), agcTarget,
+            agcAttack, agcDecay, boolean(o,"vadEnabled"), vadThresholdDb, dereverbLevel,
+            boolean(o,"equalizerEnabled"), equalizerPreampDb, bandsDb, orderValues, boolean(o,"androidAecEnabled"),
+            boolean(o,"androidNoiseSuppressionEnabled"), boolean(o,"androidAgcEnabled"),
         )
     }
     private fun enhancementConfig(o:JSONObject):NativeEnhancementConfig = NativeEnhancementConfig(
-        o.getBoolean("enabled"), o.getBoolean("echoCancellationEnabled"), enhancementDsp(o.getJSONObject("dsp")),
+        boolean(o,"enabled"), boolean(o,"echoCancellationEnabled"), enhancementDsp(o.getJSONObject("dsp")),
     )
     private fun enhancementDspJson(dsp:NativeEnhancementDsp):JSONObject = JSONObject()
         .put("aecMode",dsp.aecMode).put("noiseReduction",dsp.noiseReduction)
@@ -205,7 +234,7 @@ object NativeScreenData {
         val effects=listOf("aec","noiseSuppression","agc").associateWith { key ->
             val effect=hardware.getJSONObject(key)
             key to NativeEnhancementHardwareEffect(
-                effect.getBoolean("requested"), capabilityState(effect.getString("state")),
+                boolean(effect,"requested"), capabilityState(effect.getString("state")),
                 effect.getString("effectiveFrom"), effect.getString("evidence"),
             )
         }
@@ -236,7 +265,8 @@ object NativeScreenData {
         }
         val snapshot=if(status==NativeEnhancementMutationStatus.APPLIED)
             enhancementSnapshot(o.getJSONObject("snapshot")) else null
-        return NativeEnhancementMutation(status,snapshot,if(o.isNull("reason"))null else o.optString("reason",null))
+        val revision=if(status==NativeEnhancementMutationStatus.CONFLICT) revision(o) else null
+        return NativeEnhancementMutation(status,snapshot,if(o.isNull("reason"))null else o.optString("reason",null),revision)
     }
     fun capabilities(value: Any): NativeMainCapabilities {
         val o = value as? JSONObject ?: error("Invalid native capabilities")
