@@ -211,7 +211,7 @@ class StyleRouteContractTest {
         val loaded = StyleRouteState(content = StyleRouteContent.Ready(page("one")))
         val covered = reduceStyleRoute(loaded, StyleRouteIntent.Open("one", loaded.requestGeneration)).state
         assertEquals("one", covered.detail?.id)
-        for (state in listOf(StyleRouteState.initial(),
+        for (state in listOf(covered, StyleRouteState.initial(),
             StyleRouteState(content = StyleRouteContent.Error(StyleReadFailure.TRANSPORT)))) {
             assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.ToggleEdit))
             assertEquals(StyleRouteReduction(state), reduceStyleRoute(state, StyleRouteIntent.RequestImport))
@@ -220,14 +220,18 @@ class StyleRouteContractTest {
         assertEquals(StyleRouteReduction(StyleRouteState.initial()), reduceStyleRoute(restored, StyleRouteIntent.ToggleEdit))
     }
 
-    @Test fun toggleEditClosesReaderAndLeavesEditModeTogether() {
+    @Test fun hostBackClosesReaderWhileCoveredToolbarStaysGated() {
         val editing = StyleRouteState(editMode = true, content = StyleRouteContent.Ready(page("one")))
         val covered = reduceStyleRoute(editing, StyleRouteIntent.Open("one", editing.requestGeneration)).state
-        assertEquals("one", covered.detail?.id)
-        assertEquals(
-            StyleRouteReduction(editing),
-            reduceStyleRoute(covered, StyleRouteIntent.ToggleEdit),
-        )
+        val session = checkNotNull(covered.reader).session
+        assertEquals(StyleRouteReduction(editing), reduceStyleRoute(covered, StyleRouteIntent.Close(session)))
+        assertEquals(StyleRouteReduction(covered), reduceStyleRoute(covered, StyleRouteIntent.ToggleEdit))
+
+        val assembly = locateRouteRoot().parent.resolve("assembly/PrimaryAssembly.kt").readText()
+        val back = assembly.substringAfter("val dismiss = when {").substringBefore("if (dismiss != null)")
+        assertTrue(back.indexOf("state.style.reader != null") < back.indexOf("state.style.editMode"))
+        assertTrue(back.contains("StyleRouteIntent.Close(state.style.reader.session)"))
+        assertTrue(back.contains("StyleRouteIntent.ToggleEdit"))
     }
 
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
