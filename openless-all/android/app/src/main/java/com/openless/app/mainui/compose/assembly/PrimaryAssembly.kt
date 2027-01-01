@@ -96,6 +96,8 @@ internal fun PrimaryBack(state: ComposeHostState, send: (ComposeHostIntent) -> U
     val route = state.primaryNavigation.route.id
     val dismiss = when {
         state.primaryNavigation.fabMenuOpen -> null // Activity closes the host-owned menu first.
+        route == PrimaryRouteId.STYLES && state.style.reader != null ->
+            ComposeHostIntent.Style(StyleRouteIntent.Close(state.style.reader.session))
         route == PrimaryRouteId.STYLES && state.style.editMode -> ComposeHostIntent.Style(StyleRouteIntent.ToggleEdit)
         route == PrimaryRouteId.STYLES && state.style.query.isNotEmpty() ->
             ComposeHostIntent.Style(StyleRouteIntent.SearchChanged(""))

@@ -220,6 +220,20 @@ class StyleRouteContractTest {
         assertEquals(StyleRouteReduction(StyleRouteState.initial()), reduceStyleRoute(restored, StyleRouteIntent.ToggleEdit))
     }
 
+    @Test fun hostBackClosesReaderWhileCoveredToolbarStaysGated() {
+        val editing = StyleRouteState(editMode = true, content = StyleRouteContent.Ready(page("one")))
+        val covered = reduceStyleRoute(editing, StyleRouteIntent.Open("one", editing.requestGeneration)).state
+        val session = checkNotNull(covered.reader).session
+        assertEquals(StyleRouteReduction(editing), reduceStyleRoute(covered, StyleRouteIntent.Close(session)))
+        assertEquals(StyleRouteReduction(covered), reduceStyleRoute(covered, StyleRouteIntent.ToggleEdit))
+
+        val assembly = locateRouteRoot().parent.resolve("assembly/PrimaryAssembly.kt").readText()
+        val back = assembly.substringAfter("val dismiss = when {").substringBefore("if (dismiss != null)")
+        assertTrue(back.indexOf("state.style.reader != null") < back.indexOf("state.style.editMode"))
+        assertTrue(back.contains("StyleRouteIntent.Close(state.style.reader.session)"))
+        assertTrue(back.contains("StyleRouteIntent.ToggleEdit"))
+    }
+
     @Test fun sliceNoticesAndLoadFailuresResolveByEffectiveLanguage() {
         assertEquals(
             "当前原生切片无法切换活动风格；未做任何更改。",
