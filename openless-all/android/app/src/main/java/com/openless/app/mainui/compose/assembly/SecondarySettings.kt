@@ -601,10 +601,7 @@ internal fun SecondarySettings(
                 query = query,
                 onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
                 onIntent = ::send,
-                onOpenEnhancement = {
-                    setEnhancementOpen(true)
-                    onEnhancementIntent(VoiceEnhancementIntent.Retry)
-                },
+                onOpenEnhancement = { setEnhancementOpen(true) },
                 chinese = chinese,
                 modifier = Modifier.weight(1f),
             )

@@ -119,6 +119,9 @@ fun SettingsSecondaryScreen(
         normalizedQuery,
         listOf(
             "voice",
+            "enhancement",
+            "voice enhancement",
+            "open voice enhancement",
             "engine",
             "model",
             "check model",
@@ -139,6 +142,7 @@ fun SettingsSecondaryScreen(
             "dictusengine",
             "whisper",
             "语音识别引擎", "语音引擎", "系统语音", "模型与资源", "检查模型", "重试模型检查",
+            "语音增强", "打开语音增强",
             "模型就绪", "模型不可用", "麦克风权限", "语音采集方式", "按住说话", "点按切换", "自动",
         ),
     )

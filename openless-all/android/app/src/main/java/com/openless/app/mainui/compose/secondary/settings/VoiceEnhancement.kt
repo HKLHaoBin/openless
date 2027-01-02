@@ -229,7 +229,20 @@ fun reduceVoiceEnhancement(
     }
     is VoiceEnhancementIntent.PageOwnershipChanged -> when {
         state.pageOwned == intent.owned -> VoiceEnhancementReduction(state)
-        intent.owned -> VoiceEnhancementReduction(state.copy(pageOwned = true))
+        intent.owned -> {
+            // Ownership loss fences the previous generation, so a pending state that is
+            // becoming owned has no live request to preserve. This covers both the default
+            // restored Loading state and a recovery read abandoned while the page was hidden.
+            if (!state.pending) {
+                VoiceEnhancementReduction(state.copy(pageOwned = true))
+            } else {
+                val generation = nextEnhancementGeneration(state)
+                VoiceEnhancementReduction(
+                    state.copy(pageOwned = true, requestGeneration = generation),
+                    VoiceEnhancementEffect.Load(generation),
+                )
+            }
+        }
         else -> VoiceEnhancementReduction(
             state.copy(
                 pageOwned = false,
@@ -403,7 +416,7 @@ internal fun VoiceEnhancementScreen(
                 )
             }
             if (state.feedback.status != null) {
-                BasicText(state.feedback.message ?: state.feedback.status.name)
+                BasicText(state.feedback.message?.takeIf { it.isNotBlank() } ?: state.feedback.status.name)
             }
             OpenLessSemanticButton(
                 label = if (chinese) "恢复默认值" else "Reset to defaults",
