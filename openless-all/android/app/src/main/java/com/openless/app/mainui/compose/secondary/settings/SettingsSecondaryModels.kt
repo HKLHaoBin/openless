@@ -10,6 +10,8 @@ const val SETTINGS_SECONDARY_MAX_PROVIDER_ID_CODE_POINTS = 256
 const val SETTINGS_SECONDARY_MAX_VALIDATION_MESSAGE_CODE_POINTS = 240
 private const val SETTINGS_SECONDARY_REDACTED_CREDENTIAL = "<redacted-credential>"
 internal const val SETTINGS_SECONDARY_PROVIDER_REMOVED_TOAST = "Provider removed"
+internal const val SETTINGS_SECONDARY_PROTECTED_PROVIDER_KIND_MESSAGE =
+    "Set up and enable another provider of this type before changing its kind."
 const val SETTINGS_SECONDARY_PORTAL_Z_INDEX = 68f
 const val SETTINGS_SECONDARY_PICKER_Z_INDEX = 66f
 
@@ -1206,7 +1208,7 @@ private fun reduceAdmittedIntent(
     }
     SettingsSecondaryIntent.OpenProviderPicker -> {
         val draft = (state.overlay as? SettingsSecondaryOverlay.ProviderConfiguration)?.draft
-        if (draft == null) SettingsSecondaryReduction(state)
+        if (draft == null || draft.existingProviderId in state.providers.protectedProviderIds()) SettingsSecondaryReduction(state)
         else SettingsSecondaryReduction(
             state.copy(
                 // The sheet's local secret field is disposed while the picker is shown. Clear the
@@ -1220,7 +1222,9 @@ private fun reduceAdmittedIntent(
     }
     is SettingsSecondaryIntent.SelectProviderKind -> {
         val picker = state.overlay as? SettingsSecondaryOverlay.ProviderPickerPortal
-        if (picker == null) SettingsSecondaryReduction(state)
+        if (picker == null || picker.draft.existingProviderId in state.providers.protectedProviderIds()) {
+            SettingsSecondaryReduction(state)
+        }
         else SettingsSecondaryReduction(
             state.copy(
                 overlay = SettingsSecondaryOverlay.ProviderConfiguration(
@@ -1422,6 +1426,17 @@ private fun applyCredentialOutcome(
                 settledState,
                 draft,
                 "A provider with this identity already exists.",
+            )
+        }
+        if (
+            existing != null &&
+            existing.id in settledState.providers.protectedProviderIds() &&
+            existing.kind != draft.kind
+        ) {
+            return rejectProviderIdentity(
+                settledState,
+                draft,
+                SETTINGS_SECONDARY_PROTECTED_PROVIDER_KIND_MESSAGE,
             )
         }
         val provider = ProviderUi(

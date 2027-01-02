@@ -1208,12 +1208,6 @@ private fun ProviderRow(
             },
         )
         OpenLessIconButton(
-            label = if (chinese) "编辑 ${provider.name}" else "Edit ${provider.name}",
-            state = OpenLessComponentState(enabled = enabled),
-            modifier = Modifier.testTag("${SettingsSecondarySemantics.provider(provider.id)}.configure"),
-            onClick = edit,
-        ) { tint -> OpenLessFixedGlyph("pencil", tokens.spacing.icon, tint) }
-        OpenLessIconButton(
             label = if (chinese) "删除 ${provider.name}" else "Delete ${provider.name}",
             state = OpenLessComponentState(enabled = canChange, stateDescription = reason),
             modifier = Modifier.testTag(SettingsSecondarySemantics.providerDelete(provider.id)),
