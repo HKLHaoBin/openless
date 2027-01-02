@@ -252,6 +252,8 @@ object NativeScreenData {
         require(patch.length()>0){"Enhancement edit set cannot be empty"}
         return JSONObject().put("expectedRevision",snapshot.revision).put("edits",patch)
     }
+    fun enhancementReset(snapshot:NativeEnhancementSnapshot):JSONObject =
+        JSONObject().put("expectedRevision",snapshot.revision)
     fun enhancementMutation(value:Any):NativeEnhancementMutation {
         val o=value as? JSONObject?:error("Invalid enhancement mutation")
         val status=when(o.getString("status")){

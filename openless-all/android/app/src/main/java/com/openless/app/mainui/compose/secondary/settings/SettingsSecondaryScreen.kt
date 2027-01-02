@@ -294,6 +294,7 @@ fun SettingsSecondaryScreen(
 private fun VoiceSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    onOpenEnhancement: () -> Unit,
     chinese: Boolean,
     enabled: Boolean,
 ) {
@@ -376,6 +377,16 @@ private fun VoiceSettingsSection(
                 subtitle = if (chinese) "请求麦克风权限" else "Request microphone permission",
                 enabled = enabled,
                 onClick = { if (enabled) onIntent(SettingsSecondaryIntent.RequestMicrophonePermission) },
+            )
+        }
+        OpenLessListSection(header = if (chinese) "语音增强" else "Voice enhancement") {
+            OpenLessListRow(
+                title = if (chinese) "打开语音增强" else "Open voice enhancement",
+                subtitle = if (chinese) "读取原生快照并在下一次采集生效" else "Native snapshot; applies on the next capture",
+                modifier = Modifier.fillMaxWidth().testTag("voice-enhancement"),
+                enabled = enabled,
+                chevron = true,
+                onClick = { if (enabled) onOpenEnhancement() },
             )
         }
     }

@@ -57,6 +57,10 @@ import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRestora
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
 import com.openless.app.mainui.compose.secondary.history.HistorySelectionState
 import com.openless.app.mainui.compose.secondary.history.historyVisibleRecords
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementEffect
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementIntent
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementUiState
+import com.openless.app.mainui.compose.secondary.settings.reduceVoiceEnhancement
 import com.openless.app.mainui.core.NativeUiGateway
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +84,7 @@ sealed interface ComposeHostIntent {
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
     data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
     data class Account(val value: AccountSettingsIntent) : ComposeHostIntent
+    data class VoiceEnhancement(val value: VoiceEnhancementIntent) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -156,6 +161,7 @@ data class ComposeHostState(
     val settings: SettingsRouteState = SettingsRouteState.initial(),
     val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
     val account: AccountPageState = AccountPageState(),
+    val voiceEnhancement: VoiceEnhancementUiState = VoiceEnhancementUiState(),
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -183,6 +189,7 @@ class ComposeMainHost(
     private val onSettingsIntent: (SettingsRouteIntent) -> Unit = {},
     private val onStyleEffect: (StyleRouteEffect) -> Unit = {},
     private val onSettingsEffect: (SettingsRouteEffect) -> Unit = {},
+    private val onVoiceEnhancementEffect: (VoiceEnhancementEffect) -> Unit = {},
     private val onHistoryEffect: (ComposeHostHistoryEffect) -> Unit = {},
     private val keyboardPortOverride: KeyboardCapabilityPort? = null,
     // Internal test seams: the production wiring still constructs the gateway-backed bridge and
@@ -622,6 +629,11 @@ class ComposeMainHost(
                     state.historySecondary != null || state.primaryNavigation.fabMenuOpen) return
                 val next = accountPort.handleAccountIntent(state.account, intent.value)
                 stateHolder.value = stateHolder.value.copy(account = next)
+            }
+            is ComposeHostIntent.VoiceEnhancement -> {
+                val reduction = reduceVoiceEnhancement(state.voiceEnhancement, intent.value)
+                stateHolder.value = stateHolder.value.copy(voiceEnhancement = reduction.state)
+                reduction.effect?.let(onVoiceEnhancementEffect)
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(

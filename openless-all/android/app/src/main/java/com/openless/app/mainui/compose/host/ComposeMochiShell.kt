@@ -373,6 +373,8 @@ private fun ComposeMochiShellContent(
                             onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
                             accountState = state.account,
                             accountActive = settings && state.bridge.lifecycle == LifecycleState.STARTED,
+                            enhancementState = state.voiceEnhancement,
+                            onEnhancementIntent = { onIntent(ComposeHostIntent.VoiceEnhancement(it)) },
                             onAccountIntent = {
                                 if (preferencesState === latestPreferences && preferences == SettingsEntry.Account) {
                                     onIntent(ComposeHostIntent.Account(it))
