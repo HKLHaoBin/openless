@@ -1688,6 +1688,81 @@ class SettingsSecondaryModelsTest {
     }
 
     @Test
+    fun protectedProviderCannotChangeKindThroughPickerOrCredentialCompletion() {
+        val provider = ProviderUi("asr:only", "Only", ProviderKind.ASR, enabled = true, configured = true)
+        val initial = SettingsSecondaryUiState(providers = listOf(provider))
+        val opened = reduceSettingsSecondary(initial, SettingsSecondaryIntent.OpenProviderConfiguration(provider.id))
+        val pickerAttempt = reduceSettingsSecondary(opened.state, SettingsSecondaryIntent.OpenProviderPicker)
+        assertEquals(opened.state, pickerAttempt.state)
+        assertNull(pickerAttempt.effect)
+
+        val forgedPicker = opened.state.copy(
+            overlay = SettingsSecondaryOverlay.ProviderPickerPortal(
+                ProviderDraft(provider.id, provider.name, provider.kind),
+            ),
+        )
+        val selected = reduceSettingsSecondary(forgedPicker, SettingsSecondaryIntent.SelectProviderKind(ProviderKind.LLM))
+        assertEquals(forgedPicker, selected.state)
+        assertNull(selected.effect)
+
+        val changedDraft = ProviderDraft(
+            existingProviderId = provider.id,
+            name = "Renamed",
+            kind = ProviderKind.LLM,
+            apiKey = ProviderApiKey.fromInput("secret-value"),
+        )
+        val validating = reduceSettingsSecondary(
+            opened.state.copy(overlay = SettingsSecondaryOverlay.ProviderConfiguration(changedDraft)),
+            SettingsSecondaryIntent.ValidateProvider,
+        )
+        val request = (validating.effect as SettingsSecondaryEffect.Platform).intent as
+            SettingsSecondaryPlatformIntent.ValidateProviderCredential
+        val rejected = reduceSettingsSecondary(
+            validating.state,
+            SettingsSecondaryIntent.CredentialValidationCompleted(
+                request.requestId,
+                request.draft,
+                SettingsSecondaryCredentialOutcome.Accepted(provider.id),
+            ),
+        )
+        assertEquals(listOf(provider), rejected.state.providers)
+        assertFalse(rejected.state.saving)
+        assertNull(rejected.state.pendingCredentialValidation)
+        assertEquals(SETTINGS_SECONDARY_PROTECTED_PROVIDER_KIND_MESSAGE, rejected.state.toast)
+        val configuration = rejected.state.overlay as SettingsSecondaryOverlay.ProviderConfiguration
+        assertEquals(ProviderKind.LLM, configuration.draft.kind)
+        assertEquals(SETTINGS_SECONDARY_PROTECTED_PROVIDER_KIND_MESSAGE, configuration.draft.validationMessage)
+        assertNull(rejected.effect)
+    }
+
+    @Test
+    fun protectedProviderSameKindCredentialEditRemainsAllowed() {
+        val provider = ProviderUi("asr:only", "Only", ProviderKind.ASR, enabled = true, configured = true)
+        val opened = reduceSettingsSecondary(
+            SettingsSecondaryUiState(providers = listOf(provider)),
+            SettingsSecondaryIntent.OpenProviderConfiguration(provider.id),
+        )
+        val named = reduceSettingsSecondary(opened.state, SettingsSecondaryIntent.SetProviderName("Renamed"))
+        val keyed = reduceSettingsSecondary(named.state, SettingsSecondaryIntent.SetProviderApiKey(ProviderApiKey.fromInput("secret-value")))
+        val validating = reduceSettingsSecondary(keyed.state, SettingsSecondaryIntent.ValidateProvider)
+        val request = (validating.effect as SettingsSecondaryEffect.Platform).intent as
+            SettingsSecondaryPlatformIntent.ValidateProviderCredential
+        val accepted = reduceSettingsSecondary(
+            validating.state,
+            SettingsSecondaryIntent.CredentialValidationCompleted(
+                request.requestId,
+                request.draft,
+                SettingsSecondaryCredentialOutcome.Accepted(provider.id),
+            ),
+        )
+        assertEquals(SettingsSecondaryOverlay.None, accepted.state.overlay)
+        assertEquals("Renamed", accepted.state.providers.single().name)
+        assertEquals(ProviderKind.ASR, accepted.state.providers.single().kind)
+        assertTrue(accepted.state.providers.single().enabled)
+        assertTrue(accepted.effect is SettingsSecondaryEffect.AutoSave)
+    }
+
+    @Test
     fun providerValidationRejectsBlankOrShortSecretsAndCancelClosesSheet() {
         val opened = reduceSettingsSecondary(
             SettingsSecondaryUiState(),
