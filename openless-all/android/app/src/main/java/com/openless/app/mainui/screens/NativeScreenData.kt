@@ -120,6 +120,7 @@ class NativeEnhancementSnapshot(
     val effectiveFrom:String,
     val softwareDsp:NativeEnhancementCapabilityState,
     hardwareEffects:Map<String,NativeEnhancementHardwareEffect>,
+    val softwareDspEvidence:String = "",
 ) {
     val hardwareEffects:Map<String,NativeEnhancementHardwareEffect> =
         Collections.unmodifiableMap(hardwareEffects.toMap())
@@ -129,6 +130,7 @@ class NativeEnhancementSnapshot(
         if (other !is NativeEnhancementSnapshot) return false
         return schemaVersion==other.schemaVersion && revision==other.revision && current==other.current &&
             defaults==other.defaults && effectiveFrom==other.effectiveFrom && softwareDsp==other.softwareDsp &&
+            softwareDspEvidence==other.softwareDspEvidence &&
             hardwareEffects==other.hardwareEffects
     }
 
@@ -136,6 +138,7 @@ class NativeEnhancementSnapshot(
         var result=schemaVersion
         result=31*result+revision.hashCode();result=31*result+current.hashCode();result=31*result+defaults.hashCode()
         result=31*result+effectiveFrom.hashCode();result=31*result+softwareDsp.hashCode()
+        result=31*result+softwareDspEvidence.hashCode()
         return 31*result+hardwareEffects.hashCode()
     }
 }
@@ -229,8 +232,10 @@ object NativeScreenData {
         .put("androidAgcEnabled",dsp.androidAgcEnabled)
     fun enhancementSnapshot(value:Any):NativeEnhancementSnapshot {
         val o=value as? JSONObject?:error("Invalid enhancement snapshot")
-        check(integer(o,"schemaVersion")==1){"Unsupported enhancement snapshot"}
+        val schemaVersion=integer(o,"schemaVersion")
+        check(schemaVersion==1){"Unsupported enhancement snapshot"}
         val hardware=o.getJSONObject("hardwareEffects")
+        val software=o.getJSONObject("softwareDsp")
         val effects=listOf("aec","noiseSuppression","agc").associateWith { key ->
             val effect=hardware.getJSONObject(key)
             key to NativeEnhancementHardwareEffect(
@@ -239,9 +244,9 @@ object NativeScreenData {
             )
         }
         return NativeEnhancementSnapshot(
-            1, revision(o), enhancementConfig(o.getJSONObject("current")),
+            schemaVersion, revision(o), enhancementConfig(o.getJSONObject("current")),
             enhancementConfig(o.getJSONObject("defaults")), o.getString("effectiveFrom"),
-            capabilityState(o.getJSONObject("softwareDsp").getString("state")), effects,
+            capabilityState(software.getString("state")), effects, software.getString("evidence"),
         )
     }
     fun enhancementPatch(snapshot:NativeEnhancementSnapshot, edits:NativeEnhancementEdits):JSONObject {

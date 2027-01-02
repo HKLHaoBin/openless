@@ -70,6 +70,11 @@ private fun NativeEnhancementDsp.withHardwareEffect(key: String, enabled: Boolea
         androidAgcEnabled = if (key == "agc") enabled else androidAgcEnabled,
     )
 
+private fun NativeEnhancementHardwareEffect.isEditable(): Boolean =
+    state != NativeEnhancementCapabilityState.ABSENT &&
+        state != NativeEnhancementCapabilityState.UNAVAILABLE &&
+        state != NativeEnhancementCapabilityState.REJECTED
+
 private fun readySnapshot(state: VoiceEnhancementUiState): NativeEnhancementSnapshot? =
     (state.load as? VoiceEnhancementLoad.Ready)?.snapshot
 
@@ -115,7 +120,8 @@ fun reduceVoiceEnhancement(
     )
     is VoiceEnhancementIntent.SetHardwareEffect -> {
         val snapshot = readySnapshot(state)
-        if (snapshot == null) VoiceEnhancementReduction(state) else submitEnhancementUpdate(
+        val effect = snapshot?.hardwareEffects?.get(intent.key)
+        if (snapshot == null || effect == null || !effect.isEditable()) VoiceEnhancementReduction(state) else submitEnhancementUpdate(
             state,
             com.openless.app.mainui.screens.NativeEnhancementEdits(
                 dsp = snapshot.current.dsp.withHardwareEffect(intent.key, intent.enabled),
@@ -139,7 +145,7 @@ fun reduceVoiceEnhancement(
         } else {
             VoiceEnhancementReduction(
                 state.copy(pending = true, feedback = VoiceEnhancementFeedback(
-                    mutation.status, mutation.reason, uncertain = false,
+                    mutation.status, mutation.reason, uncertain = true,
                 )),
                 VoiceEnhancementEffect.Load,
             )
@@ -192,13 +198,13 @@ internal fun VoiceEnhancementScreen(
             OpenLessListSection(header = if (chinese) "语音增强" else "Voice enhancement") {
                 OpenLessListRow(
                     title = if (chinese) "启用增强" else "Enable enhancement",
-                    subtitle = "schema ${current.schemaVersion} · ${current.effectiveFrom}",
+                    subtitle = "schema ${current.schemaVersion} · revision ${current.revision} · ${current.effectiveFrom}",
                     enabled = enabled,
                     trailing = { OpenLessSwitch(current.current.enabled, enabled) { onIntent(VoiceEnhancementIntent.SetEnabled(it)) } },
                 )
                 OpenLessListRow(
                     title = if (chinese) "软件处理" else "Software processing",
-                    subtitle = capabilityLabel(current.softwareDsp),
+                    subtitle = "${capabilityLabel(current.softwareDsp)} · ${current.softwareDspEvidence}",
                     enabled = false,
                 )
                 OpenLessListRow(
@@ -213,8 +219,12 @@ internal fun VoiceEnhancementScreen(
                     if (effect != null) OpenLessListRow(
                         title = label,
                         subtitle = "${capabilityLabel(effect.state)} · ${effect.evidence}",
-                        enabled = enabled,
-                        trailing = { OpenLessSwitch(effect.requested, enabled) { onIntent(VoiceEnhancementIntent.SetHardwareEffect(key, it)) } },
+                        enabled = enabled && effect.isEditable(),
+                        trailing = {
+                            OpenLessSwitch(effect.requested, enabled && effect.isEditable()) {
+                                onIntent(VoiceEnhancementIntent.SetHardwareEffect(key, it))
+                            }
+                        },
                     )
                 }
             }
@@ -226,6 +236,23 @@ internal fun VoiceEnhancementScreen(
                 OpenLessListRow("Processing order", current.current.dsp.processingOrder.joinToString(" → "), enabled = false)
             }
             BasicText(if (chinese) "默认值由原生快照提供；更改在下一次采集生效。" else "Defaults come from the native snapshot; changes apply on the next capture.")
+            OpenLessListSection(header = if (chinese) "默认值" else "Defaults") {
+                OpenLessListRow(
+                    title = if (chinese) "默认启用状态" else "Default enhancement",
+                    subtitle = if (current.defaults.enabled) "On" else "Off",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认回声消除" else "Default echo cancellation",
+                    subtitle = if (current.defaults.echoCancellationEnabled) "On" else "Off",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认降噪" else "Default noise reduction",
+                    subtitle = "${current.defaults.dsp.noiseReduction} · ${current.defaults.dsp.noiseStrength}",
+                    enabled = false,
+                )
+            }
             if (state.feedback.status != null) {
                 BasicText(state.feedback.message ?: state.feedback.status.name)
             }

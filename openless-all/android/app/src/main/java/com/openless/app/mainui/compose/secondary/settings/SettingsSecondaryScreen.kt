@@ -213,7 +213,13 @@ fun SettingsSecondaryScreen(
             ) {
                 // A restored capture menu still needs its anchor even if the search was reset.
                 if (voiceMatches || captureOpen) {
-                    VoiceSettingsSection(state, onIntent, chinese, enabled = !covered)
+                    VoiceSettingsSection(
+                        state = state,
+                        onIntent = onIntent,
+                        onOpenEnhancement = onOpenEnhancement,
+                        chinese = chinese,
+                        enabled = !covered,
+                    )
                 }
                 if (keyboardMatches) {
                     KeyboardSettingsSection(state, onIntent, enabled = !covered)
