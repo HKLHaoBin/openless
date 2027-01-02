@@ -541,9 +541,14 @@ fn backend_with_selection_voice(
     dependencies.dictation_engine = Arc::new(
         openless_core::testing::FixtureDictationEngine::successful("raw", "final"),
     );
+    // Apply the follow-up rule first, so it only matches on a later turn.
     dependencies.selection_polisher = Some(Arc::new(
         openless_core::testing::FixtureTextPolisher::successful(
-            "<edit_plan><summary>shorten</summary><full_rewrite><text>short</text></full_rewrite></edit_plan>",
+            "<edit_plan><summary>shorten</summary>\
+               <literal_replace><find>short</find><replace>brief</replace></literal_replace>\
+               <literal_replace><find>original pre-focus selection</find><replace>short</replace></literal_replace>\
+               <literal_replace><find>fixture selection</find><replace>short</replace></literal_replace>\
+             </edit_plan>",
         ),
     ));
     dependencies.selection_runtime = Some(Arc::new(
@@ -1254,6 +1259,29 @@ async fn selection_voice_to_qa_preserves_the_pre_focus_capture() {
         Some("original pre-focus selection")
     );
 
+    let qa = &backend.services().qa;
+    let first = qa.snapshot().await.unwrap();
+    // The external selection may disappear entirely once the user types in QA.
+    *runtime.selection.lock().unwrap() = None;
+    qa.submit_text_in_context("make it more concise".into(), first.session_id)
+        .await
+        .unwrap();
+    let current = qa.snapshot().await.unwrap();
+    assert_eq!(current.conversation_id, first.conversation_id);
+    assert_eq!(runtime.prepared_sessions.lock().unwrap().len(), 1);
+    assert_eq!(runtime.bound_selection_targets.lock().unwrap().len(), 1);
+    let preview = voice
+        .preview(current.conversation_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview.session_id, selection_voice_session_id);
+    assert_eq!(preview.source_text, capture.text);
+    assert_eq!(preview.source_app, capture.source_app);
+    assert_eq!(first.edit_preview_text.as_deref(), Some("short"));
+    assert_eq!(preview.text, "brief");
+    assert!(current.edit_revert_available);
+
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
@@ -1377,7 +1405,9 @@ fn qa_snapshot_resync_uses_the_same_complete_wire_contract_as_live_events() {
         selection_preview: Some("untrusted selection".into()),
         edit_instruction_mode: true,
         edit_apply_available: true,
+        edit_preview_text: Some("ready".into()),
         edit_revert_available: false,
+        edit_redo_available: false,
         pending_approval_token: Some("approval-1".into()),
         last_error: None,
     });
@@ -1385,6 +1415,10 @@ fn qa_snapshot_resync_uses_the_same_complete_wire_contract_as_live_events() {
     assert_eq!(event.kind, QaStateKind::AwaitingApproval);
     assert_eq!(event.session_id.as_deref(), Some(session_text.as_str()));
     assert_eq!(event.messages.as_ref().unwrap()[0].content, "ready");
+    assert_eq!(
+        serde_json::to_value(&event).unwrap()["editPreviewText"],
+        "ready"
+    );
     assert_eq!(event.approval_token.as_deref(), Some("approval-1"));
     assert!(event.chunk.is_none());
     assert!(event.error.is_none());

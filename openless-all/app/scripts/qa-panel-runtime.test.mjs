@@ -170,6 +170,7 @@ function context(native = true, embedded = false) {
       polishConfirm: [],
       confirm: [],
       revert: [],
+      redo: [],
       dismiss: 0,
       close: 0,
     };
@@ -286,6 +287,10 @@ function context(native = true, embedded = false) {
     revertSelectionVoicePreview: async (session) => {
       calls.revert.push(session);
       return pending.revert?.promise;
+    },
+    redoSelectionVoicePreview: async (session) => {
+      calls.redo.push(session);
+      return pending.redo?.promise;
     },
     chatPanelFocusKeyboard: async () => {},
   });
@@ -681,12 +686,15 @@ await test('edit apply/revert are single-flight and send exact text plus capture
   c.emit('qa:state', {
     kind: 'answer',
     sessionId: 'a',
-    messages: [{ role: 'assistant', content: 'preview' }],
+    messages: [{ role: 'assistant', content: 'fixture edit' }],
+    editPreviewText: 'fixture edit',
     editApplyAvailable: true,
     editRevertAvailable: true,
   });
   let tree = c.render();
   const d = deferred();
+  c.pending.preview = deferred();
+  c.pending.preview.resolve({ text: 'fixture edit' });
   c.pending.confirm = d;
   const button = find(tree, (n) => n.type === 'button' && n.props.className === 'qa-apply');
   button.props.onClick();
@@ -713,11 +721,100 @@ await test('edit apply/revert are single-flight and send exact text plus capture
   back.props.onClick();
   back.props.onClick();
   assert.deepEqual(c.calls.revert, ['a']);
+  c.emit('qa:state', {
+    kind: 'answer',
+    sessionId: 'a',
+    messages: [{ role: 'assistant', content: 'prior preview' }],
+    editApplyAvailable: true,
+    editRevertAvailable: false,
+    editRedoAvailable: true,
+  });
   r.resolve();
   await tick();
   tree = c.render();
   assert(nodes(tree).some((n) => n.props.className === 'qa-apply'));
   assert(!nodes(tree).some((n) => n.props.children === 'qa.editRevertPrevious'));
+  c.hooks.unmount();
+});
+await test('Apply cannot confirm a redo revision until its QA state is rendered', async () => {
+  const c = context();
+  c.render();
+  await tick();
+  const before = 'old **preview**';
+  const after = 'new **preview**';
+  const show = (text, canRedo) =>
+    c.emit('qa:state', {
+      kind: 'answer',
+      sessionId: 'same-turn',
+      messages: [{ role: 'assistant', content: `（Edit summary）\n\n${text}` }],
+      editPreviewText: text,
+      editApplyAvailable: true,
+      editRevertAvailable: !canRedo,
+      editRedoAvailable: canRedo,
+    });
+  const apply = (tree) =>
+    find(tree, (n) => n.type === 'button' && n.props.className === 'qa-apply').props;
+  show(before, true);
+  const redo = deferred();
+  c.pending.redo = redo;
+  find(c.render(), (n) => n.type === 'button' && n.props.children === 'qa.editRedo').props.onClick();
+  assert.deepEqual(c.calls.redo, ['same-turn']);
+
+  // Core already updated the preview, but forward qa:state only after the first Apply.
+  const preview = deferred();
+  c.pending.preview = preview;
+  preview.resolve({ text: after, summary: 'Edit summary' });
+  redo.resolve();
+  await tick();
+  const oldTree = c.render();
+  assert.equal(
+    find(oldTree, (n) => n.type === c.api.MessageRow).props.message.content,
+    `（Edit summary）\n\n${before}`,
+  );
+  assert.equal(apply(oldTree).disabled, false);
+  apply(oldTree).onClick();
+  await tick();
+  assert.deepEqual(c.calls.confirm, []);
+
+  show(after, false);
+  apply(c.render()).onClick();
+  await tick();
+  assert.deepEqual(c.calls.confirm, [[after, 'same-turn']]);
+  c.hooks.unmount();
+});
+await test('preview navigation stays available after a failed edit and trusts backend history flags', async () => {
+  const c = context();
+  c.render();
+  await tick();
+  c.emit('qa:state', {
+    kind: 'error',
+    sessionId: 'failed-turn',
+    messages: [{ role: 'assistant', content: 'preview 1' }],
+    editApplyAvailable: true,
+    editRevertAvailable: false,
+    editRedoAvailable: true,
+  });
+  const button = find(c.render(), (n) => n.type === 'button' && n.props.children === 'qa.editRedo');
+  const d = deferred();
+  c.pending.redo = d;
+  button.props.onClick();
+  button.props.onClick();
+  assert.deepEqual(c.calls.redo, ['failed-turn']);
+  assert.deepEqual(c.calls.submit, []);
+  assert.deepEqual(c.calls.confirm, []);
+  c.emit('qa:state', {
+    kind: 'answer',
+    sessionId: 'failed-turn',
+    messages: [{ role: 'assistant', content: 'preview 2' }],
+    editApplyAvailable: true,
+    editRevertAvailable: true,
+    editRedoAvailable: false,
+  });
+  d.resolve();
+  await tick();
+  const tree = c.render();
+  assert(nodes(tree).some((n) => n.props.children === 'qa.editRevertPrevious'));
+  assert(!nodes(tree).some((n) => n.props.children === 'qa.editRedo'));
   c.hooks.unmount();
 });
 await test('mode update waits for backend and repeated click cannot flip twice', async () => {

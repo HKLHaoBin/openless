@@ -39,9 +39,25 @@ use crate::{ActivityStore, CorrectionRuleStore, DictionaryStore, HistoryStore, P
 #[derive(Debug, Clone)]
 struct StoredPreview {
     owner_session_id: Option<SessionId>,
+    current: PreviewVersion,
+    undo: Vec<PreviewVersion>,
+    redo: Vec<PreviewVersion>,
+}
+
+#[derive(Debug, Clone)]
+struct PreviewVersion {
     text: String,
-    previous_text: Option<String>,
     summary: Option<String>,
+}
+
+impl StoredPreview {
+    fn append(&mut self, text: String, summary: Option<String>) {
+        self.undo.push(std::mem::replace(
+            &mut self.current,
+            PreviewVersion { text, summary },
+        ));
+        self.redo.clear();
+    }
 }
 
 #[derive(Default)]
@@ -82,10 +98,11 @@ impl SelectionVoiceState {
             session_id,
             owner_session_id: preview.owner_session_id,
             source_text: selection.text.clone(),
-            text: preview.text.clone(),
-            summary: preview.summary.clone(),
+            text: preview.current.text.clone(),
+            summary: preview.current.summary.clone(),
             source_app: selection.source_app.clone(),
-            can_revert: preview.previous_text.is_some(),
+            can_revert: !preview.undo.is_empty(),
+            can_redo: !preview.redo.is_empty(),
         })
     }
 
@@ -434,6 +451,9 @@ impl SelectionVoiceWorkflow {
         context.polish.cursor_context = None;
         context.polish.context_window_minutes = 0;
         context.polish.prior_turns.clear();
+        if edit_plan_input || translation_only {
+            log::debug!("Selection Voice model dispatch: edit_plan={edit_plan_input}, translation={translation_only}");
+        }
         let output = if context.pipeline_mode == PipelineMode::Multimodal {
             crate::cloud_providers::polish_with_omni_text(
                 self.credential_store.as_ref(),
@@ -514,22 +534,13 @@ impl SelectionVoiceWorkflow {
         }
     }
 
-    async fn generate_edit_plan(
-        &self,
-        session_id: SessionId,
-        draft: &str,
-        instruction: &str,
-    ) -> Result<EditPlan, BackendError> {
-        self.generate_edit_plan_with_context(session_id, "", draft, instruction)
-            .await
-    }
-
     async fn generate_edit_plan_with_context(
         &self,
         session_id: SessionId,
         field_context: &str,
         draft: &str,
         instruction: &str,
+        preserve_draft_language: bool,
     ) -> Result<EditPlan, BackendError> {
         // Edit plans and translation rewrites are applied to the full draft, but
         // the prompt envelope only shows the first MAX_XML_ENVELOPE_CHARS. A
@@ -565,21 +576,21 @@ impl SelectionVoiceWorkflow {
             .map(|pack| style_pack_prompt(&pack, StylePromptKind::VoiceEdit))
             .unwrap_or_default();
         let format = preferences.selection_voice_edit_plan_format;
-        let system_prompt = crate::prompts::resolve_voice_edit_system_prompt(
+        let mut system_prompt = crate::prompts::resolve_voice_edit_system_prompt(
             &preferences.selection_voice_edit_system_prompt,
             &pack_prompt,
             format,
         );
+        if preserve_draft_language {
+            system_prompt.push_str("\n\nKeep the language of the draft unless the instruction explicitly requests a language change.");
+        }
         let raw = self
             .model_text(session_id, &preferences, input, system_prompt, None, true)
             .await?;
         match parse_edit_plan_with_priority(&raw, format) {
             Ok(plan) => Ok(plan),
             Err(error) => {
-                log::warn!(
-                    "selection voice EditPlan parse failed: {error}; preview={}",
-                    raw.chars().take(240).collect::<String>()
-                );
+                log::warn!("selection voice EditPlan parse failed");
                 if selection_voice_instruction_looks_like_translation(instruction) {
                     let target =
                         infer_selection_voice_translation_target(instruction, &preferences);
@@ -661,9 +672,16 @@ impl SelectionVoiceWorkflow {
         session_id: SessionId,
         draft: &str,
         instruction: &str,
+        preserve_draft_language: bool,
     ) -> Result<(String, Option<String>), BackendError> {
         let plan = self
-            .generate_edit_plan(session_id, draft, instruction)
+            .generate_edit_plan_with_context(
+                session_id,
+                "",
+                draft,
+                instruction,
+                preserve_draft_language,
+            )
             .await?;
         let preview = apply_edit_plan(draft, &plan)
             .map_err(|error| BackendError::new(BackendErrorCode::Provider, error.to_string()))?;
@@ -779,6 +797,130 @@ impl SelectionVoicePersistence {
             );
         }
     }
+}
+
+impl SelectionVoiceService {
+    fn update_preview(
+        &self,
+        update: impl FnOnce(&mut SelectionVoiceState) -> Result<(), BackendError>,
+    ) -> Result<SelectionVoicePreview, BackendError> {
+        let mut state = self
+            .state
+            .write()
+            .expect("selection voice state lock poisoned");
+        if state.phase != SelectionVoicePhase::Preview {
+            return Err(invalid_state("selection voice preview is unavailable"));
+        }
+        update(&mut state)?;
+        let snapshot = state.snapshot();
+        let preview = snapshot
+            .preview
+            .clone()
+            .ok_or_else(|| invalid_state("selection voice preview is unavailable"))?;
+        drop(state);
+        self.events.publish(
+            snapshot.session_id,
+            BackendEventKind::SelectionVoiceStateChanged(snapshot),
+        );
+        Ok(preview)
+    }
+
+    fn reserve_preview_apply(
+        &self,
+        owner_session_id: Option<SessionId>,
+        text: String,
+        require_current: bool,
+    ) -> Result<SelectionVoiceApplyTicket, BackendError> {
+        let _runtime = self.begin_runtime_work()?;
+        let replacement_text = self.persistence.corrected_text(text.trim().to_string());
+        if replacement_text.is_empty() {
+            return Err(BackendError::new(
+                BackendErrorCode::InvalidArgument,
+                "selection voice output must not be empty",
+            ));
+        }
+        let mut state = self
+            .state
+            .write()
+            .expect("selection voice state lock poisoned");
+        if state.phase != SelectionVoicePhase::Preview || state.applying_ticket.is_some() {
+            return Err(invalid_state("selection voice preview is not applyable"));
+        }
+        let summary = {
+            let preview = matching_preview_mut(&mut state, owner_session_id)?;
+            if require_current {
+                if preview.current.text.trim() != text.trim() {
+                    return Err(cancelled("selection voice preview version changed"));
+                }
+            } else {
+                preview.current.text = replacement_text.clone();
+            }
+            preview.current.summary.clone()
+        };
+        let session_id = state
+            .session_id
+            .ok_or_else(|| invalid_state("selection voice session is unavailable"))?;
+        let selection = state
+            .selection
+            .as_ref()
+            .ok_or_else(|| invalid_state("selection voice capture is unavailable"))?;
+        let ticket = SelectionVoiceApplyTicket {
+            ticket_id: SessionId::new(),
+            session_id,
+            owner_session_id,
+            source_text: selection.text.clone(),
+            replacement_text,
+            summary,
+            source_app: selection.source_app.clone(),
+        };
+        // The native apply can outlive logical cancellation. Its ticket owns
+        // this lease until the Host reports completion, even if cancel clears
+        // the visible preview and the old ticket becomes stale.
+        self.applying_work
+            .lock()
+            .expect("selection voice apply work lock poisoned")
+            .insert(ticket.ticket_id, _runtime);
+        state.applying_ticket = Some(ticket.clone());
+        state.apply_outcome = None;
+        state.phase = SelectionVoicePhase::Applying;
+        let snapshot = state.snapshot();
+        drop(state);
+        self.events.publish(
+            Some(session_id),
+            BackendEventKind::SelectionVoiceStateChanged(snapshot),
+        );
+        Ok(ticket)
+    }
+
+    fn navigate_preview(
+        &self,
+        owner_session_id: Option<SessionId>,
+        redo: bool,
+    ) -> Result<SelectionVoicePreview, BackendError> {
+        self.update_preview(|state| {
+            let preview = matching_preview_mut(state, owner_session_id)?;
+            let (from, to) = if redo {
+                (&mut preview.redo, &mut preview.undo)
+            } else {
+                (&mut preview.undo, &mut preview.redo)
+            };
+            let version = from
+                .pop()
+                .ok_or_else(|| invalid_state("no preview version in that direction"))?;
+            to.push(std::mem::replace(&mut preview.current, version));
+            Ok(())
+        })
+    }
+}
+
+fn ensure_preview_current(
+    state: &SelectionVoiceState,
+    expected: &SelectionVoicePreview,
+) -> Result<(), BackendError> {
+    if state.phase != SelectionVoicePhase::Preview || state.preview().as_ref() != Some(expected) {
+        return Err(cancelled("selection voice preview changed"));
+    }
+    Ok(())
 }
 
 impl SelectionVoiceApi for SelectionVoiceService {
@@ -1274,7 +1416,7 @@ impl SelectionVoiceApi for SelectionVoiceService {
 
             let (text, summary) = service
                 .workflow
-                .generate_preview(session_id, &selection.text, &instruction)
+                .generate_preview(session_id, &selection.text, &instruction, false)
                 .await?;
             service
                 .set_preview(SelectionVoicePreviewUpdate {
@@ -1310,7 +1452,7 @@ impl SelectionVoiceApi for SelectionVoiceService {
             if let Some(existing) = service.preview(owner).await? {
                 let (text, summary) = service
                     .workflow
-                    .generate_preview(existing.session_id, &existing.text, &instruction)
+                    .generate_preview(existing.session_id, &existing.text, &instruction, false)
                     .await?;
                 service.replace_preview(owner, text, summary).await?;
                 let preview = service
@@ -1359,7 +1501,7 @@ impl SelectionVoiceApi for SelectionVoiceService {
             };
             let generated = service
                 .workflow
-                .generate_preview(session_id, &request.capture.text, &instruction)
+                .generate_preview(session_id, &request.capture.text, &instruction, false)
                 .await;
             let (text, summary) = match generated {
                 Ok(generated) => generated,
@@ -1431,6 +1573,7 @@ impl SelectionVoiceApi for SelectionVoiceService {
                     &request.field_context,
                     &request.draft,
                     &polished,
+                    false,
                 )
                 .await?;
             let preview = apply_edit_plan(&request.draft, &plan).map_err(|error| {
@@ -1471,9 +1614,12 @@ impl SelectionVoiceApi for SelectionVoiceService {
             }
             state.preview = Some(StoredPreview {
                 owner_session_id: update.owner_session_id,
-                text: update.text,
-                previous_text: None,
-                summary: update.summary,
+                current: PreviewVersion {
+                    text: update.text,
+                    summary: update.summary,
+                },
+                undo: Vec::new(),
+                redo: Vec::new(),
             });
             state.phase = SelectionVoicePhase::Preview;
             // A pending text preview does not own audio. Release only this
@@ -1510,8 +1656,10 @@ impl SelectionVoiceApi for SelectionVoiceService {
                 return Err(invalid_state("selection voice preview is unavailable"));
             }
             let preview = matching_preview_mut(&mut state, owner_session_id)?;
-            preview.previous_text = Some(std::mem::replace(&mut preview.text, text));
-            preview.summary = summary;
+            // Keep the legacy replacement API single-step. QA history uses
+            // the staged commit below instead.
+            preview.undo.clear();
+            preview.append(text, summary);
             let session_id = state.session_id;
             let snapshot = state.snapshot();
             drop(state);
@@ -1536,35 +1684,70 @@ impl SelectionVoiceApi for SelectionVoiceService {
         })
     }
 
+    fn generate_edit_follow_up(
+        &self,
+        turn_id: SessionId,
+        current: SelectionVoicePreview,
+        instruction: String,
+    ) -> BoxFuture<'static, Result<SelectionVoicePreviewUpdate, BackendError>> {
+        let service = self.clone();
+        Box::pin(async move {
+            let _runtime = service.begin_runtime_work()?;
+            {
+                let state = service
+                    .state
+                    .read()
+                    .expect("selection voice state lock poisoned");
+                ensure_preview_current(&state, &current)?;
+            }
+            let (text, summary) = service
+                .workflow
+                .generate_preview(turn_id, &current.text, &instruction, true)
+                .await?;
+            Ok(SelectionVoicePreviewUpdate {
+                session_id: current.session_id,
+                owner_session_id: current.owner_session_id,
+                text,
+                summary,
+            })
+        })
+    }
+
+    fn commit_edit_follow_up(
+        &self,
+        current: &SelectionVoicePreview,
+        update: SelectionVoicePreviewUpdate,
+    ) -> Result<SelectionVoicePreview, BackendError> {
+        if update.text.trim().is_empty() {
+            return Err(invalid_state("selection voice preview must not be empty"));
+        }
+        self.update_preview(|state| {
+            ensure_preview_current(state, current)?;
+            if update.session_id != current.session_id
+                || update.owner_session_id != current.owner_session_id
+            {
+                return Err(cancelled("selection voice preview owner changed"));
+            }
+            if current.text != update.text || current.summary != update.summary {
+                matching_preview_mut(state, current.owner_session_id)?
+                    .append(update.text, update.summary);
+            }
+            Ok(())
+        })
+    }
+
     fn revert_preview(
         &self,
         owner_session_id: Option<SessionId>,
     ) -> Result<SelectionVoicePreview, BackendError> {
-        let mut state = self
-            .state
-            .write()
-            .expect("selection voice state lock poisoned");
-        if state.phase != SelectionVoicePhase::Preview {
-            return Err(invalid_state("selection voice preview is unavailable"));
-        }
-        let preview = matching_preview_mut(&mut state, owner_session_id)?;
-        let previous = preview
-            .previous_text
-            .take()
-            .ok_or_else(|| invalid_state("selection voice preview cannot be reverted"))?;
-        preview.text = previous;
-        preview.summary = None;
-        let snapshot = state.snapshot();
-        let preview = snapshot
-            .preview
-            .clone()
-            .ok_or_else(|| invalid_state("selection voice preview is unavailable"))?;
-        drop(state);
-        self.events.publish(
-            snapshot.session_id,
-            BackendEventKind::SelectionVoiceStateChanged(snapshot),
-        );
-        Ok(preview)
+        self.navigate_preview(owner_session_id, false)
+    }
+
+    fn redo_preview(
+        &self,
+        owner_session_id: Option<SessionId>,
+    ) -> Result<SelectionVoicePreview, BackendError> {
+        self.navigate_preview(owner_session_id, true)
     }
 
     fn begin_preview_apply(
@@ -1572,59 +1755,15 @@ impl SelectionVoiceApi for SelectionVoiceService {
         owner_session_id: Option<SessionId>,
         text: String,
     ) -> Result<SelectionVoiceApplyTicket, BackendError> {
-        let _runtime = self.begin_runtime_work()?;
-        let replacement_text = self.persistence.corrected_text(text.trim().to_string());
-        if replacement_text.is_empty() {
-            return Err(BackendError::new(
-                BackendErrorCode::InvalidArgument,
-                "selection voice output must not be empty",
-            ));
-        }
-        let mut state = self
-            .state
-            .write()
-            .expect("selection voice state lock poisoned");
-        if state.phase != SelectionVoicePhase::Preview || state.applying_ticket.is_some() {
-            return Err(invalid_state("selection voice preview is not applyable"));
-        }
-        let summary = {
-            let preview = matching_preview_mut(&mut state, owner_session_id)?;
-            preview.text = replacement_text.clone();
-            preview.summary.clone()
-        };
-        let session_id = state
-            .session_id
-            .ok_or_else(|| invalid_state("selection voice session is unavailable"))?;
-        let selection = state
-            .selection
-            .as_ref()
-            .ok_or_else(|| invalid_state("selection voice capture is unavailable"))?;
-        let ticket = SelectionVoiceApplyTicket {
-            ticket_id: SessionId::new(),
-            session_id,
-            owner_session_id,
-            source_text: selection.text.clone(),
-            replacement_text,
-            summary,
-            source_app: selection.source_app.clone(),
-        };
-        // The native apply can outlive logical cancellation. Its ticket owns
-        // this lease until the Host reports completion, even if cancel clears
-        // the visible preview and the old ticket becomes stale.
-        self.applying_work
-            .lock()
-            .expect("selection voice apply work lock poisoned")
-            .insert(ticket.ticket_id, _runtime);
-        state.applying_ticket = Some(ticket.clone());
-        state.apply_outcome = None;
-        state.phase = SelectionVoicePhase::Applying;
-        let snapshot = state.snapshot();
-        drop(state);
-        self.events.publish(
-            Some(session_id),
-            BackendEventKind::SelectionVoiceStateChanged(snapshot),
-        );
-        Ok(ticket)
+        self.reserve_preview_apply(owner_session_id, text, false)
+    }
+
+    fn begin_qa_preview_apply(
+        &self,
+        owner_session_id: SessionId,
+        displayed_text: String,
+    ) -> Result<SelectionVoiceApplyTicket, BackendError> {
+        self.reserve_preview_apply(Some(owner_session_id), displayed_text, true)
     }
 
     fn finish_preview_apply(

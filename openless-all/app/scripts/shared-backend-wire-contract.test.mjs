@@ -108,6 +108,7 @@ for (const field of [
   'editInstructionMode',
   'editApplyAvailable',
   'editRevertAvailable',
+  'editRedoAvailable',
   'approvalToken',
 ]) {
   assert.match(types, new RegExp(`\\b${field}\\?`), `QaStatePayload is missing ${field}`);
@@ -165,6 +166,7 @@ for (const [command, args] of [
   ['get_selection_voice_preview', '{ qaSessionId }'],
   ['confirm_selection_voice_preview', '{ text, qaSessionId }'],
   ['revert_selection_voice_preview', '{ qaSessionId }'],
+  ['redo_selection_voice_preview', '{ qaSessionId }'],
 ]) {
   assert(selectionVoiceIpc.includes(`'${command}', ${args}`), `${command} wire drifted`);
 }

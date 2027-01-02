@@ -47,7 +47,9 @@ async fn qa_preview_owner(
         .snapshot()
         .await
         .map_err(|error| error.message)?;
-    if snapshot.session_id.map(openless_core::SessionId::as_uuid) != Some(qa_session_id) {
+    if snapshot.session_id.map(openless_core::SessionId::as_uuid) != Some(qa_session_id)
+        || !snapshot.edit_apply_available
+    {
         return Err("selectionVoicePreviewUnavailable".to_string());
     }
     snapshot
@@ -157,6 +159,16 @@ pub async fn confirm_selection_voice_preview(
     let outcome = match coord.apply_selection_voice_preview_ticket(&ticket) {
         Ok(outcome) => outcome,
         Err(error) => {
+            // Do not echo arbitrary native errors into diagnostics.
+            let stage = match error.as_str() {
+                "selectionVoiceTargetUnavailable"
+                | "selectionPolishTargetUnavailable"
+                | "selectionPolishTargetChanged"
+                | "selectionPolishSelectionChanged" => "original_target_unavailable",
+                "selectionVoiceSelectionTooLong" => "selection_too_long",
+                _ => "native_apply_failed",
+            };
+            log::warn!("QA edit writeback rejected: {stage}");
             let _ = core
                 .services()
                 .selection_voice
@@ -200,6 +212,18 @@ pub async fn revert_selection_voice_preview(
                 selection_voice_error(error)
             }
         })
+}
+
+#[tauri::command]
+pub async fn redo_selection_voice_preview(
+    core: CoreState<'_>,
+    qa_session_id: SessionId,
+) -> Result<(), String> {
+    core.services()
+        .qa
+        .redo_edit_preview(openless_core::SessionId::from_uuid(qa_session_id))
+        .await
+        .map_err(selection_voice_error)
 }
 
 #[cfg(test)]

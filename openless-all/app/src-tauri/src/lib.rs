@@ -454,8 +454,9 @@ macro_rules! app_invoke_handler_desktop {
             #[cfg(all(not(mobile), target_os = "windows"))]
             commands::confirm_selection_voice_preview,
             #[cfg(all(not(mobile), target_os = "windows"))]
-            #[cfg(all(not(mobile), target_os = "windows"))]
             commands::revert_selection_voice_preview,
+            #[cfg(all(not(mobile), target_os = "windows"))]
+            commands::redo_selection_voice_preview,
             commands::validate_shortcut_binding,
             commands::set_dictation_hotkey,
             commands::set_translation_hotkey,

@@ -468,6 +468,8 @@ pub struct SelectionVoicePreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_app: Option<String>,
     pub can_revert: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_redo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -811,9 +813,27 @@ pub trait SelectionVoiceApi: Send + Sync {
         &self,
         owner_session_id: Option<SessionId>,
     ) -> BoxFuture<'static, Result<Option<SelectionVoicePreview>, BackendError>>;
+    /// Generate a candidate without changing the current preview or its history.
+    fn generate_edit_follow_up(
+        &self,
+        turn_id: SessionId,
+        current: SelectionVoicePreview,
+        instruction: String,
+    ) -> BoxFuture<'static, Result<SelectionVoicePreviewUpdate, BackendError>>;
+    /// Commit only if the source preview is still current. QA calls this under
+    /// its turn guard, so a cancelled generation cannot truncate redo history.
+    fn commit_edit_follow_up(
+        &self,
+        current: &SelectionVoicePreview,
+        update: SelectionVoicePreviewUpdate,
+    ) -> Result<SelectionVoicePreview, BackendError>;
     /// Revert and return the preview under one local state lock; no native work
     /// or await is involved. QA can include this mutation in its turn transaction.
     fn revert_preview(
+        &self,
+        owner_session_id: Option<SessionId>,
+    ) -> Result<SelectionVoicePreview, BackendError>;
+    fn redo_preview(
         &self,
         owner_session_id: Option<SessionId>,
     ) -> Result<SelectionVoicePreview, BackendError>;
@@ -823,6 +843,12 @@ pub trait SelectionVoiceApi: Send + Sync {
         &self,
         owner_session_id: Option<SessionId>,
         text: String,
+    ) -> Result<SelectionVoiceApplyTicket, BackendError>;
+    /// QA confirms exactly the displayed version, never an arbitrary replacement.
+    fn begin_qa_preview_apply(
+        &self,
+        owner_session_id: SessionId,
+        displayed_text: String,
     ) -> Result<SelectionVoiceApplyTicket, BackendError>;
     fn finish_preview_apply(
         &self,
@@ -888,8 +914,13 @@ pub struct QaSnapshot {
     pub edit_instruction_mode: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edit_apply_available: bool,
+    /// Raw replacement paired with the presented assistant answer, without its summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_preview_text: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edit_revert_available: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edit_redo_available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_approval_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -907,7 +938,9 @@ impl Default for QaSnapshot {
             selection_preview: None,
             edit_instruction_mode: false,
             edit_apply_available: false,
+            edit_preview_text: None,
             edit_revert_available: false,
+            edit_redo_available: false,
             pending_approval_token: None,
             last_error: None,
         }
@@ -1121,8 +1154,15 @@ pub trait QaApi: Send + Sync {
     ) -> BoxFuture<'static, Result<(), BackendError>> {
         unsupported("QA")
     }
-    /// Validate the completed turn and reserve its preview together, so a
-    /// delayed confirmation cannot apply old text to a newer turn's preview.
+    fn redo_edit_preview(
+        &self,
+        _session_id: SessionId,
+    ) -> BoxFuture<'static, Result<(), BackendError>> {
+        unsupported("QA selection edit redo")
+    }
+
+    /// Validate the turn and reserve its current preview together, so a
+    /// delayed confirmation cannot apply old text to a newer version.
     fn begin_edit_preview_apply(
         &self,
         _session_id: SessionId,
@@ -1875,6 +1915,30 @@ impl SelectionVoiceApi for UnsupportedDomainServices {
     ) -> BoxFuture<'static, Result<Option<SelectionVoicePreview>, BackendError>> {
         unsupported("selection voice")
     }
+    fn generate_edit_follow_up(
+        &self,
+        _: SessionId,
+        _: SelectionVoicePreview,
+        _: String,
+    ) -> BoxFuture<'static, Result<SelectionVoicePreviewUpdate, BackendError>> {
+        unsupported("selection voice")
+    }
+    fn commit_edit_follow_up(
+        &self,
+        _: &SelectionVoicePreview,
+        _: SelectionVoicePreviewUpdate,
+    ) -> Result<SelectionVoicePreview, BackendError> {
+        Err(BackendError::new(
+            BackendErrorCode::Unsupported,
+            "selection voice service is not configured",
+        ))
+    }
+    fn redo_preview(&self, _: Option<SessionId>) -> Result<SelectionVoicePreview, BackendError> {
+        Err(BackendError::new(
+            BackendErrorCode::Unsupported,
+            "selection voice service is not configured",
+        ))
+    }
     fn revert_preview(&self, _: Option<SessionId>) -> Result<SelectionVoicePreview, BackendError> {
         Err(BackendError::new(
             BackendErrorCode::Unsupported,
@@ -1884,6 +1948,16 @@ impl SelectionVoiceApi for UnsupportedDomainServices {
     fn begin_preview_apply(
         &self,
         _: Option<SessionId>,
+        _: String,
+    ) -> Result<SelectionVoiceApplyTicket, BackendError> {
+        Err(BackendError::new(
+            BackendErrorCode::Unsupported,
+            "selection voice service is not configured",
+        ))
+    }
+    fn begin_qa_preview_apply(
+        &self,
+        _: SessionId,
         _: String,
     ) -> Result<SelectionVoiceApplyTicket, BackendError> {
         Err(BackendError::new(

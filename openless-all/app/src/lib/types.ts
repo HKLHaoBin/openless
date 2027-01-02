@@ -716,8 +716,10 @@ export interface QaStatePayload {
   chunk?: string;
   /** The selection voice edit result can replace the selection. */
   editApplyAvailable?: boolean;
+  editPreviewText?: string;
   /** Can revert to the previous edit preview. */
   editRevertAvailable?: boolean;
+  editRedoAvailable?: boolean;
   /** "Edit instruction" checkbox in the selection Q&A panel. */
   editInstructionMode?: boolean;
   /** Session-scoped token while the current turn waits for tool approval. */

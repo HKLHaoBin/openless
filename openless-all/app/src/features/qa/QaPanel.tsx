@@ -54,6 +54,7 @@ import {
   listenSelectionPolishPreviewHidden,
   listenSelectionPolishPreviewShown,
   revertSelectionVoicePreview,
+  redoSelectionVoicePreview,
 } from '../../api/selection';
 import { getRuntimeOS, isTauriHost } from '../../runtime/environment';
 import { useModalActive } from '../../ui/layout/AppViewport';
@@ -70,6 +71,29 @@ import './qa-panel.css';
 
 type Status = 'idle' | 'recording' | 'thinking' | 'error';
 type Translate = ReturnType<typeof useTranslation>['t'];
+function editErrorText(error: unknown, t: Translate): string | undefined {
+  const code = error instanceof Error ? error.message : error;
+  switch (code) {
+    case 'qa_edit_input_failed':
+    case 'qa_edit_missing_selection':
+      return t('qa.editMissingSelection');
+    case 'qa_edit_missing_preview':
+      return t('qa.editMissingPreview');
+    case 'qa_edit_execution_failed':
+      return t('qa.editExecutionFailed');
+    case 'qa_edit_target_unavailable':
+    case 'selectionVoiceTargetUnavailable':
+    case 'selectionPolishTargetUnavailable':
+    case 'selectionPolishTargetChanged':
+    case 'selectionPolishSelectionChanged':
+      return t('qa.editTargetUnavailable');
+    case 'selectionVoiceSelectionTooLong':
+      return t('qa.editSelectionTooLong');
+    default:
+      return undefined;
+  }
+}
+
 export interface QaPanelProps {
   embedded?: boolean;
   onRequestClose?: () => void;
@@ -88,7 +112,9 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
   const [composerText, setComposerText] = useState('');
   const [streamingAnswer, setStreamingAnswer] = useState('');
   const [editApplyAvailable, setEditApplyAvailable] = useState(false);
+  const [editPreviewText, setEditPreviewText] = useState<string>();
   const [editRevertAvailable, setEditRevertAvailable] = useState(false);
+  const [editRedoAvailable, setEditRedoAvailable] = useState(false);
   const [editApplyBusy, setEditApplyBusy] = useState(false);
   const [editInstructionMode, setEditInstructionMode] = useState(false);
   // The selection-polish preview shares this window; confirmation edits the original selection.
@@ -247,10 +273,14 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               setThoughtSeconds(0);
             }
           }
-          if (typeof payload.editApplyAvailable === 'boolean')
+          if (typeof payload.editApplyAvailable === 'boolean') {
             setEditApplyAvailable(payload.editApplyAvailable);
+            setEditPreviewText(payload.editApplyAvailable ? payload.editPreviewText : undefined);
+          }
           if (typeof payload.editRevertAvailable === 'boolean')
             setEditRevertAvailable(payload.editRevertAvailable);
+          if (typeof payload.editRedoAvailable === 'boolean')
+            setEditRedoAvailable(payload.editRedoAvailable);
           if (typeof payload.editInstructionMode === 'boolean')
             setEditInstructionMode(payload.editInstructionMode);
           if (payload.kind !== 'recording') setLevel(0);
@@ -268,6 +298,7 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               setStreamingAnswer('');
               setEditApplyAvailable(false);
               setEditRevertAvailable(false);
+              setEditRedoAvailable(false);
               // Native ShowQa also sends a lightweight idle without messages;
               // it must not collapse an in-flight text submission.
               if (
@@ -285,6 +316,7 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               setStreamingAnswer('');
               setEditApplyAvailable(false);
               setEditRevertAvailable(false);
+              setEditRedoAvailable(false);
               break;
             case 'loading':
             case 'thinking':
@@ -299,6 +331,7 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               setStreamingAnswer('');
               setEditApplyAvailable(false);
               setEditRevertAvailable(false);
+              setEditRedoAvailable(false);
               break;
             case 'answer_delta':
               if (statusRef.current === 'thinking' && payload.chunk)
@@ -335,17 +368,21 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               changeStatus('idle');
               setErrorMsg('');
               setStreamingAnswer('');
-              setEditApplyAvailable(false);
-              setEditRevertAvailable(false);
+              setEditApplyAvailable(payload.editApplyAvailable ?? false);
+              setEditRevertAvailable(payload.editRevertAvailable ?? false);
+              setEditRedoAvailable(payload.editRedoAvailable ?? false);
               break;
             case 'error':
               thought.current = null;
               setActivity(undefined);
               changeStatus('error');
-              setErrorMsg(payload.error ?? tRef.current('qa.error'));
+              setErrorMsg(
+                editErrorText(payload.error, tRef.current) ?? payload.error ?? tRef.current('qa.error'),
+              );
               setStreamingAnswer('');
-              setEditApplyAvailable(false);
-              setEditRevertAvailable(false);
+              setEditApplyAvailable(payload.editApplyAvailable ?? false);
+              setEditRevertAvailable(payload.editRevertAvailable ?? false);
+              setEditRedoAvailable(payload.editRedoAvailable ?? false);
               break;
           }
         };
@@ -524,14 +561,14 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
       )
         return;
       await qaSubmitText(text, originSession);
-    } catch {
+    } catch (error) {
       if (
         panelEpoch.current === epoch &&
         submissionRef.current === request &&
         activeSessionIdRef.current === originSession
       ) {
         setComposerText((current) => current || text);
-        setErrorMsg(t('qa.compact.sendError'));
+        setErrorMsg(editErrorText(error, t) ?? t('qa.compact.sendError'));
         changeStatus('error');
       }
     } finally {
@@ -638,19 +675,25 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
   // The action belongs to the preview actually rendered on screen. An event
   // may advance the ref before React commits the next frame.
   const displayedSessionId = activeSessionIdRef.current;
-  const onEdit = async (revert: boolean) => {
+  const displayedStateEpoch = nativeStateEpoch.current;
+  const onEdit = async (action: 'undo' | 'redo' | 'apply') => {
     const session = displayedSessionId;
     if (
       !isTauri ||
       !session ||
       activeSessionIdRef.current !== session ||
+      nativeStateEpoch.current !== displayedStateEpoch ||
       editRequestRef.current ||
       submissionRef.current ||
       microphoneRef.current ||
       modeRequestRef.current ||
       statusRef.current === 'thinking' ||
       statusRef.current === 'recording' ||
-      (revert ? !editRevertAvailable : !editApplyAvailable)
+      !(action === 'undo'
+        ? editRevertAvailable
+        : action === 'redo'
+          ? editRedoAvailable
+          : editApplyAvailable)
     )
       return;
     const request = Symbol('edit');
@@ -663,21 +706,25 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
       activeSessionIdRef.current === session &&
       editRequestRef.current === request;
     try {
-      if (revert) await revertSelectionVoicePreview(session);
+      if (action === 'undo') await revertSelectionVoicePreview(session);
+      else if (action === 'redo') await redoSelectionVoicePreview(session);
       else {
         const preview = await getSelectionVoicePreview(session);
-        if (!current()) return;
-        const text = preview?.text?.trim();
-        if (!text) throw new Error('no_preview');
-        await confirmSelectionVoicePreview(text, session);
+        if (!current() || nativeStateEpoch.current !== displayedStateEpoch) return;
+        // The navigation RPC can finish before its qa:state is forwarded.
+        // Validate the raw text paired with this render, not the latest RPC result.
+        if (!editPreviewText?.trim() || preview?.text !== editPreviewText)
+          throw new Error('no_preview');
+        await confirmSelectionVoicePreview(editPreviewText, session);
       }
-      if (current()) {
-        if (!revert) setEditApplyAvailable(false);
+      if (current() && action === 'apply') {
+        setEditApplyAvailable(false);
         setEditRevertAvailable(false);
+        setEditRedoAvailable(false);
       }
-    } catch {
+    } catch (error) {
       if (current()) {
-        setErrorMsg(t('qa.editApplyUnavailable'));
+        setErrorMsg(editErrorText(error, t) ?? t('qa.editApplyUnavailable'));
         changeStatus('error');
       }
     } finally {
@@ -987,22 +1034,31 @@ export function QaPanel({ embedded = false, onRequestClose, onRequestDismiss }: 
               </MessageScroller>
             </MessageScrollerProvider>
           </QaAnswerScroll>
-          {editApplyAvailable && status === 'idle' && (
+          {editApplyAvailable && (status === 'idle' || status === 'error') && (
             <div className="qa-edit-actions">
               {editRevertAvailable && (
                 <button
                   type="button"
                   disabled={!isTauri || editApplyBusy}
-                  onClick={() => void onEdit(true)}
+                  onClick={() => void onEdit('undo')}
                 >
                   {t('qa.editRevertPrevious')}
+                </button>
+              )}
+              {editRedoAvailable && (
+                <button
+                  type="button"
+                  disabled={!isTauri || editApplyBusy}
+                  onClick={() => void onEdit('redo')}
+                >
+                  {t('qa.editRedo')}
                 </button>
               )}
               <button
                 type="button"
                 className="qa-apply"
                 disabled={!isTauri || editApplyBusy}
-                onClick={() => void onEdit(false)}
+                onClick={() => void onEdit('apply')}
               >
                 <CheckIcon />
                 {t('qa.editApplyReplace')}

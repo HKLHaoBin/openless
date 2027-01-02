@@ -50,3 +50,7 @@ export function confirmSelectionVoicePreview(
 export function revertSelectionVoicePreview(qaSessionId: string): Promise<void> {
   return invokeOrMock('revert_selection_voice_preview', { qaSessionId }, () => undefined);
 }
+
+export function redoSelectionVoicePreview(qaSessionId: string): Promise<void> {
+  return invokeOrMock('redo_selection_voice_preview', { qaSessionId }, () => undefined);
+}

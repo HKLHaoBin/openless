@@ -190,6 +190,7 @@ export {
   getSelectionVoicePreview,
   confirmSelectionVoicePreview,
   revertSelectionVoicePreview,
+  redoSelectionVoicePreview,
 } from './selection-voice-preview';
 
 export {

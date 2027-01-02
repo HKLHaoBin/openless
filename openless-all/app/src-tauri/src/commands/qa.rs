@@ -96,6 +96,7 @@ pub async fn qa_get_snapshot(
     event.edit_instruction_mode = Some(snapshot.edit_instruction_mode);
     event.edit_apply_available = Some(snapshot.edit_apply_available);
     event.edit_revert_available = Some(snapshot.edit_revert_available);
+    event.edit_redo_available = Some(snapshot.edit_redo_available);
     Ok(event)
 }
 

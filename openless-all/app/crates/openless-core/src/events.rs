@@ -249,7 +249,11 @@ pub struct QaStateEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_apply_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_preview_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_revert_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_redo_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_token: Option<String>,
 }
@@ -266,7 +270,9 @@ impl QaStateEvent {
             error: None,
             edit_instruction_mode: None,
             edit_apply_available: None,
+            edit_preview_text: None,
             edit_revert_available: None,
+            edit_redo_available: None,
             approval_token: None,
         }
     }
@@ -331,7 +337,9 @@ impl QaStateEvent {
             || (kind == QaStateKind::Answer
                 && (snapshot.edit_instruction_mode
                     || snapshot.edit_apply_available
-                    || snapshot.edit_revert_available));
+                    || snapshot.edit_revert_available))
+            || (matches!(kind, QaStateKind::Error | QaStateKind::Cancelled)
+                && snapshot.edit_apply_available);
         Self {
             kind,
             activity: snapshot.activity.clone(),
@@ -344,7 +352,11 @@ impl QaStateEvent {
             error,
             edit_instruction_mode: carries_edit_state.then_some(snapshot.edit_instruction_mode),
             edit_apply_available: carries_edit_state.then_some(snapshot.edit_apply_available),
+            edit_preview_text: (carries_edit_state && carries_messages && snapshot.edit_apply_available)
+                .then(|| snapshot.edit_preview_text.clone())
+                .flatten(),
             edit_revert_available: carries_edit_state.then_some(snapshot.edit_revert_available),
+            edit_redo_available: carries_edit_state.then_some(snapshot.edit_redo_available),
             approval_token: snapshot.pending_approval_token.clone(),
         }
     }
@@ -918,7 +930,9 @@ mod tests {
             error: None,
             edit_instruction_mode: None,
             edit_apply_available: None,
+            edit_preview_text: None,
             edit_revert_available: None,
+            edit_redo_available: None,
             approval_token: None,
         };
         let qa_json = serde_json::to_value(&qa).unwrap();

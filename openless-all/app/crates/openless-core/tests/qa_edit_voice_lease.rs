@@ -80,8 +80,12 @@ fn backend() -> (OpenLessBackend, std::path::PathBuf) {
         std::env::temp_dir().join(format!("openless-qa-edit-lease-{}", SessionId::new()));
     let mut dependencies = BackendDependencies::unsupported();
     dependencies.qa_runtime = Some(Arc::new(QaPlatform));
+    // The first rule only matches the draft produced by the initial edit.
     dependencies.selection_polisher = Some(Arc::new(FixtureTextPolisher::successful(
-        "<edit_plan><full_rewrite><text>short</text></full_rewrite></edit_plan>",
+        "<edit_plan>\
+           <literal_replace><find>short</find><replace>brief</replace></literal_replace>\
+           <literal_replace><find>original selection</find><replace>short</replace></literal_replace>\
+         </edit_plan>",
     )));
     dependencies.selection_runtime = Some(Arc::new(FixtureSelectionRuntime::successful(
         SelectionCapture {
@@ -158,6 +162,7 @@ async fn text_edit_preview_accepts_a_voice_follow_up() {
     let completed = qa.snapshot().await.unwrap();
     assert_eq!(completed.phase, QaPhase::Completed);
     assert_eq!(completed.messages.len(), 4);
+    assert_eq!(completed.messages.last().unwrap().content, "brief");
     assert!(completed.edit_revert_available);
     qa.dismiss().await.unwrap();
     backend.shutdown().await.unwrap();
