@@ -73,8 +73,19 @@ class NativeEnhancementContractTest {
         assertEquals("rnnoise", snapshot.current.dsp.noiseReduction)
         assertEquals(10, snapshot.current.dsp.equalizerBandsDb.size)
         assertEquals(NativeEnhancementCapabilityState.AVAILABLE, snapshot.softwareDsp)
+        assertEquals("core", snapshot.softwareDspEvidence)
         assertEquals(NativeEnhancementCapabilityState.DISABLED, snapshot.hardwareEffects["aec"]!!.state)
         assertEquals(NativeEnhancementCapabilityState.NOT_PROVEN, snapshot.hardwareEffects["noiseSuppression"]!!.state)
+    }
+
+    @Test fun schemaOneSnapshotWithoutSoftwareEvidenceRemainsBackwardCompatible() {
+        val legacy = snapshotJson().apply {
+            getJSONObject("softwareDsp").remove("evidence")
+        }
+        val snapshot = NativeScreenData.enhancementSnapshot(legacy)
+        assertEquals(1, snapshot.schemaVersion)
+        assertEquals(NativeEnhancementCapabilityState.AVAILABLE, snapshot.softwareDsp)
+        assertEquals("", snapshot.softwareDspEvidence)
     }
 
     @Test fun patchContainsOnlyTypedEditsAndTheSnapshotRevision() {

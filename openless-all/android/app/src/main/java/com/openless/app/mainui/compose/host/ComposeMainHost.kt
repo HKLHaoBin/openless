@@ -289,6 +289,7 @@ class ComposeMainHost(
     private var enhancementRequestCancelledGeneration: Long = -1L
 
     val state: ComposeHostState get() = stateHolder.value
+    val isStarted: Boolean get() = started
 
     fun onStart() {
         if (closed || started) return
@@ -395,18 +396,19 @@ class ComposeMainHost(
             if (state.settings.load is SettingsRouteLoad.Loading) {
                 settingsLoadCancelledGeneration = state.settings.requestGeneration
             }
-            if (
-                state.voiceEnhancement.pageOwned &&
-                state.voiceEnhancement.pending &&
-                state.voiceEnhancement.requestGeneration > 0L
-            ) {
+            val enhancement = state.voiceEnhancement
+            if (enhancement.liveRequest != null) {
                 val cancelled = reduceVoiceEnhancement(
-                    state.voiceEnhancement,
+                    enhancement,
                     VoiceEnhancementIntent.RequestCancelled,
                 )
                 stateHolder.value = stateHolder.value.copy(voiceEnhancement = cancelled.state)
-                enhancementRequestCancelledGeneration = cancelled.state.requestGeneration
-            } else {
+                enhancementRequestCancelledGeneration = if (enhancement.pageOwned) {
+                    cancelled.state.requestGeneration
+                } else {
+                    -1L
+                }
+            } else if (!enhancement.pageOwned || !enhancement.pending) {
                 enhancementRequestCancelledGeneration = -1L
             }
             adapter.onStop()
@@ -453,6 +455,26 @@ class ComposeMainHost(
      */
     fun hasUnresolvedSettingsSave(): Boolean {
         return state.settings.hasUnresolvedSaveFence
+    }
+
+    /**
+     * A Compose tree can emit its first enhancement effect before Activity.onStart(). Do not
+     * open a native request in that window: fence the tracked request and let onStart issue one
+     * replacement through the normal generation path. The generation check also makes a late
+     * callback from an already-replaced request a no-op.
+     */
+    fun deferVoiceEnhancementEffect(effect: VoiceEnhancementEffect) {
+        if (closed) return
+        val current = state.voiceEnhancement
+        if (current.liveRequest?.generation != effect.generation) return
+        val cancelled = reduceVoiceEnhancement(current, VoiceEnhancementIntent.RequestCancelled)
+        if (cancelled.state == current) return
+        stateHolder.value = stateHolder.value.copy(voiceEnhancement = cancelled.state)
+        enhancementRequestCancelledGeneration = if (cancelled.state.pageOwned) {
+            cancelled.state.requestGeneration
+        } else {
+            -1L
+        }
     }
 
     fun dispatch(intent: ComposeHostIntent) {
@@ -999,6 +1021,7 @@ class ComposeMainHost(
         if (
             !enhancement.pageOwned ||
             !enhancement.pending ||
+            enhancement.liveRequest != null ||
             enhancement.requestGeneration != cancelledGeneration
         ) {
             enhancementRequestCancelledGeneration = -1L

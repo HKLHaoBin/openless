@@ -246,7 +246,7 @@ object NativeScreenData {
         return NativeEnhancementSnapshot(
             schemaVersion, revision(o), enhancementConfig(o.getJSONObject("current")),
             enhancementConfig(o.getJSONObject("defaults")), o.getString("effectiveFrom"),
-            capabilityState(software.getString("state")), effects, software.getString("evidence"),
+            capabilityState(software.getString("state")), effects, software.optString("evidence", ""),
         )
     }
     fun enhancementPatch(snapshot:NativeEnhancementSnapshot, edits:NativeEnhancementEdits):JSONObject {

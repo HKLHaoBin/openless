@@ -572,11 +572,15 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
 
     private fun dispatchComposeEnhancementEffect(effect: VoiceEnhancementEffect) {
         val host = composeHost ?: return
+        if (!active || !host.isStarted) {
+            host.deferVoiceEnhancementEffect(effect)
+            return
+        }
         fun deliver(
             generation: Long,
             result: Result<com.openless.app.mainui.screens.NativeEnhancementMutation>,
         ) {
-            if (!active || composeHost !== host) return
+            if (composeHost !== host) return
             host.dispatch(result.fold(
                 onSuccess = {
                     ComposeHostIntent.VoiceEnhancement(
@@ -595,7 +599,7 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
                 composeFeatureScope(), "get_audio_enhancement_snapshot",
                 decode = NativeScreenData::enhancementSnapshot,
             ) { result ->
-                if (!active || composeHost !== host) return@invoke
+                if (composeHost !== host) return@invoke
                 host.dispatch(result.fold(
                     onSuccess = {
                         ComposeHostIntent.VoiceEnhancement(
