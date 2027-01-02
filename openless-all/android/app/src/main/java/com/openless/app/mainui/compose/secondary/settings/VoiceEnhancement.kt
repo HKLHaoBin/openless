@@ -19,6 +19,7 @@ import com.openless.app.mainui.compose.designsystem.OpenLessSwitch
 import com.openless.app.mainui.compose.designsystem.OpenLessTheme
 import com.openless.app.mainui.screens.NativeEnhancementCapabilityState
 import com.openless.app.mainui.screens.NativeEnhancementDsp
+import com.openless.app.mainui.screens.NativeEnhancementHardwareEffect
 import com.openless.app.mainui.screens.NativeEnhancementMutationStatus
 import com.openless.app.mainui.screens.NativeEnhancementSnapshot
 
@@ -218,7 +219,7 @@ internal fun VoiceEnhancementScreen(
                     val effect = current.hardwareEffects[key]
                     if (effect != null) OpenLessListRow(
                         title = label,
-                        subtitle = "${capabilityLabel(effect.state)} · ${effect.evidence}",
+                        subtitle = "${capabilityLabel(effect.state)} · ${effect.effectiveFrom} · ${effect.evidence}",
                         enabled = enabled && effect.isEditable(),
                         trailing = {
                             OpenLessSwitch(effect.requested, enabled && effect.isEditable()) {
@@ -229,11 +230,11 @@ internal fun VoiceEnhancementScreen(
                 }
             }
             OpenLessListSection(header = if (chinese) "软件参数" else "Software parameters") {
-                OpenLessListRow("Noise reduction", "${current.current.dsp.noiseReduction} · ${current.current.dsp.noiseStrength}", enabled = false)
-                OpenLessListRow("Gain", "${current.current.dsp.gainDb} dB", enabled = false)
-                OpenLessListRow("AGC", if (current.current.dsp.agcEnabled) "${current.current.dsp.agcTarget}%" else "Off", enabled = false)
-                OpenLessListRow("VAD", if (current.current.dsp.vadEnabled) "${current.current.dsp.vadThresholdDb} dB" else "Off", enabled = false)
-                OpenLessListRow("Processing order", current.current.dsp.processingOrder.joinToString(" → "), enabled = false)
+                OpenLessListRow(title = "Noise reduction", subtitle = "${current.current.dsp.noiseReduction} · ${current.current.dsp.noiseStrength}", enabled = false)
+                OpenLessListRow(title = "Gain", subtitle = "${current.current.dsp.gainDb} dB", enabled = false)
+                OpenLessListRow(title = "AGC", subtitle = if (current.current.dsp.agcEnabled) "${current.current.dsp.agcTarget}%" else "Off", enabled = false)
+                OpenLessListRow(title = "VAD", subtitle = if (current.current.dsp.vadEnabled) "${current.current.dsp.vadThresholdDb} dB" else "Off", enabled = false)
+                OpenLessListRow(title = "Processing order", subtitle = current.current.dsp.processingOrder.joinToString(" → "), enabled = false)
             }
             BasicText(if (chinese) "默认值由原生快照提供；更改在下一次采集生效。" else "Defaults come from the native snapshot; changes apply on the next capture.")
             OpenLessListSection(header = if (chinese) "默认值" else "Defaults") {
@@ -250,6 +251,68 @@ internal fun VoiceEnhancementScreen(
                 OpenLessListRow(
                     title = if (chinese) "默认降噪" else "Default noise reduction",
                     subtitle = "${current.defaults.dsp.noiseReduction} · ${current.defaults.dsp.noiseStrength}",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 AEC 模式" else "Default AEC mode",
+                    subtitle = current.defaults.dsp.aecMode,
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认增益" else "Default gain",
+                    subtitle = "${current.defaults.dsp.gainDb} dB",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 AGC" else "Default AGC",
+                    subtitle = if (current.defaults.dsp.agcEnabled) {
+                        "On · target ${current.defaults.dsp.agcTarget}% · attack ${current.defaults.dsp.agcAttack} · decay ${current.defaults.dsp.agcDecay}"
+                    } else {
+                        "Off · attack ${current.defaults.dsp.agcAttack} · decay ${current.defaults.dsp.agcDecay}"
+                    },
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 VAD" else "Default VAD",
+                    subtitle = if (current.defaults.dsp.vadEnabled) {
+                        "On · threshold ${current.defaults.dsp.vadThresholdDb} dB"
+                    } else {
+                        "Off · threshold ${current.defaults.dsp.vadThresholdDb} dB"
+                    },
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认去混响" else "Default dereverb",
+                    subtitle = "${current.defaults.dsp.dereverbLevel}%",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认均衡器" else "Default EQ",
+                    subtitle = if (current.defaults.dsp.equalizerEnabled) {
+                        "On · preamp ${current.defaults.dsp.equalizerPreampDb} dB · bands ${current.defaults.dsp.equalizerBandsDb.joinToString(", ")}"
+                    } else {
+                        "Off · preamp ${current.defaults.dsp.equalizerPreampDb} dB · bands ${current.defaults.dsp.equalizerBandsDb.joinToString(", ")}"
+                    },
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认处理顺序" else "Default processing order",
+                    subtitle = current.defaults.dsp.processingOrder.joinToString(" → "),
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 Android AEC" else "Default Android AEC",
+                    subtitle = if (current.defaults.dsp.androidAecEnabled) "On" else "Off",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 Android 降噪" else "Default Android noise suppression",
+                    subtitle = if (current.defaults.dsp.androidNoiseSuppressionEnabled) "On" else "Off",
+                    enabled = false,
+                )
+                OpenLessListRow(
+                    title = if (chinese) "默认 Android AGC" else "Default Android AGC",
+                    subtitle = if (current.defaults.dsp.androidAgcEnabled) "On" else "Off",
                     enabled = false,
                 )
             }
