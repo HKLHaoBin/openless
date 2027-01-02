@@ -87,6 +87,7 @@ import com.openless.app.mainui.compose.routes.vocab.VocabularyRouteIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryEntry
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryIntent
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryScreen
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementIntent
 
 internal object ComposeHostGlobalNavigationContract {
     val labels = DockLabels(
@@ -373,6 +374,15 @@ private fun ComposeMochiShellContent(
                             onKeyboardIntent = { onIntent(ComposeHostIntent.Keyboard(it)) },
                             accountState = state.account,
                             accountActive = settings && state.bridge.lifecycle == LifecycleState.STARTED,
+                            enhancementState = state.voiceEnhancement,
+                            onEnhancementIntent = { onIntent(ComposeHostIntent.VoiceEnhancement(it)) },
+                            onEnhancementOpenChanged = { owned ->
+                                onIntent(
+                                    ComposeHostIntent.VoiceEnhancement(
+                                        VoiceEnhancementIntent.PageOwnershipChanged(owned),
+                                    ),
+                                )
+                            },
                             onAccountIntent = {
                                 if (preferencesState === latestPreferences && preferences == SettingsEntry.Account) {
                                     onIntent(ComposeHostIntent.Account(it))

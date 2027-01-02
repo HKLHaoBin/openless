@@ -103,6 +103,7 @@ fun SettingsSecondaryScreen(
     onQueryChange: (String) -> Unit = {},
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
+    onOpenEnhancement: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
@@ -118,6 +119,9 @@ fun SettingsSecondaryScreen(
         normalizedQuery,
         listOf(
             "voice",
+            "enhancement",
+            "voice enhancement",
+            "open voice enhancement",
             "engine",
             "model",
             "check model",
@@ -138,6 +142,7 @@ fun SettingsSecondaryScreen(
             "dictusengine",
             "whisper",
             "语音识别引擎", "语音引擎", "系统语音", "模型与资源", "检查模型", "重试模型检查",
+            "语音增强", "打开语音增强",
             "模型就绪", "模型不可用", "麦克风权限", "语音采集方式", "按住说话", "点按切换", "自动",
         ),
     )
@@ -213,7 +218,13 @@ fun SettingsSecondaryScreen(
             ) {
                 // A restored capture menu still needs its anchor even if the search was reset.
                 if (voiceMatches || captureOpen) {
-                    VoiceSettingsSection(state, onIntent, chinese, enabled = !covered)
+                    VoiceSettingsSection(
+                        state = state,
+                        onIntent = onIntent,
+                        onOpenEnhancement = onOpenEnhancement,
+                        chinese = chinese,
+                        enabled = !covered,
+                    )
                 }
                 if (keyboardMatches) {
                     KeyboardSettingsSection(state, onIntent, enabled = !covered)
@@ -294,6 +305,7 @@ fun SettingsSecondaryScreen(
 private fun VoiceSettingsSection(
     state: SettingsSecondaryUiState,
     onIntent: (SettingsSecondaryIntent) -> Unit,
+    onOpenEnhancement: () -> Unit,
     chinese: Boolean,
     enabled: Boolean,
 ) {
@@ -376,6 +388,16 @@ private fun VoiceSettingsSection(
                 subtitle = if (chinese) "请求麦克风权限" else "Request microphone permission",
                 enabled = enabled,
                 onClick = { if (enabled) onIntent(SettingsSecondaryIntent.RequestMicrophonePermission) },
+            )
+        }
+        OpenLessListSection(header = if (chinese) "语音增强" else "Voice enhancement") {
+            OpenLessListRow(
+                title = if (chinese) "打开语音增强" else "Open voice enhancement",
+                subtitle = if (chinese) "读取原生快照并在下一次采集生效" else "Native snapshot; applies on the next capture",
+                modifier = Modifier.fillMaxWidth().testTag("voice-enhancement"),
+                enabled = enabled,
+                chevron = true,
+                onClick = { if (enabled) onOpenEnhancement() },
             )
         }
     }

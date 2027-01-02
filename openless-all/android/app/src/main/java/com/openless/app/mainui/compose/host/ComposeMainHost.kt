@@ -57,6 +57,10 @@ import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRestora
 import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
 import com.openless.app.mainui.compose.secondary.history.HistorySelectionState
 import com.openless.app.mainui.compose.secondary.history.historyVisibleRecords
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementEffect
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementIntent
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementUiState
+import com.openless.app.mainui.compose.secondary.settings.reduceVoiceEnhancement
 import com.openless.app.mainui.core.NativeUiGateway
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +84,7 @@ sealed interface ComposeHostIntent {
     data class Bridge(val value: Issue14UiIntent) : ComposeHostIntent
     data class Keyboard(val value: KeyboardSettingsIntent) : ComposeHostIntent
     data class Account(val value: AccountSettingsIntent) : ComposeHostIntent
+    data class VoiceEnhancement(val value: VoiceEnhancementIntent) : ComposeHostIntent
 }
 
 sealed interface ComposeHostHistoryEffect {
@@ -156,6 +161,7 @@ data class ComposeHostState(
     val settings: SettingsRouteState = SettingsRouteState.initial(),
     val keyboard: KeyboardSettingsState = KeyboardSettingsState(),
     val account: AccountPageState = AccountPageState(),
+    val voiceEnhancement: VoiceEnhancementUiState = VoiceEnhancementUiState(),
     val hostError: String? = null,
     val migrationNotice: String? = null,
     val nativeControlsUnavailableNotice: String =
@@ -183,6 +189,7 @@ class ComposeMainHost(
     private val onSettingsIntent: (SettingsRouteIntent) -> Unit = {},
     private val onStyleEffect: (StyleRouteEffect) -> Unit = {},
     private val onSettingsEffect: (SettingsRouteEffect) -> Unit = {},
+    private val onVoiceEnhancementEffect: (VoiceEnhancementEffect) -> Unit = {},
     private val onHistoryEffect: (ComposeHostHistoryEffect) -> Unit = {},
     private val keyboardPortOverride: KeyboardCapabilityPort? = null,
     // Internal test seams: the production wiring still constructs the gateway-backed bridge and
@@ -277,8 +284,12 @@ class ComposeMainHost(
     // older callbacks are already dropped by the reducer generation fence, and the
     // replacement path never re-sends an outstanding save.
     private var settingsLoadCancelledGeneration: Long = -1L
+    // A page-owned enhancement request is fenced and retried once after the host's
+    // Activity-owned command scope is cancelled by onStop().
+    private var enhancementRequestCancelledGeneration: Long = -1L
 
     val state: ComposeHostState get() = stateHolder.value
+    val isStarted: Boolean get() = started
 
     fun onStart() {
         if (closed || started) return
@@ -291,6 +302,7 @@ class ComposeMainHost(
             historyHolder.dispatch(HistoryIntent.Start)
             adapter.dispatch(Issue14UiIntent.Restore(restored.bridge))
             stateHolder.value = stateHolder.value.afterSuccessfulStart()
+            retryCancelledEnhancementLoadIfOwned()
         } catch (error: Throwable) {
             val stopFailure = runCatching { adapter.onStop() }.exceptionOrNull()
             val closeFailure = if (stopFailure != null) closeAdapterWithFallback() else null
@@ -384,6 +396,21 @@ class ComposeMainHost(
             if (state.settings.load is SettingsRouteLoad.Loading) {
                 settingsLoadCancelledGeneration = state.settings.requestGeneration
             }
+            val enhancement = state.voiceEnhancement
+            if (enhancement.liveRequest != null) {
+                val cancelled = reduceVoiceEnhancement(
+                    enhancement,
+                    VoiceEnhancementIntent.RequestCancelled,
+                )
+                stateHolder.value = stateHolder.value.copy(voiceEnhancement = cancelled.state)
+                enhancementRequestCancelledGeneration = if (enhancement.pageOwned) {
+                    cancelled.state.requestGeneration
+                } else {
+                    -1L
+                }
+            } else if (!enhancement.pageOwned || !enhancement.pending) {
+                enhancementRequestCancelledGeneration = -1L
+            }
             adapter.onStop()
             restorationLedger.captureHost(
                 composeHostRestorationForStop(
@@ -428,6 +455,26 @@ class ComposeMainHost(
      */
     fun hasUnresolvedSettingsSave(): Boolean {
         return state.settings.hasUnresolvedSaveFence
+    }
+
+    /**
+     * A Compose tree can emit its first enhancement effect before Activity.onStart(). Do not
+     * open a native request in that window: fence the tracked request and let onStart issue one
+     * replacement through the normal generation path. The generation check also makes a late
+     * callback from an already-replaced request a no-op.
+     */
+    fun deferVoiceEnhancementEffect(effect: VoiceEnhancementEffect) {
+        if (closed) return
+        val current = state.voiceEnhancement
+        if (current.liveRequest?.generation != effect.generation) return
+        val cancelled = reduceVoiceEnhancement(current, VoiceEnhancementIntent.RequestCancelled)
+        if (cancelled.state == current) return
+        stateHolder.value = stateHolder.value.copy(voiceEnhancement = cancelled.state)
+        enhancementRequestCancelledGeneration = if (cancelled.state.pageOwned) {
+            cancelled.state.requestGeneration
+        } else {
+            -1L
+        }
     }
 
     fun dispatch(intent: ComposeHostIntent) {
@@ -622,6 +669,15 @@ class ComposeMainHost(
                     state.historySecondary != null || state.primaryNavigation.fabMenuOpen) return
                 val next = accountPort.handleAccountIntent(state.account, intent.value)
                 stateHolder.value = stateHolder.value.copy(account = next)
+            }
+            is ComposeHostIntent.VoiceEnhancement -> {
+                val voiceIntent = intent.value
+                if (voiceIntent is VoiceEnhancementIntent.PageOwnershipChanged && !voiceIntent.owned) {
+                    enhancementRequestCancelledGeneration = -1L
+                }
+                val reduction = reduceVoiceEnhancement(state.voiceEnhancement, voiceIntent)
+                stateHolder.value = stateHolder.value.copy(voiceEnhancement = reduction.state)
+                reduction.effect?.let(onVoiceEnhancementEffect)
             }
             is ComposeHostIntent.HistoryQueryChanged -> state.historySecondary?.let { current ->
                 val next = constrainHistorySecondaryToVisibleRecords(
@@ -956,6 +1012,25 @@ class ComposeMainHost(
             }
             else -> Unit
         }
+    }
+
+    private fun retryCancelledEnhancementLoadIfOwned() {
+        val cancelledGeneration = enhancementRequestCancelledGeneration
+        if (cancelledGeneration < 0L) return
+        val enhancement = state.voiceEnhancement
+        if (
+            !enhancement.pageOwned ||
+            !enhancement.pending ||
+            enhancement.liveRequest != null ||
+            enhancement.requestGeneration != cancelledGeneration
+        ) {
+            enhancementRequestCancelledGeneration = -1L
+            return
+        }
+        // Consume the cancellation marker before dispatching. The reducer creates one
+        // fresh generation and the callback must carry that generation back.
+        enhancementRequestCancelledGeneration = -1L
+        dispatch(ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.Retry))
     }
 
     private fun hostSnapshot(): ComposeHostRestoration = composeHostRestorationForStop(

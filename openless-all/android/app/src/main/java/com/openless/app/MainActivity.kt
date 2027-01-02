@@ -54,6 +54,8 @@ import com.openless.app.mainui.compose.secondary.history.HistorySecondaryRoute
 import com.openless.app.mainui.compose.secondary.history.HistoryDateFilter
 import com.openless.app.mainui.compose.secondary.history.HistoryDatePreset
 import com.openless.app.mainui.compose.secondary.history.parseHistoryDate
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementEffect
+import com.openless.app.mainui.compose.secondary.settings.VoiceEnhancementIntent
 import com.openless.app.mainui.core.NativeCommandQueue
 import com.openless.app.mainui.core.NativeCoreEvents
 import com.openless.app.mainui.core.NativeUiGateway
@@ -430,6 +432,7 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
             onReturnToViews = { returnToViews() },
             onStyleEffect = ::dispatchComposeStyleEffect,
             onSettingsEffect = ::dispatchComposeSettingsEffect,
+            onVoiceEnhancementEffect = ::dispatchComposeEnhancementEffect,
             onHistoryEffect = { effect -> handleComposeHistoryEffect(effect) },
         )
         val view = ComposeView(this).apply {
@@ -564,6 +567,62 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
                     composeHost?.dispatch(ComposeHostIntent.Settings(intent))
                 }
             }
+        }
+    }
+
+    private fun dispatchComposeEnhancementEffect(effect: VoiceEnhancementEffect) {
+        val host = composeHost ?: return
+        if (!active || !host.isStarted) {
+            host.deferVoiceEnhancementEffect(effect)
+            return
+        }
+        fun deliver(
+            generation: Long,
+            result: Result<com.openless.app.mainui.screens.NativeEnhancementMutation>,
+        ) {
+            if (composeHost !== host) return
+            host.dispatch(result.fold(
+                onSuccess = {
+                    ComposeHostIntent.VoiceEnhancement(
+                        VoiceEnhancementIntent.MutationCompleted(generation, it),
+                    )
+                },
+                onFailure = {
+                    ComposeHostIntent.VoiceEnhancement(
+                        VoiceEnhancementIntent.MutationFailed(generation, it.message.orEmpty()),
+                    )
+                },
+            ))
+        }
+        when (effect) {
+            is VoiceEnhancementEffect.Load -> gateway.invoke(
+                composeFeatureScope(), "get_audio_enhancement_snapshot",
+                decode = NativeScreenData::enhancementSnapshot,
+            ) { result ->
+                if (composeHost !== host) return@invoke
+                host.dispatch(result.fold(
+                    onSuccess = {
+                        ComposeHostIntent.VoiceEnhancement(
+                            VoiceEnhancementIntent.Loaded(effect.generation, it),
+                        )
+                    },
+                    onFailure = {
+                        ComposeHostIntent.VoiceEnhancement(
+                            VoiceEnhancementIntent.LoadFailed(effect.generation, it.message.orEmpty()),
+                        )
+                    },
+                ))
+            }
+            is VoiceEnhancementEffect.Update -> gateway.invoke(
+                composeFeatureScope(), "update_audio_enhancement",
+                NativeScreenData.enhancementPatch(effect.snapshot, effect.edits),
+                NativeScreenData::enhancementMutation,
+            ) { result -> deliver(effect.generation, result) }
+            is VoiceEnhancementEffect.Reset -> gateway.invoke(
+                composeFeatureScope(), "reset_audio_enhancement",
+                NativeScreenData.enhancementReset(effect.snapshot),
+                NativeScreenData::enhancementMutation,
+            ) { result -> deliver(effect.generation, result) }
         }
     }
 

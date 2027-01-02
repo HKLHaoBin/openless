@@ -47,7 +47,7 @@ class NativeEnhancementContractTest {
             .put("current", config)
             .put("defaults", config)
             .put("effectiveFrom", "nextCapture")
-            .put("softwareDsp", JSONObject().put("state", "available"))
+            .put("softwareDsp", JSONObject().put("state", "available").put("evidence", "core"))
             .put("hardwareEffects", JSONObject()
                 .put("aec", JSONObject().put("requested", false).put("state", "disabled")
                     .put("effectiveFrom", "nextCapture").put("evidence", "capture"))
@@ -73,8 +73,19 @@ class NativeEnhancementContractTest {
         assertEquals("rnnoise", snapshot.current.dsp.noiseReduction)
         assertEquals(10, snapshot.current.dsp.equalizerBandsDb.size)
         assertEquals(NativeEnhancementCapabilityState.AVAILABLE, snapshot.softwareDsp)
+        assertEquals("core", snapshot.softwareDspEvidence)
         assertEquals(NativeEnhancementCapabilityState.DISABLED, snapshot.hardwareEffects["aec"]!!.state)
         assertEquals(NativeEnhancementCapabilityState.NOT_PROVEN, snapshot.hardwareEffects["noiseSuppression"]!!.state)
+    }
+
+    @Test fun schemaOneSnapshotWithoutSoftwareEvidenceRemainsBackwardCompatible() {
+        val legacy = snapshotJson().apply {
+            getJSONObject("softwareDsp").remove("evidence")
+        }
+        val snapshot = NativeScreenData.enhancementSnapshot(legacy)
+        assertEquals(1, snapshot.schemaVersion)
+        assertEquals(NativeEnhancementCapabilityState.AVAILABLE, snapshot.softwareDsp)
+        assertEquals("", snapshot.softwareDspEvidence)
     }
 
     @Test fun patchContainsOnlyTypedEditsAndTheSnapshotRevision() {
@@ -175,14 +186,14 @@ class NativeEnhancementContractTest {
     @Test fun capabilityStatesAreEnumeratedAndUnknownStateIsRejected() {
         for (state in listOf("available", "absent", "disabled", "unavailable", "rejected", "applied", "notProven")) {
             val parsed = NativeScreenData.enhancementSnapshot(
-                snapshotJson().put("softwareDsp", JSONObject().put("state", state)),
+                snapshotJson().put("softwareDsp", JSONObject().put("state", state).put("evidence", "core")),
             )
             val expected = if (state == "notProven") NativeEnhancementCapabilityState.NOT_PROVEN
             else NativeEnhancementCapabilityState.valueOf(state.uppercase())
             assertEquals(expected, parsed.softwareDsp)
         }
         assertTrue(runCatching {
-            NativeScreenData.enhancementSnapshot(snapshotJson().put("softwareDsp", JSONObject().put("state", "fabricated")))
+            NativeScreenData.enhancementSnapshot(snapshotJson().put("softwareDsp", JSONObject().put("state", "fabricated").put("evidence", "core")))
         }.isFailure)
     }
 }
