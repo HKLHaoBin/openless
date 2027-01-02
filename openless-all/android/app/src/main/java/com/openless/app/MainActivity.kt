@@ -572,36 +572,53 @@ class MainActivity : ComponentActivity(), NativeCoreEvents.Listener {
 
     private fun dispatchComposeEnhancementEffect(effect: VoiceEnhancementEffect) {
         val host = composeHost ?: return
-        fun deliver(result: Result<com.openless.app.mainui.screens.NativeEnhancementMutation>) {
+        fun deliver(
+            generation: Long,
+            result: Result<com.openless.app.mainui.screens.NativeEnhancementMutation>,
+        ) {
             if (!active || composeHost !== host) return
             host.dispatch(result.fold(
-                onSuccess = { ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.MutationCompleted(it)) },
-                onFailure = { ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.MutationFailed(it.message.orEmpty())) },
+                onSuccess = {
+                    ComposeHostIntent.VoiceEnhancement(
+                        VoiceEnhancementIntent.MutationCompleted(generation, it),
+                    )
+                },
+                onFailure = {
+                    ComposeHostIntent.VoiceEnhancement(
+                        VoiceEnhancementIntent.MutationFailed(generation, it.message.orEmpty()),
+                    )
+                },
             ))
         }
         when (effect) {
-            VoiceEnhancementEffect.Load -> gateway.invoke(
+            is VoiceEnhancementEffect.Load -> gateway.invoke(
                 composeFeatureScope(), "get_audio_enhancement_snapshot",
                 decode = NativeScreenData::enhancementSnapshot,
             ) { result ->
                 if (!active || composeHost !== host) return@invoke
                 host.dispatch(result.fold(
-                    onSuccess = { ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.Loaded(it)) },
-                    onFailure = { ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.LoadFailed(it.message.orEmpty())) },
+                    onSuccess = {
+                        ComposeHostIntent.VoiceEnhancement(
+                            VoiceEnhancementIntent.Loaded(effect.generation, it),
+                        )
+                    },
+                    onFailure = {
+                        ComposeHostIntent.VoiceEnhancement(
+                            VoiceEnhancementIntent.LoadFailed(effect.generation, it.message.orEmpty()),
+                        )
+                    },
                 ))
             }
             is VoiceEnhancementEffect.Update -> gateway.invoke(
                 composeFeatureScope(), "update_audio_enhancement",
                 NativeScreenData.enhancementPatch(effect.snapshot, effect.edits),
                 NativeScreenData::enhancementMutation,
-                ::deliver,
-            )
+            ) { result -> deliver(effect.generation, result) }
             is VoiceEnhancementEffect.Reset -> gateway.invoke(
                 composeFeatureScope(), "reset_audio_enhancement",
                 NativeScreenData.enhancementReset(effect.snapshot),
                 NativeScreenData::enhancementMutation,
-                ::deliver,
-            )
+            ) { result -> deliver(effect.generation, result) }
         }
     }
 

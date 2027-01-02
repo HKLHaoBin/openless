@@ -463,6 +463,7 @@ internal fun SecondarySettings(
     languageTag: String? = null,
     enhancementState: VoiceEnhancementUiState = VoiceEnhancementUiState(),
     onEnhancementIntent: (VoiceEnhancementIntent) -> Unit = {},
+    onEnhancementOpenChanged: (Boolean) -> Unit = {},
 ) {
     // Resolve the preview language before the unavailable-page early return so the
     // placeholder destination title and description follow the same locale as the
@@ -517,8 +518,24 @@ internal fun SecondarySettings(
         return
     }
     var enhancementOpen by rememberSaveable(entry) { mutableStateOf(false) }
+    val latestEnhancementOpenChanged = rememberUpdatedState(onEnhancementOpenChanged)
+    LaunchedEffect(entry, enhancementOpen) {
+        if (entry == SettingsEntry.Voice) {
+            latestEnhancementOpenChanged.value(enhancementOpen)
+        }
+    }
+    DisposableEffect(entry) {
+        onDispose {
+            if (entry == SettingsEntry.Voice) latestEnhancementOpenChanged.value(false)
+        }
+    }
+    fun setEnhancementOpen(open: Boolean) {
+        if (enhancementOpen == open) return
+        enhancementOpen = open
+        onEnhancementOpenChanged(open)
+    }
     if (entry == SettingsEntry.Voice && enhancementOpen) {
-        ChildPage(onBack = { enhancementOpen = false }, popsPage = true) {
+        ChildPage(onBack = { setEnhancementOpen(false) }, popsPage = true) {
             VoiceEnhancementScreen(
                 state = enhancementState,
                 onIntent = onEnhancementIntent,
@@ -585,7 +602,7 @@ internal fun SecondarySettings(
                 onQueryChange = { query = settingsSecondaryBoundedQuery(it) },
                 onIntent = ::send,
                 onOpenEnhancement = {
-                    enhancementOpen = true
+                    setEnhancementOpen(true)
                     onEnhancementIntent(VoiceEnhancementIntent.Retry)
                 },
                 chinese = chinese,

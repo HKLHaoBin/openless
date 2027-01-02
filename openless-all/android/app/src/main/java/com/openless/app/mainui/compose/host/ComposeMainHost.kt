@@ -284,6 +284,9 @@ class ComposeMainHost(
     // older callbacks are already dropped by the reducer generation fence, and the
     // replacement path never re-sends an outstanding save.
     private var settingsLoadCancelledGeneration: Long = -1L
+    // A page-owned enhancement request is fenced and retried once after the host's
+    // Activity-owned command scope is cancelled by onStop().
+    private var enhancementRequestCancelledGeneration: Long = -1L
 
     val state: ComposeHostState get() = stateHolder.value
 
@@ -298,6 +301,7 @@ class ComposeMainHost(
             historyHolder.dispatch(HistoryIntent.Start)
             adapter.dispatch(Issue14UiIntent.Restore(restored.bridge))
             stateHolder.value = stateHolder.value.afterSuccessfulStart()
+            retryCancelledEnhancementLoadIfOwned()
         } catch (error: Throwable) {
             val stopFailure = runCatching { adapter.onStop() }.exceptionOrNull()
             val closeFailure = if (stopFailure != null) closeAdapterWithFallback() else null
@@ -390,6 +394,20 @@ class ComposeMainHost(
             // an in-flight save keeps its Uncertain reconciliation path below.
             if (state.settings.load is SettingsRouteLoad.Loading) {
                 settingsLoadCancelledGeneration = state.settings.requestGeneration
+            }
+            if (
+                state.voiceEnhancement.pageOwned &&
+                state.voiceEnhancement.pending &&
+                state.voiceEnhancement.requestGeneration > 0L
+            ) {
+                val cancelled = reduceVoiceEnhancement(
+                    state.voiceEnhancement,
+                    VoiceEnhancementIntent.RequestCancelled,
+                )
+                stateHolder.value = stateHolder.value.copy(voiceEnhancement = cancelled.state)
+                enhancementRequestCancelledGeneration = cancelled.state.requestGeneration
+            } else {
+                enhancementRequestCancelledGeneration = -1L
             }
             adapter.onStop()
             restorationLedger.captureHost(
@@ -631,7 +649,11 @@ class ComposeMainHost(
                 stateHolder.value = stateHolder.value.copy(account = next)
             }
             is ComposeHostIntent.VoiceEnhancement -> {
-                val reduction = reduceVoiceEnhancement(state.voiceEnhancement, intent.value)
+                val voiceIntent = intent.value
+                if (voiceIntent is VoiceEnhancementIntent.PageOwnershipChanged && !voiceIntent.owned) {
+                    enhancementRequestCancelledGeneration = -1L
+                }
+                val reduction = reduceVoiceEnhancement(state.voiceEnhancement, voiceIntent)
                 stateHolder.value = stateHolder.value.copy(voiceEnhancement = reduction.state)
                 reduction.effect?.let(onVoiceEnhancementEffect)
             }
@@ -968,6 +990,24 @@ class ComposeMainHost(
             }
             else -> Unit
         }
+    }
+
+    private fun retryCancelledEnhancementLoadIfOwned() {
+        val cancelledGeneration = enhancementRequestCancelledGeneration
+        if (cancelledGeneration < 0L) return
+        val enhancement = state.voiceEnhancement
+        if (
+            !enhancement.pageOwned ||
+            !enhancement.pending ||
+            enhancement.requestGeneration != cancelledGeneration
+        ) {
+            enhancementRequestCancelledGeneration = -1L
+            return
+        }
+        // Consume the cancellation marker before dispatching. The reducer creates one
+        // fresh generation and the callback must carry that generation back.
+        enhancementRequestCancelledGeneration = -1L
+        dispatch(ComposeHostIntent.VoiceEnhancement(VoiceEnhancementIntent.Retry))
     }
 
     private fun hostSnapshot(): ComposeHostRestoration = composeHostRestorationForStop(

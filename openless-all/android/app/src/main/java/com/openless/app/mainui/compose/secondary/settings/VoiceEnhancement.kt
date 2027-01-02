@@ -42,23 +42,37 @@ data class VoiceEnhancementUiState(
     val load: VoiceEnhancementLoad = VoiceEnhancementLoad.Loading,
     val pending: Boolean = true,
     val feedback: VoiceEnhancementFeedback = VoiceEnhancementFeedback(),
+    val pageOwned: Boolean = false,
+    val requestGeneration: Long = 0L,
 )
 
 sealed interface VoiceEnhancementIntent {
     data object Retry : VoiceEnhancementIntent
-    data class Loaded(val snapshot: NativeEnhancementSnapshot) : VoiceEnhancementIntent
-    data class LoadFailed(val message: String) : VoiceEnhancementIntent
+    data class Loaded(
+        val generation: Long,
+        val snapshot: NativeEnhancementSnapshot,
+    ) : VoiceEnhancementIntent
+    data class LoadFailed(val generation: Long, val message: String) : VoiceEnhancementIntent
     data class SetEnabled(val enabled: Boolean) : VoiceEnhancementIntent
     data class SetHardwareEffect(val key: String, val enabled: Boolean) : VoiceEnhancementIntent
     data object Reset : VoiceEnhancementIntent
-    data class MutationCompleted(val mutation: com.openless.app.mainui.screens.NativeEnhancementMutation) : VoiceEnhancementIntent
-    data class MutationFailed(val message: String) : VoiceEnhancementIntent
+    data class MutationCompleted(
+        val generation: Long,
+        val mutation: com.openless.app.mainui.screens.NativeEnhancementMutation,
+    ) : VoiceEnhancementIntent
+    data class MutationFailed(val generation: Long, val message: String) : VoiceEnhancementIntent
+    data class PageOwnershipChanged(val owned: Boolean) : VoiceEnhancementIntent
+    data object RequestCancelled : VoiceEnhancementIntent
 }
 
 sealed interface VoiceEnhancementEffect {
-    data object Load : VoiceEnhancementEffect
-    data class Update(val snapshot: NativeEnhancementSnapshot, val edits: com.openless.app.mainui.screens.NativeEnhancementEdits) : VoiceEnhancementEffect
-    data class Reset(val snapshot: NativeEnhancementSnapshot) : VoiceEnhancementEffect
+    data class Load(val generation: Long) : VoiceEnhancementEffect
+    data class Update(
+        val generation: Long,
+        val snapshot: NativeEnhancementSnapshot,
+        val edits: com.openless.app.mainui.screens.NativeEnhancementEdits,
+    ) : VoiceEnhancementEffect
+    data class Reset(val generation: Long, val snapshot: NativeEnhancementSnapshot) : VoiceEnhancementEffect
 }
 
 private fun NativeEnhancementDsp.withHardwareEffect(key: String, enabled: Boolean): NativeEnhancementDsp =
@@ -79,15 +93,32 @@ private fun NativeEnhancementHardwareEffect.isEditable(): Boolean =
 private fun readySnapshot(state: VoiceEnhancementUiState): NativeEnhancementSnapshot? =
     (state.load as? VoiceEnhancementLoad.Ready)?.snapshot
 
+private fun nextEnhancementGeneration(state: VoiceEnhancementUiState): Long {
+    check(state.requestGeneration < Long.MAX_VALUE) { "Voice enhancement request generation overflow" }
+    return state.requestGeneration + 1L
+}
+
+private fun recoverEnhancementLoad(
+    state: VoiceEnhancementUiState,
+    feedback: VoiceEnhancementFeedback,
+): VoiceEnhancementReduction {
+    val generation = nextEnhancementGeneration(state)
+    return VoiceEnhancementReduction(
+        state.copy(pending = true, feedback = feedback, requestGeneration = generation),
+        VoiceEnhancementEffect.Load(generation),
+    )
+}
+
 private fun submitEnhancementUpdate(
     state: VoiceEnhancementUiState,
     edits: com.openless.app.mainui.screens.NativeEnhancementEdits,
 ): VoiceEnhancementReduction {
     val snapshot = readySnapshot(state) ?: return VoiceEnhancementReduction(state)
     if (state.pending) return VoiceEnhancementReduction(state)
+    val generation = nextEnhancementGeneration(state)
     return VoiceEnhancementReduction(
-        state.copy(pending = true, feedback = VoiceEnhancementFeedback()),
-        VoiceEnhancementEffect.Update(snapshot, edits),
+        state.copy(pending = true, feedback = VoiceEnhancementFeedback(), requestGeneration = generation),
+        VoiceEnhancementEffect.Update(generation, snapshot, edits),
     )
 }
 
@@ -101,21 +132,43 @@ fun reduceVoiceEnhancement(
     state: VoiceEnhancementUiState,
     intent: VoiceEnhancementIntent,
 ): VoiceEnhancementReduction = when (intent) {
-    VoiceEnhancementIntent.Retry -> VoiceEnhancementReduction(
-        state.copy(load = VoiceEnhancementLoad.Loading, pending = true, feedback = VoiceEnhancementFeedback()),
-        VoiceEnhancementEffect.Load,
-    )
-    is VoiceEnhancementIntent.Loaded -> VoiceEnhancementReduction(
-        VoiceEnhancementUiState(
-            VoiceEnhancementLoad.Ready(intent.snapshot),
-            pending = false,
-            feedback = state.feedback,
-        ),
-    )
-    is VoiceEnhancementIntent.LoadFailed -> VoiceEnhancementReduction(
-        state.copy(load = VoiceEnhancementLoad.Error(intent.message), pending = false,
-            feedback = VoiceEnhancementFeedback(NativeEnhancementMutationStatus.FAILED, intent.message, uncertain = true)),
-    )
+    VoiceEnhancementIntent.Retry -> {
+        val generation = nextEnhancementGeneration(state)
+        VoiceEnhancementReduction(
+            state.copy(
+                load = VoiceEnhancementLoad.Loading,
+                pending = true,
+                feedback = VoiceEnhancementFeedback(),
+                requestGeneration = generation,
+            ),
+            VoiceEnhancementEffect.Load(generation),
+        )
+    }
+    is VoiceEnhancementIntent.Loaded -> if (intent.generation != state.requestGeneration) {
+        VoiceEnhancementReduction(state)
+    } else {
+        VoiceEnhancementReduction(
+            state.copy(
+                load = VoiceEnhancementLoad.Ready(intent.snapshot),
+                pending = false,
+            ),
+        )
+    }
+    is VoiceEnhancementIntent.LoadFailed -> if (intent.generation != state.requestGeneration) {
+        VoiceEnhancementReduction(state)
+    } else {
+        VoiceEnhancementReduction(
+            state.copy(
+                load = VoiceEnhancementLoad.Error(intent.message),
+                pending = false,
+                feedback = VoiceEnhancementFeedback(
+                    NativeEnhancementMutationStatus.FAILED,
+                    intent.message,
+                    uncertain = true,
+                ),
+            ),
+        )
+    }
     is VoiceEnhancementIntent.SetEnabled -> submitEnhancementUpdate(
         state, com.openless.app.mainui.screens.NativeEnhancementEdits(enabled = intent.enabled),
     )
@@ -131,33 +184,66 @@ fun reduceVoiceEnhancement(
     }
     VoiceEnhancementIntent.Reset -> readySnapshot(state)?.let { snapshot ->
         if (state.pending) VoiceEnhancementReduction(state)
-        else VoiceEnhancementReduction(
-            state.copy(pending = true, feedback = VoiceEnhancementFeedback()),
-            VoiceEnhancementEffect.Reset(snapshot),
-        )
+        else {
+            val generation = nextEnhancementGeneration(state)
+            VoiceEnhancementReduction(
+                state.copy(
+                    pending = true,
+                    feedback = VoiceEnhancementFeedback(),
+                    requestGeneration = generation,
+                ),
+                VoiceEnhancementEffect.Reset(generation, snapshot),
+            )
+        }
     } ?: VoiceEnhancementReduction(state)
-    is VoiceEnhancementIntent.MutationCompleted -> {
+    is VoiceEnhancementIntent.MutationCompleted -> if (intent.generation != state.requestGeneration) {
+        VoiceEnhancementReduction(state)
+    } else {
         val mutation = intent.mutation
         if (mutation.status == NativeEnhancementMutationStatus.APPLIED && mutation.snapshot != null) {
             VoiceEnhancementReduction(
-                VoiceEnhancementUiState(VoiceEnhancementLoad.Ready(mutation.snapshot), pending = false,
-                    feedback = VoiceEnhancementFeedback(mutation.status)),
+                state.copy(
+                    load = VoiceEnhancementLoad.Ready(mutation.snapshot),
+                    pending = false,
+                    feedback = VoiceEnhancementFeedback(mutation.status),
+                ),
             )
         } else {
-            VoiceEnhancementReduction(
-                state.copy(pending = true, feedback = VoiceEnhancementFeedback(
-                    mutation.status, mutation.reason, uncertain = true,
-                )),
-                VoiceEnhancementEffect.Load,
+            recoverEnhancementLoad(
+                state,
+                VoiceEnhancementFeedback(mutation.status, mutation.reason, uncertain = true),
             )
         }
     }
-    is VoiceEnhancementIntent.MutationFailed -> VoiceEnhancementReduction(
-        state.copy(pending = true, feedback = VoiceEnhancementFeedback(
-            NativeEnhancementMutationStatus.FAILED, intent.message, uncertain = true,
-        )),
-        VoiceEnhancementEffect.Load,
-    )
+    is VoiceEnhancementIntent.MutationFailed -> if (intent.generation != state.requestGeneration) {
+        VoiceEnhancementReduction(state)
+    } else {
+        recoverEnhancementLoad(
+            state,
+            VoiceEnhancementFeedback(
+                NativeEnhancementMutationStatus.FAILED,
+                intent.message,
+                uncertain = true,
+            ),
+        )
+    }
+    is VoiceEnhancementIntent.PageOwnershipChanged -> when {
+        state.pageOwned == intent.owned -> VoiceEnhancementReduction(state)
+        intent.owned -> VoiceEnhancementReduction(state.copy(pageOwned = true))
+        else -> VoiceEnhancementReduction(
+            state.copy(
+                pageOwned = false,
+                requestGeneration = nextEnhancementGeneration(state),
+            ),
+        )
+    }
+    VoiceEnhancementIntent.RequestCancelled -> if (!state.pending) {
+        VoiceEnhancementReduction(state)
+    } else {
+        VoiceEnhancementReduction(
+            state.copy(requestGeneration = nextEnhancementGeneration(state)),
+        )
+    }
 }
 
 private fun capabilityLabel(state: NativeEnhancementCapabilityState): String = when (state) {

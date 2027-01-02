@@ -103,6 +103,7 @@ fun SettingsSecondaryScreen(
     onQueryChange: (String) -> Unit = {},
     onIntent: (SettingsSecondaryIntent) -> Unit,
     chinese: Boolean,
+    onOpenEnhancement: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = OpenLessTheme.tokens
